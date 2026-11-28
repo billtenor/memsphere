@@ -1,0 +1,291 @@
+name: Governance test changed boundary evidence
+
+on:
+  push:
+    branches: [codex/full-ci-governance-boundaries-proof]
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      base: ${{ steps.fixture.outputs.base }}
+      head: ${{ steps.fixture.outputs.head }}
+      candidate: ${{ steps.fixture.outputs.candidate }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Make three fixed two-parent candidates from the actual repository tree
+        id: fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          implementation=997cbe89995cd0304862ddb863cd4ce6e021adf9
+          git diff "$implementation" HEAD --exit-code -- scripts/ci package.json package-lock.json test
+          evidence="$RUNNER_TEMP/changed-boundaries"
+          fixture="$GITHUB_WORKSPACE/.changed-boundary-fixture"
+          mkdir -p "$evidence" "$fixture"
+          git archive "$implementation" | tar -x -C "$fixture"
+          cd "$fixture"
+          git init -qb master
+          git config user.name 'Memsphere CI fixture'
+          git config user.email 'fixture@example.test'
+          git config core.autocrlf false
+          git add .
+          git commit -qm 'Fixed repository tree'
+          base="$(git rev-parse HEAD)"
+          portable=test/cli-result-registration.integration.test.ts
+          packaged=test/packaged-cli/windows-shell-smoke.cmd
+          start_fixture() { git switch -qc "$1-head" "$base"; }
+          finish_fixture() {
+            local label="$1" file="$2" head candidate
+            git add -- "$file"
+            git commit -qm "Change only $file"
+            head="$(git rev-parse HEAD)"
+            git switch -qc "$label-merge" "$base"
+            git merge --no-ff --no-edit "$label-head"
+            candidate="$(git rev-parse HEAD)"
+            test "$(git diff --name-status "$base" "$candidate")" = "$(printf 'M\t%s' "$file")"
+            jq -n --arg base "$base" --arg head "$head" --arg candidate "$candidate" --arg file "$file"               '{base:$base,head:$head,candidate:$candidate,changedFile:$file}' > "$evidence/$label.json"
+            git diff "$base" "$candidate" > "$evidence/$label.diff"
+          }
+          start_fixture portable
+          cat >> "$portable" <<'TEST'
+
+          test("the data has receipt preserves an explicit false", async () => {
+            const result = await invoke(leaf => registerResultAction(leaf,
+              () => commandFacts(() => ({ ...facts, exists: false }))));
+            assert.deepEqual(JSON.parse(result.stdout), { ...facts, exists: false });
+          });
+          TEST
+          finish_fixture portable "$portable"
+          start_fixture failing
+          printf '\ntest("deliberate boundary failure", () => { assert.equal(false, true); });\n' >> "$portable"
+          finish_fixture failing "$portable"
+          start_fixture packaged
+          printf '\nrem Independent changed-test validation fixture\n' >> "$packaged"
+          finish_fixture packaged "$packaged"
+          git bundle create "$evidence/fixtures.bundle" --branches
+          git switch -q portable-merge
+          jq -r '"base=\(.base)\nhead=\(.head)\ncandidate=\(.candidate)"' "$evidence/portable.json" >> "$GITHUB_OUTPUT"
+      - name: Verify default and Full assignments with the existing planner
+        env:
+          BOUNDARY_EVIDENCE: ${{ runner.temp }}/changed-boundaries
+          BOUNDARY_BASE: ${{ steps.fixture.outputs.base }}
+          BOUNDARY_HEAD: ${{ steps.fixture.outputs.head }}
+          BOUNDARY_CANDIDATE: ${{ steps.fixture.outputs.candidate }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+          import { writeFileSync } from "node:fs";
+          import { join } from "node:path";
+          import { createCiPlan } from "./scripts/ci/ci-plan.mjs";
+          import { selectTests } from "./scripts/ci/test-plan.mjs";
+          import { createChangedTestPlan, readCandidate } from "./scripts/ci/changed-test-plan.mjs";
+          const { BOUNDARY_BASE: base, BOUNDARY_HEAD: head, BOUNDARY_CANDIDATE: candidate, BOUNDARY_EVIDENCE: evidence } = process.env;
+          const context = await readCandidate(".changed-boundary-fixture", base, {head, candidate});
+          const file = "cli-result-registration.integration.test.ts";
+          const identity = row => row.os + "/" + row.suite + "/" + file;
+          const covered = profile => createCiPlan(profile, context.files, context.sources).include
+            .filter(row => selectTests(context.files, context.sources, row.suite).includes(file)).map(identity);
+          const defaults = covered("default"), full = covered("full");
+          const difference = createChangedTestPlan(context).jobs.flatMap(row => row.files.map(({path}) => {
+            assert.equal(path, file);
+            return identity(row);
+          }));
+          const linux = "ubuntu-24.04/integration-cli/" + file;
+          const mac = "macos-latest/integration-cli/" + file;
+          const windows = "windows-latest/integration-cli/" + file;
+          assert.deepEqual(defaults, [linux]);
+          assert.deepEqual(full, [linux, mac, windows]);
+          assert.deepEqual(difference, [mac, windows]);
+          writeFileSync(join(evidence, "assignments.json"), JSON.stringify({base,candidate,defaults,full,difference}, null, 2));
+          JS
+      - name: Run the same observer planner used by the official workflow
+        id: plan
+        working-directory: .changed-boundary-fixture
+        env:
+          OBSERVATION_BASE: ${{ steps.fixture.outputs.base }}
+          OBSERVATION_HEAD: ${{ steps.fixture.outputs.head }}
+          OBSERVATION_CANDIDATE: ${{ steps.fixture.outputs.candidate }}
+          OBSERVATION_PLAN_PATH: ${{ runner.temp }}/changed-boundaries/plan.json
+        run: node ../scripts/ci/observe-changed-tests.mjs plan
+      - name: Reject a stale head for the same checkout
+        working-directory: .changed-boundary-fixture
+        env:
+          OBSERVATION_BASE: ${{ steps.fixture.outputs.base }}
+          OBSERVATION_HEAD: ${{ steps.fixture.outputs.base }}
+          OBSERVATION_CANDIDATE: ${{ steps.fixture.outputs.candidate }}
+          OBSERVATION_PLAN_PATH: ${{ runner.temp }}/changed-boundaries/unused.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          status=0
+          node ../scripts/ci/observe-changed-tests.mjs plan > "$RUNNER_TEMP/changed-boundaries/stale-head.json" || status=$?
+          test "$status" = 2
+          jq -e '.status=="unavailable" and (.reason | contains("fixed PR merge candidate"))' "$RUNNER_TEMP/changed-boundaries/stale-head.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: boundary-candidates-and-plan
+          path: ${{ runner.temp }}/changed-boundaries
+          if-no-files-found: error
+
+  selected:
+    name: Portable integration (${{ matrix.os }})
+    needs: plan
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        with:
+          name: boundary-candidates-and-plan
+          path: ${{ runner.temp }}/changed-boundaries
+      - name: Restore the exact portable integration candidate
+        env:
+          FIXTURE_BUNDLE: ${{ runner.temp }}/changed-boundaries/fixtures.bundle
+        run: node -e "require('node:child_process').execFileSync('git', ['-c', 'core.longpaths=true', 'clone', '--quiet', '--branch', 'portable-merge', process.env.FIXTURE_BUNDLE, '.changed-boundary-fixture'], {stdio:'inherit'})"
+      - name: Run only the Full-only portable test
+        working-directory: .changed-boundary-fixture
+        env:
+          OBSERVATION_BASE: ${{ needs.plan.outputs.base }}
+          OBSERVATION_HEAD: ${{ needs.plan.outputs.head }}
+          OBSERVATION_CANDIDATE: ${{ needs.plan.outputs.candidate }}
+          OBSERVATION_OS: ${{ matrix.os }}
+          OBSERVATION_SUITE: ${{ matrix.suite }}
+          OBSERVATION_PLAN_PATH: ${{ runner.temp }}/changed-boundaries/plan.json
+          OBSERVATION_RESULT_PATH: ${{ runner.temp }}/boundary-result/result.json
+        run: node ../scripts/ci/observe-changed-tests.mjs run
+      - name: Verify a deliberate failure exits red on its independent candidate
+        if: matrix.os == 'macos-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/changed-boundaries"
+          out="$RUNNER_TEMP/negative-boundaries"
+          mkdir -p "$out"
+          git clone --quiet --branch failing-merge "$evidence/fixtures.bundle" .changed-negative-fixture
+          export OBSERVATION_BASE="$(jq -r .base "$evidence/failing.json")"
+          export OBSERVATION_HEAD="$(jq -r .head "$evidence/failing.json")"
+          export OBSERVATION_CANDIDATE="$(jq -r .candidate "$evidence/failing.json")"
+          export OBSERVATION_OS=macos-latest OBSERVATION_SUITE=integration-cli
+          export OBSERVATION_PLAN_PATH="$out/plan.json" OBSERVATION_RESULT_PATH="$out/result.json"
+          cd .changed-negative-fixture
+          GITHUB_OUTPUT="$out/outputs.txt" node ../scripts/ci/observe-changed-tests.mjs plan
+          status=0
+          node ../scripts/ci/observe-changed-tests.mjs run > "$out/runner.log" || status=$?
+          test "$status" = 1
+          jq -e '.status=="failed" and ([.files[].file]==["cli-result-registration.integration.test.ts"])
+            and .files[0].execution.counts.failed > 0' "$out/result.json"
+      - name: Verify the packaged CMD-only candidate cannot report a pass
+        if: matrix.os == 'windows-latest'
+        env:
+          BOUNDARY_EVIDENCE: ${{ runner.temp }}/changed-boundaries
+          BOUNDARY_NEGATIVE: ${{ runner.temp }}/negative-boundaries
+        shell: pwsh
+        run: |
+          @'
+          import assert from "node:assert/strict";
+          import { execFileSync, spawnSync } from "node:child_process";
+          import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+          import { join, resolve } from "node:path";
+          const evidence = process.env.BOUNDARY_EVIDENCE;
+          const out = process.env.BOUNDARY_NEGATIVE;
+          mkdirSync(out, {recursive:true});
+          const {base,candidate} = JSON.parse(readFileSync(join(evidence,"packaged.json"),"utf8"));
+          const cwd = resolve(".changed-package-fixture");
+          execFileSync("git",["-c","core.longpaths=true","clone","--quiet","--branch","packaged-merge",join(evidence,"fixtures.bundle"),cwd],{stdio:"inherit"});
+          const child = spawnSync(process.execPath,[resolve("scripts/ci/test-changed.mjs"),"--base",base],{cwd,encoding:"utf8"});
+          if (child.error) throw child.error;
+          assert.equal(child.status,2,child.stdout + child.stderr);
+          assert.doesNotMatch(child.stdout,/# Starting:/);
+          const [plan,result] = child.stdout.trim().split(/\r?\n(?=\{)/).map(JSON.parse);
+          assert.equal(plan.candidate,candidate);
+          assert.equal(plan.status,"needs_evidence");
+          assert.deepEqual(plan.jobs,[]);
+          assert.deepEqual(plan.pending.map(item => item.path),["test/packaged-cli/windows-shell-smoke.cmd"]);
+          assert.match(plan.pending[0].next,/Windows packaged CLI shells.*PowerShell 5\.1.*PowerShell 7.*CMD.*Git Bash/);
+          assert.equal(result.status,"incomplete");
+          writeFileSync(join(out,"packaged-command.txt"),child.stdout);
+          writeFileSync(join(out,"packaged-exit.json"),JSON.stringify({exitCode:child.status,base,candidate}));
+          '@ | node --input-type=module
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: portable-result-${{ matrix.os }}
+          path: ${{ runner.temp }}/boundary-result/result.json
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: boundary-negatives-${{ matrix.os }}
+          path: ${{ runner.temp }}/negative-boundaries
+          if-no-files-found: warn
+
+  aggregate:
+    needs: [plan, selected]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: boundary-candidates-and-plan
+          path: ${{ runner.temp }}/changed-boundaries
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: portable-result-*
+          path: ${{ runner.temp }}/portable-results
+      - name: Require both exact receipts and reject an intentionally missing one
+        env:
+          OBSERVATION_PLAN_PATH: ${{ runner.temp }}/changed-boundaries/plan.json
+          OBSERVATION_RESULT_DIRECTORY: ${{ runner.temp }}/portable-results
+          OBSERVATION_JOBS_STATUS: ${{ needs.selected.result }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/boundary-summary"
+          partial="$RUNNER_TEMP/boundary-partial"
+          mkdir -p "$out" "$partial"
+          node scripts/ci/observe-changed-tests.mjs summarize > "$out/complete.json"
+          jq -e '.status=="passed" and ([.jobs[].actualPlatform] | sort)==["macos-latest","windows-latest"]
+            and all(.jobs[]; [.files[].file]==["cli-result-registration.integration.test.ts"]
+            and .files[0].execution.counts.executed==3)' "$out/complete.json"
+          cp "$OBSERVATION_RESULT_DIRECTORY/portable-result-windows-latest/result.json" "$partial/result.json"
+          status=0
+          OBSERVATION_RESULT_DIRECTORY="$partial" node scripts/ci/observe-changed-tests.mjs summarize > "$out/missing.json" || status=$?
+          test "$status" = 1
+          jq -e '.status=="incomplete" and [.issues[]] == [{"job":"macos-latest/integration-cli","reason":"missing_job"}]' "$out/missing.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: boundary-aggregate
+          path: ${{ runner.temp }}/boundary-summary
+          if-no-files-found: warn
