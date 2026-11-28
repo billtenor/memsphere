@@ -3,7 +3,7 @@ import test from "node:test";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
@@ -65,11 +65,13 @@ for (const signal of [undefined, "SIGINT", "SIGTERM"] as const) {
       if (failure) throw failure;
     }, { timeout: 15000 });
     await mkdir(join(directory, "scripts/ci"), { recursive: true }); await mkdir(join(directory, "test"));
-    // Run the actual runner code against a tiny isolated suite, never the whole
-    // repository recursively. All four files are copied without modification.
+    // Run the actual runner against a tiny isolated suite. The linked entry
+    // exercises temporary directories reached through an alias, as on macOS.
     for (const file of ["run-tests.mjs", "test-processes.mjs", "test-plan.mjs"]) {
       await copyFile(resolve("scripts/ci", file), join(directory, "scripts/ci", file));
     }
+    const runnerAlias = join(directory, "runner-alias");
+    await symlink(join(directory, "scripts/ci"), runnerAlias, "junction");
     for (let i = 0; i < count; i++) await copyFile(resolve("test/fixtures/runner-process-tree.mjs"), join(directory, "test", `a-${i}.test.ts`));
     if (signal) await writeFile(join(directory, "test/z-queued.test.ts"),
       'import test from "node:test";test("must stay queued",()=>fetch(process.env.RUNNER_PROBE+"/unexpected",{method:"POST"}));');
@@ -83,7 +85,7 @@ for (const signal of [undefined, "SIGINT", "SIGTERM"] as const) {
       RUNNER_STUBBORN: signal === "SIGTERM" ? "yes" : "no", CI_TEST_RESULTS: join(directory, "results.json") };
     // This subprocess is a new runner invocation, not the current node:test worker.
     delete env.NODE_TEST_CONTEXT;
-    runner = spawn(process.execPath, ["--import", pathToFileURL(bridge).href, join(directory, "scripts/ci/run-tests.mjs"), `--test-concurrency=${count}`], {
+    runner = spawn(process.execPath, ["--import", pathToFileURL(bridge).href, join(runnerAlias, "run-tests.mjs"), `--test-concurrency=${count}`], {
       env,
       detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe", "ipc"]
     });
@@ -193,7 +195,6 @@ test("cancelling a selected file reports cancellation and releases its isolated 
     process.exitCode = report.exitCode;
   `);
   await copyFile(resolve("package.json"), join(directory, "package.json"));
-  const { symlink } = await import("node:fs/promises");
   await symlink(resolve("node_modules"), join(directory, "node_modules"), "junction");
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;

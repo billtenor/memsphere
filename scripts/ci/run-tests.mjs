@@ -1,8 +1,8 @@
-import { readFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { readFile, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { discoverTestFiles, selectTests, testSuites } from "./test-plan.mjs";
 import { terminateTestProcesses } from "./test-processes.mjs";
 
@@ -148,6 +148,8 @@ export async function runTestFiles({
   return { exitCode, ...(cancelled ? { cancelled } : {}), results };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Node resolves symlinks in the module URL, while argv retains the invoked path.
+const invokedPath = process.argv[1] && await realpath(process.argv[1]).catch(() => undefined);
+if (invokedPath === fileURLToPath(import.meta.url)) {
   process.exitCode = await main(process.argv.slice(2));
 }
