@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { ciPlatform, jobKey } from "./changed-test-plan.mjs";
-import { runTestFiles } from "./run-tests.mjs";
+import { runTestFiles } from "./test-runner.mjs";
 import { readTestExecutionReport } from "./test-execution-reporter.mjs";
 
 const reporter = new URL("./test-execution-reporter.mjs", import.meta.url).href;
