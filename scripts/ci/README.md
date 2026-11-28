@@ -32,8 +32,9 @@ PR 和手动运行的缺省选择为 default；显式选择 full 或向 master �
 在干净的 MR 合并候选 checkout 中，以实际 base SHA 执行：
 
 ```bash
-npm run test:changed -- --base <SHA> --dry-run
-npm run test:changed -- --base <SHA>
+read -r -p "Base SHA " base
+npm run test:changed -- --base "$base" --dry-run
+npm run test:changed -- --base "$base"
 ```
 
 输出记录 base 和候选、每个文件的选择原因及平台。dry-run 只生成计划。直接执行会在当前平台构建并验证选中的文件，输出逐文件实际用例数和剩余平台。使用与现有 CI 相同的 Node 及浏览器依赖，含浏览器的套件需要先安装 Chromium。
@@ -41,3 +42,25 @@ npm run test:changed -- --base <SHA>
 dry-run 的退出码 0 表示计划有效。实际执行的退出码 0 表示合法空集或全部计划任务有通过证据，1 表示测试失败，2 表示计划不确定、需要补证或仍有未执行范围。中断沿用文件 runner 的信号退出码。删除、未映射文件、runner 与通用配置明确列为待补证。Windows 打包变更需在候选版本运行 `ci.yml` 的 **Windows packaged CLI shells** 作业，由它安装打包产物并覆盖四种 shell。
 
 GitHub 的 **Changed Full-only test observation** 工作流接受一个 PR 编号，固定该 PR 的合并候选及父提交并汇总各平台和套件的实际结果。检查是按需启动的独立观察，Full CI 和合入门禁继续使用原有记录。
+
+### 首次发布验收
+
+合入前可验证选择器、运行器、候选身份检查与汇总，也可在独立验证分支运行固定样例。正式手动入口需要工作流已注册在默认分支。发布后选一个打开、可合并且只修改一个 Full-only System 测试文件的 PR。
+
+```bash
+repo=billtenor/memsphere
+read -r -p "PR 编号 " pr
+gh api "repos/$repo/pulls/$pr" --jq '{state,mergeable,base:.base.sha,head:.head.sha,candidate:.merge_commit_sha}'
+gh workflow run changed-full-tests.yml -R "$repo" --ref master -f "pr=$pr"
+gh run list -R "$repo" --workflow changed-full-tests.yml --event workflow_dispatch
+```
+
+记录运行链接、API 返回的 base、head 和试合并 SHA，并核对 `changed-test-plan` 和各平台的 `changed-test-result-*`。候选的两个父提交须按顺序对应 base 和 head。样例应只列这个测试文件，三个平台各有一份匹配候选的真实执行回执，最终汇总通过。候选变化、执行缺失或取消须产生未完成结论。工作流运行本身的分支 SHA 属于调度所用的 `master`，测试对象以计划和执行回执里的候选 SHA 为准。
+
+Windows 打包另用一个只修改 `test/packaged-cli/windows-shell-smoke.cmd` 的候选。确认观察输出要求补证并返回未完成。要补齐覆盖，先固定指向同一合并候选的验证 ref，再用现有 `ci.yml` 手动入口以 `profile=full` 运行。核对 Actions 的 `headSha`，保存 **Windows packaged CLI shells** 的安装包及 PowerShell 5.1、PowerShell 7、CMD 和 Git Bash 步骤结论。普通系统作业的回执不计作打包覆盖。
+
+### 失败停用与恢复
+
+如观察机制误报通过、错配候选或持续因自身故障不可用，保留运行链接与回执并停止使用该观察结果。有仓库操作权限的维护者可执行 `gh workflow disable changed-full-tests.yml -R billtenor/memsphere` 停止新调度。停用后，在途工作流仍会运行。需要终止时，先按名称和运行 ID 确认归属，再对该观察运行执行 `gh run cancel "$run_id" -R billtenor/memsphere`。原有 CI、CI Guard 与合入规则继续生效。
+
+修复和回滚沿用仓库现有审批。修正缺陷后使用 `gh workflow enable changed-full-tests.yml -R billtenor/memsphere`，再执行首次验收用例核对实际结果。真正的测试失败或预期的人工补证按该候选继续处理。 [GitHub 停用与重新启用工作流](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows)
