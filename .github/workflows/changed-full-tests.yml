@@ -156,10 +156,11 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]
-          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" | jq -e +            --arg base "$BASE" --arg head "$HEAD" --arg candidate "$CANDIDATE" '
-            .state == "open" and .mergeable == true
-            and .base.sha == $base and .head.sha == $head and .merge_commit_sha == $candidate
-          ' > /dev/null || {
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" |
+            jq -e --arg base "$BASE" --arg head "$HEAD" --arg candidate "$CANDIDATE" '
+              .state == "open" and .mergeable == true
+              and .base.sha == $base and .head.sha == $head and .merge_commit_sha == $candidate
+            ' > /dev/null || {
             echo "Observation incomplete. The PR changed or its merge candidate could not be verified."
             exit 1
           }
