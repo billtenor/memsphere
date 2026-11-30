@@ -1,4 +1,5 @@
 import { canonicalAppConfig } from "../app/state.js";
+import { filterRuns, parseRunListFilter, type RunListFilter } from "../context_control/run-query.js";
 import { appSettingsCompositions } from "../app/settings-composition.js";
 import { VIEW_SDK_VERSION } from "../view/view-sdk.js";
 import { listAppSettings, readAppSettings, previewAppSettings } from "../app/settings.js";
@@ -1442,26 +1443,33 @@ async function handleRequest(
 
   if (request.method === "GET" && url.pathname === "/api/runs") {
     if (url.searchParams.get("representation") === "summary") {
-      const status = url.searchParams.get("status")?.trim();
-      if (status && !["running", "done", "abandoned"].includes(status)) {
-        sendJson(response, 400, { error: "unsupported Run status" });
-        return;
-      }
-      const archived = url.searchParams.get("archived") === "true";
+      let filter: RunListFilter;
+      try {
+        filter = parseRunListFilter({
+          status: url.searchParams.get("status")?.trim() || undefined,
+          archived: url.searchParams.get("archived") === "true",
+          purpose: url.searchParams.get("purpose")?.trim() || undefined,
+          tags: url.searchParams.getAll("tag").filter(Boolean),
+          search: url.searchParams.get("q") ?? undefined
+        });
+      } catch (error) { sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) }); return; }
       const activeLegacy = await listRunSummaries(config.runsRoot);
       const archivedLegacy = (await listRunSummaries(join(config.archiveRoot, "runs"))).map(run => ({ ...run, archived: true, readOnly: true }));
-      const legacyRuns = [...activeLegacy, ...archivedLegacy];
+      // Legacy flow Runs have no purpose metadata and read as uncategorized.
+      const legacyRuns = [...activeLegacy, ...archivedLegacy].map(run => ({ ...run, purpose: "uncategorized" as const }));
       const contextRuns = await viewCache.contextRunSummaries(config);
       assertUniqueRunSources(legacyRuns, contextRuns);
       const runs = [...legacyRuns, ...contextRuns].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-      const filtered=runs.filter(run => Boolean("archived" in run && run.archived) === archived && (!status || run.status === status));
+      // Context summaries already carry the resolved purpose; filter on that resolved value.
+      const filtered = filterRuns(runs.map(run => ({ ...run, name: run.name ?? run.id, archived: Boolean("archived" in run && run.archived) })), filter);
+      const total = filtered.length;
       const rawLimit=url.searchParams.get("limit");
       if(rawLimit!==null){
         const limit=Number(rawLimit);if(!Number.isInteger(limit)||limit<1||limit>100){sendJson(response,400,{error:"limit must be 1–100"});return;}
         const cursor=url.searchParams.get("cursor");const offset=cursor?filtered.findIndex(run=>run.id===cursor)+1:0;
         if(cursor&&!offset){sendJson(response,400,{error:"Run list changed; refresh the list"});return;}
-        const page=filtered.slice(offset,offset+limit);sendJson(response,200,{runs:page,...(offset+limit<filtered.length?{nextCursor:page.at(-1)!.id}:{})});
-      }else sendJson(response,200,{runs:filtered});
+        const page=filtered.slice(offset,offset+limit);sendJson(response,200,{runs:page,total,...(offset+limit<filtered.length?{nextCursor:page.at(-1)!.id}:{})});
+      }else sendJson(response,200,{runs:filtered,total});
       return;
     }
     sendJson(response, 200, { runs: await loadRunPayload(config) });

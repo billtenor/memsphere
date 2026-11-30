@@ -1619,6 +1619,11 @@
       "native",
       "run step show",
       "cli-run-step-show-4"
+    ],
+    "cli-run-purpose-set-1": [
+      "native",
+      "run purpose set",
+      "cli-run-purpose-set-1"
     ]
   },
   "fields": {
@@ -2882,7 +2887,8 @@
       "nextAction?": "Action"
     },
     "cli-run-status-7": {
-      "runs": "[{name:string,runId:string,status:string}]",
+      "runs": "[{name:string,purpose:string,runId:string,status:string}]",
+      "total": "int",
       "nextCursor?": "string"
     },
     "cli-run-enter-1": {
@@ -3057,6 +3063,12 @@
       "comments": "[{body:string,commentId:string}]",
       "runId": "string",
       "source?": "\"agent\"|\"human\""
+    },
+    "cli-run-purpose-set-1": {
+      "runId": "string",
+      "purpose": "string",
+      "previousPurpose?": "string",
+      "changed": "boolean"
     }
   },
   "outputOverrides": [

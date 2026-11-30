@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import type { RunClassification } from "./purpose.js";
 import { parseArtifactWriteOptions, type ModelArtifactWriteOptions } from "../project/model-artifact.js";
 import { schemaRuntime } from "./schema-contract.js";
 import type { GraphBusinessStores } from "./business-artifact.js";
@@ -38,6 +39,7 @@ export type GraphStartInput = {
   name: string; language?: Run["language"]; procedure: GraphProcedureMemory;
   memorySnapshot?: Run["memorySnapshot"]; memorySource?: Run["memorySource"];
   controlPlane?: ControlPlaneConfig; reviewConfiguration?: RunReviewConfiguration;
+  classification?: RunClassification;
 };
 export type GraphReport = { text?: string; content?: Body["content"]; contentRef?: ContentRef; revisionSummary?: string; dependencies?: Ref[]; writeOptions?: ModelArtifactWriteOptions };
 
@@ -116,6 +118,7 @@ export class GraphRuntime {
     for (const memory of Object.values(snapshot.memories)) if (memory.app && !memory.app.enabled) throw failure("APP_DISABLED", `App is disabled: ${memory.app.id}`);
     const run: Run = { id: newId("run"), name: input.name, language: input.language ?? "zh-CN", status: "running", createdAt: this.runtime.now(), memoryRef, memorySnapshot: snapshot,
       ...(input.memorySource ? { memorySource: structuredClone(input.memorySource) } : {}),
+      ...structuredClone(input.classification ?? {}),
       ...(input.controlPlane ? { permissionConfig: graphPermissionConfig(input.controlPlane, input.language ?? "zh-CN") } : {}),
       ...(review ? { reviewConfig: { reviewPolicies: review.reviews, reviewBindings: review.slots } } : {}),
       frames: [{ id: newId("frame"), type: "graph", graphFrame: { memoryRef, triggers: [], pendingSteps: [], joins: [], processedStepIds: [], nextCompletionSequence: 1 } }] };

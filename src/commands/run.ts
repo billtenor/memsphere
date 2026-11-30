@@ -1,4 +1,5 @@
 import { invalidCliOptions } from "./cli-errors.js";
+import { parseRunClassification } from "../context_control/purpose.js";
 import { fixedReviewContract } from "./reviewer-output.js";
 import { authoredArtifact, flowArtifactDetail, flowBindings, flowBindingUpdate, flowContractDetail, flowStepDetail,
   legacySchemaWriting, reviewAssignmentReceipt, reviewerAssignment, reviewerCandidate } from "./flow-output.js";
@@ -100,6 +101,11 @@ type RunStartOptions = {
   name?: string;
   reviewConfig?: string;
   change?: string;
+  purpose?: string;
+  tag?: string[];
+  originBatch?: string;
+  originTask?: string;
+  parentRun?: string;
   output?: "text" | "json";
 };
 
@@ -199,7 +205,8 @@ export async function runStartFacts(procedureName: string | undefined, options: 
   const procedure = procedureName?.trim();
   const procedureFile = options.file?.trim();
   const changeId = options.change?.trim();
-  if (!procedure && !procedureFile) { return startExploration(options); }
+  const classification = parseRunClassification({ purpose: options.purpose, tags: options.tag, origin: { batchId: options.originBatch, taskId: options.originTask, parentRunId: options.parentRun } });
+  if (!procedure && !procedureFile) { return startExploration({ ...options, classification }); }
   if (procedure && procedureFile) throw new Error("use either a procedure name or --file <path>, not both");
   if (changeId && procedureFile) throw new Error("--change cannot be used with --file");
   const runName = normalizeRunName(options.name);
@@ -215,8 +222,10 @@ export async function runStartFacts(procedureName: string | undefined, options: 
     ownership?: import("../app/ownership.js").AppOwnership;
     memorySource: NonNullable<RunState["memorySource"]>;
   }): Promise<RunState | GraphSnapshot> => {
-    const graph = await startGraphIfApplicable({ catalog: createMemoryCatalogForConfig(config, source), projectCatalogs: createProjectMemoryCatalogs(config, source), memoryRoot: config.memoryRoot, procedure, file: procedureFile, root: config.scopeRoot, name: runName, language: config.language, controlPlane: config.controlPlane, reviewConfiguration, memorySource: source?.memorySource });
+    const graph = await startGraphIfApplicable({ catalog: createMemoryCatalogForConfig(config, source), projectCatalogs: createProjectMemoryCatalogs(config, source), memoryRoot: config.memoryRoot, procedure, file: procedureFile, root: config.scopeRoot, name: runName, language: config.language, controlPlane: config.controlPlane, reviewConfiguration, memorySource: source?.memorySource, classification });
     if (graph) return graph;
+    // Purpose metadata lives in the Store-backed Run model; legacy flow Runs read as uncategorized.
+    if (Object.keys(classification).length) throw failure("INVALID_ARGUMENT", "--purpose, --tag and origin options require a graph Procedure; migrate this flow Procedure to mode: graph");
     return startRun({
     projectRoot: config.project ? config.scopeRoot : undefined,
     memoryRoot: config.memoryRoot,

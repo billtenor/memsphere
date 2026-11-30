@@ -140,7 +140,7 @@
 {"id":"cli-run-status-4","value":{"runId":"run-1","name":"Example","status":"running","reviewId":"reviewId-1"},"omitted":["name"]}
 {"id":"cli-run-status-5","like":"cli-run-start-5"}
 {"id":"cli-run-status-6","value":{"runId":"run-1","name":"Example","status":"done"},"omitted":["name"]}
-{"id":"cli-run-status-7","value":{"runs":[{"runId":"run-1","name":"Example","status":"running"}]}}
+{"id":"cli-run-status-7","value":{"runs":[{"runId":"run-1","name":"Example","status":"running","purpose":"uncategorized"}],"total":1}}
 {"id":"cli-run-enter-1","value":{"runId":"run-1"}}
 {"id":"cli-run-outputs-list-1","value":{"runId":"run-1","items":[{"id":"item-1","name":"Example","status":"running"}]}}
 {"id":"cli-run-outputs-update-1","like":"cli-run-outputs-list-1"}
@@ -322,3 +322,4 @@
 {"id":"reviewer-continue-continue-show-3","like":"cli-run-review-show-5"}
 {"id":"reviewer-continue-continue-submit-1","like":"cli-run-review-submit-1"}
 {"id":"cli-run-step-show-4","options":{"candidates":true},"value":{"runId":"run-1","stepId":"step-1","candidates":["artifact:source","external:notes"]}}
+{"id":"cli-run-purpose-set-1","value":{"runId":"run-1","purpose":"eval-replay","previousPurpose":"business","changed":true}}

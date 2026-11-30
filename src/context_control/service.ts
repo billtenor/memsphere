@@ -1,4 +1,5 @@
 import type { GraphBusinessStores } from "./business-artifact.js";
+import { applyPurposeBackfill, type RunClassification } from "./purpose.js";
 import { automaticOutputs, deriveOutputs, outputOverrides } from "./outputs.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { Context } from "../data/api/context.js";
@@ -98,8 +99,8 @@ export class ContextControl {
     } while (cursor);
     return entries;
   }
-  async start(name: string, language: Run["language"] = "zh-CN") {
-    const run: Run = { id: id("run"), name: nonblank(name, "name"), status: "running", language, createdAt: this.runtime.now() };
+  async start(name: string, language: Run["language"] = "zh-CN", classification: RunClassification = {}) {
+    const run: Run = { id: id("run"), name: nonblank(name, "name"), status: "running", language, createdAt: this.runtime.now(), ...structuredClone(classification) };
     await this.create("run", run.id, run); return run;
   }
   private async running(runId: string, context: Context = {}) {
@@ -566,5 +567,17 @@ export class ContextControl {
     const value = { ...row.value };
     value.archived = archived;
     await this.update("run", runId, row, value); return value;
+  }
+  /**
+   * Explicit purpose backfill. Purpose and its audit entry change in one CAS
+   * update; a concurrent change fails as a whole and the caller re-reads.
+   * Works for active, finished and archived Runs without restoring them.
+   */
+  async setPurpose(runId: string, input: Omit<Parameters<typeof applyPurposeBackfill>[1], "at">): Promise<{ run: Run; changed: boolean; previous?: string }> {
+    const row = await this.require<Run>("run", runId, runId);
+    const next = applyPurposeBackfill(row.value, { ...input, at: this.runtime.now() });
+    if (!next) return { run: row.value, changed: false, previous: row.value.purpose };
+    await this.update("run", runId, row, next);
+    return { run: next, changed: true, previous: row.value.purpose };
   }
 }

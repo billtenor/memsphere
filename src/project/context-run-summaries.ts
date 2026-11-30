@@ -17,7 +17,8 @@ export function createContextRunReader(projectRoot: string, options: { isolateCo
   let store: ValueStore | undefined;
   let directory="";
   const records=new Map<string,{stamp:string;run:Run}>();
-  const stamp=async(id:string)=>{const s=await lstat(join(directory,`${id}.json`),{bigint:true});return s.isFile()&&!s.isSymbolicLink()?`${s.dev}:${s.ino}:${s.mtimeNs}:${s.ctimeNs}:${s.size}`:"";};
+  // Only filesystem Stores expose a file identity to cache by; remote Stores are read every time.
+  const stamp=async(id:string)=>{if(!directory)return "";const s=await lstat(join(directory,`${id}.json`),{bigint:true});return s.isFile()&&!s.isSymbolicLink()?`${s.dev}:${s.ino}:${s.mtimeNs}:${s.ctimeNs}:${s.size}`:"";};
   return () => withContextControlViewRead(root, async () => {
     const project = await readBusinessProject(root);
     const current = JSON.stringify([await readModelOperationStamp(root), project]);
@@ -34,10 +35,10 @@ export function createContextRunReader(projectRoot: string, options: { isolateCo
           throw failure("MODEL_INCOMPATIBLE", `Context control models need an explicit upgrade: memsphere project models initialize (${asset.id})`);
         }
         const opened = await openBusinessStore({}, root, storeId("run"));
-        if (opened.store.kind !== "ValueStore" || opened.binding.model !== modelId("run") || !opened.directory) {
+        if (opened.store.kind !== "ValueStore" || opened.binding.model !== modelId("run")) {
           throw failure("STORE_INCOMPATIBLE", `Wrong context control Store: ${storeId("run")}`);
         }
-        store = opened.store;directory=opened.directory;
+        store = opened.store;directory=opened.directory ?? "";
       }
       fingerprint = current;
     }
@@ -57,7 +58,7 @@ export function createContextRunReader(projectRoot: string, options: { isolateCo
           const run = row.value as Run;
           if (run.id !== item.id) throw failure("INVALID_STATE", `Stored identity mismatch: ${item.id}`);
           if (run.status === "running" && run.archived) throw failure("INVALID_STATE", "Running Run cannot be archived");
-          const summary:Run={id:run.id,name:run.name,status:run.status,language:run.language,createdAt:run.createdAt,endedAt:run.endedAt,archived:run.archived};
+          const summary:Run={id:run.id,name:run.name,status:run.status,language:run.language,createdAt:run.createdAt,endedAt:run.endedAt,archived:run.archived,purpose:run.purpose,tags:run.tags,origin:run.origin};
           if(before&&before===await stamp(item.id))records.set(item.id,{stamp:before,run:summary});
           runs.push(summary);
         } catch (error) {
