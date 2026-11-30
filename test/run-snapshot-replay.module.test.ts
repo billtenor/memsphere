@@ -5,7 +5,7 @@ import { parseMemoryEntity } from "../src/memory/store.js";
 import { graphMemorySyntax } from "../src/memory/syntax.js";
 import type { GraphAction, GraphProcedureMemory } from "../src/memory/ast.js";
 import type { GraphRuntime } from "../src/context_control/graph-runtime.js";
-import type { Artifact, External, Review, Run, Step } from "../src/context_control/types.js";
+import { textContent, type Artifact, type External, type Review, type Run, type Step } from "../src/context_control/types.js";
 import type { ControlPlaneConfig, RunReviewConfiguration } from "../src/control-plane/index.js";
 import { selectSnapshot, type SnapshotLocator, type SnapshotTier, type SourceRecords } from "../src/snapshot/select.js";
 import { replaySnapshot } from "../src/snapshot/replay.js";
@@ -149,3 +149,54 @@ test("a rework start keeps the original draft and the requesting Round, and acce
 });
 
 void ({} as Artifact & External & Review & Run);
+
+test("a rerun after rewind uses the replacement's actual input, not the superseded version", async t => {
+  const f = await source(t);
+  const { runId, oldA, newA } = await f.use(async g => {
+    let snap = await g.start({ name: "rewind", procedure: procedure([action("A"), action("B", "A")]) });
+    const a1 = await produce(g, snap.run.id, pendingOf(snap.steps, "A")[0].id, "a-v1");
+    snap = (await produce(g, snap.run.id, pendingOf(a1.snapshot.steps, "B")[0].id, "b-v1")).snapshot;
+    const rewound = await g.rewind(snap.run.id, a1.step.id, "redo A");
+    const a2 = await produce(g, snap.run.id, rewound.replacementStepId, "a-v2");
+    return { runId: snap.run.id, oldA: a1.artifact.id, newA: a2.artifact.id };
+  });
+  const src = await records(f.service, runId);
+  const rerun = src.steps.find(s => s.source?.actionId === "B" && s.status !== "done")!;
+  const { snap } = await snapshot(src, { kind: "step", stepId: rerun.id, attempt: "first" });
+  assert.ok(snap.artifacts.some(a => a.id === newA));
+  assert.ok(!snap.artifacts.some(a => a.id === oldA), "the superseded version is not an input of the rerun");
+  assert.equal(snap.steps.find(s => s.id === rerun.id)?.status, "pending");
+});
+
+test("a collect on the dependency path is imported with its membership", async t => {
+  const f = await source(t);
+  const runId = await f.use(async g => {
+    const gather: GraphAction = { tag: "!action", id: "gather", description: "Collect", dependencies: [{ tag: "!dependency", from: "A" }], collect: ["A"] };
+    let snap = await g.start({ name: "collect", procedure: procedure([action("A"), gather, action("D", "gather")]) });
+    snap = (await produce(g, snap.run.id, pendingOf(snap.steps, "A")[0].id, "a")).snapshot;
+    return snap.run.id;
+  });
+  const src = await records(f.service, runId);
+  const d = pendingOf(src.steps, "D")[0];
+  const { snap } = await snapshot(src, { kind: "step", stepId: d.id, attempt: "first" });
+  const gather = snap.steps.find(s => s.source?.actionId === "gather")!;
+  assert.equal(gather.status, "done");
+  assert.deepEqual(gather.artifact, src.steps.find(s => s.source?.actionId === "gather")!.artifact);
+  assert.equal(snap.steps.find(s => s.id === d.id)?.status, "pending");
+});
+
+test("a free exploration source exports the dependency closure with source IDs and no frozen Memory", async t => {
+  const f = await source(t);
+  const run = await f.service.start("explore");
+  const x = await f.service.report(run.id, { name: "notes", content: textContent("x") });
+  const y = await f.service.report(run.id, { name: "draft", content: textContent("y"), dependencies: [{ kind: "artifact", id: x.artifact.id }] });
+  await f.service.report(run.id, { name: "unrelated", content: textContent("z") });
+  const snap = await f.service.snapshot(run.id);
+  const src: SourceRecords = { run: snap.run, steps: snap.steps, artifacts: snap.artifacts, externals: snap.externals, reviews: snap.reviews };
+  const plan = selectSnapshot(src, { kind: "artifact", artifactId: y.artifact.id }, "full");
+  const out = await replaySnapshot({ source: src, plan, runId: "run-snapshot-x", name: "copy", createdAt: "2026-11-30T00:00:00.000Z", extra: {} });
+  assert.deepEqual(out.artifacts.map(a => a.id).sort(), [x.artifact.id, y.artifact.id].sort());
+  assert.ok(out.steps.every(s => s.runId === "run-snapshot-x"));
+  assert.equal(plan.items.find(i => i.kind === "memory")?.status, "not_frozen_by_source");
+  assert.equal(plan.completeness.result, "incomplete");
+});
