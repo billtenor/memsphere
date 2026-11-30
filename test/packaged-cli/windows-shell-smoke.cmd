@@ -1,4 +1,5 @@
 @echo off
+REM CI routing proof fixture, no behavior change
 setlocal
 
 call ".ci-install\node_modules\.bin\memsphere.cmd" --version
