@@ -3,7 +3,7 @@ import { symlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import crossSpawn from "cross-spawn";
-import { changedTestCandidate } from "./fixtures/changed-test-candidate.js";
+import { changedTestCandidate } from "../../fixtures/changed-test-candidate.js";
 
 test("test:changed only runs its selected file and requires a genuine finished Node test", { timeout: 60000 }, async t => {
   const f = await changedTestCandidate(t);
