@@ -1,4 +1,5 @@
 import { registerResultAction, bindCliOutputs } from "./commands/output.js";
+import { businessBindFacts, snapshotCreateFacts, snapshotExportFacts, snapshotShowFacts, snapshotVerifyFacts } from "./commands/run-snapshot.js";
 import { runPurposeSetFacts } from "./commands/run-purpose.js";
 import { registerReviewNodeCommands, reviewNodeCommand } from "./commands/review-nodes.js";
 import { withConfigReadScope } from "./config-read-scope.js";
@@ -635,6 +636,36 @@ registerResultAction(addCliOutput(run.command("purpose").description("Backfill a
   .option("--reason <text>", "why this purpose is correct")
   .option("--reason-file <path>", "read the reason from a file")
   .option("--operator-note <text>", "optional note about the operator"), runPurposeSetFacts);
+
+const snapshot = run.command("snapshot").description("Export part of a Store-backed Run as a new ordinary Run in other Stores.");
+registerResultAction(addCliOutput(snapshot.command("create")
+  .description("Create a snapshot Run from a source Run's dependency closure, written to five target Stores.")
+  .requiredOption("--source-store <entity=id>", "source run/step/artifact/external/review Store ID; repeat five times", (value: string, previous: string[] = []) => [...previous, value])
+  .requiredOption("--target-store <entity=id>", "target run/step/artifact/external/review Store ID; repeat five times", (value: string, previous: string[] = []) => [...previous, value])
+  .requiredOption("--source-run <id>", "source Run ID")
+  .requiredOption("--at-file <path>", "start locator JSON: step (first or rework), review or artifact")
+  .requiredOption("--request-id <id>", "caller-saved request ID; the same ID retries the same snapshot")
+  .option("--tier <tier>", "full, no-review or structure", "full")
+  .option("--name <name>", "name of the new Run")
+  .option("--purpose <purpose>", "purpose of the new Run")
+  .option("--tag <tag>", "tag of the new Run; repeatable", (value: string, previous: string[] = []) => [...previous, value])
+  .option("--ref-out <path>", "write the delivery reference JSON to a new file")), snapshotCreateFacts);
+registerResultAction(addCliOutput(snapshot.command("show")
+  .description("Show a published snapshot's source, start point, tier and completeness.")
+  .requiredOption("--ref-file <path>", "delivery reference JSON")), snapshotShowFacts);
+registerResultAction(addCliOutput(snapshot.command("export")
+  .description("Export the snapshot's initial package (default) or its current state into a new directory.")
+  .requiredOption("--ref-file <path>", "delivery reference JSON")
+  .requiredOption("--out <dir>", "new directory to create")
+  .option("--state <state>", "initial or current", "initial")), snapshotExportFacts);
+registerResultAction(addCliOutput(snapshot.command("verify")
+  .description("Verify an exported snapshot package using only its own files.")
+  .requiredOption("--dir <dir>", "package directory")), snapshotVerifyFacts);
+registerResultAction(addCliOutput(run.command("business").description("Bind business Store targets of a Run.")
+  .command("bind")
+  .description("Freeze one Action's business Store target from this Project before anything is submitted for it.")
+  .requiredOption("--run <id>", "run id")
+  .requiredOption("--action <id>", "Action ID")), businessBindFacts);
 
 registerExplorationCommands(run);
 registerReviewNodeCommands(run);

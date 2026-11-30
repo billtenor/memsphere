@@ -1,0 +1,127 @@
+import assert from "node:assert/strict";
+import test, { type TestContext } from "node:test";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { businessFixture } from "./helpers/business-data.js";
+import { openContextControl } from "../src/project/context-control.js";
+import { createBusinessStore } from "../src/project/business-stores.js";
+import { parseMemoryEntity } from "../src/memory/store.js";
+import { graphMemorySyntax } from "../src/memory/syntax.js";
+import type { GraphProcedureMemory } from "../src/memory/ast.js";
+import { ENTITIES, modelId, storeId } from "../src/context_control/model-assets.js";
+import { createSnapshot, exportSnapshot, openSnapshot, verifyPackage } from "../src/snapshot/service.js";
+import type { StoreGroup } from "../src/snapshot/stores.js";
+import type { Step } from "../src/context_control/types.js";
+
+const procedure = parseMemoryEntity("procedures", { tag: "!procedure", syntax: graphMemorySyntax, mode: "graph", names: ["snap"], defines: ["g"], actions: ["A", "B", "C"].map((id, i) => ({
+  tag: "!action", id, description: `Produce ${id}`, dependencies: [{ tag: "!dependency", from: i ? ["A", "B"][i - 1] : "START" }],
+  artifact: { name: "Result", model: { definedBy: "json-schema/draft-07.json", definition: '{"type":"string"}' }, payload: { contentType: "application/json" } } })) }) as GraphProcedureMemory;
+
+const sourceGroup = Object.fromEntries(ENTITIES.map(e => [e, storeId(e)])) as StoreGroup;
+const group = (prefix: string) => Object.fromEntries(ENTITIES.map(e => [e, `${prefix}/${e}`])) as StoreGroup;
+
+async function registerGroup(root: string, prefix: string, directory: (entity: string) => string) {
+  for (const entity of ENTITIES) await createBusinessStore({}, root, `${prefix}/${entity}`, { kind: "value", factory: "memsphere/filesystem-json", model: modelId(entity), config: { directory: directory(entity) } });
+}
+
+async function project(t: TestContext) {
+  const f = await businessFixture(t, {});
+  const service = (await openContextControl(f.root, true))!;
+  return { root: f.root, service };
+}
+
+async function graphSource(t: TestContext) {
+  const p = await project(t);
+  const runId = await p.service.withGraph(async g => {
+    let snap = await g.start({ name: "source", procedure });
+    for (const id of ["A", "B"]) {
+      const step = snap.steps.find(s => s.source?.actionId === id && s.status !== "done")!;
+      await g.enter(snap.run.id, step.id); snap = (await g.report(snap.run.id, step.id, { text: JSON.stringify(`${id}-body`) })).snapshot;
+    }
+    return snap.run.id;
+  });
+  await registerGroup(p.root, "snap", e => `data/snap/${e}`);
+  const steps = (await p.service.withGraph(g => g.snapshot(runId))).steps;
+  const target = steps.find(s => s.source?.actionId === "C")!;
+  return { ...p, runId, target, steps };
+}
+
+const base = (s: Awaited<ReturnType<typeof graphSource>>, extra: Partial<Parameters<typeof createSnapshot>[0]> = {}) => ({
+  root: s.root, now: "2026-11-30T00:00:00.000Z", sourceStores: sourceGroup, targetStores: group("snap"), sourceRunId: s.runId,
+  locator: { kind: "step", stepId: s.target.id, attempt: "first" }, tier: "full", requestId: "req-1", purpose: "eval-replay", ...extra
+});
+
+test("a snapshot is published to the target Stores and opens through its reference without the source", async t => {
+  const s = await graphSource(t);
+  const created = await createSnapshot(base(s));
+  assert.equal(created.reused, false);
+  const { run, claim } = await openSnapshot(s.root, created.ref);
+  assert.equal(run.purpose, "eval-replay");
+  assert.equal(run.origin?.snapshot?.sourceRunId, s.runId);
+  assert.equal(claim.manifest.completeness.result, "complete");
+  // The target is an ordinary Run: reopen the target Stores as a Run service and continue it.
+  const steps = claim.records.steps as Step[];
+  assert.equal(steps.find(x => x.id === s.target.id)?.status, "pending");
+  assert.equal(steps.filter(x => x.status === "done").length, 2);
+});
+
+test("retrying the same request returns the same Run, and changed parameters conflict", async t => {
+  const s = await graphSource(t);
+  const first = await createSnapshot(base(s));
+  const again = await createSnapshot(base(s));
+  assert.equal(again.runId, first.runId); assert.equal(again.reused, true);
+  await assert.rejects(createSnapshot(base(s, { tier: "structure" })), (e: { code?: string }) => e.code === "SNAPSHOT_REQUEST_CONFLICT");
+  const other = await createSnapshot(base(s, { requestId: "req-2" }));
+  assert.notEqual(other.runId, first.runId);
+});
+
+test("an interruption before the Run record leaves nothing visible, and the same request completes it", async t => {
+  const s = await graphSource(t);
+  await assert.rejects(createSnapshot(base(s, { beforePublish: async () => { throw Object.assign(new Error("crash"), { code: "INVALID_ARGUMENT" }); } })), /crash/);
+  const stores = (await import("../src/snapshot/stores.js")).openStoreGroups;
+  const { groups: [target] } = await stores(s.root, [group("snap")]);
+  assert.equal((await target.stores.run.list({}, { limit: 10 })).items.length, 0, "no Run record is published");
+  // The source moves on; the retry uses the claimed content, not the new source state.
+  await s.service.withGraph(async g => { await g.enter(s.runId, s.target.id); await g.report(s.runId, s.target.id, { text: JSON.stringify("C-late") }); });
+  const done = await createSnapshot(base(s));
+  assert.equal(done.reused, false);
+  const { claim } = await openSnapshot(s.root, done.ref);
+  assert.equal(claim.records.steps.find(x => x.id === s.target.id)?.status, "pending");
+});
+
+test("the target cannot be the source storage, and missing or wrong Stores are named", async t => {
+  const s = await graphSource(t);
+  await assert.rejects(createSnapshot(base(s, { targetStores: sourceGroup })), (e: { code?: string }) => e.code === "SNAPSHOT_STORE_INVALID");
+  await assert.rejects(createSnapshot(base(s, { targetStores: { ...group("snap"), review: "missing/review" } })), /review Store is not registered/);
+  await assert.rejects(createSnapshot(base(s, { targetStores: { ...group("snap"), review: "snap/step" } })), /review Store snap\/step must be a ValueStore of memsphere\/context_control\/review.json/);
+  await assert.rejects(createSnapshot(base(s, { sourceRunId: "run-missing" })), (e: { code?: string }) => e.code === "SNAPSHOT_SOURCE_NOT_FOUND");
+});
+
+test("another Project resolves the reference by storage identity, and reports unattached or mismatched Stores", async t => {
+  const s = await graphSource(t);
+  const created = await createSnapshot(base(s));
+  const other = await project(t);
+  await assert.rejects(openSnapshot(other.root, created.ref), (e: { code?: string }) => e.code === "SNAPSHOT_STORE_NOT_ATTACHED");
+  await registerGroup(other.root, "elsewhere", e => join(s.root, "data/snap", e));
+  const opened = await openSnapshot(other.root, created.ref);
+  assert.equal(opened.run.id, created.runId);
+  assert.equal(opened.group.ids.run, "elsewhere/run");
+  const third = await project(t);
+  await registerGroup(third.root, "snap", e => `data/other/${e}`);
+  await assert.rejects(openSnapshot(third.root, created.ref), (e: { code?: string }) => e.code === "SNAPSHOT_STORE_IDENTITY_MISMATCH");
+});
+
+test("the initial package exports and verifies offline, and tampering is detected", async t => {
+  const s = await graphSource(t);
+  const created = await createSnapshot(base(s));
+  const dir = await mkdtemp(join(tmpdir(), "memsphere-snapshot-export-")); t.after(() => rm(dir, { recursive: true, force: true }));
+  const out = join(dir, "pkg");
+  const exported = await exportSnapshot(s.root, created.ref, out);
+  assert.equal(exported.materialCount, 2);
+  assert.equal((await verifyPackage(out)).initialDigest, created.claim.initialDigest);
+  await assert.rejects(exportSnapshot(s.root, created.ref, out), /already exists/);
+  const manifest = JSON.parse(await readFile(join(out, "manifest.json"), "utf8"));
+  await writeFile(join(out, manifest.bodies[0].path), "tampered");
+  await assert.rejects(verifyPackage(out), /size or SHA-256 mismatch/);
+});

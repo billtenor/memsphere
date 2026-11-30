@@ -301,7 +301,7 @@ function selectExploration(source: SourceRecords, locator: SnapshotLocator, tier
 export function completeness(items: ManifestItem[]): SelectionPlan["completeness"] {
   const counts = { included: 0, trimmed: 0, skipped_content_ref: 0, missing: 0, confirmed_empty: 0, not_frozen_by_source: 0 } satisfies Record<ItemStatus, number>;
   for (const item of items) counts[item.status]++;
-  const result = counts.missing || counts.skipped_content_ref || counts.not_frozen_by_source ? "incomplete" : counts.trimmed || counts.confirmed_empty ? "trimmed_only" : "complete";
+  const result = counts.missing || counts.skipped_content_ref || counts.not_frozen_by_source ? "incomplete" : counts.trimmed ? "trimmed_only" : "complete";
   return { result, counts };
 }
 

@@ -1012,6 +1012,26 @@ export class GraphRuntime {
     }
     catch (error) { throw Object.assign(error as object, { details: { ...(error as { details?: object }).details, runId, stepId, reviewId: id, roundId, recoveryCommand: (error as { details?: { recoveryCommand?: string } }).details?.recoveryCommand ?? `memsphere run status --run ${runId}`, message: "Review saved; follow the recovery command before repeating the vote" } }); }
   }
+  /**
+   * Freeze the business Store target of one Action from the current Project, as
+   * start does. Used after a snapshot, which never copies its source's targets.
+   * Only allowed while the Action has no submission whose frozen destination
+   * would then disagree with the new target.
+   */
+  async bindBusinessTarget(runId: string, actionId: string): Promise<{ storeId: string; fingerprint: string }> {
+    const row = await this.run(runId); const run = structuredClone(row.value); this.productionReady(run); this.authorize(run, "decision.decide");
+    const index = this.procedure(run).actions.findIndex(a => a.id === actionId);
+    const action = this.procedure(run).actions[index];
+    if (!action?.artifact?.store) throw failure("INVALID_ARGUMENT", `Action ${actionId} declares no business Store`);
+    if (own(run.businessTargets ?? {}, actionId)) throw failure("ALREADY_EXISTS", `Action ${actionId} already has a frozen business target`);
+    const steps = (await this.records.list<Step>("step", runId)).filter(s => s.source?.actionId === actionId);
+    if (steps.some(s => s.artifact || s.frames?.length || s.writing)) throw failure("INVALID_STATE", `Action ${actionId} already has a submission; bind its business Store before anything is submitted`);
+    const target = await this.businessStores().freeze(action.artifact.store, resolvedArtifact(run, action.id, action.artifact));
+    (run.businessTargets ??= Object.create(null))[actionId] = target;
+    await this.saveRun(row, run);
+    return { storeId: target.storeId, fingerprint: target.fingerprint };
+  }
+
   // ---------------------------------------------------------------------------
   // Snapshot import. These operations build a new Run from an existing Run's
   // records with fixed identities. Automatic dispatch is off while importing;

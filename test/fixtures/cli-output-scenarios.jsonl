@@ -323,3 +323,8 @@
 {"id":"reviewer-continue-continue-submit-1","like":"cli-run-review-submit-1"}
 {"id":"cli-run-step-show-4","options":{"candidates":true},"value":{"runId":"run-1","stepId":"step-1","candidates":["artifact:source","external:notes"]}}
 {"id":"cli-run-purpose-set-1","value":{"runId":"run-1","purpose":"eval-replay","previousPurpose":"business","changed":true}}
+{"id":"cli-run-snapshot-create-1","value":{"runId":"run-1","reused":false,"tier":"full","completeness":"complete","initialDigest":"sha256:abc","ref":{"format":"memsphere-run-snapshot-ref","formatVersion":1,"runId":"run-1","stores":{"run":{"storeId":"snap/run","identity":"sha256:abc"},"step":{"storeId":"snap/step","identity":"sha256:abc"},"artifact":{"storeId":"snap/artifact","identity":"sha256:abc"},"external":{"storeId":"snap/external","identity":"sha256:abc"},"review":{"storeId":"snap/review","identity":"sha256:abc"}}},"nextAction":{"kind":"command","launcher":"memsphere","args":["run","snapshot","show","--ref-file","ref.json"]}}}
+{"id":"cli-run-snapshot-show-1","value":{"runId":"run-1","sourceRunId":"run-0","tier":"full","start":"first","completeness":"complete","initialDigest":"sha256:abc","included":3,"trimmed":0,"skipped":0,"missing":0}}
+{"id":"cli-run-snapshot-export-1","value":{"runId":"run-1","state":"initial","materialCount":2,"initialDigest":"sha256:abc"}}
+{"id":"cli-run-snapshot-verify-1","value":{"runId":"run-1","state":"initial","materialCount":2,"initialDigest":"sha256:abc","valid":true}}
+{"id":"cli-run-business-bind-1","value":{"runId":"run-1","actionId":"publish","storeId":"orders"}}
