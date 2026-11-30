@@ -1,0 +1,88 @@
+name: Windows packaged routing evidence for 177
+on:
+  push:
+    branches: [codex/full-ci-governance-packaged-proof-177]
+permissions:
+  contents: read
+jobs:
+  packaged:
+    name: Windows packaged CLI shells (isolated acceptance)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      MEMSPHERE_HOME: ${{ github.workspace }}\.ci-memsphere-home
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 73ae59ac59c61f663376a72b2cad63f01be93771
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - name: Check CMD-only routing and incomplete result
+        shell: pwsh
+        env:
+          OBSERVATION_BASE: 6e0b08e7aebc73237bdc8df537b7b566284b275c
+          OBSERVATION_HEAD: ac86dadf8c4a94244b72b7af060799840683a7b4
+          OBSERVATION_CANDIDATE: 73ae59ac59c61f663376a72b2cad63f01be93771
+          OBSERVATION_PLAN_PATH: ${{ runner.temp }}/governance-177-plan.json
+        run: |
+          node scripts/ci/observe-changed-tests.mjs plan
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $p = Get-Content $env:OBSERVATION_PLAN_PATH -Raw | ConvertFrom-Json
+          if ($p.status -ne 'needs_evidence' -or @($p.jobs).Count -ne 0 -or @($p.pending).Count -ne 1 -or $p.pending[0].path -ne 'test/packaged-cli/windows-shell-smoke.cmd' -or $p.pending[0].next -notmatch 'Windows packaged CLI shells') { throw 'Unexpected packaged test routing' }
+          $env:OBSERVATION_JOBS_STATUS = 'skipped'
+          $env:OBSERVATION_RESULT_DIRECTORY = Join-Path $env:RUNNER_TEMP 'governance-177-no-regular-results'
+          $summary = node scripts/ci/observe-changed-tests.mjs summarize
+          $status = $LASTEXITCODE
+          $summary | Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'governance-177-plan-summary.json')
+          if ($status -ne 1 -or ($summary | Out-String | ConvertFrom-Json).status -ne 'needs_evidence') { throw 'Observation accepted missing package evidence' }
+      - run: npm ci
+      - run: npm run build
+      - name: Reuse Node compilation within this job
+        shell: bash
+        run: echo "NODE_COMPILE_CACHE=$RUNNER_TEMP/memsphere-node-compile-cache" >> "$GITHUB_ENV"
+      - name: Pack and install
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force .ci-pack, .ci-install | Out-Null
+          npm pack --ignore-scripts --pack-destination .ci-pack
+          $package = (Get-ChildItem .ci-pack\*.tgz | Select-Object -First 1).FullName
+          npm install --prefix .ci-install $package
+      - name: Packaged core Run and View lifecycle
+        shell: pwsh
+        run: node scripts/ci/windows-package-smoke.mjs
+      - name: Windows PowerShell 5.1 smoke
+        shell: powershell
+        run: .\test\packaged-cli\windows-shell-smoke.ps1
+      - name: PowerShell 7 smoke
+        shell: pwsh
+        run: .\test\packaged-cli\windows-shell-smoke.ps1
+      - name: CMD smoke
+        shell: cmd
+        run: call test\packaged-cli\windows-shell-smoke.cmd
+      - name: Git Bash smoke
+        shell: bash
+        run: bash test/packaged-cli/windows-shell-smoke.sh
+      - name: Record installed tarball SHA-256
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem .ci-pack\*.tgz)
+          if ($files.Count -ne 1) { throw 'Expected one tarball' }
+          $hash = Get-FileHash $files[0].FullName -Algorithm SHA256
+          "$($hash.Hash)  $($files[0].Name)" | Set-Content .ci-pack\SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: governance-177-installed-package
+          path: .ci-pack/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: governance-177-cmd-only-plan
+          path: ${{ runner.temp }}/governance-177-plan*.json
+          if-no-files-found: error
