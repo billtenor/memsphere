@@ -1,0 +1,43 @@
+name: Windows System controlled comparison for 1001
+on:
+  push:
+    branches: [codex/windows-system-diagnostic-1001]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: 810fb328ac7a1e183b95acebbe97558376f431a6
+          path: target
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Verify and prepare the fixed test tree
+        working-directory: target
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne '810fb328ac7a1e183b95acebbe97558376f431a6') { throw 'Unexpected target commit' }
+          npm.cmd ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npx.cmd playwright install chromium
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm.cmd run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compare isolated and overlapping representative tests
+        working-directory: target
+        shell: pwsh
+        run: node ../.github/diagnostics/windows-system-1001.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-system-comparison-1001
+          path: diagnostic-results
+          if-no-files-found: error
