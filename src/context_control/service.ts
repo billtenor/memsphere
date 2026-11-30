@@ -569,6 +569,24 @@ export class ContextControl {
     await this.update("run", runId, row, value); return value;
   }
   /**
+   * Snapshot import for free exploration: records keep their source IDs, their
+   * Run ownership is rewritten to the new Run, and Review execution state is
+   * dropped so no historical Review is treated as active.
+   */
+  async importExploration(input: { run: Run; steps: Step[]; artifacts: Artifact[]; externals: External[]; reviews: Review[] }): Promise<void> {
+    const runId = input.run.id;
+    for (const external of input.externals) await this.create("external", runId, { ...structuredClone(external), runId });
+    for (const step of input.steps) await this.create("step", runId, { ...structuredClone(step), runId });
+    for (const artifact of input.artifacts) await this.create("artifact", runId, structuredClone(artifact));
+    for (const review of input.reviews) {
+      const { attempts: _attempts, ...rest } = structuredClone(review);
+      const value: Review = { ...rest, status: review.status === "submitted" ? "submitted" : "cancelled", ...(review.status === "submitted" || review.endedAt ? {} : { endedAt: review.createdAt }) };
+      if (value.exploration) value.exploration = { ...value.exploration, runId };
+      await this.create("review", runId, value);
+    }
+    await this.create("run", runId, structuredClone(input.run));
+  }
+  /**
    * Explicit purpose backfill. Purpose and its audit entry change in one CAS
    * update; a concurrent change fails as a whole and the caller re-reads.
    * Works for active, finished and archived Runs without restoring them.

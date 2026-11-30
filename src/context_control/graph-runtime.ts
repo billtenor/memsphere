@@ -19,7 +19,7 @@ import { createControlPlaneSnapshot, type ControlPlaneConfig, type PermissionId,
 import { buildRunReviewPreflight, validateRunReviewConfiguration, type RunProcedureTemplate } from "../run/store.js";
 import type { ArtifactReviewComment, ArtifactReviewVoteValue } from "../artifact-review.js";
 import type { ContentReader, Stores } from "./service.js";
-import type { Arrival, Artifact, Body, ContentRef, External, GraphFrame, GraphJoin, Ref, Review, ReviewRound, Run, Snapshot, Step, SubmissionFrame } from "./types.js";
+import type { Arrival, Artifact, Body, ContentRef, External, GraphFrame, GraphJoin, GraphTrigger, Ref, Review, ReviewRound, Run, Snapshot, Step, SubmissionFrame } from "./types.js";
 import { Records } from "./records.js";
 import { failure } from "./errors.js";
 import { graphBody, mimeType, decodeGraphContent, validateGraphBody, validateGraphSpec } from "./graph-content.js";
@@ -1012,6 +1012,137 @@ export class GraphRuntime {
     }
     catch (error) { throw Object.assign(error as object, { details: { ...(error as { details?: object }).details, runId, stepId, reviewId: id, roundId, recoveryCommand: (error as { details?: { recoveryCommand?: string } }).details?.recoveryCommand ?? `memsphere run status --run ${runId}`, message: "Review saved; follow the recovery command before repeating the vote" } }); }
   }
+  // ---------------------------------------------------------------------------
+  // Snapshot import. These operations build a new Run from an existing Run's
+  // records with fixed identities. Automatic dispatch is off while importing;
+  // finishImport hands the imported state over to normal scheduling. They never
+  // freeze business targets or call business adapters.
+  // ---------------------------------------------------------------------------
+
+  /** Create a Run from a frozen snapshot without reading the current Project or dispatching START. */
+  async importRun(input: { id: string; name: string; language: Run["language"]; createdAt: string; memoryRef: string; memorySnapshot: NonNullable<Run["memorySnapshot"]>;
+    permissionConfig?: Run["permissionConfig"]; reviewConfig?: Run["reviewConfig"]; schemaContracts?: Run["schemaContracts"]; extra?: Pick<Run, "purpose" | "tags" | "origin"> }): Promise<void> {
+    const run: Run = { id: input.id, name: input.name, language: input.language, status: "running", createdAt: input.createdAt, memoryRef: input.memoryRef, memorySnapshot: structuredClone(input.memorySnapshot),
+      ...(input.permissionConfig ? { permissionConfig: structuredClone(input.permissionConfig) } : {}),
+      ...(input.reviewConfig ? { reviewConfig: structuredClone(input.reviewConfig) } : {}),
+      ...(input.schemaContracts ? { schemaContracts: structuredClone(input.schemaContracts) } : {}),
+      ...structuredClone(input.extra ?? {}),
+      frames: [{ id: `frame-${input.id}`, type: "graph", graphFrame: { memoryRef: input.memoryRef, triggers: [], pendingSteps: [], joins: [], processedStepIds: [], nextCompletionSequence: 1 } }] };
+    const procedure = this.procedure(run);
+    if (procedure.mode !== "graph") throw failure("INVALID_ARGUMENT", "Expected a graph Procedure");
+    await this.records.create("run", run.id, run);
+  }
+
+  /**
+   * Materialize one Step instance with its source identity, trigger identity,
+   * inputs and arrivals. Arrivals must name Steps already imported into this Run.
+   */
+  async importStep(runId: string, input: { step: Step; trigger: GraphTrigger; importedStepIds: ReadonlySet<string>; importedTriggerIds: ReadonlySet<string> }): Promise<void> {
+    const row = await this.run(runId); const run = structuredClone(row.value);
+    const actionId = input.step.source?.actionId;
+    const action = this.procedure(run).actions.find(a => a.id === actionId);
+    if (!action || input.trigger.actionId !== actionId || !action.dependencies[input.trigger.dependencyIndex]) throw failure("INVALID_STATE", `Imported Step does not match its frozen Action: ${input.step.id}`);
+    const arrivals: Record<string, Arrival> = Object.create(null);
+    for (const [source, arrival] of Object.entries(input.trigger.arrivals ?? {})) {
+      if (arrival.kind !== "start" && arrival.stepId && !input.importedStepIds.has(arrival.stepId)) throw failure("INVALID_STATE", `Imported Step ${input.step.id} has an arrival from a Step outside the snapshot: ${arrival.stepId}`);
+      Object.defineProperty(arrivals, source, { value: structuredClone(arrival), enumerable: true, writable: true, configurable: true });
+    }
+    const trigger: GraphTrigger = { id: input.trigger.id, actionId: action.id, dependencyIndex: input.trigger.dependencyIndex, stepId: input.step.id, arrivals,
+      ...(input.trigger.collection ? { collection: { items: structuredClone(input.trigger.collection.items), triggerIds: input.trigger.collection.triggerIds.filter(id => input.importedTriggerIds.has(id)) } } : {}) };
+    this.frame(run).triggers.push(trigger);
+    const step: Step = { id: input.step.id, runId, status: "pending", createdAt: input.step.createdAt, source: { memoryRef: run.memoryRef!, actionId: action.id }, ...(input.step.inputs ? { inputs: structuredClone(input.step.inputs) } : {}) };
+    await this.records.create("step", runId, step);
+    await this.saveRun(row, run);
+  }
+
+  private historicalReview(review: Review, runId: string): Review {
+    const { attempts: _attempts, ...rest } = structuredClone(review);
+    const value: Review = { ...rest, status: review.status === "submitted" ? "submitted" : "cancelled", ...(review.status === "submitted" || review.endedAt ? {} : { endedAt: review.createdAt }) };
+    if (value.exploration) value.exploration = { ...value.exploration, runId };
+    return value;
+  }
+
+  /** Accept a historical Artifact as this Step's result, with optional read-only Review history. */
+  async importAccepted(runId: string, stepId: string, input: { artifact: Artifact; history?: { rounds: ReviewRound[]; reviews: Review[] }; startedAt?: string; endedAt?: string }): Promise<void> {
+    const run = (await this.run(runId)).value; const row = await this.step(run, stepId); const step = structuredClone(row.value);
+    if (step.status !== "pending" || input.artifact.stepId !== stepId) throw failure("INVALID_STATE", `Cannot import an accepted Artifact into Step ${stepId}`);
+    if (this.action(run, step).collect) throw failure("INVALID_STATE", "collect Steps are imported with importCollect");
+    await this.records.create("artifact", runId, structuredClone(input.artifact));
+    for (const review of input.history?.reviews ?? []) await this.records.create("review", runId, this.historicalReview(review, runId));
+    const sequence = await this.reserveCompletion(runId);
+    const latest = await this.step(run, stepId); const value = structuredClone(latest.value);
+    Object.assign(value, { status: "done", artifact: { mode: "produce", id: input.artifact.id }, completionSequence: sequence,
+      ...(input.startedAt ? { startedAt: input.startedAt } : {}), endedAt: input.endedAt ?? this.runtime.now(),
+      ...(input.history?.rounds.length ? { reviewRounds: structuredClone(input.history.rounds) } : {}) });
+    await this.records.update("step", runId, latest, value);
+  }
+
+  /** Complete an imported collect Step with its historical membership. */
+  async importCollect(runId: string, stepId: string, items: Record<string, string[]>, endedAt?: string): Promise<void> {
+    const run = (await this.run(runId)).value; const row = await this.step(run, stepId); const step = structuredClone(row.value);
+    if (step.status !== "pending" || !this.action(run, step).collect) throw failure("INVALID_STATE", `Cannot import collect result into Step ${stepId}`);
+    const sequence = await this.reserveCompletion(runId);
+    const latest = await this.step(run, stepId); const value = structuredClone(latest.value);
+    Object.assign(value, { status: "done", artifact: { mode: "collect", items: structuredClone(items) }, completionSequence: sequence, startedAt: endedAt ?? this.runtime.now(), endedAt: endedAt ?? this.runtime.now() });
+    await this.records.update("step", runId, latest, value);
+  }
+
+  /**
+   * Submit a historical candidate without completing the Step.
+   * revise: the given history ends with the Round that requested changes; the Step is open for revision.
+   * review: a new Round is opened with the given Slot bindings; the runtime creates its Review rows and rule trees.
+   */
+  async importCandidate(runId: string, stepId: string, input: { artifact: Artifact; history: { rounds: ReviewRound[]; reviews: Review[] }; next: "revise" } | { artifact: Artifact; history: { rounds: ReviewRound[]; reviews: Review[] }; next: "review"; bindings: NonNullable<Run["reviewConfig"]>["reviewBindings"] }): Promise<void> {
+    let runRow = await this.run(runId); const run = structuredClone(runRow.value);
+    const row = await this.step(run, stepId); const step = structuredClone(row.value); const action = this.action(run, step);
+    if (step.status !== "pending" || input.artifact.stepId !== stepId || !action.artifact) throw failure("INVALID_STATE", `Cannot import a candidate into Step ${stepId}`);
+    for (const review of input.history.reviews) await this.records.create("review", runId, this.historicalReview(review, runId));
+    if (input.next === "revise") {
+      const last = input.history.rounds.at(-1);
+      if (!last || last.artifactId !== input.artifact.id) throw failure("INVALID_STATE", "Rework history must end with the Round on the candidate");
+      await this.records.create("artifact", runId, structuredClone(input.artifact));
+      Object.assign(step, { status: "running", startedAt: this.runtime.now(), artifact: { mode: "produce", id: input.artifact.id }, reviewRounds: structuredClone(input.history.rounds) });
+      await this.records.update("step", runId, row, step);
+      return;
+    }
+    if (!run.reviewConfig) throw failure("INVALID_STATE", "A review start needs frozen Review configuration");
+    Object.assign(run.reviewConfig.reviewBindings, structuredClone(input.bindings));
+    const round = createGraphRound(run, this.procedure(run), action, input.artifact.id);
+    if (!round) throw failure("SNAPSHOT_START_UNSUPPORTED", "The selected Reviewer start has no Reviewer left to assign");
+    await this.saveRun(runRow, run);
+    runRow = await this.run(runId);
+    Object.assign(step, { status: "running", startedAt: this.runtime.now(), ...(input.history.rounds.length ? { reviewRounds: structuredClone(input.history.rounds) } : {}),
+      frames: [{ id: newId("frame"), type: "submission", submissionFrame: { artifact: structuredClone(input.artifact), nextStatus: "awaiting_review", round } }] });
+    await this.records.update("step", runId, row, step);
+    await this.recoverSubmission(runId, stepId);
+  }
+
+  /**
+   * Hand the imported Run to normal scheduling: deliver each imported result to
+   * the dependency slots it did not already trigger, then advance normally.
+   */
+  async finishImport(runId: string): Promise<Snapshot> {
+    const row = await this.run(runId); const run = structuredClone(row.value); const frame = this.frame(run);
+    const steps = (await this.records.list<Step>("step", runId)).filter(s => s.status === "done").sort((a, b) => a.completionSequence! - b.completionSequence!);
+    for (const source of steps) {
+      const result = source.artifact!;
+      const arrival: Arrival = result.mode === "produce" ? { kind: "artifact", id: result.id, stepId: source.id } : { kind: "collect", items: result.items, stepId: source.id };
+      const consumed = new Set(frame.triggers.filter(t => Object.values(t.arrivals ?? {}).some(a => a.kind !== "start" && a.stepId === source.id)).map(t => `${t.actionId}#${t.dependencyIndex}`));
+      for (const action of this.procedure(run).actions) for (const [dependencyIndex, dep] of action.dependencies.entries()) {
+        const sources = typeof dep.from === "string" ? [dep.from] : dep.from;
+        if (!sources.includes(source.source!.actionId) || consumed.has(`${action.id}#${dependencyIndex}`)) continue;
+        let join = frame.joins.find(j => j.actionId === action.id && j.dependencyIndex === dependencyIndex);
+        if (!join) { join = { actionId: action.id, dependencyIndex, arrivals: {} }; frame.joins.push(join); }
+        Object.defineProperty(join.arrivals, source.source!.actionId, { value: structuredClone(arrival), enumerable: true, writable: true, configurable: true });
+        if (sources.every(id => own(join!.arrivals, id))) await this.fireJoin(run, action, dependencyIndex, join);
+      }
+      frame.processedStepIds.push(source.id);
+    }
+    await this.saveRun(row, run);
+    await this.materialize(runId);
+    return this.advance(runId);
+  }
+
   ready(snapshot: Snapshot) { const order = this.creationOrder(snapshot.run, snapshot.steps); return snapshot.steps.filter(s => effectiveStep(snapshot.run, s.id) && (s.status === "pending" || s.status === "running") && this.action(snapshot.run, s).artifact).sort((a, b) => order.get(a.id)! - order.get(b.id)!); }
   async finish(runId: string) {
     await this.advance(runId);
