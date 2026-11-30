@@ -103,14 +103,14 @@ jobs:
   system-tests:
     needs: plan
     if: needs.plan.outputs.profile == 'full'
-    name: System / E2E tests · full only (${{ matrix.os }}, ${{ matrix.suite }})
+    name: ${{ matrix.title }} · full only (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.system_matrix) }}
     env:
-      CI_TEST_RESULTS: ci-results/${{ matrix.os }}-${{ matrix.suite }}.json
+      CI_TEST_RESULTS: ci-results/${{ matrix.os }}-${{ matrix.suite }}-${{ matrix.shardIndex }}.json
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -124,13 +124,14 @@ jobs:
       - name: Install Playwright Chromium
         if: matrix.browser
         run: npx playwright install chromium
-      # Each matrix row runs one complete system or end-to-end suite.
-      - run: npm run test:ci -- --suite=${{ matrix.suite }}
+      # Each matrix row runs one shard of a system or end-to-end suite; the plan
+      # assigns every file to exactly one shard per platform.
+      - run: npm run test:ci -- --suite=${{ matrix.suite }} --shard=${{ matrix.shardIndex }}/${{ matrix.shardCount }}
       - name: Preserve test timings
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: timings-${{ matrix.os }}-${{ matrix.suite }}
+          name: timings-${{ matrix.os }}-${{ matrix.suite }}-${{ matrix.shardIndex }}
           path: ci-results
           if-no-files-found: error
 

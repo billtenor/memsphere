@@ -93,6 +93,20 @@ export function platformGroup(file, source = "") {
   return "filesystem";
 }
 
+/** Parse a 1-based `index/count` shard such as `2/4`. */
+export function parseShard(value) {
+  const match = /^(\d+)\/(\d+)$/.exec(String(value));
+  const index = match ? Number(match[1]) : NaN, count = match ? Number(match[2]) : NaN;
+  if (!Number.isSafeInteger(count) || count < 1 || !Number.isSafeInteger(index) || index < 1 || index > count) throw new Error(`Invalid test shard: ${value}`);
+  return { index, count };
+}
+
+/** Round-robin over the sorted selection: every file lands in exactly one shard
+ * and shard sizes differ by at most one, without any duration table. */
+export function shardTests(selected, { index, count }) {
+  return selected.filter((_, position) => position % count === index - 1);
+}
+
 /** Layer and native-system contracts are declared by placement, not timing or business-name guesses. */
 export function selectTests(files, sources, suite = "all") {
   if (suite !== "all" && !testSuites[suite]) throw new Error(`Unknown test suite: ${suite}`);

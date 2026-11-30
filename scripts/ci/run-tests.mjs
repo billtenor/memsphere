@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { discoverTestFiles, selectTests, testSuites } from "./test-plan.mjs";
+import { discoverTestFiles, parseShard, selectTests, shardTests, testSuites } from "./test-plan.mjs";
 import { terminateTestProcesses } from "./test-processes.mjs";
 
 const testDirectory = fileURLToPath(new URL("../../test/", import.meta.url));
@@ -14,17 +14,19 @@ let concurrency = availableParallelism();
 let suite = "regression";
 let listOnly = false;
 let resultsPath = process.env.CI_TEST_RESULTS;
+let shard = { index: 1, count: 1 };
 for (const argument of process.argv.slice(2)) {
   if (argument.startsWith("--test-concurrency=")) concurrency = Number(argument.split("=")[1]);
   else if (argument.startsWith("--suite=")) suite = argument.slice(8);
+  else if (argument.startsWith("--shard=")) shard = parseShard(argument.slice(8));
   else if (argument === "--list") listOnly = true;
   else if (argument.startsWith("--results=")) resultsPath = argument.slice(10);
   else nodeArguments.push(argument);
 }
 if (!Number.isInteger(concurrency) || concurrency < 1) throw new Error("Concurrency must be a positive integer");
 const sources = Object.fromEntries(await Promise.all(files.map(async file => [file, await readFile(file, "utf8")])));
-const selected = selectTests(files, sources, suite);
-const title = suite === "all" ? "All tests" : testSuites[suite].title;
+const selected = shardTests(selectTests(files, sources, suite), shard);
+const title = (suite === "all" ? "All tests" : testSuites[suite].title) + (shard.count > 1 ? ` ${shard.index}/${shard.count}` : "");
 if (listOnly) {
   console.log(JSON.stringify({ suite, title, files: selected }, null, 2));
   process.exit(0);
@@ -103,7 +105,7 @@ try {
   if (resultsPath) {
     const path = resolve(resultsPath);
     await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, JSON.stringify({ platform: process.platform, suite, title,
+    await writeFile(path, JSON.stringify({ platform: process.platform, suite, shard, title,
       seconds: (performance.now() - started) / 1000, planned: selected.map(testName), results }, null, 2) + "\n");
   }
 }
