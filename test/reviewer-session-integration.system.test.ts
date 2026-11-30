@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { initializedContextFixture } from "./helpers/initialized-context.js";
 import { openContextControl } from "../src/project/context-control.js";
 import { assertWindowsPrerequisites } from "../src/windows-prerequisites.js";
-import { createAgentReviewCliRuntime } from "../src/acp/cli-runtime.js";
+import { sharedAgentReviewCliRuntime } from "./helpers/agent-review-cli-runtime.js";
 import { graphMemorySyntax, graphStoreMemorySyntax } from "../src/memory/syntax.js";
 import type { GraphAction, GraphProcedureMemory } from "../src/memory/ast.js";
 import * as reviews from "../src/context_control/review-repository.js";
@@ -82,7 +82,7 @@ async function evidenceFixture(t: test.TestContext, businessBody?: string, extra
   const input = { service, runsRoot: join(f.root, "runs"), reviewId: reviews.graphReviewHandle(runId, c.step.id), roundId: c.step.reviewRounds![0].id, actorId: "tester" };
   const first = (await reviews.claimArtifactReviewAgentAssignment({ ...input }))!;
   const attempt = join(f.directory, "attempt"); await mkdir(attempt);
-  const runtime = await createAgentReviewCliRuntime({ nodeExecutable: process.execPath, cliEntrypoint: entrypoint }); t.after(() => runtime.cleanup());
+  const runtime = await sharedAgentReviewCliRuntime(entrypoint); t.after(() => runtime.cleanup());
   const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("MEMSPHERE_")));
   Object.assign(env, { MEMSPHERE_HOME: f.home, MEMSPHERE_CONFIG_PATH: join(f.root, "config.json"), MEMSPHERE_REVIEW_RUN_ID: runId, MEMSPHERE_REVIEW_MEMORY_RUN_ID: runId, MEMSPHERE_REVIEW_ASSIGNMENT_ID: first.assignment.id, MEMSPHERE_REVIEW_ATTEMPT_ID: first.attempt.id, MEMSPHERE_WORKSPACE_ROOT: attempt, MEMSPHERE_REVIEW_SOURCE_WORKSPACE: f.cwd });
   async function cli(args: string[], changes: NodeJS.ProcessEnv = {}, cwd = attempt) {
@@ -302,7 +302,7 @@ test("restricted Embedded Memory uses the launching worktree with a custom Home 
  const {reviewerSessionEnvironment}=await import('./helpers/reviewer-session.js');
  const session=await reviewerSessionEnvironment(f.root,f.home,f.cwd);
  const env={...process.env,...session,MEMSPHERE_REVIEW_SOURCE_WORKSPACE:worktree};
- const runtime=await createAgentReviewCliRuntime({nodeExecutable:process.execPath,cliEntrypoint:entrypoint});t.after(()=>runtime.cleanup());
+ const runtime=await sharedAgentReviewCliRuntime(entrypoint);t.after(()=>runtime.cleanup());
  const read=crossSpawn.sync(runtime.launcherPath,['--project','test-project','memory','read','workspace-evidence','--output','json'],{cwd:f.cwd,env,encoding:'utf8',timeout:20000});
  assert.equal(read.status,0,read.stderr);assert.match(read.stdout,/SOURCE_WORKTREE/);assert.doesNotMatch(read.stdout,/MAIN_CANONICAL/);
  const statements = join(worktree, memoryPath, "statements");
@@ -340,7 +340,7 @@ async function revisedJsonFixture(t: test.TestContext) {
  const revised=await service.withGraph(g=>g.report(runId,step.id,{text:'{"version":2}',revisionSummary:'Updated JSON evidence'}));
  const claimed=(await reviews.claimArtifactReviewAgentAssignment({...input,roundId:revised.step.reviewRounds!.at(-1)!.id}))!;
  const env={...process.env,...session,MEMSPHERE_REVIEW_ASSIGNMENT_ID:claimed.assignment.id!,MEMSPHERE_REVIEW_ATTEMPT_ID:claimed.attempt.id};
- const runtime=await createAgentReviewCliRuntime({nodeExecutable:process.execPath,cliEntrypoint:entrypoint});t.after(()=>runtime.cleanup());
+ const runtime=await sharedAgentReviewCliRuntime(entrypoint);t.after(()=>runtime.cleanup());
  return {f,step,env,runtime};
 }
 

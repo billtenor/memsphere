@@ -7,7 +7,7 @@ import { join } from "node:path";
 
 import { fileURLToPath } from "node:url";
 import crossSpawn from "cross-spawn";
-import { createAgentReviewCliRuntime } from "../src/acp/cli-runtime.js";
+import { sharedAgentReviewCliRuntime } from "./helpers/agent-review-cli-runtime.js";
 import { buildArtifactReviewerPrompt } from "../src/acp/prompt.js";
 import * as reviews from "../src/context_control/review-repository.js";
 
@@ -15,7 +15,7 @@ import { reviewMaterialFixture } from "./helpers/review-node-materials.js";
 
 test("restricted material CLI preserves both legitimate input Artifact IDs for exact graph anchors", async t => {
   const f = await reviewMaterialFixture(t);
-  const runtime = await createAgentReviewCliRuntime({ nodeExecutable: process.execPath, cliEntrypoint: fileURLToPath(new URL("../dist/cli.js", import.meta.url)) });
+  const runtime = await sharedAgentReviewCliRuntime(fileURLToPath(new URL("../dist/cli.js", import.meta.url)));
   t.after(() => runtime.cleanup());
   const r = crossSpawn.sync(runtime.launcherPath, ["run", "artifact", "show", "--assignment", f.claimed.assignment.id!, "--output", "json"], {
     cwd: f.cwd, encoding: "utf8", env: {

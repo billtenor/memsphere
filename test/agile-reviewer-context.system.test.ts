@@ -12,7 +12,7 @@ import { readMemoryFile } from '../src/memory/store.js';
 import type { GraphProcedureMemory, MemoryEntity } from '../src/memory/ast.js';
 import { collectMemoryReferenceTargets } from '../src/memory/references.js';
 import { openContextControl } from '../src/project/context-control.js';
-import { createAgentReviewCliRuntime } from '../src/acp/cli-runtime.js';
+import { sharedAgentReviewCliRuntime } from './helpers/agent-review-cli-runtime.js';
 import * as reviews from '../src/context_control/review-repository.js';
 import { graphReviewId } from '../src/context_control/graph-review.js';
 import { currentReviewNode, mutateReviewNode } from '../src/review-nodes.js';
@@ -198,10 +198,7 @@ for (const source of [
       }
     })));
     const runId = started.run.id;
-    const runtime = await createAgentReviewCliRuntime({
-      nodeExecutable: process.execPath,
-      cliEntrypoint: entrypoint
-    });
+    const runtime = await sharedAgentReviewCliRuntime(entrypoint);
     f.beforeCleanup(() => runtime.cleanup());
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('MEMSPHERE_')));
     Object.assign(env, {

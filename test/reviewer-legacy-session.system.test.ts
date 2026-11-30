@@ -6,7 +6,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import crossSpawn from "cross-spawn";
 import { reviewNodeFixture } from "./helpers/review-nodes.js";
 import * as reviews from "../src/context_control/review-repository.js";
-import { createAgentReviewCliRuntime } from "../src/acp/cli-runtime.js";
+import { sharedAgentReviewCliRuntime } from "./helpers/agent-review-cli-runtime.js";
 
 async function legacyFixture(t: test.TestContext, context=false, tail=false) {
  const f=await reviewNodeFixture(t,false,false,{flowContext:context,flowTail:tail}), state=await reviews.readRun(f.input.runsRoot,f.runId);
@@ -14,7 +14,7 @@ async function legacyFixture(t: test.TestContext, context=false, tail=false) {
  const assignment=state.artifactReviews![0].rounds[0].assignments.find(a=>a.actorId==='agent')!;
  delete assignment.nodeTree;delete assignment.nodeStates;delete assignment.id;
  await writeFile(join(f.input.runsRoot,f.runId,`${f.runId}.json`),JSON.stringify(state));
- const runtime=await createAgentReviewCliRuntime({nodeExecutable:process.execPath,cliEntrypoint:fileURLToPath(new URL('../dist/cli.js',import.meta.url))});t.after(()=>runtime.cleanup());
+ const runtime=await sharedAgentReviewCliRuntime(fileURLToPath(new URL('../dist/cli.js',import.meta.url)));t.after(()=>runtime.cleanup());
  const env={...process.env,MEMSPHERE_HOME:f.home,MEMSPHERE_CONFIG_PATH:join(f.root,'config.json'),MEMSPHERE_WORKSPACE_ROOT:f.cwd,MEMSPHERE_REVIEW_SOURCE_WORKSPACE:f.cwd,MEMSPHERE_REVIEW_RUN_ID:f.runId,MEMSPHERE_REVIEW_ASSIGNMENT_ID:assignment.actorId,MEMSPHERE_REVIEW_ATTEMPT_ID:f.bound.attemptId};
  const cli=(args:string[], extra:NodeJS.ProcessEnv={})=>{const r=crossSpawn.sync(runtime.launcherPath,args,{cwd:f.cwd,env:{...env,...extra},encoding:'utf8',timeout:20000});assert.ifError(r.error);return r;};
  return {...f,state,env,cli,runtime};
@@ -81,7 +81,7 @@ test('historical flow capabilities, help and target errors agree with the actual
  const f=await reviewNodeFixture(t,false),{buildArtifactReviewerPrompt}=await import('../src/acp/prompt.js');
  const prompt=await buildArtifactReviewerPrompt({context:await reviews.readArtifactReviewForActor(f.input),promptVersion:'artifact-review-v3'});
  assert.match(prompt,/"protocol": "flow"/);assert.doesNotMatch(prompt,/"run external show"/);assert.match(prompt,/fixed Artifact\/External\/confirmation targets are unsupported/);
- const runtime=await createAgentReviewCliRuntime({nodeExecutable:process.execPath,cliEntrypoint:fileURLToPath(new URL('../dist/cli.js',import.meta.url))});t.after(()=>runtime.cleanup());
+ const runtime=await sharedAgentReviewCliRuntime(fileURLToPath(new URL('../dist/cli.js',import.meta.url)));t.after(()=>runtime.cleanup());
  const env={...process.env,MEMSPHERE_HOME:f.home,MEMSPHERE_CONFIG_PATH:join(f.root,'config.json'),MEMSPHERE_WORKSPACE_ROOT:f.cwd,MEMSPHERE_REVIEW_RUN_ID:f.runId,MEMSPHERE_REVIEW_HANDLE:f.input.reviewId,MEMSPHERE_REVIEW_ASSIGNMENT_ID:f.claimed.assignment.id!,MEMSPHERE_REVIEW_ATTEMPT_ID:f.bound.attemptId};
  const cli=(args:string[])=>crossSpawn.sync(runtime.launcherPath,args,{cwd:f.cwd,env,encoding:'utf8',timeout:20000});
  const help=cli(['run','--help']);assert.equal(help.status,0,help.stderr);assert.doesNotMatch(help.stdout,/external/);
