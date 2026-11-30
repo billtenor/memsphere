@@ -63,9 +63,10 @@ type AcceptedDelivery = {
   product: Produced;
   review: ReviewerSession;
 };
-for (const source of [
-  '.memsphere/memory/procedures/memsphere-agile-requirement-development.yaml',
-  'reserved-memory/official-memory/procedures/generic-agile-requirement-development.yaml'])
+// The repository agile Procedure has the same workflow as the shipped one
+// (agile-procedure-parity.unit), so the full journey runs once, on the shipped
+// Procedure.
+for (const source of ['reserved-memory/official-memory/procedures/generic-agile-requirement-development.yaml'])
   test(`${source}: formal technical/product Sessions pin actual workflow inputs through loops and rewind`, {
     timeout: 180000
   }, async (t) => {
