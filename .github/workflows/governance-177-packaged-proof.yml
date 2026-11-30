@@ -38,7 +38,7 @@ jobs:
           $summary = node scripts/ci/observe-changed-tests.mjs summarize
           $status = $LASTEXITCODE
           $summary | Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'governance-177-plan-summary.json')
-          if ($status -ne 1 -or ($summary | Out-String | ConvertFrom-Json).status -ne 'needs_evidence') { throw 'Observation accepted missing package evidence' }
+          if ($status -ne 1 -or ($summary | Out-String | ConvertFrom-Json).status -ne 'incomplete') { throw 'Observation accepted missing package evidence' }
       - run: npm ci
       - run: npm run build
       - name: Reuse Node compilation within this job
