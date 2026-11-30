@@ -1,0 +1,64 @@
+name: Windows Reviewer comparison for 175
+on:
+  push:
+    branches: [codex/windows-reviewer-diagnostic-175]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 86f6856de596995174b53c41eb758a664878099f
+          path: baseline
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: 59cda21ef636a7007c24d55aadc64d706e1a7425
+          path: repair
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.23.5
+      - name: Compare Reviewer on one runner
+        shell: pwsh
+        run: |
+          $evidence = Join-Path $env:GITHUB_WORKSPACE diagnostic-results
+          New-Item -ItemType Directory -Path $evidence | Out-Null
+          $shas = @{ baseline = '86f6856de596995174b53c41eb758a664878099f'; repair = '59cda21ef636a7007c24d55aadc64d706e1a7425' }
+          @(
+            "runner=$env:ImageOS image=$env:ImageVersion"
+            "node=$(& node --version) npm=$(& npm.cmd --version) git=$(& git --version)"
+          ) | Tee-Object -FilePath (Join-Path $evidence metadata.txt)
+          $failures = @()
+          foreach ($name in @('baseline','repair')) {
+            Push-Location (Join-Path $env:GITHUB_WORKSPACE $name)
+            try {
+              $sha = & git rev-parse HEAD
+              if ($LASTEXITCODE -ne 0 -or $sha -ne $shas[$name]) { throw "Wrong revision for $name" }
+              $env:MEMSPHERE_HOME = Join-Path $env:RUNNER_TEMP "$name-memsphere-home"
+              $env:NODE_COMPILE_CACHE = Join-Path $env:RUNNER_TEMP "$name-node-cache"
+              New-Item -ItemType Directory -Path $env:MEMSPHERE_HOME,$env:NODE_COMPILE_CACHE | Out-Null
+              & npm.cmd ci
+              if ($LASTEXITCODE -ne 0) { $failures += "$name npm ci"; continue }
+              & npm.cmd run build
+              if ($LASTEXITCODE -ne 0) { $failures += "$name build"; continue }
+              $timer = [Diagnostics.Stopwatch]::StartNew()
+              $test = Start-Process -FilePath (Get-Command node).Source -ArgumentList @('--import','tsx','--test','--test-concurrency=1','test/reviewer-session-integration.system.test.ts') -RedirectStandardOutput (Join-Path $evidence "$name.tap") -RedirectStandardError (Join-Path $evidence "$name.stderr.txt") -NoNewWindow -Wait -PassThru
+              $timer.Stop()
+              "$name sha=$sha exit=$($test.ExitCode) seconds=$($timer.Elapsed.TotalSeconds)" | Tee-Object -FilePath (Join-Path $evidence metadata.txt) -Append
+              Get-Content (Join-Path $evidence "$name.tap") | Select-Object -Last 12
+              if ($test.ExitCode -ne 0) { $failures += "$name test" }
+            } finally {
+              Pop-Location
+            }
+          }
+          if ($failures.Count) { throw ($failures -join ', ') }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-reviewer-comparison-175
+          path: diagnostic-results
+          if-no-files-found: error
