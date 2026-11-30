@@ -5,6 +5,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { discoverTestFiles, parseShard, selectTests, shardTests, testSuites } from "./test-plan.mjs";
 import { terminateTestProcesses } from "./test-processes.mjs";
+import { parseTopLevelTests } from "./test-cost-report.mjs";
 
 const testDirectory = fileURLToPath(new URL("../../test/", import.meta.url));
 const files = (await discoverTestFiles(testDirectory)).map(name => resolve(testDirectory, name));
@@ -91,7 +92,8 @@ try {
       // Keep each file's TAP intact even when files execute concurrently.
       console.log(`\n# File: ${testName(file)} (${seconds.toFixed(2)}s)`);
       process.stdout.write(result.output);
-      results.push({ file: testName(file), seconds, exitCode: result.code, signal: result.signal });
+      // Per-case durations are observation data for the cost report only.
+      results.push({ file: testName(file), seconds, exitCode: result.code, signal: result.signal, tests: parseTopLevelTests(result.output) });
       await rm(home, { recursive: true, force: true });
     }
   }));
