@@ -3,12 +3,13 @@ import test from "node:test";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import type { BrowserServer } from "playwright";
 import { processTable, terminateTestProcesses } from "../../../../scripts/ci/test-processes.mjs";
+import { processGates } from "../../../fixtures/process-gates.mjs";
 
 // BrowserServer.process() supplies the real browser PID through the controlled
 // fixture handshake. No sleep or guessed output interval establishes readiness.
@@ -64,11 +65,13 @@ for (const signal of [undefined, "SIGINT", "SIGTERM"] as const) {
       if (failure) throw failure;
     }, { timeout: 15000 });
     await mkdir(join(directory, "scripts/ci"), { recursive: true }); await mkdir(join(directory, "test"));
-    // Run the actual runner code against a tiny isolated suite, never the whole
-    // repository recursively. All four files are copied without modification.
-    for (const file of ["run-tests.mjs", "test-processes.mjs", "test-plan.mjs"]) {
+    // Run the actual runner against a tiny isolated suite. The linked entry
+    // exercises temporary directories reached through an alias, as on macOS.
+    for (const file of ["run-tests.mjs", "test-processes.mjs", "test-plan.mjs", "test-runner.mjs"]) {
       await copyFile(resolve("scripts/ci", file), join(directory, "scripts/ci", file));
     }
+    const runnerAlias = join(directory, "runner-alias");
+    await symlink(join(directory, "scripts/ci"), runnerAlias, "junction");
     for (let i = 0; i < count; i++) await copyFile(resolve("test/fixtures/runner-process-tree.mjs"), join(directory, "test", `a-${i}.test.ts`));
     if (signal) await writeFile(join(directory, "test/z-queued.test.ts"),
       'import test from "node:test";test("must stay queued",()=>fetch(process.env.RUNNER_PROBE+"/unexpected",{method:"POST"}));');
@@ -82,7 +85,7 @@ for (const signal of [undefined, "SIGINT", "SIGTERM"] as const) {
       RUNNER_STUBBORN: signal === "SIGTERM" ? "yes" : "no", CI_TEST_RESULTS: join(directory, "results.json") };
     // This subprocess is a new runner invocation, not the current node:test worker.
     delete env.NODE_TEST_CONTEXT;
-    runner = spawn(process.execPath, ["--import", pathToFileURL(bridge).href, join(directory, "scripts/ci/run-tests.mjs"), `--test-concurrency=${count}`], {
+    runner = spawn(process.execPath, ["--import", pathToFileURL(bridge).href, join(runnerAlias, "run-tests.mjs"), `--test-concurrency=${count}`], {
       env,
       detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe", "ipc"]
     });
@@ -148,3 +151,68 @@ for (const signal of [undefined, "SIGINT", "SIGTERM"] as const) {
     verified = true;
   });
 }
+
+test("cancelling a selected file reports cancellation and releases its isolated Home", { timeout: 30000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), "memsphere-selected-cancel-"));
+  let gates: Awaited<ReturnType<typeof processGates>> | undefined;
+  let child: ReturnType<typeof spawn> | undefined;
+  let closed: Promise<unknown[]> | undefined;
+  t.after(async () => {
+    gates?.publish("release");
+    try {
+      if (child && child.exitCode === null && child.signalCode === null) {
+        await terminateTestProcesses(new Set([child]), "SIGTERM");
+        await closed;
+      }
+    } finally {
+      await gates?.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  }, { timeout: 10000 });
+  gates = await processGates(t.signal);
+  const testDirectory = join(directory, "test");
+  await mkdir(testDirectory);
+  const file = join(testDirectory, "selected.system.test.ts");
+  const os = { linux: "ubuntu-24.04", darwin: "macos-latest", win32: "windows-latest" }[process.platform];
+  const gateModule = new URL("../../../fixtures/process-gates.mjs", import.meta.url).href;
+  await writeFile(file, `
+    import test from "node:test";
+    import { processGate } from ${JSON.stringify(gateModule)};
+    test("wait for explicit release", async () => {
+      await processGate(${gates.endpoint}, "publish", "selected-started", process.env.MEMSPHERE_HOME);
+      await processGate(${gates.endpoint}, "wait", "release");
+    });
+  `);
+  const runner = pathToFileURL(resolve("scripts/ci/changed-test-results.mjs")).href;
+  const entry = join(directory, "run.mjs");
+  await writeFile(entry, `
+    import { runChangedTestJob } from ${JSON.stringify(runner)};
+    process.on("message", signal => process.emit(signal));
+    process.channel?.unref();
+    const report = await runChangedTestJob(${JSON.stringify({ root: directory, fileCount: 1, base: "base", candidate: "candidate" })},
+      ${JSON.stringify({ os, suite: "system", title: "Selected system", files: [{ path: "selected.system.test.ts" }] })});
+    console.log(JSON.stringify(report));
+    process.exitCode = report.exitCode;
+  `);
+  await copyFile(resolve("package.json"), join(directory, "package.json"));
+  await symlink(resolve("node_modules"), join(directory, "node_modules"), "junction");
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  child = spawn(process.execPath, [entry], { env, detached: process.platform !== "win32",
+    stdio: ["ignore", "pipe", "pipe", "ipc"] });
+  closed = once(child, "close");
+  let stdout = "", stderr = "";
+  child.stdout!.on("data", data => { stdout += data; });
+  child.stderr!.on("data", data => { stderr += data; });
+  const home = await Promise.race([gates.wait("selected-started"),
+    closed.then(() => assert.fail(stdout + stderr))]);
+  if (process.platform === "win32") child.send("SIGTERM");
+  else child.kill("SIGTERM");
+  const [code, signal] = await closed;
+  assert.equal(signal, null, stdout + stderr);
+  assert.equal(code, 143, stdout + stderr);
+  const report = JSON.parse(stdout.trimEnd().split("\n").at(-1)!);
+  assert.equal(report.status, "cancelled");
+  assert.equal(report.files[0].execution.status, "cancelled");
+  await assert.rejects(stat(home), { code: "ENOENT" });
+});
