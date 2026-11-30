@@ -39,6 +39,8 @@ jobs:
           $status = $LASTEXITCODE
           $summary | Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'governance-177-plan-summary.json')
           if ($status -ne 1 -or ($summary | Out-String | ConvertFrom-Json).status -ne 'incomplete') { throw 'Observation accepted missing package evidence' }
+          # This verifier passed by observing the expected negative result.
+          exit 0
       - run: npm ci
       - run: npm run build
       - name: Reuse Node compilation within this job
