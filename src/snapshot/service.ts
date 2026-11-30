@@ -97,14 +97,18 @@ function packageContent(content: InitialContent, state: "initial" | "current") {
 }
 
 /** Export the initial (default) or current package into a new directory; never overwrites. */
-export async function exportSnapshot(root: string, ref: SnapshotRef, out: string, state: "initial" | "current" = "initial") {
+/** Initial content comes from the verified claim; current content from the Run's Stores now. */
+export async function snapshotContent(root: string, ref: SnapshotRef, state: "initial" | "current" = "initial") {
   const { group, run, claim } = await openSnapshot(root, ref);
-  let content: InitialContent = claim;
-  if (state === "current") {
-    const records = new Records(group.stores);
-    const [steps, artifacts, externals, reviews] = await Promise.all([records.list<Step>("step", run.id), records.list<Artifact>("artifact", run.id), records.list<External>("external", run.id), records.list<Review>("review", run.id)]);
-    content = { manifest: claim.manifest, records: { run, steps, artifacts, externals: externals.filter(e => e.id !== claimExternalId(run.id)), reviews } };
-  }
+  if (state === "initial") return { run, claim, content: claim as InitialContent };
+  const records = new Records(group.stores);
+  const [steps, artifacts, externals, reviews] = await Promise.all([records.list<Step>("step", run.id), records.list<Artifact>("artifact", run.id), records.list<External>("external", run.id), records.list<Review>("review", run.id)]);
+  const content: InitialContent = { manifest: claim.manifest, records: { run, steps, artifacts, externals: externals.filter(e => e.id !== claimExternalId(run.id)), reviews } };
+  return { run, claim, content, currentDigest: sha256(canonicalJson(content)) };
+}
+
+export async function exportSnapshot(root: string, ref: SnapshotRef, out: string, state: "initial" | "current" = "initial") {
+  const { run, claim, content } = await snapshotContent(root, ref, state);
   const { materials, bodies } = packageContent(content, state);
   const manifest = { format: "memsphere-run-snapshot-package", formatVersion: 1, state, runId: run.id, initialDigest: claim.initialDigest,
     ...(state === "current" ? { currentDigest: sha256(canonicalJson(content)) } : {}),

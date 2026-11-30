@@ -1496,6 +1496,50 @@ async function handleRequest(
     return;
   }
 
+  const runPurposeMatch = url.pathname.match(/^\/api\/runs\/([^/]+)\/purpose$/);
+  if (request.method === "POST" && runPurposeMatch) {
+    // Same write gate as Settings: loopback, or a valid operator token off loopback.
+    if (!authorizeSettingsRequest(request, response, config, options, true)) return;
+    if (!contextLocation) { sendJson(response, 404, { error: "Only Store-backed Runs carry a purpose" }); return; }
+    try {
+      const body = await readJsonBody<{ purpose?: unknown; reason?: unknown; note?: unknown }>(request);
+      if (typeof body.purpose !== "string" || typeof body.reason !== "string" || (body.note !== undefined && typeof body.note !== "string")) throw new Error("purpose and reason must be strings");
+      const viaToken = !isLoopbackHost(config.view.host);
+      const result = await contextLocation.service.setPurpose(contextLocation.run.id, { purpose: body.purpose, reason: body.reason, entry: "view", auth: viaToken ? "operator-token" : "loopback", operator: viaToken ? "view-operator" : "view-local", ...(body.note !== undefined ? { note: body.note } : {}) });
+      sendJson(response, 200, { runId: result.run.id, purpose: result.run.purpose, changed: result.changed, ...(result.previous !== undefined && result.changed ? { previousPurpose: result.previous } : {}) });
+    } catch (error) { sendJson(response, 400, { error: error instanceof Error ? error.message : String(error), code: (error as { code?: string }).code }); }
+    return;
+  }
+
+  if (request.method === "POST" && ["/api/run-snapshots", "/api/run-snapshots/show", "/api/run-snapshots/export"].includes(url.pathname)) {
+    if (url.pathname === "/api/run-snapshots" && !authorizeSettingsRequest(request, response, config, options, true)) return;
+    try {
+      const body = await readJsonBody<Record<string, unknown>>(request);
+      const snapshots = await import("../snapshot/service.js");
+      const stores = await import("../snapshot/stores.js");
+      if (url.pathname === "/api/run-snapshots") {
+        const created = await snapshots.createSnapshot({ root: config.scopeRoot, now: new Date().toISOString(),
+          sourceStores: stores.parseStoreGroup(body.sourceStores as Record<string, unknown>, "sourceStores"), targetStores: stores.parseStoreGroup(body.targetStores as Record<string, unknown>, "targetStores"),
+          sourceRunId: String(body.sourceRunId ?? ""), locator: body.locator, tier: String(body.tier ?? "full"), requestId: String(body.requestId ?? ""),
+          ...(typeof body.name === "string" ? { name: body.name } : {}), ...(typeof body.purpose === "string" ? { purpose: body.purpose } : {}), ...(Array.isArray(body.tags) ? { tags: body.tags.map(String) } : {}) });
+        const summary = snapshots.summarizeClaim(created.claim);
+        sendJson(response, 200, { runId: created.runId, reused: created.reused, tier: summary.tier, completeness: summary.completeness, initialDigest: summary.initialDigest, ref: created.ref });
+        return;
+      }
+      const ref = stores.parseSnapshotRef(body.ref);
+      const state = body.state === "current" ? "current" : "initial";
+      const { run, claim, content, currentDigest } = await snapshots.snapshotContent(config.scopeRoot, ref, url.pathname.endsWith("/export") ? state : "initial");
+      if (url.pathname === "/api/run-snapshots/show") {
+        const summary = snapshots.summarizeClaim(claim);
+        sendJson(response, 200, { runId: run.id, sourceRunId: summary.sourceRunId, tier: summary.tier, start: summary.start.mode, completeness: summary.completeness, counts: summary.counts, initialDigest: summary.initialDigest });
+        return;
+      }
+      // Export returns the same manifest structure as the offline package; bodies stay inline in records.
+      sendJson(response, 200, { runId: run.id, state, initialDigest: claim.initialDigest, ...(currentDigest ? { currentDigest } : {}), snapshot: content.manifest, records: content.records });
+    } catch (error) { sendJson(response, 400, { error: error instanceof Error ? error.message : String(error), code: (error as { code?: string }).code }); }
+    return;
+  }
+
   const runFinishMatch = url.pathname.match(/^\/api\/runs\/([^/]+)\/finish$/);
   if (request.method === "POST" && runFinishMatch) {
     if (!contextLocation) { sendJson(response, 400, { error: "Only free exploration Runs can be finished here" }); return; }
