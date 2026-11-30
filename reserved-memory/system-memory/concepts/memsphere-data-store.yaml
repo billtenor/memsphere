@@ -23,3 +23,4 @@ defines:
   - 两种 TOS Store 的写调用最多执行一次条件 PUT，竞争直接报错，不自动读取新版本后重试。ValueStore 为区分存在、删除和创建元信息先读 HEAD；原子提交仍由服务端 ETag 条件保障，不使用本机锁冒充跨客户端 CAS。
   - dataTimeoutMs 和 controlTimeoutMs 是每个 TOS Store 可编辑的请求超时配置，单位毫秒，均默认 120000。数据 GET/PUT 与控制 HEAD/list 等分别使用对应预算，响应正文归同一请求生命周期；修改超时不改变位置、模型或分页身份，也不影响已经运行的请求。
   - ValueStore 的完整 JSON 大小限制仅用于极端输入防御，不代表在任意内存和网络下的容量承诺。分块编解码不拼整条文档字符串，返回完整 JavaScript 值仍需足够内存并受运行时表示限制。
+  - 存储身份由 Store 的 factory、模型与规范化位置（filesystem 为真实目录，TOS 为 endpoint、region、bucket、prefix）得出，用于在不同 Project 间核对两个登记是否指向同一份存储，例如解析快照交付引用；它不是访问控制。
