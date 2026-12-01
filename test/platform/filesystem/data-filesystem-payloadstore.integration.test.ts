@@ -82,7 +82,7 @@ test("filesystem PayloadStore saves ordinary readable files and raw binary bytes
     assert.equal(await readFile(join(directory, "order-001.json"), "utf8"), json);
     assert.deepEqual(new Uint8Array(await readFile(join(directory, "photo.jpg"))), binary);
     assert.deepEqual((await readdir(directory)).sort(), ["design.md", "order-001.json", "photo.jpg"]);
-    assert.deepEqual(Object.keys(record).sort(), ["data", "updatedAt"]);
+    assert.deepEqual(Object.keys(record).sort(), ["payloadRecord", "updatedAt"]);
     assert.equal(record.updatedAt, (await stat(join(directory, "photo.jpg"))).mtimeMs);
     assert.equal(record.payloadRecord.id, "photo.jpg");
     assert.equal(record.payloadRecord.model, MODEL);

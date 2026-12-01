@@ -125,7 +125,7 @@ test("upgrade synchronizes supported legacy registration IDs and config bindings
     history: { model: model.registration.modelRef.slice(0, -5), kind: "payload", factory: "memsphere/filesystem", config: { directory: "business/history" } }
   } };
   await writeFile(configPath, JSON.stringify(value));
-  await upgrade(root, { config: { path: configPath, value } });
+  await upgrade(root, { config: { path: configPath, value, rawBytes: await readFile(configPath) } });
   const actual = JSON.parse(await readFile(path, "utf8"));
   assert.equal(actual.value.modelRef, model.registration.modelRef);
   assert.equal(actual.id, envelope.id);
@@ -150,12 +150,12 @@ test("bound incompatible business records reject upgrade without overwriting can
   await mkdir(dirname(record), { recursive: true });
   await writeFile(record, JSON.stringify({ id: "order", revision: 1, createdAt: 1, updatedAt: 1, value: 12 }));
   const bytes = await readFile(record);
-  await assert.rejects(upgrade(root, { config: { path: configPath, value } }), /string/);
+  await assert.rejects(upgrade(root, { config: { path: configPath, value, rawBytes: await readFile(configPath) } }), /string/);
   assert.equal(await readFile(system, "utf8"), '{"description":"old"}');
   assert.deepEqual(await readFile(record), bytes);
   await writeFile(record, JSON.stringify({ id: "order", revision: 1, createdAt: 1, updatedAt: 1, value: "valid order" }));
   const corrected = await readFile(record);
-  await upgrade(root, { config: { path: configPath, value } });
+  await upgrade(root, { config: { path: configPath, value, rawBytes: await readFile(configPath) } });
   assert.equal(await readFile(system, "utf8"), model.source);
   assert.deepEqual(await readFile(record), corrected);
 }));
@@ -205,13 +205,13 @@ test("upgrade validates a planned ordinary registration used by an existing Stor
   const businessBefore = await readFile(record);
   // A definition without a published registration cannot be used.
   await assert.rejects((await createProjectModelHost({}, { root })).runtime("order.json"), { code: "MODEL_NOT_REGISTERED" });
-  const first = await upgrade(root, { config: { path: configPath, value } });
+  const first = await upgrade(root, { config: { path: configPath, value, rawBytes: await readFile(configPath) } });
   assert.equal(first.created, 1);
   const registration = await envelopeFor(root, "order.json");
   const registrationBefore = await readFile(registration.path);
   assert.equal(registration.envelope.revision, 1);
   const currentConfig = JSON.parse(await readFile(configPath, "utf8"));
-  const second = await upgrade(root, { config: { path: configPath, value: currentConfig } });
+  const second = await upgrade(root, { config: { path: configPath, value: currentConfig, rawBytes: await readFile(configPath) } });
   assert.equal(second.changed, false);
   assert.equal(second.created, 0);
   const repeated = await envelopeFor(root, "order.json");

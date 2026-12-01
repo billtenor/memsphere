@@ -22,7 +22,7 @@ test("TOS EntityStore CLI supports JSON operations, CAS, tombstone recreation an
   const path = join(f.directory, 'tos.json'), valueFile = join(f.directory, 'value.json');
   await write(join(f.home, 'config.json'), '{}');
   await write(path, JSON.stringify({ region: 'cn-beijing', endpoint: 'tos-cn-beijing.volces.com', bucket: 'test-bucket', prefix: 'json/', credentials: { source: 'env', accessKeyIdEnv: 'CLI_TOS_AK', accessKeySecretEnv: 'CLI_TOS_SK' } }));
-  await run(['store', 'create', 'values', '--kind', 'value', '--factory', 'memsphere/tos-json', '--model', 'record.json', '--config-file', path]);
+  await run(['store', 'create', 'values', '--kind', 'entity', '--factory', 'memsphere/tos-json', '--model', 'record.json', '--config-file', path]);
   assert.equal((await run(['store', 'read', 'values'])).idRule, 'portable relative path; .json is a physical suffix');
   await write(valueFile, JSON.stringify({ name: 'first', count: 1 }));
   const first = await run(['create', 'a', '--store', 'values', '--value-file', valueFile]); assert.equal(typeof first.revision, 'string');

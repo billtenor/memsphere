@@ -55,7 +55,7 @@ for (const phase of ['cli-head', 'cli-put', 'direct-puts'] as const) {
       const settings = join(f.directory, 'tos.json');
       await setup.acquire(() => writeFile(settings, JSON.stringify({ region: 'cn-beijing', endpoint: 'tos-cn-beijing.volces.com',
         bucket: 'test-bucket', prefix: 'cancel/', credentials: { source: 'env', accessKeyIdEnv: 'CLI_TOS_AK', accessKeySecretEnv: 'CLI_TOS_SK' } })));
-      await run(['store', 'create', 'values', '--kind', 'value', '--factory', 'memsphere/tos-json', '--model', 'record.json', '--config-file', settings]);
+      await run(['store', 'create', 'values', '--kind', 'entity', '--factory', 'memsphere/tos-json', '--model', 'record.json', '--config-file', settings]);
       const first = JSON.parse((await run(['create', 'item', '--store', 'values', '--value', '{"name":"before","count":1}'])).stdout);
       const before = Buffer.from(service.objects.get('cancel/item.json')!.bytes);
       let store: Awaited<ReturnType<typeof openBusinessStore>> | undefined;

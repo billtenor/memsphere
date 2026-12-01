@@ -160,9 +160,9 @@ test("Store removal retains data and deletion history for explicit re-registrati
 
 test("both filesystem Store kinds retain data in explicitly configured absolute directories outside the Project", async (t) => {
   const { root, directory, createStore } = await businessFixture(t);
-  for (const kind of ["value", "data"] as const) {
+  for (const kind of ["entity", "payload"] as const) {
     const storeId = `external-${kind}`; const external = join(directory, "outside", kind);
-    const config = { directory: external }; const id = kind === "value" ? "item" : "item.json";
+    const config = { directory: external }; const id = kind === "entity" ? "item" : "item.json";
     const value = { name: storeId, count: 1 };
     assert.equal((await createStore(storeId, "record.json", kind, config)).directory, external);
     await writeData({}, root, storeId, id, "create", { kind: "value", value });
@@ -183,7 +183,7 @@ test("both filesystem Store kinds retain data in explicitly configured absolute 
 
 test("parent-relative Store paths resolve from the Registry Project root and cannot alias an existing absolute binding", async (t) => {
   const { root, directory, createStore } = await businessFixture(t);
-  for (const kind of ["value", "data"] as const) {
+  for (const kind of ["entity", "payload"] as const) {
     const storeId = `absolute-${kind}`; const relativeId = `relative-${kind}`;
     const external = join(directory, "outside", kind); const relativeConfig = { directory: `../outside/${kind}` };
     await createStore(storeId, "record.json", kind, { directory: external });
@@ -192,7 +192,7 @@ test("parent-relative Store paths resolve from the Registry Project root and can
     assert.deepEqual(await snapshotTree(directory), before);
     await removeBusinessStore({}, root, storeId);
     assert.equal((await createStore(relativeId, "record.json", kind, relativeConfig)).directory, external);
-    const id = kind === "value" ? "item" : "item.json"; const value = { name: relativeId, count: 2 };
+    const id = kind === "entity" ? "item" : "item.json"; const value = { name: relativeId, count: 2 };
     await writeData({}, root, relativeId, id, "create", { kind: "value", value });
     assert.equal((await getBusinessBinding(root, relativeId)).directory, external);
     assert.deepEqual((await readData({}, root, relativeId, id)).value, value);
@@ -265,7 +265,7 @@ test("Embedded Store registration protects Memory in every worktree of its own r
   await fs.writeFile(storeConfigFile, JSON.stringify({ directory: linkedMemory }));
   const before = await snapshotTree(directory);
   await assert.rejects(createStore("main-memory", "record.json", "entity", { directory: mainMemory }, true), { code: "STORE_PATH_CONFLICT" });
-  for (const kind of ["value", "data"] as const) {
+  for (const kind of ["entity", "payload"] as const) {
     await t.test(`linked Memory rejects ${kind} registration`, async () => {
       await assert.rejects(createStore(`linked-${kind}`, "record.json", kind, { directory: linkedMemory }, true), { code: "STORE_PATH_CONFLICT" });
     });

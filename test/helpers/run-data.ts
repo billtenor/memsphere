@@ -32,7 +32,7 @@ export function opaqueRunData() {
           calls.push(`get:${id}:${dataId}`);
           await hook?.("get", id, dataId);
           const value = records.get(key(id, dataId));
-          return value && { data: { id: dataId, model, payload: { contentType: value.contentType, content: bytesContent(value.bytes) } } };
+          return value && { payloadRecord: { id: dataId, model, payload: { contentType: value.contentType, content: bytesContent(value.bytes) } } };
         },
         async has(_context, dataId) { await hook?.("has", id, dataId); return records.has(key(id, dataId)); },
         async create(_context, data) {

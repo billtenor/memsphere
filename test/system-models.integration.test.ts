@@ -67,14 +67,14 @@ test("System installation persists five exact definitions and registrations with
 test("Repeated explicit initialization preserves definitions, management values, record revisions, markers and config bytes", async () => fixture(async root => {
   const configPath = join(root, "config.json");
   await writeFile(configPath, '{"custom":"preserve"}\n');
-  await initializeProjectModelRegistrations({}, { root }, { config: { path: configPath, value: { custom: "preserve" } } });
+  await initializeProjectModelRegistrations({}, { root }, { config: { path: configPath, value: { custom: "preserve" }, rawBytes: await readFile(configPath) } });
   const state = await readModelRegistrations({}, { root });
   const record = state.records.find(record => record.registration.modelRef === "memsphere/run/artifact.json")!;
   const store = await createModelRegistrationStore({}, "system", join(root, "models/registrations/system/registrations"));
   await store.update({}, record.id, { ...record.registration, name: "My artifact", description: "", tags: ["custom"] });
   const before = await snapshot(root);
   const config = JSON.parse(await readFile(configPath, "utf8"));
-  const repeated = await initializeProjectModelRegistrations({}, { root, modelRegistration: config.modelRegistration }, { config: { path: configPath, value: config } });
+  const repeated = await initializeProjectModelRegistrations({}, { root, modelRegistration: config.modelRegistration }, { config: { path: configPath, value: config, rawBytes: await readFile(configPath) } });
   assert.equal(repeated.created, 0);
   assert.equal(repeated.system.status, "unchanged");
   assert.deepEqual(await snapshot(root), before);

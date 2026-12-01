@@ -43,7 +43,7 @@ for(const failure of ["read-error","cancel","publication-race"] as const){
           const stream=Readable.toWeb(owned) as ReadableStream<Uint8Array>;
           content={stream:()=>stream};
         }
-        return {data:{id,model:"file.json",payload:{contentType:"application/octet-stream",content}}};
+        return {payloadRecord:{id,model:"file.json",payload:{contentType:"application/octet-stream",content}}};
       },
       has:unexpected,create:unexpected,update:unexpected,delete:unexpected,list:unexpected
     };

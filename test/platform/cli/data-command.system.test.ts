@@ -159,13 +159,13 @@ test("CLI Store configuration paths are relative to selected Project and remove 
 
 test("CLI uses external absolute directories for both Store kinds and retains records across re-registration", { timeout: 30_000 }, async (t) => {
   const fixture = await businessFixture(t);
-  for (const kind of ["value", "data"] as const) {
+  for (const kind of ["entity", "payload"] as const) {
     const storeId = `outside-${kind}`; const directory = join(fixture.directory, "external-cli", kind);
-    const factory = kind === "value" ? "memsphere/filesystem-json" : "memsphere/filesystem";
+    const factory = kind === "entity" ? "memsphere/filesystem-json" : "memsphere/filesystem";
     const args = ["data", "store", "create", storeId, "--model", "record.json", "--kind", kind, "--factory", factory, "--config-file", "-", "--output", "json"];
     const config = JSON.stringify({ directory });
     assert.equal(success(await cli(t, fixture, args, config)).storeId, storeId);
-    const id = kind === "value" ? "item" : "item.json"; const value = { name: storeId, count: 1 };
+    const id = kind === "entity" ? "item" : "item.json"; const value = { name: storeId, count: 1 };
     // Record creation is setup for the re-registration contract. Keep the
     // registration/removal/re-registration/read sequence in separate processes.
     await writeData({}, fixture.root, storeId, id, "create", { kind: "value", value });

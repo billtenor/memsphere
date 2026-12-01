@@ -18,7 +18,7 @@ const identifiers = ["ValueStore", "DataStore", "StoredValue", "StoredData", "De
 const identifierPattern = new RegExp(`(?<![A-Za-z0-9_])(${identifiers.join("|")})(?![A-Za-z0-9_])`);
 const pathPattern = /(filesystem-json-valuestore|filesystem-datastore|tos-json-valuestore|tos-datastore)/;
 // A legacy binding kind is only meaningful next to its Store factory, which keeps DataInput's kind "value" legal.
-const bindingKindPattern = /kind\\?"?\s*:\s*\\?["'](value|data)\\?["'][^\n]*factory|factory[^\n]*kind\\?"?\s*:\s*\\?["'](value|data)\\?["']|--kind[ =]["']?(value|data)\b|"--kind",\s*"(value|data)"/;
+const bindingKindPattern = /kind\\?"?\s*:\s*\\?["'](value|data)\\?["'][^\n]*factory|factory[^\n]*kind\\?"?\s*:\s*\\?["'](value|data)\\?["']|--kind[ =]["']?(value|data)\b|["']--kind["'],\s*["'](value|data)["']/;
 
 export function legacyStoreNameViolations(path: string, text: string): string[] {
   if (allowedPath(path)) return [];
@@ -42,6 +42,7 @@ test("the guard reports legacy Store names and leaves the umbrella data vocabula
   assert.deepEqual(legacyStoreNameViolations("src/x.ts", 'import "memsphere/data/extensions/tos-datastore";'), ["src/x.ts:1: tos-datastore"]);
   assert.deepEqual(legacyStoreNameViolations("test/x.ts", '{ kind: "value", factory: "memsphere/filesystem-json" }').length, 1);
   assert.deepEqual(legacyStoreNameViolations("README.md", "memsphere data store create orders --kind data"), ["README.md:1: --kind data"]);
+  assert.equal(legacyStoreNameViolations("test/x.ts", "run(['store', 'create', 'v', '--kind', 'value'])").length, 1);
   for (const legal of ['{ kind: "value", value: 1 }', "registerDataStoreCommands(data)", "publicDataStoreListEntryItem", "config.dataStores",
     "memsphere data store list", "memsphere-data-store", "EntityStore PayloadStore", "const entityStore = 1;"])
     assert.deepEqual(legacyStoreNameViolations("src/x.ts", legal), [], legal);
