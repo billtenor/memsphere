@@ -69,3 +69,21 @@ test("a current attempt keeps running and stop ends the checks", async t => {
   assert.equal(calls, 2, "no check runs after stop");
   assert.equal(watch.signal.aborted, false);
 });
+
+test("stop waits for a check that is still reading the Store", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const reading = Promise.withResolvers<void>();
+  let started = false;
+  const watch = watchAttemptCancellation({ assertCurrent: async () => { started = true; await reading.promise; }, isSubmitted: async () => false, intervalMs: 1_000 });
+  t.mock.timers.tick(1_000); await settle();
+  assert.equal(started, true, "a check is in flight");
+  let stopped = false;
+  const stopping = watch.stop().then(() => { stopped = true; });
+  await settle();
+  assert.equal(stopped, false, "stop does not return while the Store read is open");
+  reading.resolve();
+  await stopping;
+  assert.equal(stopped, true);
+});
+

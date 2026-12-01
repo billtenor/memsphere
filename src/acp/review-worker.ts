@@ -52,10 +52,11 @@ export function watchAttemptCancellation(input: {
   assertCurrent(): Promise<void>;
   isSubmitted(): Promise<boolean>;
   intervalMs: number;
-}): { signal: AbortSignal; stop(): void } {
+}): { signal: AbortSignal; stop(): Promise<void> } {
   const cancellation = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
+  let inFlight: Promise<void> = Promise.resolve();
   const check = async () => {
     try { await input.assertCurrent(); }
     catch (error) {
@@ -66,9 +67,11 @@ export function watchAttemptCancellation(input: {
     }
     schedule();
   };
-  const schedule = () => { if (!stopped) timer = setTimeout(() => void check(), input.intervalMs); };
+  const schedule = () => { if (!stopped) timer = setTimeout(() => { inFlight = check(); }, input.intervalMs); };
   schedule();
-  return { signal: cancellation.signal, stop: () => { stopped = true; clearTimeout(timer); } };
+  // Stopping also waits for a check already reading the Store, so a returning
+  // worker leaves no open Store file behind (Windows cannot remove it otherwise).
+  return { signal: cancellation.signal, stop: async () => { stopped = true; clearTimeout(timer); await inFlight; } };
 }
 
 export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOptions): Promise<void> {
@@ -211,7 +214,7 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
       stopReason: "worker_error"
     });
   } finally {
-    cancellation.stop();
+    await cancellation.stop();
     await cliRuntime?.cleanup().catch(() => undefined);
     if (attemptDirectory) {
       try { await rm(attemptDirectory,{recursive:true,force:true}); }
