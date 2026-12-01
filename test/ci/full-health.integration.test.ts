@@ -107,16 +107,24 @@ test("Latest master SHA and latest current-head full determine the gate, includi
 });
 
 test("History and jobs pagination cannot hide a newer failed full or duplicate summary", async t => {
+  let firstPageHasSummary = false;
   const { api, paths } = await fixture(t, { reply: (path: string, url: URL) => {
     const page = url.searchParams.get("page");
     if (path.endsWith("/runs")) return { value: { workflow_runs: page === "1"
       ? Array.from({ length: 100 }, (_, i) => run(i + 1, master, { display_title: "CI (default)" }))
       : [run(999, master, { conclusion: "failure" })] } };
-    if (path.endsWith("/jobs")) return { value: { jobs: page === "1"
-      ? Array.from({ length: 100 }, () => summary()) : [summary()] } };
+    if (path.endsWith("/jobs")) {
+      if (url.searchParams.get("per_page") !== "30") return { status: 502, value: {} };
+      const jobs = Array.from({ length: 30 }, (_, i) => ({ ...summary(), name: `Test shard ${i + 1}` }));
+      if (firstPageHasSummary) jobs[0] = summary();
+      return { value: { jobs: page === "1" ? jobs : [summary()] } };
+    }
   } });
   assert.equal((await computeHealth(api, sha, master)).state, "failure");
-  assert(paths.some(p => p.includes("page=2")));
+  assert(paths.some(p => p.endsWith("/runs?branch=master&head_sha=" + master + "&per_page=100&page=2")));
+  assert.equal((await fullEvidence(api, run(1000))).state, "success");
+  assert(paths.includes("/actions/runs/1000/attempts/1/jobs?per_page=30&page=2"));
+  firstPageHasSummary = true;
   assert.equal((await fullEvidence(api, run(1000))).state, "failure");
 });
 
