@@ -48,8 +48,9 @@ async function fixture(t: TestContext) {
 
 test("the View snapshot API shares the CLI request contract and serves every material at its listed address", async t => {
   const f = await fixture(t);
-  const created = await f.post("", f.request);
+  const created = await f.post("", { ...f.request, origin: { batchId: "batch-7", parentRunId: f.runId } });
   assert.equal(created.status, 200, JSON.stringify(created.json));
+  f.request = { ...f.request, origin: { batchId: "batch-7", parentRunId: f.runId } } as typeof f.request;
   assert.equal(created.json.reused, false);
   assert.equal((await f.post("", f.request)).json.runId, created.json.runId, "the same request is reused");
 
@@ -68,6 +69,7 @@ test("the View snapshot API shares the CLI request contract and serves every mat
     const bytes = Buffer.from(await response.arrayBuffer());
     assert.equal(bytes.length, body.bytes);
     assert.equal(createHash("sha256").update(bytes).digest("hex"), body.sha256);
+    assert.equal(response.headers.get("content-type"), body.contentType);
   }
   const missing = await fetch(new URL(exported.json.bodies[0].url.replace(/materials\/[0-9a-f]{64}/, `materials/${"0".repeat(64)}`), f.base));
   assert.equal(missing.status, 404);

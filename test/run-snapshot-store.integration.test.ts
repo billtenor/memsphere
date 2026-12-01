@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import { cp, mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { businessFixture } from "./helpers/business-data.js";
@@ -133,6 +133,7 @@ test("offline verification derives the material index from the digested records 
   const dir = await mkdtemp(join(tmpdir(), "memsphere-snapshot-verify-")); t.after(() => rm(dir, { recursive: true, force: true }));
   const out = join(dir, "pkg");
   await exportSnapshot(s.root, created.ref, out);
+  assert.deepEqual((await readdir(out)).sort(), ["manifest.json", "materials"], "the staged manifest is renamed after verification");
   const variant = async (name: string, change: (manifest: Record<string, any>, root: string) => Promise<void>) => {
     const copy = join(dir, name); await cp(out, copy, { recursive: true });
     const path = join(copy, "manifest.json"), manifest = JSON.parse(await readFile(path, "utf8"));
@@ -146,6 +147,11 @@ test("offline verification derives the material index from the digested records 
   const forged = await variant("forged", async m => { m.bodies.push({ ...m.bodies[0], id: "artifact-forged" }); });
   await assert.rejects(verifyPackage(forged), /no matching record body/);
   // Unknown states never fall back to a default.
+  // The public Run ID must be the digested Run record's ID.
+  const renamed = await variant("renamed", async m => { m.runId = "run-someone-else"; });
+  await assert.rejects(verifyPackage(renamed), /runId does not match/);
+  const malformed = await variant("malformed", async m => { m.records.artifacts[0].content = { payload: 7 }; });
+  await assert.rejects(verifyPackage(malformed), (e: { code?: string }) => e.code === "SNAPSHOT_PACKAGE_INVALID");
   const unknown = await variant("unknown", async m => { m.state = "latest"; });
   await assert.rejects(verifyPackage(unknown), /Unknown package state/);
   await assert.rejects(verifyPackage(join(dir, "missing")), (e: { code?: string }) => e.code === "SNAPSHOT_PACKAGE_INVALID");

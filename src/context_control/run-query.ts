@@ -62,3 +62,14 @@ export function runListFilterScope(filter: RunListFilter): Record<string, unknow
 export function isFilterEmpty(filter: RunListFilter): boolean {
   return Object.values(runListFilterScope(filter)).every(value => value === null);
 }
+
+/** An opaque list cursor that carries the filter it was issued for; another filter rejects it. */
+export function encodeRunListCursor(id: string, filter: RunListFilter): string {
+  return Buffer.from(JSON.stringify({ id, scope: runListFilterScope(filter) }), "utf8").toString("base64url");
+}
+export function decodeRunListCursor(cursor: string, filter: RunListFilter): string {
+  let value: { id?: unknown; scope?: unknown };
+  try { value = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")); } catch { throw failure("INVALID_ARGUMENT", "Unknown Run list cursor"); }
+  if (typeof value?.id !== "string" || JSON.stringify(value.scope) !== JSON.stringify(runListFilterScope(filter))) throw failure("INVALID_ARGUMENT", "This cursor belongs to another Run list filter; start from the first page");
+  return value.id;
+}

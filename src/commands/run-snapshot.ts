@@ -7,7 +7,7 @@ import { createSnapshot, exportSnapshot, openSnapshot, parseExportState, parseSn
 import { parseSnapshotRef, parseStoreAssignments } from "../snapshot/stores.js";
 import { cliCommand, commandFacts } from "./output.js";
 
-export type SnapshotCreateOptions = { sourceStore?: string[]; targetStore?: string[]; sourceRun?: string; atFile?: string; tier?: string; requestId?: string; name?: string; purpose?: string; tag?: string[]; refOut?: string; output?: "text" | "json" };
+export type SnapshotCreateOptions = { sourceStore?: string[]; targetStore?: string[]; sourceRun?: string; atFile?: string; tier?: string; requestId?: string; name?: string; purpose?: string; tag?: string[]; originBatch?: string; originTask?: string; parentRun?: string; refOut?: string; output?: "text" | "json" };
 export type SnapshotRefOptions = { refFile?: string; out?: string; state?: string; output?: "text" | "json" };
 export type SnapshotVerifyOptions = { dir?: string; output?: "text" | "json" };
 export type BusinessBindOptions = { run?: string; action?: string; output?: "text" | "json" };
@@ -35,7 +35,9 @@ export async function snapshotCreateFacts(options: SnapshotCreateOptions) {
   const request = parseSnapshotCreateRequest({
     sourceStores: parseStoreAssignments(options.sourceStore, "--source-store"), targetStores: parseStoreAssignments(options.targetStore, "--target-store"),
     sourceRunId: required(options.sourceRun, "--source-run"), locator, tier: options.tier, requestId: required(options.requestId, "--request-id"),
-    ...(options.name !== undefined ? { name: options.name } : {}), ...(options.purpose !== undefined ? { purpose: options.purpose } : {}), ...(options.tag !== undefined ? { tags: options.tag } : {})
+    ...(options.name !== undefined ? { name: options.name } : {}), ...(options.purpose !== undefined ? { purpose: options.purpose } : {}), ...(options.tag !== undefined ? { tags: options.tag } : {}),
+    ...(options.originBatch !== undefined || options.originTask !== undefined || options.parentRun !== undefined
+      ? { origin: { ...(options.originBatch !== undefined ? { batchId: options.originBatch } : {}), ...(options.originTask !== undefined ? { taskId: options.originTask } : {}), ...(options.parentRun !== undefined ? { parentRunId: options.parentRun } : {}) } } : {})
   });
   // Fail before publishing when the reference file cannot be written as a new file.
   if (options.refOut && await stat(options.refOut).then(() => true, () => false)) throw failure("ALREADY_EXISTS", `--ref-out already exists: ${options.refOut}`);

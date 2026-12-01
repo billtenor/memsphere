@@ -1,5 +1,5 @@
 import { canonicalAppConfig } from "../app/state.js";
-import { filterRuns, parseRunListFilter, type RunListFilter } from "../context_control/run-query.js";
+import { decodeRunListCursor, encodeRunListCursor, filterRuns, parseRunListFilter, type RunListFilter } from "../context_control/run-query.js";
 import { appSettingsCompositions } from "../app/settings-composition.js";
 import { VIEW_SDK_VERSION } from "../view/view-sdk.js";
 import { listAppSettings, readAppSettings, previewAppSettings } from "../app/settings.js";
@@ -1466,9 +1466,12 @@ async function handleRequest(
       const rawLimit=url.searchParams.get("limit");
       if(rawLimit!==null){
         const limit=Number(rawLimit);if(!Number.isInteger(limit)||limit<1||limit>100){sendJson(response,400,{error:"limit must be 1–100"});return;}
-        const cursor=url.searchParams.get("cursor");const offset=cursor?filtered.findIndex(run=>run.id===cursor)+1:0;
-        if(cursor&&!offset){sendJson(response,400,{error:"Run list changed; refresh the list"});return;}
-        const page=filtered.slice(offset,offset+limit);sendJson(response,200,{runs:page,total,...(offset+limit<filtered.length?{nextCursor:page.at(-1)!.id}:{})});
+        // The cursor is bound to the filter it was issued for; another filter rejects it instead of skipping rows.
+        const cursor=url.searchParams.get("cursor");let after:string|undefined;
+        if(cursor){try{after=decodeRunListCursor(cursor,filter);}catch(error){sendJson(response,400,{error:error instanceof Error?error.message:String(error),code:"INVALID_ARGUMENT"});return;}}
+        const offset=after?filtered.findIndex(run=>run.id===after)+1:0;
+        if(after&&!offset){sendJson(response,400,{error:"Run list changed; refresh the list"});return;}
+        const page=filtered.slice(offset,offset+limit);sendJson(response,200,{runs:page,total,...(offset+limit<filtered.length?{nextCursor:encodeRunListCursor(page.at(-1)!.id,filter)}:{})});
       }else sendJson(response,200,{runs:filtered,total});
       return;
     }
@@ -1518,7 +1521,7 @@ async function handleRequest(
       const stores = await import("../snapshot/stores.js");
       let refValue: unknown;
       try { refValue = JSON.parse(url.searchParams.get("ref") ?? ""); } catch { throw Object.assign(new Error("ref must be the snapshot reference JSON"), { code: "INVALID_ARGUMENT" }); }
-      const material = await snapshots.snapshotMaterial(config.scopeRoot, stores.parseSnapshotRef(refValue), snapshots.parseExportState(url.searchParams.get("state") ?? undefined), materialMatch[1]);
+      const material = await snapshots.snapshotMaterial(config.scopeRoot, stores.parseSnapshotRef(refValue), snapshots.parseExportState(url.searchParams.get("state") ?? undefined), materialMatch[1], url.searchParams.get("type") ?? undefined);
       response.writeHead(200, { "content-type": material.contentType, "content-length": material.bytes.length, "x-content-sha256": material.sha256, "x-content-type-options": "nosniff", "content-disposition": "attachment" });
       response.end(material.bytes);
     } catch (error) { const code = (error as { code?: string }).code; sendJson(response, code === "NOT_FOUND" ? 404 : 400, { error: error instanceof Error ? error.message : String(error), code }); }
@@ -1552,7 +1555,7 @@ async function handleRequest(
       const manifest = snapshots.packageManifest(run, claim, content, state);
       const query = new URLSearchParams({ ref: JSON.stringify(ref), state });
       const base = requestedPathname.slice(0, -"/export".length);
-      sendJson(response, 200, { ...manifest, bodies: manifest.bodies.map(body => ({ ...body, url: `${base}/materials/${body.sha256}?${query}` })) });
+      sendJson(response, 200, { ...manifest, bodies: manifest.bodies.map(body => ({ ...body, url: `${base}/materials/${body.sha256}?${new URLSearchParams({ ...Object.fromEntries(query), type: body.contentType })}` })) });
     } catch (error) { sendJson(response, 400, { error: error instanceof Error ? error.message : String(error), code: (error as { code?: string }).code }); }
     return;
   }

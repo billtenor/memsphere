@@ -738,17 +738,22 @@ class RunApplication {
   }
   #listCursor="";#listLoading=false;
   async #loadSummaries(initial=false,more=false):Promise<void>{
-    const status=this.#status;this.#listLoading=true;this.#onListChange();
+    const status=this.#status,listKey=`${status}|${this.#purpose}|${this.#q}`;this.#listLoading=true;this.#onListChange();
     try{const query=new URLSearchParams({representation:"summary",...(status==="archived"?{archived:"true"}:{status}),...(this.#purpose!=="all"?{purpose:this.#purpose}:{}),...(this.#q?{q:this.#q}:{})});
       const path=`/api/runs?${query}`,cached=initial?await this.#summaries?.peek(projectApiUrl(this.#config,path),this.#createdAt):undefined;
-      query.set("limit","30");if(more&&this.#listCursor)query.set("cursor",this.#listCursor);
-      const payload=cached??await this.#request(`/api/runs?${query}`);
-      if(this.#controller.signal.aborted||status!==this.#status)return;
+      query.set("limit","30");
+      // Cursors are opaque and bound to the filter; a cached full list has none, so fetch the first page's cursor first.
+      let cursor=more?this.#listCursor:"";
+      if(cursor===CACHED_LIST_CURSOR){const first=await this.#request(`/api/runs?${query}`);cursor=first.nextCursor??"";}
+      if(cursor)query.set("cursor",cursor);
+      const payload=cached??(more&&!cursor?{runs:[]}:await this.#request(`/api/runs?${query}`));
+      // A response for an older status, purpose or search must not replace the current list.
+      if(this.#controller.signal.aborted||listKey!==`${this.#status}|${this.#purpose}|${this.#q}`)return;
       const rows=payload.runs??[],page=rows.slice(0,30);
       this.#runs=more?[...new Map([...this.#runs,...page].map((r:Json)=>[r.id,r])).values()]:page;
-      this.#listCursor=payload.nextCursor??(rows.length>30?page.at(-1)?.id:"");
+      this.#listCursor=payload.nextCursor??(rows.length>30?CACHED_LIST_CURSOR:"");
     }catch(error){if(!this.#controller.signal.aborted)console.error("Unable to load Run list",error);}
-    finally{if(status===this.#status){this.#listLoading=false;this.#onListChange();}}
+    finally{if(listKey===`${this.#status}|${this.#purpose}|${this.#q}`){this.#listLoading=false;this.#onListChange();}}
   }
   async #load(runId?:string,options:{adoptStatus?:boolean;replaceMoved?:boolean}={}):Promise<string|undefined>{
     const generation=++this.#loadGeneration,route=this.#route;
@@ -1312,12 +1317,16 @@ function tr(config: Readonly<RunConfig>, key: string): string { const candidate=
 function projectApiUrl(config: Readonly<RunConfig>, path: string): string { return path.startsWith("/api/") && config.projectApiBase ? `${config.projectApiBase}${path.slice(4)}` : path; }
 function normalizedRunStatus(value: unknown): string { return ["running", "done", "abandoned", "archived"].includes(String(value)) ? String(value) : "running"; }
 const RUN_PURPOSE_GROUPS = ["all", "business", "eval", "uncategorized"] as const;
-function normalizedRunPurpose(value: unknown): string { return (RUN_PURPOSE_GROUPS as readonly string[]).includes(String(value)) ? String(value) : "all"; }
+/** Evaluation sub-purposes are also shareable filters; they combine with status and search like the groups. */
+const RUN_EVAL_PURPOSES = ["eval-authoring", "eval-replay", "eval-judging"] as const;
+const CACHED_LIST_CURSOR = "\u0000cached";
+function normalizedRunPurpose(value: unknown): string { return ([...RUN_PURPOSE_GROUPS, ...RUN_EVAL_PURPOSES] as readonly string[]).includes(String(value)) ? String(value) : "all"; }
 /** Shareable list state: status, purpose group and search all live in the URL; defaults are omitted. */
 function listQuery(status: string, purpose = "all", q = ""): Record<string, string> {
   return { ...(status === "running" ? {} : { status }), ...(purpose === "all" ? {} : { purpose }), ...(q ? { q } : {}) };
 }
 function purposeGroupLabel(config: Readonly<RunConfig>, group: string): string {
+  if ((RUN_EVAL_PURPOSES as readonly string[]).includes(group)) return `${tr(config, "purposeEval")} · ${tr(config, `purpose:${group}`)}`;
   return tr(config, group === "all" ? "purposeAll" : group === "business" ? "purposeBusiness" : group === "eval" ? "purposeEval" : "purposeUncategorized");
 }
 function runNavigationItems(config: Readonly<RunConfig>, routes: RunRoutes, location: { query: Readonly<Record<string, string | undefined>> }, badges: Readonly<Record<string, number>> = {}) {
@@ -1331,10 +1340,10 @@ function runNavigationItems(config: Readonly<RunConfig>, routes: RunRoutes, loca
       selected: status === item,
       route: routes.index.to(undefined, { query: listQuery(item, purpose, q) })
     })),
-    ...RUN_PURPOSE_GROUPS.map(group => ({
+    ...[...RUN_PURPOSE_GROUPS, ...RUN_EVAL_PURPOSES].map(group => ({
       id: `purpose-${group}`,
       label: { text: `${tr(config, "purpose")} · ${purposeGroupLabel(config, group)}` },
-      icon: { kind: "system" as const, name: group === "eval" ? "seal-check" : group === "business" ? "cube" : group === "uncategorized" ? "dots-three" : "sliders-horizontal" },
+      icon: { kind: "system" as const, name: group.startsWith("eval") ? "seal-check" : group === "business" ? "cube" : group === "uncategorized" ? "dots-three" : "sliders-horizontal" },
       selected: purpose === group,
       route: routes.index.to(undefined, { query: listQuery(status, group, q) })
     }))

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { failure } from "../context_control/errors.js";
-import { projectGraphRound } from "../context_control/graph-review.js";
+import { graphReviewId, projectGraphRound } from "../context_control/graph-review.js";
 import type { Artifact, External, Ref, Review, Run, Step } from "../context_control/types.js";
 
 /**
@@ -263,6 +263,15 @@ function selectGraph(source: SourceRecords, locator: SnapshotLocator, tier: Snap
   }
   for (const review of source.reviews.filter(r => artifactIds.has(r.artifactId) && reviewKeep(r)))
     items.push({ kind: "review", id: review.id, status: keptReviews.includes(review) ? "included" : "trimmed" });
+  // Each exported Round froze its assignments; a Review row the source lost is a gap, named per assignment.
+  const present = new Set(source.reviews.map(r => r.id));
+  for (const step of [...ordered, target]) for (const round of step.reviewRounds ?? []) {
+    if (!reviewKeep({ artifactId: round.artifactId, roundId: round.id } as Review)) continue;
+    for (const actorId of Object.keys(round.reviewConfig.reviewers)) {
+      const id = graphReviewId(round.id, actorId);
+      if (!present.has(id)) items.push({ kind: "review", id, status: "missing", reason: `Round ${round.id} assigned ${actorId}, but the source has no Review record for it` });
+    }
+  }
   if (!externalIds.size) items.push({ kind: "external", id: "*", status: "confirmed_empty" });
   if (!source.run.memorySnapshot) items.push({ kind: "memory", id: "*", status: "not_frozen_by_source" });
 
@@ -290,8 +299,21 @@ function selectExploration(source: SourceRecords, locator: SnapshotLocator, tier
       if (ref.kind === "external") { idx.requireExternal(ref.id, `Artifact ${id}`); externalIds.add(ref.id); } else visit(ref.id, `Artifact ${id}`);
     });
   };
+  const visitMaterials = (review: Review) => (review.exploration?.materials ?? []).forEach((material, order) => {
+    edges.push({ to: { kind: "artifact", id: review.artifactId }, from: material, group: `review:${review.id}`, order, relation: "input" });
+    if (material.kind === "external") { idx.requireExternal(material.id, `Review ${review.id}`); externalIds.add(material.id); } else visit(material.id, `Review ${review.id}`);
+  });
   visit(rootArtifact, "Start point");
-  for (const material of located?.exploration?.materials ?? []) material.kind === "external" ? (idx.requireExternal(material.id, `Review ${located!.id}`), externalIds.add(material.id)) : visit(material.id, `Review ${located!.id}`);
+  // Every Review of a closure Artifact is exported as it is now; the locator only chooses the start role.
+  // The located Review's frozen materials are its assignment's input and stay in every tier with bodies;
+  // in the full tier the materials of every exported Review join the closure too.
+  if (located) visitMaterials(located);
+  const reviewed = new Set<string>();
+  for (let grew = true; grew && tier === "full";) {
+    grew = false;
+    for (const review of source.reviews) if (artifactIds.has(review.artifactId) && !reviewed.has(review.id)) { reviewed.add(review.id); visitMaterials(review); grew = true; }
+  }
+  const relevant = source.reviews.filter(r => artifactIds.has(r.artifactId));
   const status = new Map<string, ItemStatus>();
   for (const id of externalIds) status.set(`external:${id}`, bodyInfo(idx.externals.get(id)!).status);
   for (const id of artifactIds) status.set(`artifact:${id}`, bodyInfo(idx.artifacts.get(id)!).status);
@@ -300,15 +322,19 @@ function selectExploration(source: SourceRecords, locator: SnapshotLocator, tier
   if (status.get(`artifact:${rootArtifact}`) !== "included" && tier !== "structure") throw failure("SNAPSHOT_TARGET_SKIPPED", `Start Artifact ${rootArtifact} cannot be exported with its body; use --tier structure`);
   const keptArtifacts = tier === "structure" ? [] : source.artifacts.filter(a => artifactIds.has(a.id) && status.get(`artifact:${a.id}`) === "included");
   const keptIds = new Set(keptArtifacts.map(a => a.id));
-  const steps = [...new Set(keptArtifacts.map(a => a.stepId))].map(id => idx.requireStep(id, "Artifact"));
+  // Structure keeps the task records (whole, as they are) while their results are trimmed.
+  const stepIds = new Set((tier === "structure" ? [...artifactIds].map(id => idx.artifacts.get(id)!) : keptArtifacts).map(a => a.stepId));
+  const steps = [...stepIds].map(id => idx.requireStep(id, "Artifact"));
   const keptExternals = tier === "structure" ? [] : source.externals.filter(e => externalIds.has(e.id) && status.get(`external:${e.id}`) === "included");
-  const limit = located?.createdAt;
-  const relevant = source.reviews.filter(r => artifactIds.has(r.artifactId) && (!limit || r.createdAt <= limit));
-  const keptReviews = tier === "full" ? relevant.filter(r => keptIds.has(r.artifactId)) : [];
+  const materialsKept = (review: Review) => (review.exploration?.materials ?? []).every(m => status.get(`${m.kind}:${m.id}`) === "included");
+  const keptReviews = tier === "full" ? relevant.filter(r => keptIds.has(r.artifactId) && materialsKept(r)) : [];
+  const stepOf = new Map([...artifactIds].map(id => [idx.artifacts.get(id)!.stepId, id]));
   const items: ManifestItem[] = [
+    ...[...stepOf.keys()].map(id => ({ kind: "step" as const, id, status: stepIds.has(id) ? "included" as const : "trimmed" as const })),
     ...[...artifactIds].map(id => { const a = idx.artifacts.get(id)!, info = bodyInfo(a), st = status.get(`artifact:${id}`)!; return { kind: "artifact" as const, id, stepId: a.stepId, ...info, status: tier === "structure" && st === "included" ? "trimmed" as const : st }; }),
     ...[...externalIds].map(id => { const info = bodyInfo(idx.externals.get(id)!); return { kind: "external" as const, id, ...info, status: tier === "structure" ? "trimmed" as const : status.get(`external:${id}`)! }; }),
-    ...relevant.map(r => ({ kind: "review" as const, id: r.id, status: keptReviews.includes(r) ? "included" as const : "trimmed" as const })),
+    ...relevant.map(r => ({ kind: "review" as const, id: r.id, status: keptReviews.includes(r) ? "included" as const : "trimmed" as const,
+      ...(tier === "full" && !keptReviews.includes(r) ? { reason: "a frozen material of this Review cannot be exported with its body" } : {}) })),
     ...(externalIds.size ? [] : [{ kind: "external" as const, id: "*", status: "confirmed_empty" as const }]),
     { kind: "memory", id: "*", status: "not_frozen_by_source", reason: "Free exploration Runs have no frozen Memory snapshot" }
   ];

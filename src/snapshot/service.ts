@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { lstat, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { failure } from "../context_control/errors.js";
 import { ENTITIES, type Entity } from "../context_control/model-assets.js";
@@ -18,6 +18,8 @@ export type CreateSnapshotInput = {
   sourceStores: StoreGroup; targetStores: StoreGroup;
   sourceRunId: string; locator: unknown; tier: string;
   requestId: string; name?: string; purpose?: string; tags?: string[];
+  /** Caller-provided origin (batch, task, parent Run); the snapshot source is recorded by the command itself. */
+  origin?: { batchId?: string; taskId?: string; parentRunId?: string };
   /** Test hook: runs after all child records are written, before the Run record. */
   beforePublish?: () => Promise<void>;
 };
@@ -28,7 +30,8 @@ const REQUEST_ID = /^[A-Za-z0-9._-]{1,128}$/;
 const createRequestSchema = z.object({
   sourceStores: z.record(z.unknown()), targetStores: z.record(z.unknown()),
   sourceRunId: z.string().trim().min(1), locator: z.unknown(), tier: z.string().optional(), requestId: z.string(),
-  name: z.string().optional(), purpose: z.string().optional(), tags: z.array(z.string()).optional()
+  name: z.string().optional(), purpose: z.string().optional(), tags: z.array(z.string()).optional(),
+  origin: z.object({ batchId: z.string().optional(), taskId: z.string().optional(), parentRunId: z.string().optional() }).strict().optional()
 }).strict();
 export type SnapshotCreateRequest = Omit<CreateSnapshotInput, "root" | "now" | "beforePublish">;
 export function parseSnapshotCreateRequest(value: unknown): SnapshotCreateRequest {
@@ -36,7 +39,7 @@ export function parseSnapshotCreateRequest(value: unknown): SnapshotCreateReques
   if (!parsed.success) throw failure("INVALID_ARGUMENT", `Invalid snapshot request: ${parsed.error.issues.map(i => `${i.path.join(".") || "(request)"}: ${i.message}`).join("; ")}`);
   const r = parsed.data;
   return { sourceStores: parseStoreGroup(r.sourceStores, "sourceStores"), targetStores: parseStoreGroup(r.targetStores, "targetStores"), sourceRunId: r.sourceRunId, locator: r.locator,
-    tier: r.tier ?? "full", requestId: r.requestId, ...(r.name !== undefined ? { name: r.name } : {}), ...(r.purpose !== undefined ? { purpose: r.purpose } : {}), ...(r.tags !== undefined ? { tags: r.tags } : {}) };
+    tier: r.tier ?? "full", requestId: r.requestId, ...(r.name !== undefined ? { name: r.name } : {}), ...(r.purpose !== undefined ? { purpose: r.purpose } : {}), ...(r.tags !== undefined ? { tags: r.tags } : {}), ...(r.origin !== undefined ? { origin: r.origin } : {}) };
 }
 export function parseExportState(value: unknown): "initial" | "current" {
   if (value === undefined) return "initial";
@@ -76,18 +79,18 @@ export async function createSnapshot(input: CreateSnapshotInput) {
   if (!SNAPSHOT_TIERS.includes(input.tier as SnapshotTier)) throw failure("INVALID_ARGUMENT", `--tier must be one of ${SNAPSHOT_TIERS.join(", ")}`);
   const tier = input.tier as SnapshotTier;
   const locator = parseLocator(input.locator);
-  const classification = parseRunClassification({ purpose: input.purpose, tags: input.tags });
+  const classification = parseRunClassification({ purpose: input.purpose, tags: input.tags, origin: input.origin });
   const { groups: [source, target], configFingerprint } = await openStoreGroups(input.root, [input.sourceStores, input.targetStores]);
   for (const entity of ENTITIES) for (const other of ENTITIES)
     if (source.identities[entity] === target.identities[other]) throw failure("SNAPSHOT_STORE_INVALID", `Target ${other} Store is the same storage as source ${entity} Store; a snapshot never writes back to its source`);
   const runId = snapshotRunId(target, input.requestId);
   const name = input.name?.trim();
-  const request: SnapshotRequest = { sourceRunId: input.sourceRunId, sourceStores: source.identities, locator, tier, ...name ? { name } : {}, ...classification.purpose ? { purpose: classification.purpose } : {}, ...classification.tags ? { tags: classification.tags } : {} };
+  const request: SnapshotRequest = { sourceRunId: input.sourceRunId, sourceStores: source.identities, locator, tier, ...name ? { name } : {}, ...classification.purpose ? { purpose: classification.purpose } : {}, ...classification.tags ? { tags: classification.tags } : {}, ...classification.origin ? { origin: classification.origin } : {} };
   const result = await publishSnapshot(target.stores, runId, request, async (): Promise<InitialContent> => {
     const records = await readStableSource(source.stores, input.sourceRunId);
     const plan = selectSnapshot(records, locator, tier);
     const run = await replaySnapshot({ source: records, plan, runId, name: request.name ?? `${records.run.name} · snapshot`, createdAt: input.now,
-      extra: { ...classification, origin: { snapshot: { sourceRunId: input.sourceRunId, sourceStores: source.identities, claimExternalId: claimExternalId(runId), initialDigest: "", requestDigest: requestDigest(request) } } } });
+      extra: { ...classification, origin: { ...classification.origin, snapshot: { sourceRunId: input.sourceRunId, sourceStores: source.identities, claimExternalId: claimExternalId(runId), initialDigest: "", requestDigest: requestDigest(request) } } } });
     const actual = reconcileManifest(plan.items, run);
     const manifest: SnapshotManifest = { format: "memsphere-run-snapshot", formatVersion: 1, request, requestDigest: requestDigest(request), claimedAt: input.now,
       start: plan.start, completeness: actual.completeness, items: actual.items, edges: plan.edges };
@@ -145,20 +148,27 @@ export function packageManifest(run: Run, claim: Claim, content: InitialContent,
     snapshot: content.manifest, records: content.records, bodies: bodyIndex(content.records) };
 }
 
-/** One material of a package state, by SHA-256, read from the same records an export would write. */
-export async function snapshotMaterial(root: string, ref: SnapshotRef, state: "initial" | "current", hex: string) {
+/**
+ * One material of a package state, by SHA-256 (and the entry's media type when
+ * the same bytes are listed under several), read from the same records an
+ * export would write.
+ */
+export async function snapshotMaterial(root: string, ref: SnapshotRef, state: "initial" | "current", hex: string, contentType?: string) {
   if (!/^[0-9a-f]{64}$/.test(hex)) throw failure("INVALID_ARGUMENT", "Material address must be a lowercase SHA-256");
   const { content } = await snapshotContent(root, ref, state);
-  const material = packageMaterials(content).find(m => m.sha256 === hex);
-  if (!material) throw failure("NOT_FOUND", `Material ${hex} is not part of this snapshot's ${state} package`);
-  return material;
+  const entry = bodyIndex(content.records).find(b => b.sha256 === hex && (contentType === undefined || b.contentType === contentType));
+  const material = entry && packageMaterials(content).find(m => m.sha256 === hex);
+  if (!entry || !material) throw failure("NOT_FOUND", `Material ${hex} is not part of this snapshot's ${state} package`);
+  return { ...material, contentType: entry.contentType };
 }
 
 /**
  * Export the initial (default) or current package into a new directory. The
  * directory is created exclusively, so an existing or concurrently created
- * target is never overwritten; manifest.json is written last and a failed
- * export removes only the directory this call created.
+ * target is never overwritten. The manifest is written under a staging name,
+ * verified, and only then renamed to manifest.json, so a package without
+ * manifest.json was never completed. A failed export removes the directory
+ * only while it is still the one this call created (same device and inode).
  */
 export async function exportSnapshot(root: string, ref: SnapshotRef, out: string, state: "initial" | "current" = "initial") {
   const { run, claim, content } = await snapshotContent(root, ref, state);
@@ -168,12 +178,18 @@ export async function exportSnapshot(root: string, ref: SnapshotRef, out: string
   await mkdir(dirname(target), { recursive: true });
   try { await mkdir(target); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === "EEXIST") throw failure("ALREADY_EXISTS", `Export directory already exists: ${out}`); throw error; }
+  const created = await lstat(target);
   try {
     await mkdir(join(target, "materials"));
     for (const m of materials) await writeFile(join(target, m.path), m.bytes, { flag: "wx" });
-    await writeFile(join(target, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n", { flag: "wx" });
-    await verifyPackage(target);
-  } catch (error) { await rm(target, { recursive: true, force: true }); throw error; }
+    await writeFile(join(target, STAGED_MANIFEST), JSON.stringify(manifest, null, 2) + "\n", { flag: "wx" });
+    await verifyPackage(target, STAGED_MANIFEST);
+    await rename(join(target, STAGED_MANIFEST), join(target, "manifest.json"));
+  } catch (error) {
+    const current = await lstat(target).catch(() => undefined);
+    if (current?.isDirectory() && current.dev === created.dev && current.ino === created.ino) await rm(target, { recursive: true, force: true });
+    throw error;
+  }
   return { runId: run.id, out: target, state, initialDigest: claim.initialDigest, materialCount: materials.length };
 }
 
@@ -182,10 +198,12 @@ export async function exportSnapshot(root: string, ref: SnapshotRef, out: string
  * equal the one derived from the records (both directions), every material must
  * match size and SHA-256, and the records must match the declared digest.
  */
-export async function verifyPackage(dir: string) {
+const STAGED_MANIFEST = ".manifest.json.staged";
+
+export async function verifyPackage(dir: string, manifestName = "manifest.json") {
   const invalid = (message: string, problems?: string[]) => Object.assign(failure("SNAPSHOT_PACKAGE_INVALID", message), problems ? { details: { problems } } : {});
   let base: string, manifest: Record<string, any>;
-  try { base = await realpath(dir); manifest = JSON.parse(await readFile(join(base, "manifest.json"), "utf8")); }
+  try { base = await realpath(dir); manifest = JSON.parse(await readFile(join(base, manifestName), "utf8")); }
   catch { throw invalid("Package has no readable manifest.json"); }
   if (manifest?.format !== "memsphere-run-snapshot-package" || manifest.formatVersion !== 1) throw invalid("Not a memsphere Run snapshot package");
   if (manifest.state !== "initial" && manifest.state !== "current") throw invalid(`Unknown package state: ${String(manifest.state)}`);
@@ -193,11 +211,14 @@ export async function verifyPackage(dir: string) {
   if (!records?.run || !Array.isArray(records.artifacts) || !Array.isArray(records.externals) || !Array.isArray(records.steps) || !Array.isArray(records.reviews) || !Array.isArray(manifest.bodies))
     throw invalid("Package manifest has no records or material index");
   const problems: string[] = [];
+  if (manifest.runId !== records.run.id) problems.push("runId does not match the digested Run record");
   const content = { manifest: manifest.snapshot, records } as InitialContent;
   if (manifest.state === "initial" && initialDigest(content) !== manifest.initialDigest) problems.push("initialDigest mismatch");
   if (manifest.state === "current" && sha256(canonicalJson(content)) !== manifest.currentDigest) problems.push("currentDigest mismatch");
   if (records.run.origin?.snapshot?.initialDigest !== manifest.initialDigest) problems.push("initialDigest does not match the Run record");
-  const expected = bodyIndex(records), keyOf = (b: BodyEntry) => canonicalJson(b);
+  let expected: BodyEntry[];
+  try { expected = bodyIndex(records); } catch { throw invalid("Package records hold a malformed Artifact or External body"); }
+  const keyOf = (b: BodyEntry) => canonicalJson(b);
   const listed = new Set((manifest.bodies as BodyEntry[]).map(keyOf)), wanted = new Set(expected.map(keyOf));
   for (const body of expected) if (!listed.has(keyOf(body))) problems.push(`${body.kind} ${body.id}: material entry missing or different from its record`);
   for (const body of manifest.bodies as BodyEntry[]) if (!wanted.has(keyOf(body))) problems.push(`${String(body?.id)}: material entry has no matching record body`);

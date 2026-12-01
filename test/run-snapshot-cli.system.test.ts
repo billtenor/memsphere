@@ -77,7 +77,7 @@ ${artifact("B result")}
   const locator = join(root, "at.json"), ref = join(root, "ref.json");
   await writeFile(locator, JSON.stringify({ kind: "step", stepId: stepB, attempt: "first" }));
   const createArgs = ["run", "snapshot", "create", ...entities.flatMap(e => ["--source-store", `${e}=${sourceIds[e]}`]), ...entities.flatMap(e => ["--target-store", `${e}=snap/${e}`]),
-    "--source-run", runId, "--at-file", locator, "--request-id", "req-1", "--purpose", "eval-replay", "--output", "json"];
+    "--source-run", runId, "--at-file", locator, "--request-id", "req-1", "--purpose", "eval-replay", "--origin-batch", "batch-1", "--parent-run", runId, "--output", "json"];
   const created = run([...createArgs, "--ref-out", ref]);
   assert.equal(created.status, 0, created.stderr);
   const facts = created.json();
@@ -102,6 +102,8 @@ ${artifact("B result")}
   const verified = run(["run", "snapshot", "verify", "--dir", out, "--output", "json"]);
   assert.equal(verified.status, 0, verified.stderr);
   assert.equal(verified.json().initialDigest, facts.initialDigest);
+  const origin = JSON.parse(await readFile(join(out, "manifest.json"), "utf8")).records.run.origin;
+  assert.deepEqual({ batchId: origin.batchId, parentRunId: origin.parentRunId, sourceRunId: origin.snapshot.sourceRunId }, { batchId: "batch-1", parentRunId: runId, sourceRunId: runId });
 
   // The source Run keeps its own purpose; the snapshot lives in other Stores and is not in this Project's list.
   const business = run(["run", "status", "--purpose", "business", "--output", "json"]).json();

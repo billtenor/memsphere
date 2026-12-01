@@ -41,6 +41,14 @@ test("the Run list API filters by purpose group before paging and reports the to
   assert.deepEqual((await list({ purpose: "eval", archived: "true" })).runs.map(r => r.id), [f.ids.replayB]);
   const page = await list({ purpose: "eval", limit: "1" });
   assert.equal(page.runs.length, 1); assert.equal(page.total, 2); assert.ok(page.nextCursor);
+  const next = await list({ purpose: "eval", limit: "1", cursor: page.nextCursor! });
+  assert.equal(next.total, 2); assert.notEqual(next.runs[0].id, page.runs[0].id);
+  // A cursor is bound to the filter it was issued for, even when the other filter still contains its Run.
+  const crossed = await fetch(`${base}/api/projects/memsphere/runs?${new URLSearchParams({ representation: "summary", purpose: "all", limit: "1", cursor: page.nextCursor! })}`);
+  assert.equal(crossed.status, 400);
+  assert.equal(((await crossed.json()) as { code?: string }).code, "INVALID_ARGUMENT");
+  // An evaluation sub-purpose is a filter of its own.
+  assert.equal((await list({ purpose: "eval-replay" })).total, 1);
   assert.deepEqual((await list({ tag: "mr-4", q: "replay" })).runs.map(r => r.id), [f.ids.replayA]);
   assert.equal((await list({ purpose: "uncategorized" })).runs[0].purpose, "uncategorized");
   assert.equal((await fetch(`${base}/api/projects/memsphere/runs?representation=summary&purpose=evaluation`)).status, 400);

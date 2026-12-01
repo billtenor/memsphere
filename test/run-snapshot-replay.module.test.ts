@@ -287,3 +287,51 @@ test("a rework start needs the Round's formal decision; an advisory change reque
   const business = { ...src, artifacts: src.artifacts.map(a => a.id === candidateId ? { ...a, business: { destination: {} as never, valueJson: "\"a\"", sha256: "x" } } : a) };
   assert.throws(() => selectSnapshot(business, { kind: "artifact", artifactId: candidateId }, "full"), (e: { code?: string }) => e.code === "SNAPSHOT_START_UNSUPPORTED");
 });
+
+test("a free exploration Reviewer start exports every Review of the candidate with its frozen materials, and structure keeps the task records", async t => {
+  const f = await source(t);
+  const run = await f.service.start("explore reviews");
+  const x = await f.service.report(run.id, { name: "notes", content: textContent("x") });
+  const y = await f.service.report(run.id, { name: "draft", content: textContent("y"), dependencies: [{ kind: "artifact", id: x.artifact.id }] });
+  const evidence = await f.service.addExternal(run.id, "user", { content: textContent("review-only evidence", "text/plain") });
+  const snap = await f.service.snapshot(run.id);
+  const review = (id: string, createdAt: string, materials: Array<{ kind: "artifact" | "external"; id: string }>) => ({
+    id, artifactId: y.artifact.id, reviewer: { role: "reviewer", actorId: id }, status: "submitted", comments: [], createdAt, endedAt: createdAt,
+    exploration: { runId: run.id, stepId: y.artifact.stepId, materials } }) as unknown as Review;
+  const early = review("review-early", "2026-11-01T00:00:00.000Z", []), late = review("review-late", "2026-11-02T00:00:00.000Z", [{ kind: "external", id: evidence.id }]);
+  const src: SourceRecords = { run: snap.run, steps: snap.steps, artifacts: snap.artifacts, externals: snap.externals, reviews: [early, late] };
+
+  // Locating the earlier Review only chooses the role: the later Review and its frozen material are exported too.
+  const full = selectSnapshot(src, { kind: "review", reviewId: early.id }, "full");
+  assert.deepEqual(full.reviews.map(r => r.id).sort(), [early.id, late.id]);
+  assert.deepEqual(full.externals.map(e => e.id), [evidence.id]);
+  // Without Reviews, Review-only materials of other Reviews stay out.
+  const noReview = selectSnapshot(src, { kind: "review", reviewId: early.id }, "no-review");
+  assert.deepEqual([noReview.reviews.length, noReview.externals.length], [0, 0]);
+
+  // Structure keeps the task records whole while their results are trimmed.
+  const structure = selectSnapshot(src, { kind: "artifact", artifactId: y.artifact.id }, "structure");
+  assert.deepEqual(structure.steps.map(s => s.id).sort(), [x.artifact.stepId, y.artifact.stepId].sort());
+  assert.deepEqual(structure.items.filter(i => i.kind === "step").map(i => i.status), ["included", "included"]);
+  const out = await replaySnapshot({ source: src, plan: structure, runId: "run-snapshot-s", name: "copy", createdAt: "2026-11-30T00:00:00.000Z", extra: {} });
+  assert.equal(out.steps.length, 2); assert.equal(out.artifacts.length, 0);
+});
+
+test("a Round whose frozen assignment lost its Review record reports that assignment as missing", async t => {
+  const f = await source(t);
+  const { runId, aliceReview, bobReview } = await f.use(async g => {
+    const snap = await g.start({ name: "lost row", procedure: procedure([action("A", "START", ["approval"])]), controlPlane: sharedSlot, reviewConfiguration: { reviews: reviewOn("A").reviews, slots: sharedReviews().slots } });
+    const reported = await produce(g, snap.run.id, pendingOf(snap.steps, "A")[0].id, "a-v1");
+    const round = reported.step.reviewRounds!.at(-1)!;
+    const of = (actor: string) => reported.snapshot.reviews.find(r => r.roundId === round.id && r.reviewer.actorId === actor)!.id;
+    return { runId: snap.run.id, aliceReview: of("alice"), bobReview: of("bob") };
+  });
+  const src = await records(f.service, runId);
+  const lost = { ...src, reviews: src.reviews.filter(r => r.id !== bobReview) };
+  const plan = selectSnapshot(lost, { kind: "review", reviewId: aliceReview }, "full");
+  const missing = plan.items.find(i => i.kind === "review" && i.id === bobReview);
+  assert.equal(missing?.status, "missing");
+  assert.match(missing!.reason!, /bob/);
+  assert.equal(plan.completeness.result, "incomplete");
+  assert.equal(selectSnapshot(src, { kind: "review", reviewId: aliceReview }, "full").items.some(i => i.status === "missing" && i.kind === "review"), false);
+});

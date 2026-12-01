@@ -8,7 +8,8 @@ import { fileURLToPath } from "node:url";
 import { runGit } from "../src/git.js";
 import { withCurrentMemorySyntax } from "./helpers/memory.js";
 
-// Journey scope: the built CLI in an isolated Home; the consumer only holds the snapshot's target Stores.
+// Journey scope: the built CLI in an isolated Home shared by a source and a consumer Project; the consumer reads the
+// source Stores through its own registrations and continues the snapshot in its own Run Stores.
 const builtCliPath = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
 const entities = ["run", "step", "artifact", "external", "review"] as const;
 const own = { run: "context_control/runs", step: "context_control/steps", artifact: "context_control/artifacts", external: "context_control/externals", review: "context_control/reviews" };
@@ -65,7 +66,7 @@ ${artifact("B result")}
 ${artifact("C result")}
 `));
   const cli = (project: string, args: string[]) => {
-    const result = spawnSync(process.execPath, [builtCliPath, ...args], { cwd: dirs[project], env: { ...process.env, MEMSPHERE_HOME: home, MEMSPHERE_PROJECT: project }, encoding: "utf8" });
+    const result = spawnSync(process.execPath, [builtCliPath, ...args], { cwd: dirs[project], env: { ...process.env, MEMSPHERE_HOME: home, MEMSPHERE_PROJECT: project }, encoding: "utf8", timeout: 30000, killSignal: "SIGKILL" });
     if (result.error) throw result.error;
     return { status: result.status, stdout: result.stdout, stderr: result.stderr, json: () => JSON.parse(result.stdout) };
   };
