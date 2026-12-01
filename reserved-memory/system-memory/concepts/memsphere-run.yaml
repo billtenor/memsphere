@@ -27,4 +27,5 @@ defines:
   - collect 的同一 Action/依赖恢复槽合并所有受影响成员的替代根与具体成员来源；连续回溯独立成员或控制来源时更新同一等待。历史和新控制到达按实际派发顺序保留各来源最新有效信号，普通 dispatch 也须等待，成员接纳或条件消除后只释放一次。等待追踪实际控制来源，并覆盖新条件选中的同一 collect 声明成员及其前置路径，不限于旧集合已有的成员 Action，同时覆盖尚未释放的上游 collect；控制替代路径被条件消除且相关等待收敛后撤销恢复槽，不生成新的 collect 或下游步骤。
   - collect 的成员集合与当时已观测的成员路径触发来源一起固定，包含 false 条件及空中间聚合；物化重试复用同一集合，来源随历史保留而不随恢复槽清除；同槽历史成员路径与条件来源合并保存在等待中，以支持多个独立条件根连续回溯。回溯空集合的条件来源时，相关聚合及下游退出有效链；影响闭包和等待前沿使用同一具体实例来源，空中间聚合仍派发有效控制时，必须继续等待其后继成员正式完成；历史缺少足够成员或条件来源证据时拒绝相关回溯。
   - CLI run step rewind 指定 --output json 时，参数与运行时错误也以 stderr 上的结构化 JSON 返回，包含 error.code 和 message，stdout 为空且退出码非零；默认文本输出保留可读诊断。
+  - 自由探索与 graph Run 的记录保存在 context_control 的五个 Store 中，它们须由一个生效的 StoreSet 完整提供（见 memsphere-store-set）。新 Project 默认生效 context_control-local；没有生效方案时新建 Run 报 CONTEXT_STORE_SET_INACTIVE，用 data store-set activate 恢复；切换到另一组位置后，原有 Run 只在原位置可见，切回即可继续。尚未升级的老 Project 报 STORE_SET_MIGRATION_REQUIRED，先执行 project upgrade。
   - 自由探索从 run start --name 开始。直接 report 登记已就绪成果；分步撰写用 enter-schema 创建绑定 Step 和草稿。渐进 Review 从已提交产物发起，规则和评审人由所属 Step 配置。

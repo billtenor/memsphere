@@ -134,6 +134,7 @@ test("bundled memory contains a valid self-bootstrap chain and manifest", async 
   assert(manifest.system_memory.install.includes("statements/memsphere-cli-output-rules.yaml"));
   assert(manifest.system_memory.install.includes("concepts/memsphere-runner.yaml"));
   assert(manifest.system_memory.install.includes("concepts/memsphere-data-store.yaml"));
+  assert(manifest.system_memory.install.includes("concepts/memsphere-store-set.yaml"));
   assert(manifest.system_memory.install.includes("concepts/memsphere-app.yaml"));
   assert(manifest.system_memory.install.includes("statements/memsphere-app-usage-rules.yaml"));
   assert.deepEqual(systemMemories.map((memory) => memory.path), manifest.system_memory.install);
