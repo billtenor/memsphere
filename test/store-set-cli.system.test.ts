@@ -63,3 +63,29 @@ test("unmigrated Projects refuse StoreSet writes but keep read-only commands", a
   fails(await cli(t, f, ["data", "store-set", "activate", "context_control-local", "--dry-run", "--output", "json"]), "STORE_SET_MIGRATION_REQUIRED");
   ok(await cli(t, f, ["data", "store-set", "list", "--output", "json"]));
 });
+
+test("a user StoreSet provides business Stores; typed parameters from every input form reach the activation", async t => {
+  const f = await migratedFixture(t, { "record.json": { type: "object" } });
+  await writeFile(join(f.cwd, "biz.json"), JSON.stringify({
+    template: { factory: "memsphere/filesystem-json", model: "record.json", config: { directory: "{{base}}/shard-{{shard}}/{{name}}" } },
+    members: { "biz/notes": { name: "notes" }, "biz/tags": { name: "tags" } }
+  }));
+  ok(await cli(t, f, ["data", "store-set", "create", "biz", "--file", join(f.cwd, "biz.json"), "--output", "json"]));
+  await writeFile(join(f.cwd, "vars.json"), JSON.stringify({ base: "data" }));
+  const preview = ok(await cli(t, f, ["data", "store-set", "activate", "biz", "--vars-file", join(f.cwd, "vars.json"), "--var-json", "shard=2", "--dry-run", "--output", "json"]));
+  assert.deepEqual(preview.changes.map((c: { storeId: string; after: { location: string } }) => [c.storeId, c.after.location]).sort(),
+    [["biz/notes", "fs:rel:data/shard-2/notes"], ["biz/tags", "fs:rel:data/shard-2/tags"]], "the JSON number renders inside the path");
+  assert.ok(!preview.nextAction.args.includes("--vars-file"), "the returned action inlines the file");
+  ok(await runAction(t, f, preview.nextAction));
+  const read = ok(await cli(t, f, ["data", "store-set", "read", "biz", "--output", "json"]));
+  assert.deepEqual(read.parameters, { base: "data", shard: 2 }, "parameters keep their JSON types");
+  // --var supplies strings; a string "2" is a different request from the number 2.
+  const again = ok(await cli(t, f, ["data", "store-set", "activate", "biz", "--var", "base=data", "--var", "shard=2", "--dry-run", "--output", "json"]));
+  assert.notEqual(again.digest, preview.digest);
+  // The provided Store works through the ordinary data commands.
+  ok(await cli(t, f, ["data", "create", "n1", "--store", "biz/notes", "--value", JSON.stringify({ text: "hi" }), "--output", "json"]));
+  assert.deepEqual(ok(await cli(t, f, ["data", "read", "n1", "--store", "biz/notes", "--output", "json"])).value, { text: "hi" });
+  const stores = ok(await cli(t, f, ["data", "store", "list", "--output", "json"]));
+  assert.equal(stores.items.find((i: { storeId: string }) => i.storeId === "biz/notes").source, "storeSet:biz");
+  fails(await cli(t, f, ["data", "store", "remove", "biz/notes", "--output", "json"]), "STORE_PROVIDED_BY_STORE_SET");
+});

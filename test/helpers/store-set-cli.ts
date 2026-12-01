@@ -37,8 +37,8 @@ export function runAction(t: TestContext, fixture: Fixture, action: { launcher: 
   assert.equal(action.launcher, "memsphere");
   return cli(t, fixture, [...action.args, "--output", "json"]);
 }
-export async function migratedFixture(t: TestContext) {
-  const fixture = await businessFixture(t, {});
+export async function migratedFixture(t: TestContext, schemas: Parameters<typeof businessFixture>[1] = {}) {
+  const fixture = await businessFixture(t, schemas);
   await activateDefaultContextControl(fixture.root, { writer: "project-create" });
   return fixture;
 }
