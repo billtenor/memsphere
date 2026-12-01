@@ -62,6 +62,11 @@ export function publicCommandError(error: unknown, project?: string): PublicCliE
       runId, stepId: identifier(details.stepId), artifactId: identifier(details.artifactId)
     }, nextAction: cliCommand([...scope, "run", "status", "--run", runId]) };
   }
+  if (code === "OUTPUT_EXISTS" || code === "OUTPUT_PUBLISH_FAILED" || code === "OUTPUT_PUBLISH_UNSUPPORTED") {
+    const temporaryPath = typeof details.temporaryPath === "string" && /^[^\x00-\x1f\x7f-\x9f]{1,4096}$/u.test(details.temporaryPath)
+      ? details.temporaryPath : undefined;
+    return { code, details: temporaryPath ? { temporaryPath } : undefined };
+  }
   if (code === "DATA_DELETED") {
     const value = revision(details.revision);
     return { code, details: value ? { revision: value } : undefined };
