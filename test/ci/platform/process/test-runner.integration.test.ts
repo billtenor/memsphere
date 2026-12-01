@@ -65,8 +65,8 @@ for (const signal of [undefined, "SIGINT", "SIGTERM"] as const) {
     }, { timeout: 15000 });
     await mkdir(join(directory, "scripts/ci"), { recursive: true }); await mkdir(join(directory, "test"));
     // Run the actual runner code against a tiny isolated suite, never the whole
-    // repository recursively. All four files are copied without modification.
-    for (const file of ["run-tests.mjs", "test-processes.mjs", "test-plan.mjs"]) {
+    // repository recursively. The runner and its modules are copied without modification.
+    for (const file of ["run-tests.mjs", "test-processes.mjs", "test-plan.mjs", "test-cost-report.mjs"]) {
       await copyFile(resolve("scripts/ci", file), join(directory, "scripts/ci", file));
     }
     for (let i = 0; i < count; i++) await copyFile(resolve("test/fixtures/runner-process-tree.mjs"), join(directory, "test", `a-${i}.test.ts`));
@@ -145,6 +145,8 @@ for (const signal of [undefined, "SIGINT", "SIGTERM"] as const) {
     const results = JSON.parse(await readFile(join(directory, "results.json"), "utf8"));
     assert.equal(results.results.length, count);
     assert.ok(results.results.every((result: { exitCode: number }) => signal ? result.exitCode !== 0 : result.exitCode === 0));
+    if (!signal) assert.ok(results.results.every((result: { tests: Array<{ name: string; seconds: number }> }) =>
+      result.tests.length > 0 && result.tests.every(entry => entry.name && entry.seconds >= 0)), "completed files record their per-case durations");
     verified = true;
   });
 }

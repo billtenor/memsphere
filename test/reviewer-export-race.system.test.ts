@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { initializedContextFixture } from './helpers/initialized-context.js';
 import { reviewerSessionEnvironment } from './helpers/reviewer-session.js';
-import { createAgentReviewCliRuntime } from '../src/acp/cli-runtime.js';
+import { sharedAgentReviewCliRuntime } from './helpers/agent-review-cli-runtime.js';
 import { terminateProcessTree } from '../src/platform-process.js';
 
 type ExportChild = { child: ChildProcess; closed: boolean; error?: Error; stdout: string; stderr: string; exited: Promise<number | null>; draining?: Promise<void> };
@@ -16,7 +16,7 @@ type Phase = 'stage-open' | 'published' | 'zero' | 'partial' | 'after-write';
 async function exportFixture(t: test.TestContext, phase: Phase) {
   const f = await initializedContextFixture(t);
   const session = await reviewerSessionEnvironment(f.root, f.home, f.cwd);
-  const runtime = await createAgentReviewCliRuntime({ nodeExecutable: process.execPath, cliEntrypoint: fileURLToPath(new URL('../dist/cli.js', import.meta.url)) });
+  const runtime = await sharedAgentReviewCliRuntime(fileURLToPath(new URL('../dist/cli.js', import.meta.url)));
   let drainChildren: () => Promise<void> = async () => {};
   f.beforeCleanup(async () => { await drainChildren(); await runtime.cleanup(); });
   const target = join(f.cwd, 'export.txt'), ready = join(f.directory, 'ready'), release = join(f.directory, 'release');

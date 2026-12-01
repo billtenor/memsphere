@@ -17,8 +17,12 @@ test("restricted command module: invalid artifact inputs fail atomically for eve
   const added = await reviews.mutateArtifactReviewNodes({ ...f.bound, mutation: { operation: "comment-add", artifact: finding } });
   const id = reviewCommentId(added.assignment.draft.comments[0]), before = (await reviews.readArtifactReviewForActor(f.input)).assignment;
   const malformed = join(f.cwd, "malformed.json"), valid = join(f.cwd, "valid.json"); await writeFile(malformed, "not json"); await writeFile(valid, "{}");
+  // The source-selection matrix (missing, conflicting, unreadable) is covered by
+  // review-node-input.unit. Here each continue entry proves it passes both
+  // content options through (an unparsable inline value and an unparsable file)
+  // and that schema-invalid content is rejected, all without changing state.
   for (const cmd of [["report"], ["update", "--node", n.nodeId], ["comment", "add"], ["comment", "update", "--comment", id], ["submit"]]) {
-    for (const input of [[], ["--artifact", "{}", "--artifact-file", valid], ["--artifact", "not json"], ["--artifact-file", malformed], ["--artifact-file", join(f.cwd, "missing.json")], ["--artifact", "{}"]]) {
+    for (const input of [["--artifact", "not json"], ["--artifact-file", malformed], ["--artifact", "{}"]]) {
       await t.test(`${cmd.slice(0, 2).join(" ")}: ${input.join(" ") || "missing content"}`, async () => {
         await f.moduleCli(["continue", ...cmd, ...input, "--output", "json"], false);
         assert.deepEqual((await reviews.readArtifactReviewForActor(f.input)).assignment, before);
