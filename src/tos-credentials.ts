@@ -48,3 +48,12 @@ export async function deleteTosCredential(configPath: string, id: string, expect
   });
   return listTosCredentials(configPath);
 }
+
+/** Opaque revision of one saved credential (hash of the encrypted entry); "missing" when absent. */
+export async function tosCredentialRevision(id: string): Promise<string> {
+  const { createHash } = await import("node:crypto");
+  const document = await readGlobalConfigDocument(homePaths(resolveMemsphereHome()).configPath);
+  const entries = document.raw.tosCredentials?.entries as Record<string, unknown> | undefined;
+  const entry = entries && Object.hasOwn(entries, id) ? entries[id] : undefined;
+  return entry === undefined ? "missing" : createHash("sha256").update(JSON.stringify(entry)).digest("hex");
+}
