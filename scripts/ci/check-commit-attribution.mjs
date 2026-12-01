@@ -4,8 +4,16 @@ import { pathToFileURL } from "node:url";
 
 const shaPattern = /^[0-9a-f]{40}$/;
 const zeroSha = "0".repeat(40);
-const blockedNames = new Set(["codex", "openai codex", "chatgpt codex", "claude", "claude code"]);
-const blockedAccounts = new Set(["codex", "openai-codex", "chatgpt-codex", "claude", "claude-code"]);
+const blockedNames = new Set([
+  "codex", "openai codex", "chatgpt codex",
+  "claude", "claude code",
+  "antigravity", "google antigravity"
+]);
+const blockedAccounts = new Set([
+  "codex", "openai-codex", "chatgpt-codex",
+  "claude", "claude-code",
+  "antigravity", "google-antigravity"
+]);
 const blockedEmails = new Set(["codex@openai.com", "noreply@anthropic.com"]);
 
 function blockedEmail(email) {

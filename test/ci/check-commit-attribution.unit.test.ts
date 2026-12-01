@@ -15,9 +15,16 @@ test("Checks both identity names and email addresses", () => {
     "Person <codex@openai.com>",
     "Person <123+OPENAI_CODEX[bot]@users.noreply.github.com>",
     "Person <123+claude[bot]@users.noreply.github.com>",
-    "Person <noreply@anthropic.com>"
+    "Person <noreply@anthropic.com>",
+    "Google Antigravity <person@example.com>",
+    "Antigravity[bot] <person@example.com>",
+    "Person <antigravity@google.com>",
+    "Person <123+google-antigravity[bot]@users.noreply.github.com>"
   ]) assert.equal(blockedAttribution(identity), true, identity);
-  for (const identity of ["Jean Claude <person@example.com>", "Person <person@example.com>", "GitHub <noreply@github.com>"]) {
+  for (const identity of [
+    "Jean Claude <person@example.com>", "Person <person@example.com>",
+    "GitHub <noreply@github.com>", "Person <person@google.com>"
+  ]) {
     assert.equal(blockedAttribution(identity), false, identity);
   }
 });
