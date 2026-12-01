@@ -30,7 +30,7 @@ export const systemShards = { "ubuntu-24.04": 3, "macos-latest": 2, "windows-lat
  * Windows keeps its per-responsibility jobs until its shard balance is measured.
  */
 export const shardedIntegration = {
-  "macos-latest": { platform: 2, "integration-portable": 1 },
+  "macos-latest": { platform: 3, "integration-portable": 1 },
   "ubuntu-24.04": { integration: 14 }
 };
 const defaultIntegration = { "macos-latest": ["platform"], "ubuntu-24.04": ["integration"] };
