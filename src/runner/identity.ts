@@ -9,7 +9,7 @@ import { requireAcpProviderDefinition, defaultAcpProviderInstance } from "../acp
 import { spawnCommand } from "../platform-process.js";
 import { resolveQueueCommand } from "./queue-command.js";
 import { agentTypes, runnerSessionVariables, type AgentType } from "./agent-types.js";
-import { supportsClaudeNotifications } from "./claude-notifications.js";
+import { isClaudeNotificationPlatform } from "./claude-notifications.js";
 
 export { agentTypes, type AgentType } from "./agent-types.js";
 const settings = z.object({ identity_enabled: z.boolean().default(false), async_enabled: z.boolean().default(false) }).strict()
@@ -59,9 +59,7 @@ export async function detectRunnerAgent(type: AgentType) {
     ...definition,
     ...(type === "claude" ? { installHelp: "Install and authenticate the Claude Code CLI." } : {})
   });
-  return { ...result, asyncSupported: type === "claude"
-    ? supportsClaudeNotifications(result.version)
-    : result.status === "installed" };
+  return { ...result, asyncSupported: result.status === "installed" && (type !== "claude" || isClaudeNotificationPlatform()) };
 }
 
 export async function detectRunnerAgents() {
