@@ -1,0 +1,65 @@
+import assert from "node:assert/strict";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import test from "node:test";
+import { businessFixture } from "./helpers/business-data.js";
+import { ccDefinition, cli, fails, migratedFixture, ok, runAction } from "./helpers/store-set-cli.js";
+
+test("data store-set lists builtins, reads parameters and reports Store sources", async t => {
+  const f = await migratedFixture(t);
+  const list = ok(await cli(t, f, ["data", "store-set", "list", "--output", "json"]));
+  assert.deepEqual(list.items.map((i: { storeSetId: string; active: boolean }) => [i.storeSetId, i.active]), [["context_control-local", true], ["context_control-tos", false]]);
+  assert.equal(list.lastOperation.kind, "project-create");
+  const tos = ok(await cli(t, f, ["data", "store-set", "read", "context_control-tos", "--output", "json"]));
+  assert.deepEqual(tos.missingParameters["context_control/runs"], ["region", "endpoint", "bucket", "prefix", "credentials"]);
+  const stores = ok(await cli(t, f, ["data", "store", "list", "--output", "json"]));
+  assert.ok(stores.items.every((i: { source: string }) => i.source === "storeSet:context_control-local"));
+  assert.doesNotMatch(JSON.stringify(stores), /accessKeySecret|registrationId/);
+  const text = await cli(t, f, ["data", "store-set", "list"]);
+  assert.equal(text.code, 0); assert.match(text.stdout, /context_control-local/);
+});
+
+test("activation needs a preview digest; the returned action replays exactly; repeats are replays", async t => {
+  const f = await migratedFixture(t);
+  await writeFile(join(f.cwd, "alt.json"), JSON.stringify(ccDefinition("data/alt")));
+  ok(await cli(t, f, ["data", "store-set", "create", "alt", "--file", join(f.cwd, "alt.json"), "--output", "json"]));
+  fails(await cli(t, f, ["data", "store-set", "activate", "alt", "--dry-run", "--output", "json"]), "STORE_SET_CONFLICT");
+  fails(await cli(t, f, ["data", "store-set", "activate", "alt", "--replace", "context_control-local", "--output", "json"]), "CONFIRMATION_REQUIRED");
+  const before = await readFile(join(f.root, "config.json"), "utf8");
+  const preview = ok(await cli(t, f, ["data", "store-set", "activate", "alt", "--replace", "context_control-local", "--dry-run", "--output", "json"]));
+  assert.equal(await readFile(join(f.root, "config.json"), "utf8"), before, "dry-run does not write");
+  assert.equal(preview.needsConfirmation, true);
+  assert.deepEqual(preview.deactivated, ["context_control-local"]);
+  fails(await cli(t, f, ["data", "store-set", "activate", "alt", "--replace", "context_control-local", "--confirm", "0".repeat(64), "--output", "json"]), "CONFIRMATION_STALE");
+  const done = ok(await runAction(t, f, preview.nextAction));
+  assert.equal(done.changes.length, 5);
+  const replay = ok(await runAction(t, f, preview.nextAction));
+  assert.equal(replay.replayed, true);
+  fails(await cli(t, f, ["data", "store-set", "remove", "alt", "--output", "json"]), "STORE_SET_ACTIVE");
+  fails(await cli(t, f, ["data", "store-set", "update", "context_control-local", "--file", join(f.cwd, "alt.json"), "--output", "json"]), "STORE_SET_READ_ONLY");
+});
+
+test("deactivation blocks new Runs until a StoreSet is active again; parameters are validated", async t => {
+  const f = await migratedFixture(t);
+  const off = ok(await cli(t, f, ["data", "store-set", "deactivate", "context_control-local", "--dry-run", "--output", "json"]));
+  ok(await runAction(t, f, off.nextAction));
+  fails(await cli(t, f, ["run", "start", "--name", "blocked", "--output", "json"]), "CONTEXT_STORE_SET_INACTIVE");
+  fails(await cli(t, f, ["data", "store-set", "activate", "context_control-tos", "--dry-run", "--output", "json"]), "STORE_SET_PARAMETERS_MISSING");
+  fails(await cli(t, f, ["data", "store-set", "activate", "context_control-local", "--var", "typo=1", "--dry-run", "--output", "json"]), "UNUSED_PARAMETER");
+  const on = ok(await cli(t, f, ["data", "store-set", "activate", "context_control-local", "--dry-run", "--output", "json"]));
+  ok(await runAction(t, f, on.nextAction));
+  ok(await cli(t, f, ["run", "start", "--name", "after", "--output", "json"]));
+});
+
+test("data store commands refuse reserved and StoreSet-provided IDs", async t => {
+  const f = await migratedFixture(t);
+  await writeFile(join(f.cwd, "store.json"), JSON.stringify({ directory: "data/x" }));
+  fails(await cli(t, f, ["data", "store", "create", "context_control/runs", "--model", "memsphere/context_control/run.json", "--kind", "value", "--factory", "memsphere/filesystem-json", "--config-file", join(f.cwd, "store.json"), "--output", "json"]), "SYSTEM_STORE_FORBIDDEN");
+  fails(await cli(t, f, ["data", "store", "remove", "context_control/runs", "--output", "json"]), "SYSTEM_STORE_FORBIDDEN");
+});
+
+test("unmigrated Projects refuse StoreSet writes but keep read-only commands", async t => {
+  const f = await businessFixture(t, {});
+  fails(await cli(t, f, ["data", "store-set", "activate", "context_control-local", "--dry-run", "--output", "json"]), "STORE_SET_MIGRATION_REQUIRED");
+  ok(await cli(t, f, ["data", "store-set", "list", "--output", "json"]));
+});
