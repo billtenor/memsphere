@@ -61,12 +61,13 @@ export type FlowActionSource = {
   artifact: FlowArtifactSource;
 };
 
-export type FlowBranchSource = { condition: FlowActionSource; then: FlowStepSource[] };
+/** A missing condition means it was invalid (already reported); its branch is still read so its own problems surface. */
+export type FlowBranchSource = { condition?: FlowActionSource; then: FlowStepSource[] };
 
 export type FlowStepSource =
   | FlowActionSource
   | { kind: "if"; path: FlowSourcePath; branches: FlowBranchSource[]; otherwise?: FlowStepSource[] }
-  | { kind: "while"; path: FlowSourcePath; condition: FlowActionSource; body: FlowStepSource[] }
+  | { kind: "while"; path: FlowSourcePath; condition?: FlowActionSource; body: FlowStepSource[] }
   | { kind: "call"; path: FlowSourcePath; target: string };
 
 export type FlowProcedureSource = {
@@ -97,6 +98,7 @@ const artifactFields = new Set(["tag", "name", "type", "format", "schema", "fina
 const ifFields = new Set(["tag", "condition", "then", "elseif", "else"]);
 const whileFields = new Set(["tag", "condition", "do"]);
 const callFields = new Set(["tag", "target"]);
+const refFields = new Set(["tag", "target"]);
 
 export function readFlowProcedureSource(sourceText: string): FlowSourceReadResult {
   const issues: FlowSourceIssue[] = [];
@@ -175,7 +177,7 @@ class SourceReader {
         this.checkFields(node, whileFields, path);
         const condition = this.condition(node.get("condition", true), `${path}.condition`);
         const body = this.block(node.get("do", true), `${path}.do`, false);
-        return condition ? { kind: "while", path, condition, body } : undefined;
+        return { kind: "while", path, ...(condition ? { condition } : {}), body };
       }
       case "!call": {
         this.checkFields(node, callFields, path);
@@ -195,7 +197,7 @@ class SourceReader {
     while (current) {
       const condition = this.condition(current.get("condition", true), `${currentPath}.condition`);
       const then = this.block(current.get("then", true), `${currentPath}.then`, false);
-      if (condition) branches.push({ condition, then });
+      branches.push({ ...(condition ? { condition } : {}), then });
       const next: unknown = current.get("elseif", true);
       if (next === undefined) break;
       const nextPath = `${currentPath}.elseif`;
@@ -209,7 +211,7 @@ class SourceReader {
       currentPath = nextPath;
     }
     const otherwise = node.has("else") ? this.block(node.get("else", true), `${path}.else`, true) : undefined;
-    return branches.length ? { kind: "if", path, branches, ...(otherwise ? { otherwise } : {}) } : undefined;
+    return { kind: "if", path, branches, ...(otherwise ? { otherwise } : {}) };
   }
 
   private block(node: unknown, path: string, allowEmpty: boolean): FlowStepSource[] {
@@ -278,15 +280,28 @@ class SourceReader {
     if (node.has("model") && !model) this.invalid(`${path}.model`, "model must be a model ID");
     if (model !== undefined && store === undefined) this.invalid(`${path}.model`, "model requires store");
     if (store !== undefined && schema !== undefined) this.invalid(`${path}.store`, "A Store-bound Artifact cannot declare a schema");
-    if (!name || !typeValid || !format || !type) return undefined;
+    if (typeValid && format && type) this.checkCombination(type, format, schema !== undefined, store !== undefined, path);
+    // An invalid name is already reported; the contract is still returned so its mapping problems surface too.
+    if (!typeValid || !format || !type) return undefined;
     return {
-      path, name, type, format,
+      path, name: name ?? "", type, format,
       ...(schema ? { schema } : {}),
       final: isScalar(finalNode) && finalNode.value === true,
       ...(Array.isArray(review) ? { review: review as string[] } : {}),
       ...(store !== undefined ? { store } : {}),
       ...(model !== undefined ? { model } : {})
     };
+  }
+
+  /** The flow type/format combinations; anything else could never run in flow and has no graph mapping. */
+  private checkCombination(type: string, format: FlowArtifactSource["format"], hasSchema: boolean, hasStore: boolean, path: string): void {
+    const scalar = type === "boolean" || type === "number" || type === "string";
+    const valid = (scalar && format.name === "plain")
+      || (type === "string" && format.name === "markdown")
+      || (!scalar && (format.name === "json" || format.name === "yaml" || format.name === "markdown"))
+      || (hasStore && scalar && (format.name === "json" || format.name === "yaml"));
+    if (!valid) this.invalid(`${path}.format`, `Artifact type ${type} does not support format ${format.name}`);
+    if (scalar && hasSchema) this.invalid(`${path}.schema`, `A ${type} Artifact cannot declare a schema`);
   }
 
   private format(node: unknown, path: string): FlowArtifactSource["format"] | undefined {
@@ -311,6 +326,7 @@ class SourceReader {
       return { kind: "named", path, reference: `schemas/${node.value}` };
     }
     if (isMap(node) && node.tag === "!ref") {
+      this.checkFields(node, refFields, path);
       const target = scalarText(node.get("target", true));
       if (!target) return this.invalid(`${path}.target`, "!ref requires a target");
       return { kind: "named", path, reference: target };

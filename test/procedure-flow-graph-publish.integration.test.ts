@@ -183,3 +183,17 @@ test("blocked and skipped inputs never create --out", async t => {
   }
   assert.deepEqual(await entries(root), ["blocked.yaml", "graph-input.yaml"]);
 });
+
+test("the temporary file is created in the same directory the target's own path resolves to", { skip: process.platform === "win32" && "symbolic links need extra privileges on Windows" }, async t => {
+  const root = await directory(t);
+  await mkdir(join(root, "actual", "inside"), { recursive: true });
+  await mkdir(join(root, "lexical"));
+  await symlink(join(root, "actual", "inside"), join(root, "lexical", "link"));
+  // lexical/link/.. resolves through the link to actual/, not to lexical/.
+  const out = `${join(root, "lexical", "link")}/../graph.yaml`;
+  let seen: string | undefined;
+  await publishNewFile(out, "x", { signal: t.signal, hooks: { beforeLink: path => { seen = path; } } });
+  assert.equal(await readFile(join(root, "actual", "graph.yaml"), "utf8"), "x");
+  assert.ok(seen?.startsWith(`${join(root, "lexical", "link")}/../.migrate-`), seen);
+  assert.deepEqual(await entries(join(root, "lexical")), ["link"]);
+});

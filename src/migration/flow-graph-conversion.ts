@@ -1,4 +1,4 @@
-import { Document, YAMLMap, isMap, isSeq, visit } from "yaml";
+import { Document, YAMLMap, visit } from "yaml";
 import type { GraphAction, GraphArtifactSpec, GraphDependency, GraphProcedureNode, RulePart } from "../memory/ast.js";
 import { MEMSPHERE_SCHEMA_MODEL, parseSchemaModel } from "../memory/schema-model.js";
 import { graphMemorySyntax, graphStoreMemorySyntax } from "../memory/syntax.js";
@@ -50,7 +50,7 @@ export const conversionNoticeMessages: Record<ConversionNoticeCode, string> = {
   upstream_reference: "Each Action now sees only its direct dependencies; where its text relies on earlier material, read it through the graph causal chain or --depends-on, or add a dependency.",
   condition_boolean_strict: "Condition Artifacts now accept only the JSON literals true or false; text such as 是 or yes is rejected.",
   json_number_strict: "Number Artifacts are now JSON numbers: 42 or -3.5 work, while +42, 0x1F, 042 and -0 are rejected.",
-  json_boolean_strict: "Store-bound boolean Artifacts now accept only the JSON literals true or false.",
+  json_boolean_strict: "Boolean Artifacts outside conditions now accept only the JSON literals true or false; text such as 是 or yes is rejected.",
   final_removed: "graph has no final; before finishing the Run check run outputs list and add the Artifact with run outputs update --add <artifact> when it is a deliverable.",
   flow_command_reference: "The text mentions flow-only commands or tags; rewrite it for graph Steps (run step enter/report with --step, continue).",
   store_binding_unchecked: "The Store binding became upsert without checking the Project registration or model identity (graph checks only the root type); confirm the Store, and where a stable record ID matters report with --write-options '{\"data_id\":\"<record-id>\"}', because the default is now <runId>--<stepId>.",
@@ -139,7 +139,8 @@ class Converter {
         let lastCondition = id;
         step.branches.forEach((branch, index) => {
           const conditionId = index === 0 ? id : `${id}_elseif_${index}`;
-          this.action(branch.condition, conditionId, entry, true);
+          // An invalid condition is already reported; its branch is still compiled so its own problems surface.
+          if (branch.condition) this.action(branch.condition, conditionId, entry, true);
           const thenPrefix = index === 0 ? `${id}_then` : `${id}_elseif_${index}_then`;
           exits.push(...this.compile(branch.then, thenPrefix, [{ from: conditionId, when: whenTrue(conditionId) }]));
           entry = [{ from: conditionId, when: whenFalse(conditionId) }];
@@ -150,10 +151,10 @@ class Converter {
         return exits;
       }
       case "while": {
-        const condition = this.action(step.condition, id, incoming, true);
+        const condition = step.condition ? this.action(step.condition, id, incoming, true) : undefined;
         const bodyExits = this.compile(step.body, `${id}_do`, [{ from: id, when: whenTrue(id) }]);
         if (condition) condition.dependencies.push(...bodyExits.map(dependency));
-        this.notice("upstream_reference", `${id} <- ${step.condition.path}: loop back-edges from ${bodyExits.map(edge => edge.from).join(", ")}`);
+        if (step.condition) this.notice("upstream_reference", `${id} <- ${step.condition.path}: loop back-edges from ${bodyExits.map(edge => edge.from).join(", ")}`);
         return [{ from: id, when: whenFalse(id) }];
       }
     }
@@ -230,7 +231,12 @@ class Converter {
     }
     if (source.schema) return this.schemaContract(source, at);
     if (type === "array") return this.unmappable(source.path, "An array without element type cannot be expressed in graph draft-07; add a schema with item and convert again");
-    if (type === "string" && (format.name === "plain" || (format.name === "markdown" && !format.layout))) return draft07("string", contentTypes[format.name]);
+    if (format.name === "markdown" && format.layout) return this.unmappable(source.path, `A markdown ${format.layout} layout without a schema cannot be expressed in graph draft-07; add a schema to this Artifact in the flow file and convert again`);
+    if (type === "string" && (format.name === "plain" || format.name === "markdown")) return draft07("string", contentTypes[format.name]);
+    if (type === "boolean" && format.name === "plain") {
+      this.notice("json_boolean_strict", at);
+      return draft07("boolean", "application/json");
+    }
     if (type === "number" && format.name === "plain") {
       this.notice("json_number_strict", at);
       return draft07("number", "application/json");
@@ -247,7 +253,11 @@ class Converter {
       return { model: { definedBy: MEMSPHERE_SCHEMA_MODEL, ref: schema.reference }, contentType };
     }
     // A Schema definition carries its own syntax, independent of the Procedure syntax.
-    const definition = inlineSchemaDefinition(schema.node, graphMemorySyntax);
+    // graph keeps a markdown layout on the Schema root, so the Artifact's layout moves there.
+    const layout = source.format.layout;
+    const rootLayout = schemaRootLayout(schema.node);
+    if (layout && rootLayout && rootLayout !== layout) return this.unmappable(schema.path, `Schema root layout ${rootLayout} conflicts with the Artifact layout ${layout}`);
+    const definition = inlineSchemaDefinition(schema.node, graphMemorySyntax, layout);
     try {
       parseSchemaModel(definition);
     } catch (error) {
@@ -259,16 +269,8 @@ class Converter {
       const rootFormat = schema.node.get("format");
       const rootFormatName = typeof rootFormat === "string" ? rootFormat : rootFormat instanceof YAMLMap ? String(rootFormat.get("name") ?? "markdown") : undefined;
       if (rootFormatName !== undefined && rootFormatName !== source.format.name) return this.unmappable(schema.path, `Schema root format ${rootFormatName} conflicts with ${contentType}`);
-      // Problems that do not depend on the referenced Schemas are still reported now.
-      const local = withoutReferences(schema.node);
-      if (local) {
-        try {
-          const localDefinition = inlineSchemaDefinition(local, graphMemorySyntax);
-          createBuiltInArtifactValidatorRegistry().resolvePlan(schemaRuntime(localDefinition).contract(contentType));
-        } catch (error) {
-          return this.unmappable(schema.path, `Schema contract rejected while compiling its local part: ${message(error)}`);
-        }
-      }
+      // Everything that depends on the referenced Schemas - and anything a reference-free projection would
+      // misjudge - is left to the graph Run freeze, which resolves the references and compiles the full contract.
       this.notice("schema_reference_unchecked", `${at}: inline Schema references are resolved when the Run starts`);
     } else {
       try {
@@ -333,37 +335,27 @@ function schemaRootType(node: YAMLMap): string {
   return node.has("fields") ? "object" : "string";
 }
 
-/**
- * A copy of the inline Schema without its `!ref` members, so locally decidable problems can be compiled now.
- * Returns undefined when nothing but references would remain.
- */
-function withoutReferences(node: YAMLMap): YAMLMap | undefined {
-  const copy = node.clone() as YAMLMap;
-  visit(copy, {
-    // `item: !ref ...` removes the whole key; a `!ref` list member removes just that member.
-    Pair(_key, pair) { return isMap(pair.value) && pair.value.tag === "!ref" ? visit.REMOVE : undefined; },
-    Map(_key, value) { return value.tag === "!ref" ? visit.REMOVE : undefined; }
-  });
-  // A Repeat whose members were all references has no local content; removing it avoids judging an empty body
-  // that only exists in this projection.
-  visit(copy, {
-    Map(_key, value) {
-      const body = value.tag === "!repeat" ? value.get("body", true) : undefined;
-      return isSeq(body) && body.items.length === 0 ? visit.REMOVE : undefined;
-    }
-  });
-  const fields = copy.get("fields", true);
-  const items = copy.get("items", true);
-  const hasLocalStructure = (isSeq(fields) && fields.items.length > 0) || copy.has("item") || (isSeq(items) && items.items.length > 0);
-  return hasLocalStructure ? copy : undefined;
+/** Re-serialises the authored inline `!schema` with an explicit syntax, dropping harmless anchors. */
+function schemaRootLayout(node: YAMLMap): string | undefined {
+  const format = node.get("format");
+  return format instanceof YAMLMap && format.has("layout") ? String(format.get("layout")) : undefined;
 }
 
-/** Re-serialises the authored inline `!schema` with an explicit syntax, dropping harmless anchors. */
-export function inlineSchemaDefinition(node: YAMLMap, syntax: string): string {
+export function inlineSchemaDefinition(node: YAMLMap, syntax: string, layout?: string): string {
   const document = new Document(undefined, { customTags: flowSourceYamlTags });
   const copy = node.clone() as YAMLMap;
   visit(copy, { Node(_key, value) { if ("anchor" in value) (value as { anchor?: string }).anchor = undefined; } });
   copy.items = copy.items.filter(item => String((item.key as { value?: unknown })?.value ?? item.key) !== "syntax");
+  // The root format keeps any other options it declares; only the layout is added.
+  if (layout) {
+    const format = copy.get("format");
+    if (format instanceof YAMLMap) format.set("layout", layout);
+    // A different root format name is left in place for the contract compile to reject.
+    else if (format === undefined || format === "markdown") {
+      copy.items = copy.items.filter(item => String((item.key as { value?: unknown })?.value ?? item.key) !== "format");
+      copy.items.unshift(document.createPair("format", { name: "markdown", layout }));
+    }
+  }
   copy.items.unshift(document.createPair("syntax", syntax));
   copy.tag = "!schema";
   document.contents = copy;

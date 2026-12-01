@@ -3,6 +3,7 @@ import test from "node:test";
 import { readFlowProcedureSource } from "../src/migration/flow-procedure-source.js";
 import { convertFlowProcedure, type FlowGraphConversion } from "../src/migration/flow-graph-conversion.js";
 import { JsonSchemaModelRuntimeFactory } from "../src/data/extensions/json-schema/index.js";
+import { schemaRuntime } from "../src/context_control/schema-contract.js";
 
 const header = `!procedure
 syntax: memsphere-20261027-stable
@@ -144,6 +145,56 @@ test("an inline Schema becomes a memsphere/schema.json definition and must agree
           - !schema { name: summary }`), { issues: ["contract_unmappable flow[1].artifact.schema"] });
 });
 
+test("a markdown layout moves onto the Schema root, where graph keeps it", () => {
+  const moved = contract(`
+      name: report
+      type: array
+      format: { name: markdown, layout: table }
+      schema: !schema
+        type: array
+        item: !schema { type: object, fields: [name, score] }`);
+  assert.equal(moved.contentType, "text/markdown");
+  const definition = (moved.model as { definition: string }).definition;
+  assert.match(definition, /^!schema\nsyntax: memsphere-20261027-stable\nformat:\n  name: markdown\n  layout: table\n/);
+  assert.equal(schemaRuntime(definition).contract("text/markdown").format.options.layout, "table");
+
+  const merged = (contract(`
+      name: report
+      type: object
+      format: { name: markdown, layout: outline }
+      schema: !schema
+        type: object
+        format: { name: markdown }
+        fields: [summary]`).model as { definition: string }).definition;
+  assert.equal(schemaRuntime(merged).contract("text/markdown").format.options.layout, "outline");
+
+  assert.deepEqual(contract(`
+      name: report
+      type: object
+      format: { name: markdown, layout: outline }
+      schema: !schema
+        type: object
+        format: { name: markdown, layout: table }
+        fields: [summary]`), { issues: ["contract_unmappable flow[1].artifact.schema"] });
+  // graph's own layout rules still apply: an object cannot use a table.
+  assert.deepEqual(contract(`
+      name: report
+      type: object
+      format: { name: markdown, layout: table }
+      schema: !schema { type: object, fields: [summary] }`), { issues: ["contract_unmappable flow[1].artifact.schema"] });
+});
+
+test("a markdown layout without a schema has no draft-07 form and is blocked", () => {
+  assert.deepEqual(contract("{ name: a, type: string, format: { name: markdown, layout: outline } }"), { issues: ["contract_unmappable flow[1].artifact"] });
+  assert.deepEqual(contract("{ name: a, type: object, format: { name: markdown, layout: table } }"), { issues: ["contract_unmappable flow[1].artifact"] });
+});
+
+test("a boolean Artifact outside a condition becomes a strict JSON boolean", () => {
+  assert.deepEqual(contract("{ name: a, type: boolean }"), {
+    model: { definedBy: "json-schema/draft-07.json", definition: '{"type":"boolean"}' }, contentType: "application/json", store: undefined, syntax: "memsphere-20261027-stable"
+  });
+});
+
 test("an inline Schema with references still checks its root type and format", () => {
   assert.deepEqual(contract(`
       name: report
@@ -200,16 +251,47 @@ test("a condition cannot keep a Schema and is blocked at the schema", () => {
   assert.deepEqual(result.issues.map(issue => `${issue.code} ${issue.path}`), ["contract_unmappable flow[1].condition.artifact.schema"]);
 });
 
-test("a valid reference does not hide a locally decidable Schema problem", () => {
+// Design decision (technical acceptance round 3): a reference-free projection of an inline Schema kept producing
+// structures that never exist (empty suggests, items or Repeat bodies), so Schemas with references are checked only
+// at their root here; the graph Run freeze resolves the references and compiles the whole contract.
+for (const [label, schema] of [
+  ["a Statement reference as the only suggestion", "type: object\n        fields: [value]\n        suggests: [!ref { target: statements/example-rules }]"],
+  ["items mixing a local Schema and a reference", "type: object\n        fields:\n          - !schema { name: values, type: array, items: [!schema { type: string }, !ref { target: schemas/age }] }"],
+  ["items made only of references", "type: object\n        fields:\n          - !schema { name: values, type: array, items: [!ref { target: schemas/a }, !ref { target: schemas/b }] }"]
+] as const) test(`an inline Schema with ${label} converts and is left to the Run freeze`, () => {
+  const result = contract(`
+      name: report
+      type: object
+      format: json
+      schema: !schema
+        ${schema}`);
+  assert.equal((result as { contentType?: string }).contentType, "application/json", JSON.stringify(result));
+});
+
+test("an inline Schema with references is still checked at its root type and format", () => {
   assert.deepEqual(contract(`
       name: report
       type: object
       format: json
       schema: !schema
-        type: object
-        fields:
-          - !ref { target: schemas/part }
-          - !schema { name: local, type: impossible-type }`), { issues: ["contract_unmappable flow[1].artifact.schema"] });
+        type: array
+        item: !ref { target: schemas/row }`), { issues: ["contract_unmappable flow[1].artifact.schema"] });
+});
+
+test("a !ref schema accepts only its target", () => {
+  const read = readFlowProcedureSource(`${header}  - !action { action: A, artifact: !artifact { name: a, type: object, format: json, schema: !ref { target: schemas/report, extra: ignored } } }\n`);
+  assert.ok(read.status === "flow");
+  assert.deepEqual(read.issues.map(issue => `${issue.code} ${issue.path}`), ["invalid_flow_input flow[1].artifact.schema.extra"]);
+});
+
+test("type and format must form a flow combination; scalars cannot declare a schema", () => {
+  const issues = (artifact: string) => {
+    const read = readFlowProcedureSource(`${header}  - !action { action: A, artifact: !artifact ${artifact} }\n`);
+    return read.status === "flow" ? read.issues.map(issue => `${issue.code} ${issue.path}`) : [];
+  };
+  assert.deepEqual(issues("{ name: a, type: array, format: plain, schema: !schema { type: array, item: !schema { type: string } } }"), ["invalid_flow_input flow[1].artifact.format"]);
+  assert.deepEqual(issues("{ name: a, type: number, format: json }"), ["invalid_flow_input flow[1].artifact.format"]);
+  assert.deepEqual(issues("{ name: a, type: string, schema: !schema { type: string } }"), ["invalid_flow_input flow[1].artifact.schema"]);
 });
 
 test("every notice carries its meaning and handling, and the Store array guidance includes the syntax change", () => {

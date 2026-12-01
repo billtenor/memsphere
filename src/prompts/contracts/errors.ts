@@ -47,7 +47,8 @@ const detailsByCode: Record<string, z.ZodTypeAny> = {
   SCHEMA_RECOVERY_REQUIRED: run, EMBEDDED_CLAIM_WRITE_FAILED: change.extend({ checkpointDigest: optional }),
   OUTPUT_RENDER_FAILED: z.object({ savedId: id }).strict(),
   // The failing publish stage, the OS error code, and the command's own temporary file when its removal failed.
-  OUTPUT_PUBLISH_FAILED: publishFailure, OUTPUT_PUBLISH_UNSUPPORTED: publishFailure, OUTPUT_EXISTS: publishFailure
+  OUTPUT_PUBLISH_FAILED: publishFailure, OUTPUT_PUBLISH_UNSUPPORTED: publishFailure, OUTPUT_EXISTS: publishFailure,
+  INPUT_UNREADABLE: z.object({ cause: optional }).strict()
 };
 const recoveryCodes = new Set(["OUTPUT_RENDER_FAILED", "ALREADY_EXISTS", "STEP_SUPERSEDED", "STEP_FINISHED", "REVISION_CONFLICT",
   "BUSINESS_RECEIPT_SAVE_FAILED", "BUSINESS_WRITE_RECOVERY_REQUIRED", "BUSINESS_WRITE_UNCONFIRMED", "SCHEMA_RECOVERY_REQUIRED", "EMBEDDED_CLAIM_WRITE_FAILED"]);

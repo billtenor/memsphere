@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { link, lstat, open, readFile, unlink } from "node:fs/promises";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, sep } from "node:path";
 import { validPublicCommand } from "../prompts/contracts/actions.js";
 import { cliCommand, commandFacts, savedResult } from "./output.js";
 import { convertFlowProcedureToGraph, type ProcedureFlowGraphNotice } from "../migration/procedure-flow-graph.js";
@@ -47,19 +47,14 @@ export async function migrateProcedureFlowGraphCommand(input: string, options: P
   try {
     sourceText = await readFile(input, "utf8");
   } catch (error) {
-    throw new ProcedureFlowGraphError("INPUT_UNREADABLE", `Cannot read ${input}`, undefined, { cause: error });
+    throw new ProcedureFlowGraphError("INPUT_UNREADABLE", `Cannot read ${input}`, { cause: errorCode(error) }, { cause: error });
   }
   await assertOutputAbsent(out);
 
   const result = convertFlowProcedureToGraph(sourceText);
   if (result.status === "blocked") {
     process.exitCode = 1;
-    const defect = result.issues.some(issue => issue.code === "conversion_defect");
-    const rerun = defect ? undefined : rerunCommand(input, out);
-    return commandFacts(() => ({
-      status: "blocked", input, issueCount: result.issues.length, issues: result.issues.map(publicIssue),
-      noticeCount: result.notices.length, notices: result.notices.map(publicNotice), ...(rerun ? { nextAction: rerun } : {})
-    }));
+    return commandFacts(() => blockedReceipt(result, input, out));
   }
   if (result.status === "skipped") {
     return commandFacts(() => ({
@@ -99,8 +94,9 @@ async function assertOutputAbsent(out: string): Promise<void> {
  */
 export async function publishNewFile(out: string, content: string, options: PublishOptions = {}): Promise<string | undefined> {
   const hooks = options.hooks ?? {};
-  // Fixed length, independent of the target name, so near-limit file names still publish.
-  const temporaryPath = join(dirname(out), `.migrate-${randomUUID()}.tmp`);
+  // Fixed length, independent of the target name, so near-limit file names still publish. The parent is taken
+  // verbatim (no normalisation of "..") so the kernel resolves it exactly like the target's own parent.
+  const temporaryPath = `${dirname(out)}${sep}.migrate-${randomUUID()}.tmp`;
   let created = false;
   try {
     const handle = await open(temporaryPath, "wx", 0o644).catch(error => { throw failure(error, "create", out); });
@@ -167,6 +163,19 @@ async function removeQuietly(path: string, hooks: PublishHooks): Promise<boolean
   }
 }
 
+/**
+ * The public receipt of a blocked conversion. Every issue is listed; the rerun action is offered only when fixing the
+ * input can help (no converter defect) and it forms a valid public command.
+ */
+export function blockedReceipt(result: { issues: ConversionIssue[]; notices: ProcedureFlowGraphNotice[] }, input: string, out: string) {
+  const defect = result.issues.some(issue => issue.code === "conversion_defect");
+  const rerun = defect ? undefined : rerunCommand(input, out);
+  return {
+    status: "blocked", input, issueCount: result.issues.length, issues: result.issues.map(publicIssue),
+    noticeCount: result.notices.length, notices: result.notices.map(publicNotice), ...(rerun ? { nextAction: rerun } : {})
+  };
+}
+
 /** The rerun action is offered only when it is a valid public command; issues are listed regardless. */
 function rerunCommand(input: string, out: string) {
   const command = cliCommand(["migrate", "procedure-flow-graph", optionSafe(input), "--out", optionSafe(out)]);
@@ -188,4 +197,3 @@ function publicNotice(notice: ProcedureFlowGraphNotice) {
 function isCode(error: unknown, code: string): boolean {
   return Boolean(error && typeof error === "object" && "code" in error && (error as { code?: unknown }).code === code);
 }
-

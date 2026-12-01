@@ -120,6 +120,70 @@ test("control flow: nested loops with a branch follow the given condition sequen
   });
 });
 
+test("control flow: a while inside a while runs each inner loop to completion before the outer condition is asked again", async t => {
+  const procedure = converted(`${header()}flow:
+  - !while
+    condition: ${cond("outer")}
+    do:
+      - ${act("prepare")}
+      - !while
+        condition: ${cond("inner")}
+        do: [${act("work")}]
+      - ${act("wrap")}
+  - ${act("done")}
+`);
+  const service = await graph(t);
+  await service.withGraph(async g => {
+    const run = await execute(g, procedure, { step_1: ["true", "true", "false"], step_1_do_2: ["true", "true", "false", "false"] });
+    assert.deepEqual(run.executed, [
+      "step_1", "step_1_do_1", "step_1_do_2", "step_1_do_2_do_1", "step_1_do_2", "step_1_do_2_do_1", "step_1_do_2", "step_1_do_3",
+      "step_1", "step_1_do_1", "step_1_do_2", "step_1_do_3",
+      "step_1", "step_2"
+    ]);
+    assert.deepEqual(g.ready(run.snapshot), []);
+    assert.equal(run.snapshot.steps.filter(step => step.source?.actionId === "step_2").length, 1);
+  });
+});
+
+test("control flow: a boolean Artifact ending a branch is ordinary output; the join continues whatever its value", async t => {
+  const procedure = converted(`${header()}flow:
+  - !if
+    condition: ${cond("first")}
+    then: [${cond("decide")}]
+    else: [${cond("fallback")}]
+  - ${act("between")}
+  - !if
+    condition: ${cond("again")}
+    then: [${act("yes")}]
+    else: [${act("no")}]
+`);
+  const service = await graph(t);
+  await service.withGraph(async g => {
+    assert.deepEqual((await execute(g, procedure, { step_1: ["true"], step_1_then_1: ["false"], step_3: ["true"] })).executed,
+      ["step_1", "step_1_then_1", "step_2", "step_3", "step_3_then_1"]);
+    const other = await execute(g, procedure, { step_1: ["false"], step_1_else_1: ["true"], step_3: ["false"] });
+    assert.deepEqual(other.executed, ["step_1", "step_1_else_1", "step_2", "step_3", "step_3_else_1"]);
+    assert.deepEqual(g.ready(other.snapshot), []);
+  });
+});
+
+test("control flow: a final Action directly followed by an if feeds the condition without an extra hop", async t => {
+  const procedure = converted(`${header()}flow:
+  - ${act("report", ", final: true")}
+  - !if
+    condition: ${cond("approve")}
+    then: [${act("ship")}]
+    else: [${act("rework")}]
+`);
+  const service = await graph(t);
+  await service.withGraph(async g => {
+    assert.deepEqual((await execute(g, procedure, { step_2: ["true"] })).executed, ["step_1", "step_2", "step_2_then_1"]);
+    const rejected = await execute(g, procedure, { step_2: ["false"] });
+    assert.deepEqual(rejected.executed, ["step_1", "step_2", "step_2_else_1"]);
+    assert.deepEqual(g.ready(rejected.snapshot), []);
+  });
+});
+
 test("conditions accept only JSON booleans; rejected answers keep the Step running without successors", async t => {
   const procedure = converted(`${header()}flow:\n  - !if\n    condition: ${cond("ok")}\n    then: [${act("t")}]\n`);
   const service = await graph(t);
@@ -147,7 +211,17 @@ async function flowAccepts(contract: CompiledArtifactContract, text: string): Pr
 async function graphAccepts(g: GraphRuntime, procedure: GraphProcedureMemory, text: string): Promise<boolean> {
   const start = await g.start({ name: "contract", procedure });
   await g.enter(start.run.id, start.steps[0].id);
-  return g.report(start.run.id, start.steps[0].id, { text }).then(() => true, () => false);
+  try {
+    await g.report(start.run.id, start.steps[0].id, { text });
+    return true;
+  } catch (error) {
+    // Only a content rejection counts as "not accepted": the payload parser raises an uncoded SyntaxError/TypeError,
+    // while Run-state problems carry a public code and must fail the test instead of passing as a rejection.
+    if ((error as { code?: unknown }).code !== undefined || !(error instanceof SyntaxError || error instanceof TypeError)) throw error;
+    const after = await g.snapshot(start.run.id);
+    assert.equal(after.steps.find(step => step.id === start.steps[0].id)!.status, "running");
+    return false;
+  }
 }
 
 test("contracts: graph accepts what flow accepted, except the Human-confirmed strict JSON differences", async t => {

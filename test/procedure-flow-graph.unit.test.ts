@@ -115,3 +115,19 @@ flow:
     "contract_unmappable flow[1].artifact"
   ]);
 });
+
+test("an invalid Artifact name or loop condition does not hide independent contract problems", () => {
+  const codes = (flow: string) => {
+    const result = convertFlowProcedureToGraph(`!procedure
+syntax: memsphere-20261027-stable
+names: [sample-flow]
+defines: [A sample]
+flow:
+${flow}`);
+    return result.issues.map(issue => `${issue.code} ${issue.path}`);
+  };
+  assert.deepEqual(codes("  - !action { action: A, artifact: !artifact { name: null, type: array, format: json } }\n"),
+    ["invalid_flow_input flow[1].artifact.name", "contract_unmappable flow[1].artifact"]);
+  assert.deepEqual(codes("  - !while\n    condition: not-an-action\n    do:\n      - !action { action: A, artifact: !artifact { name: rows, type: array, format: json } }\n"),
+    ["invalid_flow_input flow[1].condition", "contract_unmappable flow[1].do[1].artifact"]);
+});

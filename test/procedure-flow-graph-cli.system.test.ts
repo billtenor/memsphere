@@ -144,7 +144,8 @@ test("errors: a missing --out, an existing --out for any input, and an unreadabl
   }
   assert.equal(await readFile(w.file("taken.yaml"), "utf8"), "existing\n");
   const absent = await w.cli(["migrate", "procedure-flow-graph", "absent.yaml", "--out", "new.yaml", "--output", "json"]);
-  assert.match(absent.stderr, /INPUT_UNREADABLE/);
+  const unreadable = JSON.parse(absent.stderr).error;
+  assert.deepEqual({ code: unreadable.code, cause: unreadable.details?.cause }, { code: "INPUT_UNREADABLE", cause: "ENOENT" });
   await assertAbsent(w.file("new.yaml"));
   assert.doesNotMatch(absent.stderr, /INTERNAL_ERROR/);
 });
