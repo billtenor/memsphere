@@ -20,7 +20,8 @@ async function fixture(t: TestContext) {
   const old = await service.start("old");
   await service.finish(replayB.id); await service.archive(replayB.id);
   const config = (host: string): MemsphereConfig => ({ configPath: join(f.root, "config.json"), scopeRoot: f.root, memoryRoot: join(f.root, "memory"),
-    reviewsRoot: join(f.root, "reviews"), runsRoot: join(f.root, "runs"), archiveRoot: join(f.root, "archives"), view: { host, port: 0 } });
+    reviewsRoot: join(f.root, "reviews"), runsRoot: join(f.root, "runs"), archiveRoot: join(f.root, "archives"), view: { host, port: 0 },
+    project: { name: "memsphere", store: { type: "managed", branch: "master", published_revision: "fixture" }, mounted: [] } } as MemsphereConfig);
   return { service, ids: { business: business.id, authoring: authoring.id, replayA: replayA.id, replayB: replayB.id, old: old.id }, config };
 }
 

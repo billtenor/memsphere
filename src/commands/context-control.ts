@@ -1,6 +1,6 @@
 import { artifactImpact, artifactItems, emitExplorationStep, explorationReceipt, lightReviewDetail,
   lightReviewPage, previewResult, publicLightReview, runReference } from "./exploration-output.js";
-import { filterRuns, parseRunListFilter, runListFilterScope, type RunListRow } from "../context_control/run-query.js";
+import { filterRuns, isFilterEmpty, parseRunListFilter, runListFilterScope, type RunListRow } from "../context_control/run-query.js";
 import { runPurposeView } from "../context_control/purpose.js";
 import type { RunClassification } from "../context_control/purpose.js";
 import { invalidCliOptions } from "./cli-errors.js";
@@ -481,6 +481,8 @@ export async function contextRunList(options: object) {
     // Uncategorized is the default; omit it to keep the list within its output budget.
     ...(runPurposeView(run) === "uncategorized" ? {} : { purpose: runPurposeView(run) })
   })), { limit: o.limit, cursor: o.cursor }, { command: "run.status", scope: { project: config.project?.name ?? null }, filters: runListFilterScope(filter) }, "summary");
-  return commandFacts(() => runPageSchema.parse({ runs: page.items, total: filtered.length, nextCursor: page.nextCursor }), { locale: config.language });
+  // The total adds information only for a filtered or paginated list; an unfiltered single page already shows every Run.
+  const total = page.nextCursor || !isFilterEmpty(filter) ? { total: filtered.length } : {};
+  return commandFacts(() => runPageSchema.parse({ runs: page.items, ...total, nextCursor: page.nextCursor }), { locale: config.language });
 
 }

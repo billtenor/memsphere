@@ -2913,8 +2913,8 @@
     },
     "cli-run-status-7": {
       "runs": "[{name:string,purpose?:string,runId:string,status:string}]",
-      "total": "int",
-      "nextCursor?": "string"
+      "nextCursor?": "string",
+      "total?": "int"
     },
     "cli-run-enter-1": {
       "runId": "string",
