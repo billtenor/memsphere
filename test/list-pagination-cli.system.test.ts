@@ -15,7 +15,7 @@ import { parse } from "yaml";
 import { runGit } from "../src/git.js";
 import { resolveWorkspaceIdentity } from "../src/project/workspace.js";
 import { currentMemorySyntax } from "../src/memory/syntax.js";
-import { createAgentReviewCliRuntime } from "../src/acp/cli-runtime.js";
+import { sharedAgentReviewCliRuntime } from "./helpers/agent-review-cli-runtime.js";
 
 const cliPath = resolve("dist/cli.js");
 const json = (value: unknown) => JSON.stringify(value, null, 2);
@@ -263,7 +263,7 @@ test("Store creation reports invalid configuration as JSON field diagnostics wit
 
 test("Reviewer Memory pagination stays on the frozen Run and rejects another Session Project or Run", async () => {
   const f = await fixture();
-  const runtime = await createAgentReviewCliRuntime({ nodeExecutable: process.execPath, cliEntrypoint: cliPath });
+  const runtime = await sharedAgentReviewCliRuntime(cliPath);
   try {
     const session = await reviewerSessionEnvironment(f.project, f.env.MEMSPHERE_HOME!, f.workspace);
     const runId = session.MEMSPHERE_REVIEW_RUN_ID;

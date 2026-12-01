@@ -18,6 +18,19 @@ import { failure } from "../context_control/errors.js";
 import { currentCommandState, releaseCommandTarget, type CommandStateRow } from "../home/command-state-store.js";
 
 export type ReviewNodeOptions = { run?: string; review?: string; assignment?: string; node?: string; comment?: string; all?: boolean; artifact?: string; artifactFile?: string; output?: "text" | "json"; sessionRow?: CommandStateRow };
+/**
+ * Resolve a node command's content from exactly one of `--artifact` or
+ * `--artifact-file`, before any Review state is read. Read-only commands and
+ * comment deletion accept no content. Both sources yield the same JSON value.
+ */
+export async function reviewNodeInput(operation: string, options: Pick<ReviewNodeOptions, "artifact" | "artifactFile">, read: (path: string) => Promise<string> = path => readFile(path, "utf8")): Promise<unknown> {
+  if (["show", "list", "comment-delete"].includes(operation)) {
+    if (options.artifact !== undefined || options.artifactFile !== undefined) throw invalidCliOptions("not_allowed", "--artifact", "--artifact-file");
+    return undefined;
+  }
+  if ((options.artifact !== undefined) === (options.artifactFile !== undefined)) throw invalidCliOptions("exactly_one_required", "--artifact", "--artifact-file");
+  return JSON.parse(options.artifact ?? await read(options.artifactFile!));
+}
 export async function reviewNodeCommand(operation: string, options: ReviewNodeOptions, scope?: ContextCommandScope) {
   for (const key of ["vote", "summary", "summaryFile", "body", "bodyFile", "bodyStdin", "severity", "target", "sourceHash", "submissionId", "context"]) {
     if ((options as Record<string, unknown>)[key] !== undefined) throw invalidCliOptions("use_artifact", "--artifact", "--artifact-file");
@@ -27,10 +40,7 @@ export async function reviewNodeCommand(operation: string, options: ReviewNodeOp
   if (!binding && (!options.run || !options.review || options.assignment)) throw failure("INVALID_ARGUMENT", "Specify an exploration Run and Review");
   const reading = ["show", "list"].includes(operation);
   if (options.node && options.all) throw invalidCliOptions("mutually_exclusive", "--node", "--all");
-  if (reading || operation === "comment-delete") {
-    if (options.artifact !== undefined || options.artifactFile !== undefined) throw invalidCliOptions("not_allowed", "--artifact", "--artifact-file");
-  } else if ((options.artifact !== undefined) === (options.artifactFile !== undefined)) throw invalidCliOptions("exactly_one_required", "--artifact", "--artifact-file");
-  const input = reading || operation === "comment-delete" ? undefined : JSON.parse(options.artifact ?? await readFile(options.artifactFile!, "utf8"));
+  const input = await reviewNodeInput(operation, options);
   if (!binding) { return explorationReviewNodes(operation, options, input, scope); }
   const context = await boundReviewNodeContext();
   setReviewerOutputProtocol(isModelReviewHandle(context.review.id) ? "graph" : "flow");

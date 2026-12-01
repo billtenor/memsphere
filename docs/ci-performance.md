@@ -23,7 +23,7 @@
 
 测试发现、排除清单、分类、矩阵与覆盖回归均受 CI change guard 保护。增加排除项需要审查，新增普通测试不需要编辑 CI 文件。full 不应用默认排除清单，保持三平台全量验证。
 
-两个 profile 保留不同的触发、取消、门禁和时间标准：default 测试及打包 job 上限为 5 分钟，full 为 20 分钟；其他辅助 job 保持现有超时。整体排队时间不作为测试失败条件，测试失败或 job 超时均不得视为通过。
+两个 profile 保留不同的触发、取消、门禁和时间标准：default 测试 job 上限为 5 分钟；full 中与 default 相同的平台/套件仍为 5 分钟，仅 full 新增的作业（macOS/Windows 普通集成、系统与端到端分片、Windows 打包）为 30 分钟；其他辅助 job 保持现有超时。整体排队时间不作为测试失败条件，测试失败或 job 超时均不得视为通过。
 
 ### 升级测试的契约与层级
 
@@ -46,7 +46,7 @@ CLI 边界、真实 Git/worktree、失败回滚、用户定制内容与重试保
 
 POSIX 上每份测试拥有独立进程组；取消时通过进程树快照识别 Playwright 等另建的进程组，只向本次 runner 的组发送信号。保留最多2秒的退出清理窗口，仍存活的进程组强制回收，并确认已退出。Windows 使用进程树快照和原生 taskkill 回收；退出确认同时核对启动时间，避免把已复用的 PID 当作原进程仍未退出。清理窗口只用于取消回收，不是工具或测试执行超时。
 
-文件执行次数和相对 full 的执行降幅仅作观察数据，不作为通过门禁；新增测试不应因文件数量增长而被拒绝。default 每个 job 上限保持5分钟，full 的测试和 Windows 打包 job 上限保持20分钟；其他辅助 job 保留现有不超过5分钟的上限。执行时限由 GitHub 原生 job 超时控制，仓库测试保留对应配置断言。full 完整覆盖、default 固定排除及同一平台不重复执行的校验继续保留。
+文件执行次数和相对 full 的执行降幅仅作观察数据，不作为通过门禁；新增测试不应因文件数量增长而被拒绝。default 每个 job 上限保持5分钟，仅 full 新增的测试和 Windows 打包 job 上限为30分钟；其他辅助 job 保留现有不超过5分钟的上限。执行时限由 GitHub 原生 job 超时控制，仓库测试保留对应配置断言。full 完整覆盖、default 固定排除及同一平台不重复执行的校验继续保留。
 
 `test/ci/test-runner.test.ts` 使用原样 runner 副本与真实 Chromium 验证正常完成、SIGINT 取消及并发 SIGTERM 取消。受控 HTTP/IPC 握手确认浏览器和拒绝正常退出的子进程已经启动，取消后通过 OS 进程表检查所有已观测后代均退出、后续测试未调度、临时 Home 已删除。测试不依赖固定 sleep。Windows 用受控预加载 IPC 触发同一信号处理器，实际树回收仍执行原生 Windows 路径；不把它描述为 Windows 控制台按键测试。
 
@@ -80,7 +80,7 @@ gh run watch <run-id> --exit-status
 
 必须核验run的head SHA为目标提交；仅看到某次历史full通过不足以证明当前版本可发布。发布前待发布SHA必须具备成功的full记录，失败或缺失不得声明可发布。当前没有自动发布流水线，此项是维护者的发布要求，不宣称已建立平台强制发布门禁。
 
-full复用既有17个suite行：Linux4、macOS5、Windows8，再加Windows打包。每个OS对所有保留文件恰好执行一次；各行原有2–4文件进程数不变，full测试/打包job采用20分钟有界超时，full汇总job采用5分钟。它验证跨平台质量，没有整条workflow五分钟预算。正常执行远低于20分钟；额外余量容纳已观察到的runner收尾长尾，不改变测试失败结果。`Full cross-platform regression`必须等全部测试/打包成功才成功。
+full 按层生成作业（当前矩阵以 `scripts/ci/README.md` 为准）：单元、模块、按职责分组的集成，系统层按平台分片（Linux 3、macOS 2、Windows 4），再加 Windows 打包。每个OS对所有保留文件恰好执行一次；各作业按 runner CPU 数并发文件，仅 full 新增的作业采用30分钟有界超时，full汇总job采用5分钟。系统层分片前单个 Windows 作业需21–30分钟，分片使单个作业回到明显低于时限的范围，但不减少总计算量；总量由测试设计控制，并由 full 的耗时观察报告暴露增长。`Full cross-platform regression`必须等全部测试/打包成功才成功。
 
 default按PR号或ref分组，继续取消同目标旧default运行。full按run ID独立分组且不取消，保证连续master push不会挤掉旧pending full，与default互不取消。bootstrap独立，不能提供full证明。合入后 full 验证实际 master 提交，失败阻拦后续 PR，修复PR可手动验证其自身full再解锁。无合入时不主动检测依赖或runner变化，仍可手动触发full。full触发自身失败也必须处理。
 

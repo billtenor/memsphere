@@ -9,7 +9,7 @@ import { managedProjectFixture } from "./project.js";
 import { runGit } from "../../src/git.js";
 import { editMemories, publishMemoryChange, renameMemory, validateMemoryChange } from "../../src/memory/changeset.js";
 import { readProjectRegistry } from "../../src/project/registry.js";
-import { createAgentReviewCliRuntime } from "../../src/acp/cli-runtime.js";
+import { sharedAgentReviewCliRuntime } from "./agent-review-cli-runtime.js";
 import { invokeCliModule } from "./cli-module.js";
 import type { SpawnSyncReturns } from "node:child_process";
 
@@ -27,7 +27,7 @@ export async function changeShowFixture(t: test.TestContext) {
   const root = await mkdtemp(join(tmpdir(), "memsphere-change-show-"));
   const workspace = join(root, "workspace"), home = join(root, "home");
   const saved = { cwd: process.cwd(), home: process.env.MEMSPHERE_HOME, project: process.env.MEMSPHERE_PROJECT, git: process.env.GIT_CONFIG_GLOBAL };
-  const runtime = await createAgentReviewCliRuntime({ nodeExecutable: process.execPath, cliEntrypoint: cli });
+  const runtime = await sharedAgentReviewCliRuntime(cli);
   const cleanups: Array<() => Promise<void>> = [];
   const beforeCleanup = (cleanup: () => Promise<void>) => { cleanups.push(cleanup); };
   t.after(async () => {
