@@ -111,6 +111,8 @@ export const enViewMessages = {
   "settings.storeSetWillDeactivate": "Will also deactivate: {ids}",
   "settings.storeSetWarnings": "Runtime warnings (do not block)",
   "settings.storeSetPreviewButton": "Preview",
+  "settings.storeSetRendered": "Rendered Stores",
+  "settings.storeSetNoMembers": "No members.",
   "settings.storeSetRemoveConfirm": "Remove StoreSet {id}? Only the definition is removed; no data is deleted.",
   "settings.storeSetDone": "StoreSet updated.",
   "settings.storeSetStale": "The configuration changed; the preview was refreshed. Confirm again.",

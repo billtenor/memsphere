@@ -90,6 +90,8 @@ export const zhCNViewMessages = {
   "settings.storeSetWillDeactivate": "将一并停用：{ids}",
   "settings.storeSetWarnings": "运行时警告（不阻止执行）",
   "settings.storeSetPreviewButton": "预览",
+  "settings.storeSetRendered": "渲染结果",
+  "settings.storeSetNoMembers": "没有成员。",
   "settings.storeSetRemoveConfirm": "删除 StoreSet {id}？只删除定义，不删除任何数据。",
   "settings.storeSetDone": "StoreSet 已更新。",
   "settings.storeSetStale": "配置已变化，已刷新预览，请重新确认。",

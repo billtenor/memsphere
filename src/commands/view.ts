@@ -3007,7 +3007,7 @@ async function handleStoreSetSettings(url: URL, request: IncomingMessage, respon
   const document = await readCurrentProjectSettingsDocument(config);
   if (!document) { sendJson(response, 404, { code: "project_unavailable", error: "No Project is currently selected" }); return; }
   const root = document.scopeRoot;
-  const { listStoreSets, renderStoreSet } = await import("../project/store-sets/definitions.js");
+  const { listStoreSets, renderStoreSet, validateStoreSetDefinition } = await import("../project/store-sets/definitions.js");
   const { previewStoreSet, executeStoreSet } = await import("../project/store-sets/activation.js");
   const { createActivationDeps } = await import("../project/store-sets/runtime-deps.js");
   const { placementHook } = await import("../project/store-sets/bootstrap.js");
@@ -3023,22 +3023,37 @@ async function handleStoreSetSettings(url: URL, request: IncomingMessage, respon
     sendJson(response, status, { code, error: error instanceof Error ? error.message : String(error), ...(details !== undefined ? { details } : {}) });
   };
   try {
+    const renderedMembers = async (definition: Parameters<typeof renderStoreSet>[0], vars: Parameters<typeof renderStoreSet>[1]) =>
+      Promise.all(Object.entries(renderStoreSet(definition, vars).members).map(async ([storeId, member]) => member.ok
+        ? { storeId, factory: member.binding.factory, model: member.binding.model, kind: member.binding.kind, location: await locationIdOf(root, member.binding) }
+        : { storeId, missing: member.missing, ...(member.error ? { error: member.error.message } : {}) }));
     if (url.pathname === "/api/settings/project/store-sets" && request.method === "GET") {
       const project = await readBusinessProject(root);
       const effective = resolveEffectiveBindings(project);
       const items = await Promise.all(listStoreSets(project).map(async entry => {
         const active = project.activeStoreSets?.[entry.id];
-        const rendered = renderStoreSet(entry.definition, (active?.vars ?? {}) as never);
-        const members = await Promise.all(Object.entries(rendered.members).map(async ([storeId, member]) => member.ok
-          ? { storeId, factory: member.binding.factory, model: member.binding.model, kind: member.binding.kind, location: await locationIdOf(root, member.binding) }
-          : { storeId, missing: member.missing, ...(member.error ? { error: member.error.message } : {}) }));
+        const members = await renderedMembers(entry.definition, (active?.vars ?? {}) as never);
         return { id: entry.id, builtin: entry.builtin, active: Boolean(active), definition: entry.definition, parameters: active?.vars ?? {}, members };
       }));
       const bindings = [...effective.bindings.values()].map(item => ({ storeId: item.id, source: item.source }));
       sendJson(response, 200, { items, bindings, lastOperation: project.lastBindingOperation ? { opId: project.lastBindingOperation.opId, kind: project.lastBindingOperation.kind, at: project.lastBindingOperation.at } : null });
       return;
     }
-    const body = await readJsonBody<{ request?: unknown; confirm?: unknown }>(request, 128 * 1024);
+    const body = await readJsonBody<{ request?: unknown; confirm?: unknown; definition?: unknown }>(request, 128 * 1024);
+    // Read-only rendering of an unsaved definition for the editor; nothing is written.
+    if (url.pathname === "/api/settings/project/store-sets/render" && request.method === "POST") {
+      // An invalid draft is an ordinary render result while typing, not a failed request.
+      let definition;
+      try { definition = validateStoreSetDefinition("draft", body.definition); }
+      catch (error) {
+        const { code, details } = error as { code?: string; details?: unknown };
+        if (!code?.startsWith("STORE_SET_") && !code?.startsWith("TEMPLATE_")) throw error;
+        sendJson(response, 200, { invalid: { code, error: error instanceof Error ? error.message : String(error), ...(details !== undefined ? { details } : {}) } });
+        return;
+      }
+      sendJson(response, 200, { members: await renderedMembers(definition, {} as never) });
+      return;
+    }
     const storeSetRequest = body.request as Parameters<typeof previewStoreSet>[2];
     if (!storeSetRequest || typeof storeSetRequest !== "object" || typeof (storeSetRequest as { storeSetId?: unknown }).storeSetId !== "string") {
       sendJson(response, 400, { code: "invalid_request", error: "request with kind and storeSetId is required" });

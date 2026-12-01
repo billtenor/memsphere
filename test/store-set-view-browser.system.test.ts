@@ -1,0 +1,106 @@
+// Real View service and browser over a migrated Project: StoreSet settings flows.
+import assert from "node:assert/strict";
+import type { AddressInfo } from "node:net";
+import test, { type TestContext } from "node:test";
+import type { Page } from "playwright";
+import { browserScope, type TestBrowser } from "./helpers/browser.js";
+import { migratedFixture } from "./helpers/store-set-cli.js";
+import { readProjectConfig } from "../src/config.js";
+import { createViewServer } from "../src/commands/view.js";
+import { createBusinessStore } from "../src/project/business-stores.js";
+import { executeStoreSet, previewStoreSet, type StoreSetRequest } from "../src/project/store-sets/activation.js";
+import { createActivationDeps } from "../src/project/store-sets/runtime-deps.js";
+import { readBusinessProject } from "../src/project/business-stores.js";
+
+const set = (members: Record<string, string>, directory = "data/{{name}}") => ({
+  template: { factory: "memsphere/filesystem-json", model: "record.json", config: { directory } },
+  members: Object.fromEntries(Object.entries(members).map(([id, name]) => [id, name ? { name } : {}]))
+});
+
+async function withStoreSetPage(t: TestContext, check: (page: Page, root: string) => Promise<void>) {
+  const f = await migratedFixture(t, { "record.json": { type: "object" } });
+  const deps = createActivationDeps();
+  const apply = async (request: StoreSetRequest) => executeStoreSet({}, f.root, request, (await previewStoreSet({}, f.root, request, deps)).preview.digest, deps);
+  await executeStoreSet({}, f.root, { kind: "create", storeSetId: "ab", definition: set({ "biz/a": "ab-a", "biz/b": "ab-b" }) }, undefined, deps);
+  await executeStoreSet({}, f.root, { kind: "create", storeSetId: "aonly", definition: set({ "biz/a": "only-a" }) }, undefined, deps);
+  await executeStoreSet({}, f.root, { kind: "create", storeSetId: "param", definition: set({ "biz/p": "" }, "data/{{dir}}") }, undefined, deps);
+  await apply({ kind: "activate", storeSetId: "ab" });
+  const server = createViewServer(await readProjectConfig("test-project", f.home));
+  await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
+  let browser: TestBrowser | undefined;
+  try {
+    browser = await browserScope();
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } }); page.setDefaultTimeout(15000);
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.goto(`http://127.0.0.1:${(server.address() as AddressInfo).port}/projects/test-project/settings/stores`);
+    await page.locator('[data-store-set="ab"]').waitFor();
+    await check(page, f.root);
+    assert.deepEqual(errors, []);
+  } finally { try { await browser?.close(); } finally { await new Promise<void>(resolve => server.close(() => resolve())); } }
+}
+const card = (page: Page, id: string) => page.locator(`[data-store-set="${id}"]`);
+const panel = (page: Page) => page.locator("[data-storeset-panel]");
+const active = async (root: string) => Object.keys((await readBusinessProject(root)).activeStoreSets ?? {}).sort();
+
+test("switching from a set providing A and B to one providing only A previews B as unbound before confirming", { timeout: 60000 }, async t => {
+  await withStoreSetPage(t, async (page, root) => {
+    await card(page, "aonly").getByRole("button", { name: "生效", exact: true }).click();
+    assert.equal(await page.locator('[data-storeset-replace="ab"]').isChecked(), true, "the conflicting set is preselected");
+    assert.equal(await page.locator('[data-action="storeset-confirm"]').isDisabled(), true, "confirmation needs a preview");
+    await page.locator('[data-action="storeset-preview"]').click();
+    await panel(page).getByText("biz/b: fs:rel:data/ab-b → 解除绑定").waitFor();
+    await panel(page).getByText("将一并停用：ab").waitFor();
+    assert.deepEqual(await active(root), ["ab", "context_control-local"], "preview writes nothing");
+    await page.locator('[data-action="storeset-confirm"]').click();
+    await card(page, "aonly").getByText("生效中").waitFor();
+    assert.deepEqual(await active(root), ["aonly", "context_control-local"]);
+  });
+});
+
+test("activation parameters typed in the dialog reach the preview and the saved activation", { timeout: 60000 }, async t => {
+  await withStoreSetPage(t, async (page, root) => {
+    await card(page, "param").getByRole("button", { name: "生效", exact: true }).click();
+    await page.locator("#storeset-params").fill(JSON.stringify({ dir: "typed" }));
+    await page.locator('[data-action="storeset-preview"]').click();
+    await panel(page).getByText("biz/p: — → fs:rel:data/typed").waitFor();
+    await page.locator('[data-action="storeset-confirm"]').click();
+    await card(page, "param").getByText("生效中").waitFor();
+    assert.deepEqual((await readBusinessProject(root)).activeStoreSets?.param?.vars, { dir: "typed" });
+  });
+});
+
+test("editing an active set renders the draft live, names invalid fields and requires a preview before saving", { timeout: 60000 }, async t => {
+  await withStoreSetPage(t, async (page, root) => {
+    await card(page, "ab").getByRole("button", { name: "编辑", exact: true }).click();
+    const editor = page.locator("#storeset-definition"), rendered = page.locator("[data-storeset-render]");
+    await rendered.getByText("fs:rel:data/ab-a").waitFor();
+    const invalid = set({ "biz/a": "ab-a", "biz/b": "ab-b" }) as { template: Record<string, unknown> };
+    await editor.fill(JSON.stringify({ ...invalid, template: { ...invalid.template, kind: "value" } }));
+    await rendered.getByText(/template: .*kind/).waitFor();
+    await editor.fill(JSON.stringify(set({ "biz/a": "ab-a", "biz/b": "ab-b", "biz/c": "ab-c" })));
+    await rendered.getByText("fs:rel:data/ab-c").waitFor();
+    assert.equal(await page.locator('[data-action="storeset-confirm"]').isDisabled(), true, "an active set is saved only after a preview");
+    await page.locator('[data-action="storeset-preview"]').click();
+    await panel(page).getByText("biz/c: — → fs:rel:data/ab-c").waitFor();
+    assert.equal((await readBusinessProject(root)).storeSets?.ab?.members["biz/c"], undefined, "nothing is saved before confirmation");
+    await page.locator('[data-action="storeset-confirm"]').click();
+    await card(page, "ab").getByText("biz/c").waitFor();
+    assert.deepEqual((await readBusinessProject(root)).storeSets?.ab?.members["biz/c"], { name: "ab-c" });
+  });
+});
+
+test("a configuration change after the preview refreshes it and asks for confirmation again", { timeout: 60000 }, async t => {
+  await withStoreSetPage(t, async (page, root) => {
+    await card(page, "ab").getByRole("button", { name: "停用", exact: true }).click();
+    await page.locator('[data-action="storeset-preview"]').click();
+    await panel(page).getByText("影响预览").waitFor();
+    await createBusinessStore({}, root, "side", { model: "record.json", kind: "value", factory: "memsphere/filesystem-json", config: { directory: "data/side" } });
+    await page.locator('[data-action="storeset-confirm"]').click();
+    await panel(page).getByText("配置已变化，已刷新预览，请重新确认。").waitFor();
+    assert.deepEqual(await active(root), ["ab", "context_control-local"], "the stale confirmation wrote nothing");
+    await page.locator('[data-action="storeset-confirm"]').click();
+    await panel(page).waitFor({ state: "detached" });
+    assert.deepEqual(await active(root), ["context_control-local"]);
+  });
+});
