@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { parse } from "yaml";
-import { ACTIONS_APP_ID, CONTEXT, REPOSITORY, WORKFLOW_ID, decideHealth, requiredCheckRules } from "../../scripts/ci/full-health.mjs";
+import { ACTIONS_APP_ID, CONTEXT, REPOSITORY, WORKFLOW_ID, createApi, decideHealth, fullEvidence, requiredCheckRules } from "../../scripts/ci/full-health.mjs";
 
 const master = "b".repeat(40);
 
@@ -77,4 +77,28 @@ test("Publisher always checks out trusted master, uses minimal permissions and n
   assert.equal(ci.on.workflow_dispatch.inputs.reviewed_sha, undefined);
   assert.equal(ci.permissions.statuses, undefined);
   assert.equal(ci.jobs.plan.if, undefined);
+});
+
+test("attempt job pagination reads the final page and fails closed on missing or duplicate evidence", async () => {
+  const summary = { name: "Full cross-platform regression", status: "completed", conclusion: "success" };
+  for (const mode of ["complete", "missing", "duplicate", "request-error"]) {
+    const calls: string[] = [];
+    const api = createApi({ token: "fixture", fetchImpl: async url => {
+      const path = new URL(url);
+      assert.match(path.pathname, /\/actions\/runs\/42\/attempts\/2\/jobs$/);
+      assert.equal(path.searchParams.get("per_page"), "20");
+      const page = Number(path.searchParams.get("page"));
+      calls.push(String(page));
+      if (mode === "request-error" && page === 3) return new Response(null, { status: 502 });
+      const jobs: { name: string }[] = Array.from({ length: page === 4 ? 3 : 20 },
+        (_, id) => ({ id: page * 20 + id, name: "other job" }));
+      if (page === 4 && mode !== "missing") jobs.push(summary);
+      if (page === 4 && mode === "duplicate") jobs.push(summary);
+      return Response.json({ jobs });
+    } });
+    const result = fullEvidence(api, run(42, master, { run_attempt: 2 }));
+    if (mode === "request-error") await assert.rejects(result, /HTTP 502/);
+    else assert.equal((await result)?.state, mode === "complete" ? "success" : "failure");
+    assert.deepEqual(calls, mode === "request-error" ? ["1", "2", "3"] : ["1", "2", "3", "4"]);
+  }
 });
