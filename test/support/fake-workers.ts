@@ -5,7 +5,8 @@ import type { RewindWorker } from "../../src/context_control/types.js";
 /** Observations supplied by a scenario; does not simulate kernel ownership rules. */
 export class FakeWorkers implements WorkerRuntime {
   readonly pid = 90001;
-  readonly platform: NodeJS.Platform = "linux";
+  /** Scenarios may select an untracked platform (win32) to exercise cooperative cancellation. */
+  platform: NodeJS.Platform = "linux";
   readonly identities = new Map<number, ProcessIdentity>();
   readonly stopped: RewindWorker[] = [];
   readonly terminated: number[] = [];

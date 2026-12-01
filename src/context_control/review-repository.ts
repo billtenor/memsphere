@@ -251,7 +251,7 @@ async function mutateAttempt(input: AttemptInput, change: (review: Review, attem
   });
   return agentContext(input);
 }
-export async function claimArtifactReviewAgentAssignment(input: Omit<Parameters<typeof legacy.claimArtifactReviewAgentAssignment>[0], "workerPid"> & { workerPid?: number; workerJob?: string }) {
+export async function claimArtifactReviewAgentAssignment(input: Omit<Parameters<typeof legacy.claimArtifactReviewAgentAssignment>[0], "workerPid"> & { workerPid?: number }) {
   if (!isModelReviewHandle(input.reviewId)) {
     if (input.workerPid === undefined) throw failure("INVALID_ARGUMENT", "Legacy worker PID required");
     return legacy.claimArtifactReviewAgentAssignment({ ...input, workerPid: input.workerPid });
@@ -271,11 +271,6 @@ export async function claimArtifactReviewAgentAssignment(input: Omit<Parameters<
       attempt.workerPid = input.workerPid;
       const identity = await runtime.workers.captureIdentity(input.workerPid);
       if (identity) attempt.workerIdentity = identity;
-    }
-    if (input.workerJob) {
-      if (input.workerPid !== runtime.workers.pid || runtime.workers.platform !== "win32" || !attempt.workerIdentity)
-        throw failure("PROCESS_IDENTITY_UNAVAILABLE", "Only the enrolled Windows worker may register its job");
-      attempt.workerJob = input.workerJob;
     }
     attemptId = attempt.id; review.status = "running"; review.startedAt ??= attempt.startedAt;
   });
@@ -326,7 +321,7 @@ export async function failArtifactReviewAgentAssignment(input: Parameters<typeof
   const context = await agentContext(input);
   if (context.assignment.status === "submitted") return context;
   return mutateAttempt(input, (_r, a, now) => {
-    if (input.failure.code === "worker_spawn_failed") { delete a.workerPid; delete a.workerIdentity; delete a.workerJob; }
+    if (input.failure.code === "worker_spawn_failed") { delete a.workerPid; delete a.workerIdentity; }
     a.completion = { kind: "failed", at: now(), failure: input.failure, ...(input.stopReason ? { stopReason: input.stopReason } : {}) };
   });
 }

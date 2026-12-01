@@ -7,7 +7,6 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import test from "node:test";
 import { get_encoding } from "tiktoken";
-import { inspectWindowsReviewJob } from "../src/context_control/windows-review-job.js";
 import { daemonStatus, stopDaemon } from "../src/daemon/service.js";
 import { openContextControl } from "../src/project/context-control.js";
 import { stripRunnerEnvironment } from "../src/runner/agent-types.js";
@@ -78,23 +77,19 @@ test("a Schema author receives the original Review wakeup, verifies the saved ca
     },
     async () => {
       if (process.platform === "win32" && activeRun) {
+        // A live Worker keeps its working directory open on Windows. It records
+        // its outcome before exiting; then wait for the process itself.
         const runId = activeRun;
         const signal = AbortSignal.timeout(20_000);
-        let review = await readerReview(runId);
-        while (review?.attempts?.at(-1) && !review.attempts.at(-1)?.workerJob && !review.attempts.at(-1)?.completion) {
+        let attempt = (await readerReview(runId))?.attempts?.at(-1);
+        while (attempt && !attempt.completion) {
           await delay(50, undefined, { signal });
-          review = await readerReview(runId);
+          attempt = (await readerReview(runId))?.attempts?.at(-1);
         }
-        const job = review?.attempts?.at(-1)?.workerJob;
-        if (job) {
-          while ((await inspectWindowsReviewJob(job)).exists) await delay(50, undefined, { signal });
-          const members = (await readerReview(runId))?.attempts?.at(-1)?.workerMembers ?? [];
-          if (members.length) {
-            const processes = await observeProcesses();
-            processes.rememberSnapshot(...members);
-            const pids = members.map(member => member.pid);
-            while ((await processes.alive(...pids)).some(Boolean)) await delay(50, undefined, { signal });
-          }
+        if (attempt?.workerPid) {
+          const processes = await observeProcesses();
+          const live = await processes.remember(attempt.workerPid).then(() => true, () => false);
+          while (live && (await processes.alive(attempt.workerPid))[0]) await delay(50, undefined, { signal });
         }
       }
     },
