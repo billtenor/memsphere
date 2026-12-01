@@ -25,6 +25,8 @@ const uniqueRefs = (refs: Ref[]) => [...new Map(refs.map(r => [refKey(r), r])).v
 
 /** Domain writes and recovery use each ValueStore record's uniqueness and CAS. */
 export class ContextControl {
+  /** Read accounting is best-effort; it gives up after this budget instead of delaying the read. */
+  readAccountingBudgetMs = 1000;
   constructor(readonly stores: Stores, private readonly contentReader: ContentReader, readonly runtime: ContextRuntime = systemContextRuntime, private readonly business?: GraphBusinessStores) {}
   /** Graph operations share the same model Stores. */
   async withGraph<T>(action: (runtime: GraphRuntime) => Promise<T>): Promise<T> {
@@ -488,7 +490,7 @@ export class ContextControl {
     if (e.runId !== runId) throw failure("INVALID_STATE", "External Run mismatch"); return { ...await this.body(e), source: e.source };
   }
   async recordRead(runId: string, targetId: string, source: Ref): Promise<string[]> {
-    const signal = AbortSignal.timeout(1000); const context = { signal };
+    const signal = AbortSignal.timeout(this.readAccountingBudgetMs); const context = { signal };
     try {
       await this.running(runId, context);
       const a = (await this.require<Artifact>("artifact", runId, targetId, context)).value;
