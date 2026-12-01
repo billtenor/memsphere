@@ -1,9 +1,45 @@
 import { dataReadFields } from "../data-read.js";
-import { bool, content, integer, list, map, number, oneOf, text } from "./types.js";
+import { action, bool, content, integer, list, map, number, object, oneOf, text } from "./types.js";
 import { publicDataListEntryItem, publicDataStoreListEntryItem, publicDataStoreReadCapabilities } from "./fields.js";
 import { receipt } from "./types.js";
 
+const storeSetLocation = object({ source: text, location: text });
+const storeSetChange = object({ storeId: text, before: object({ source: text, location: text, generation: text }).optional(), after: storeSetLocation.optional(), generationChanges: bool });
+const storeSetImpact = object({ status: text, ids: list(text), reason: text.optional() });
+const storeSetWarnings = object({ runs: storeSetImpact, apps: storeSetImpact, procedures: storeSetImpact });
+const storeSetRule = "只给 StoreSet 标识、变更清单、警告、摘要与下一步；不输出凭据密钥或完整 Store 配置。";
+const storeSetWrite = (route: string, extra: Record<string, import("zod").ZodTypeAny> = {}) => [
+  receipt(`cli-data-store-set-${route}-1`, "执行", { remove: ["operation"], rule: storeSetRule }, {
+    operation: text, storeSetId: text, project: text.optional(), changes: list(storeSetChange).optional(), deactivated: list(text).optional(),
+    warnings: storeSetWarnings.optional(), replayed: bool.optional(), noChange: bool.optional(), opId: text.optional(),
+    durability: oneOf("confirmed", "unconfirmed").optional(), nextAction: action.optional(), ...extra
+  }),
+  receipt(`cli-data-store-set-${route}-2`, "预演", { remove: ["operation"], rule: storeSetRule }, {
+    operation: text, storeSetId: text, dryRun: bool, project: text.optional(), needsConfirmation: bool, digest: text,
+    changes: list(storeSetChange), deactivated: list(text), warnings: storeSetWarnings, noChange: bool.optional(),
+    newGroupRecords: map(object({ count: number, exact: bool })).optional(), nextAction: action.optional()
+  })
+];
+
 export const dataContracts = {
+  "data store-set list": [
+    receipt("cli-data-store-set-list-1", "成功", { rule: "列出全部 StoreSet、是否预置、是否生效及覆盖的 StoreId；附最近一次绑定操作供核验。" }, {
+      items: list(object({ storeSetId: text, builtin: bool, active: bool, storeIds: list(text) })),
+      project: text.optional(),
+      lastOperation: object({ opId: text, kind: text, digest: text.optional(), at: text }).optional()
+    })
+  ],
+  "data store-set read": [
+    receipt("cli-data-store-set-read-1", "成功", { rule: "给定义、生效参数、缺参与成员渲染摘要；凭据只以引用名出现在定义中。" }, {
+      storeSetId: text, builtin: bool, active: bool, definition: content, members: list(object({ storeId: text, factory: text.optional(), model: text.optional(), kind: text.optional(), location: text.optional(), error: text.optional() })),
+      project: text.optional(), parameters: map(content).optional(), missingParameters: map(list(text)).optional()
+    })
+  ],
+  "data store-set create": storeSetWrite("create").slice(0, 1),
+  "data store-set update": storeSetWrite("update"),
+  "data store-set remove": storeSetWrite("remove").slice(0, 1),
+  "data store-set activate": storeSetWrite("activate"),
+  "data store-set deactivate": storeSetWrite("deactivate"),
   "data store list": [
     receipt("cli-data-store-list-1", "成功",
       { rule: "list 只给绑定摘要；read 增加 ID 规则、能力与内容类型映射。错误只给稳定码。" }, {
@@ -19,6 +55,7 @@ export const dataContracts = {
       model: text,
       kind: oneOf("value", "data"),
       factory: text,
+      source: text,
       status: text,
       idRule: text,
       capabilities: publicDataStoreReadCapabilities,

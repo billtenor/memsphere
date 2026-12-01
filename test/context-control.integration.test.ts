@@ -12,6 +12,7 @@ import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { openContextControl } from "../src/project/context-control.js";
+import { activateDefaultContextControl } from "../src/project/store-sets/bootstrap.js";
 
 import { initializedContextFixture } from "./helpers/initialized-context.js";
 
@@ -88,6 +89,8 @@ test("Context Control ignores former Project and Run gates for recovery and inde
 test("free exploration persists model-backed create/read/report and immutable revisions across reopening", async t => {
   const { root } = await businessFixture(t, {});
   assert.equal(await openContextControl(root), undefined);
+  await assert.rejects(openContextControl(root, true), { code: "CONTEXT_STORE_SET_INACTIVE" });
+  await activateDefaultContextControl(root, { writer: "project-create" });
   const service = (await openContextControl(root, true))!;
   const run = await service.start("探索");
   const first = await service.report(run.id, { name: "要求", content: textContent("离线可用") });

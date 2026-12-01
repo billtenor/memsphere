@@ -14,6 +14,7 @@ import { addCliOutput, cliCommand, commandFromContract, registerResultAction, co
 import { dataPageFacts, dataExistsResult, dataWriteResult } from "./business-output.js";
 import { assertInputOptions, readDataInput, readJsonInput, readInputText, parseJsonInput, parseRevision } from "./input.js";
 import { registerDataStoreCommands } from "./data-store.js";
+import { registerDataStoreSetCommands } from "./data-store-set.js";
 
 const output = addCliOutput;
 const stored = (command: Command) => output(command.requiredOption("--store <store-id>", "Explicit business Store ID"));
@@ -21,6 +22,7 @@ const valueInput = (command: Command) => command.option("--value <json>", "JSON 
 export function registerDataCommands(program: Command) {
   const data = program.command("data").description("Read and write records in explicitly selected business Stores");
   registerDataStoreCommands(data);
+  registerDataStoreSetCommands(data);
   registerResultAction(stored(data.command("list").option("--limit <n>", "Page size, 1–1000; default 100").option("--cursor <token>")), async options => {
       const config = await readConfig();
       // A Provider cursor points past its entire page. Never truncate that page

@@ -13,6 +13,7 @@ import { businessStoreListResult, businessStoreReadResult, businessStoreWriteRes
 import { readInputText, parseJsonInput } from "./input.js";
 import type { BusinessStoreBinding } from "../project/model.js";
 import type { ProjectModelSummary } from "../project/models.js";
+import { resolveEffectiveBindings } from "../project/store-sets/effective.js";
 
 async function boundModelStatus(host: Awaited<ReturnType<typeof createProjectModelHost>>, binding: BusinessStoreBinding, model?: ProjectModelSummary) {
   if (model?.status !== "available") return { status: "unavailable", jsonValue: false,
@@ -38,10 +39,11 @@ export function registerDataStoreCommands(data: Command) {
       await validateBusinessBindings(root, project);
       const host = await createProjectModelHost({}, { root, ...project });
       const models = new Map((await host.list()).map(model => [model.id, model]));
-      const items = (await Promise.all(Object.entries(project.dataStores ?? {}).filter(([, binding]) => (!options.model || options.model === binding.model) && (!options.kind || options.kind === binding.kind))
-        .map(async ([storeId, binding]) => {
+      const effective = [...resolveEffectiveBindings(project).bindings.values()];
+      const items = (await Promise.all(effective.filter(({ binding }) => (!options.model || options.model === binding.model) && (!options.kind || options.kind === binding.kind))
+        .map(async ({ id: storeId, binding, source }) => {
           const { status, errorCode } = await boundModelStatus(host, binding, models.get(binding.model));
-          return { storeId, model: binding.model, kind: binding.kind, factory: binding.factory, status, errorCode };
+          return { storeId, model: binding.model, kind: binding.kind, factory: binding.factory, source, status, errorCode };
         })))
         .sort((a, b) => compareStrings(a.storeId, b.storeId));
       await assertModelOperationStamp(root, stamp);
@@ -65,7 +67,7 @@ export function registerDataStoreCommands(data: Command) {
       await assertModelOperationStamp(config.scopeRoot, state.stamp);
       return commandFacts(() => businessStoreReadResult.parse({
         project: config.project?.name, storeId: id, model: state.binding.model,
-        kind: state.binding.kind, factory: state.binding.factory, status, errorCode,
+        kind: state.binding.kind, factory: state.binding.factory, source: state.source, status, errorCode,
         idRule: value ? state.binding.factory === "memsphere/tos-json" ? "portable relative path; .json is a physical suffix" : "single portable record name; .json is a physical suffix" : state.binding.factory === "memsphere/tos" ? "portable relative path; no filename suffix required" : "portable relative path including a MIME-mapped suffix",
         capabilities: { value: jsonValue, payload: !value && status === "available", conditionalWrite: value && jsonValue || status === "available" && state.binding.factory === "memsphere/tos" && state.binding.config.mode === "revision", update: status === "available" && (value ? jsonValue : state.binding.factory !== "memsphere/tos" || state.binding.config.mode === "revision"), upsert: value && jsonValue, edit: value && jsonValue }, ...(mapping ? { contentTypeExtensions: mapping } : {}) }));
     });

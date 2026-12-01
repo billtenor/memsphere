@@ -2308,12 +2308,34 @@ async function systemMemoryReferences(): Promise<Set<string>> {
 
 // Existing embedders may supply a bare Run configuration. Model-backed Runs
 // require a Project; never treat an actual Project Store failure as absence.
-const viewContextServices=new Map<string,ReturnType<typeof openContextControl>>();
-function contextControlForView(config: MemsphereConfig) {
+// Keyed by Project root plus the effective-binding snapshot and referenced credential revisions:
+// a StoreSet switch or credential edit gives new requests a new service, while requests already
+// running keep the snapshot they started with. Only the newest entry per root is retained.
+const viewContextServices=new Map<string,{key:string;pending:ReturnType<typeof openContextControl>}>();
+async function contextControlForView(config: MemsphereConfig) {
   if(!config.project)return undefined;
-  const key=resolve(config.scopeRoot);let pending=viewContextServices.get(key);
-  if(!pending){pending=openContextControl(key).then(service=>{if(!service)viewContextServices.delete(key);return service;}).catch(error=>{viewContextServices.delete(key);throw error;});viewContextServices.set(key,pending);}
+  const root=resolve(config.scopeRoot);
+  const key=await viewContextServiceKey(root);
+  const cached=viewContextServices.get(root);
+  if(cached?.key===key)return cached.pending;
+  const pending=openContextControl(root).then(service=>{if(!service&&viewContextServices.get(root)?.key===key)viewContextServices.delete(root);return service;}).catch(error=>{if(viewContextServices.get(root)?.key===key)viewContextServices.delete(root);throw error;});
+  viewContextServices.set(root,{key,pending});
   return pending;
+}
+async function viewContextServiceKey(root: string): Promise<string> {
+  const { readBusinessProject } = await import("../project/business-stores.js");
+  const { resolveEffectiveBindings } = await import("../project/store-sets/effective.js");
+  const { readModelOperationStamp } = await import("../project/model-operation.js");
+  const effective = resolveEffectiveBindings(await readBusinessProject(root));
+  const credentials: string[] = [];
+  for (const item of effective.bindings.values()) {
+    const binding = item.binding;
+    if ((binding.factory === "memsphere/tos" || binding.factory === "memsphere/tos-json") && binding.config.credentials.source === "settings") {
+      const { tosCredentialRevision } = await import("../tos-credentials.js");
+      credentials.push(`${binding.config.credentials.id}:${await tosCredentialRevision(binding.config.credentials.id)}`);
+    }
+  }
+  return JSON.stringify([effective.snapshotDigest, await readModelOperationStamp(root), credentials.sort()]);
 }
 
 async function contextRunForView(config: MemsphereConfig, runId: string) {
