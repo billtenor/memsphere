@@ -130,3 +130,54 @@ test("directory identity is re-checked under the lock", async () => {
     assert.equal(result.replayed, false);
   } finally { await p.done(); }
 });
+
+const tosParameters = { region: "cn-beijing", endpoint: "tos-cn-beijing.volces.com", bucket: "team-bucket", prefix: "cc/", credentials: { source: "env", accessKeyIdEnv: "CC_AK", accessKeySecretEnv: "CC_SK" } };
+
+test("builtin context_control-tos replaces local and renders every member under the given prefix", async () => {
+  const p = await project();
+  try {
+    const deps = fakeDeps();
+    const local = (await previewStoreSet({}, p.root, { kind: "activate", storeSetId: "context_control-local" }, deps)).preview;
+    await executeStoreSet({}, p.root, { kind: "activate", storeSetId: "context_control-local" }, local.digest, deps);
+    const request = { kind: "activate" as const, storeSetId: "context_control-tos", parameters: tosParameters, replace: ["context_control-local"] };
+    const tos = (await previewStoreSet({}, p.root, request, deps)).preview;
+    assert.deepEqual(tos.deactivated, ["context_control-local"]);
+    await executeStoreSet({}, p.root, request, tos.digest, deps);
+    const config = await p.read();
+    assert.deepEqual(Object.keys(config.activeStoreSets), ["context_control-tos"]);
+    assert.deepEqual(config.activeStoreSets["context_control-tos"].vars, tosParameters, "parameters are kept with the activation");
+    const { resolveEffectiveBindings } = await import("../src/project/store-sets/effective.js");
+    const bindings = resolveEffectiveBindings(config).bindings;
+    for (const name of CC) {
+      const item = bindings.get(`context_control/${name}`)!;
+      assert.equal(item.source, "storeSet:context_control-tos");
+      assert.deepEqual(item.binding.config, { region: "cn-beijing", endpoint: "tos-cn-beijing.volces.com", bucket: "team-bucket", prefix: `cc/${name}/`, credentials: tosParameters.credentials });
+    }
+    assert.ok(deps.preflights.includes("context_control/runs"), "each TOS member is preflighted before the switch");
+  } finally { await p.done(); }
+});
+
+test("an active StoreSet may change TOS credentials in place but location edits are rejected for every offending member", async () => {
+  const tosSet = (prefix: string, accessKeyIdEnv: string) => ({
+    template: { factory: "memsphere/tos-json", model: "memsphere/context_control/{{entity}}.json", config: { region: "r", endpoint: "e", bucket: "b", prefix: `${prefix}{{name}}/`, credentials: { source: "env", accessKeyIdEnv, accessKeySecretEnv: "SK" } } },
+    members: Object.fromEntries(CC.map(n => [`context_control/${n}`, { entity: n.replace(/s$/, ""), name: n }]))
+  });
+  const p = await project({ storeSets: { t: tosSet("p/", "AK1") } });
+  try {
+    const deps = fakeDeps();
+    const on = (await previewStoreSet({}, p.root, { kind: "activate", storeSetId: "t" }, deps)).preview;
+    await executeStoreSet({}, p.root, { kind: "activate", storeSetId: "t" }, on.digest, deps);
+    const generations = (await p.read()).storeBindings;
+    await executeStoreSet({}, p.root, { kind: "update", storeSetId: "t", definition: tosSet("p/", "AK2") }, undefined, deps);
+    const after = await p.read();
+    assert.deepEqual(after.storeBindings, generations, "credential references keep every generation");
+    assert.equal(after.storeSets.t.template.config.credentials.accessKeyIdEnv, "AK2");
+    const before = JSON.stringify(after);
+    await assert.rejects(executeStoreSet({}, p.root, { kind: "update", storeSetId: "t", definition: tosSet("moved/", "AK2") }, undefined, deps), (error: { code: string; details?: { storeIds?: string[] }; message: string }) => {
+      assert.equal(error.code, "STORE_BINDING_EDIT_FORBIDDEN");
+      for (const name of CC) assert.match(error.message, new RegExp(`context_control/${name}`));
+      return true;
+    });
+    assert.equal(JSON.stringify(await p.read()), before, "a rejected edit writes nothing");
+  } finally { await p.done(); }
+});

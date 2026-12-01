@@ -43,6 +43,7 @@ export async function planBindingChange(root: string, current: ProjectConfigFile
   const derived = deriveBindings(candidate); // uniqueness (L6③) and render validity
   const ledger: NonNullable<ProjectConfigFile["storeBindings"]> = {};
   const changed: string[] = [];
+  const forbiddenEdits: string[] = [];
   for (const [id, item] of derived) {
     const previous = before.bindings.get(id);
     if (item.source === "dataStores" && isReservedContextControlId(id) && (!previous || previous.source !== "dataStores" || bindingEditViolation(previous.binding, item.binding)))
@@ -53,7 +54,8 @@ export async function planBindingChange(root: string, current: ProjectConfigFile
     } else if (previous.source === item.source) {
       const violation = bindingEditViolation(previous.binding, item.binding);
       // Model ID conversion is the only writer allowed to change an identity field in place.
-      if (violation && options.writer !== "model-registration") throw serviceError("STORE_BINDING_EDIT_FORBIDDEN", violation, { storeId: id, source: item.source });
+      // Collect every offending member so one rejection lists them all.
+      if (violation && options.writer !== "model-registration") forbiddenEdits.push(id);
       generation = previous.generation;
     } else if (options.adoptLegacy && options.writer === "compat" && previous.source === "dataStores" && !bindingEditViolation(previous.binding, item.binding)) {
       generation = previous.generation; // L5 exception, verified here against the locked source
@@ -65,6 +67,10 @@ export async function planBindingChange(root: string, current: ProjectConfigFile
     }
     if (!previous || previous.generation !== generation || JSON.stringify(previous.binding) !== JSON.stringify(item.binding)) changed.push(id);
     ledger[id] = { source: item.source, generation };
+  }
+  if (forbiddenEdits.length) {
+    const first = derived.get(forbiddenEdits[0])!;
+    throw serviceError("STORE_BINDING_EDIT_FORBIDDEN", `${bindingEditViolation(before.bindings.get(forbiddenEdits[0])!.binding, first.binding)}: ${forbiddenEdits.join(", ")}`, { storeId: forbiddenEdits[0], storeIds: forbiddenEdits, source: first.source });
   }
   for (const id of before.bindings.keys()) if (!derived.has(id)) {
     const previous = before.bindings.get(id)!;
