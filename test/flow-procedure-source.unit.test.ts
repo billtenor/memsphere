@@ -185,3 +185,27 @@ flow:
   assert.equal(result.status, "flow");
   assert.deepEqual(result.procedure!.asserts, ["Stay in scope.", { tag: "!ref", target: "statements/house-rules" }]);
 });
+
+test("explicit but invalid values are reported instead of being treated as omitted", () => {
+  for (const mode of ["null", "false", '""']) {
+    assert.deepEqual(issues(read("flow: []\n", header.replace("names", `mode: ${mode}\nnames`))), ["invalid_flow_input mode"], `mode: ${mode}`);
+  }
+  for (const actor of ["null", "7", '"  "']) {
+    assert.deepEqual(issues(read(`flow:\n  - !action { action: A, actor: ${actor}, artifact: !artifact { name: a } }\n`)), ["invalid_flow_input flow[1].actor"], `actor: ${actor}`);
+  }
+  assert.deepEqual(issues(read(`flow:\n  - !action { action: A, artifact: !artifact { name: a, store: rows, model: 42 } }\n`)), ["invalid_flow_input flow[1].artifact.model"]);
+});
+
+test("independent Artifact problems are all reported in one pass", () => {
+  const result = read(`flow:
+  - !action
+    action: A
+    artifact: !artifact { name: "", type: impossible, format: impossible, final: "yes" }
+`);
+  assert.deepEqual(issues(result), [
+    "invalid_flow_input flow[1].artifact.name",
+    "invalid_flow_input flow[1].artifact.type",
+    "invalid_flow_input flow[1].artifact.format",
+    "invalid_flow_input flow[1].artifact.final"
+  ]);
+});

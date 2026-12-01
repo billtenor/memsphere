@@ -2955,7 +2955,7 @@
       "issueCount": "int",
       "issues": "[{code:string,detail?:string,path:string}]",
       "noticeCount": "int",
-      "notices": "[{code:string,paths:[string]}]",
+      "notices": "[{code:string,message:string,paths:[string]}]",
       "nextAction?": "Action"
     },
     "cli-migrate-syntax-1": {

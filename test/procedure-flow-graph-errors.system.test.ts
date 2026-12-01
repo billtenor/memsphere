@@ -52,6 +52,26 @@ for (const [cause, expected] of [["ENOTSUP", "OUTPUT_PUBLISH_UNSUPPORTED"], ["EI
   });
 }
 
+test("permission and I/O failures stay distinguishable in the public error details", async t => {
+  const causes: Record<string, unknown> = {};
+  for (const cause of ["EPERM", "EIO"]) {
+    const w = await workspace(t);
+    const link = mock.method(fsPromises, "link", async () => { throw Object.assign(new Error(cause), { code: cause }); });
+    syncBuiltinESMExports();
+    try {
+      const failure = await invokeCliModule(["migrate", "procedure-flow-graph", "flow.yaml", "--out", "graph.yaml", "--output", "json"], w.root, w.env, entry, t.signal)
+        .then(() => assert.fail("expected a failure"), (error: { stderr: string }) => error);
+      causes[cause] = JSON.parse(failure.stderr).error;
+    } finally {
+      link.mock.restore(); syncBuiltinESMExports();
+    }
+  }
+  assert.deepEqual(causes, {
+    EPERM: { code: "OUTPUT_PUBLISH_FAILED", details: { stage: "link", cause: "EPERM" } },
+    EIO: { code: "OUTPUT_PUBLISH_FAILED", details: { stage: "link", cause: "EIO" } }
+  });
+});
+
 test("a temporary file that cannot be removed after a publish failure is named in the public error details", async t => {
   const w = await workspace(t);
   failLink(t, "EIO", "EBUSY");

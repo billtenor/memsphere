@@ -81,7 +81,10 @@ names: [g]
 defines: [G]
 actions: []
 `);
-  assert.deepEqual(result, { status: "skipped", issues: [], notices: [{ code: "already_graph", paths: ["$"] }] });
+  assert.equal(result.status, "skipped");
+  assert.deepEqual(result.issues, []);
+  assert.deepEqual(result.notices.map(notice => [notice.code, notice.paths]), [["already_graph", ["$"]]]);
+  assert.match(result.notices[0].message, /already a graph Procedure/);
 });
 
 test("a blocked conversion says that graph validation has not run yet", () => {

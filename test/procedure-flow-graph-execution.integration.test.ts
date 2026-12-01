@@ -254,6 +254,33 @@ test("structured Markdown: release-candidate's outline plan accepts a full docum
   });
 });
 
+test("structured Markdown: a table is written through Schema writing, rejecting a table that misses a column", async t => {
+  const procedure = converted(`${header()}flow:
+  - !action
+    action: Table
+    artifact: !artifact
+      name: table
+      type: array
+      format: { name: markdown, layout: table }
+      schema: !schema
+        type: array
+        item: !schema { type: object, fields: [name, qty] }
+`);
+  const service = await graph(t);
+  await service.withGraph(async g => {
+    const start = await g.start({ name: "table", procedure });
+    const runId = start.run.id, stepId = start.steps[0].id;
+    await g.enter(runId, stepId);
+    // A table root is written as one field: the whole GFM table at the root position.
+    let state = await g.enterSchema(runId, stepId);
+    const position = state.position!;
+    await assert.rejects(g.schemaWrite(runId, stepId, "report", position, "| name | count |\n| --- | --- |\n| a | 1 |\n"), /qty/);
+    state = await g.schemaWrite(runId, stepId, "report", position, "| name | qty |\n| --- | --- |\n| a | 1 |\n| b | 2 |\n");
+    assert.equal(state.phase, "awaiting_finalization");
+    assert.equal((await g.report(runId, stepId, { text: state.draft!.content!.payload.content })).step.status, "done");
+  });
+});
+
 test("structured Markdown: Repeat groups and optional fields of an inline Schema can be written step by step", async t => {
   const procedure = converted(`${header()}flow:
   - !action
@@ -286,24 +313,35 @@ test("structured Markdown: Repeat groups and optional fields of an inline Schema
   });
 });
 
-test("review gate: the converted review Slot blocks successors until the Agent, the Runner and a deciding Human all approve", async t => {
+test("review gate: the specified schema-artifact-composition-review sample blocks its continuation until the Agent, the Runner and a deciding Human all approve", async t => {
   const f = await businessFixture(t, {});
   const service = (await contextModuleFixture(t)).reopen();
-  const procedure = converted(`${header("reviewed")}flow:
-  - !action { action: Draft, artifact: !artifact { name: draft, format: markdown, review: [qa] } }
-  - ${act("publish")}
-`);
-  const controlPlane = { runner: { permissions: ["artifact.read" as const, "artifact.submit" as const, "decision.decide" as const] }, acpProviders: {}, actors: {
+  // The sample omits defines (class B3); the test supplies them, as the empty_defines guidance asks.
+  const sample = await readFile("test/fixtures/schema-artifact-composition-review/procedure.yaml", "utf8");
+  const procedure = converted(sample.replace("name: schema-artifact-composition-review\n", "name: schema-artifact-composition-review\ndefines: [Review a complete Schema delivery]\n"));
+  const memorySnapshot = { memories: {
+    "procedures/schema-artifact-composition-review": { memoryRef: "procedures/schema-artifact-composition-review", payload: { contentType: "application/yaml", content: serializeMemoryYaml(procedure) } },
+    "schemas/reviewed-delivery": { memoryRef: "schemas/reviewed-delivery", payload: { contentType: "application/yaml", content: await readFile("test/fixtures/schema-artifact-composition-review/schema.yaml", "utf8") } }
+  } };
+  const controlPlane = { runner: { permissions: ["artifact.read" as const, "artifact.write" as const, "artifact.submit" as const, "decision.decide" as const] }, acpProviders: {}, actors: {
     agent: { kind: "agent" as const, name: "Agent", permissions: ["artifact.read" as const, "decision.assess" as const], agent: { provider: "test", providerType: "traex" as const, command: process.execPath, args: [], env: {}, startupTimeoutMs: 10000, idleTimeoutMs: 10000 } },
     human: { kind: "human" as const, name: "Human", permissions: ["artifact.read" as const, "decision.decide" as const] }
   } };
+  let draftDocument = "";
   const started = await service.withGraph(async g => {
-    const start = await g.start({ name: "review", procedure, controlPlane, reviewConfiguration: {
-      reviews: { "reviewed#actions[step_1]": { policy: "artifact_acceptance.unanimous" } },
-      slots: { "reviewed::qa": { actorIds: ["agent", "human"] } }
+    const start = await g.start({ name: "review", procedure, memorySnapshot, controlPlane, reviewConfiguration: {
+      reviews: { "schema-artifact-composition-review#actions[step_1]": { policy: "artifact_acceptance.unanimous" } },
+      slots: {
+        "schema-artifact-composition-review::agent_reviewer": { actorIds: ["agent"] },
+        "schema-artifact-composition-review::human_reviewer": { actorIds: ["human"] }
+      }
     } });
-    await g.enter(start.run.id, start.steps[0].id);
-    return g.report(start.run.id, start.steps[0].id, { text: "# Draft" });
+    const runId = start.run.id, stepId = start.steps[0].id;
+    await g.enter(runId, stepId);
+    let state = await g.enterSchema(runId, stepId);
+    for (const text of ["# Delivery", "Converted the Procedure.", "All converter tests pass."]) state = await g.schemaWrite(runId, stepId, "report", state.position!, text);
+    draftDocument = state.draft!.content!.payload.content;
+    return g.report(runId, stepId, { text: draftDocument });
   });
   const runId = started.snapshot.run.id, stepId = started.step.id;
   const base = { service, runsRoot: join(f.root, "runs"), reviewId: reviews.graphReviewHandle(runId, stepId) };
@@ -330,7 +368,7 @@ test("review gate: the converted review Slot blocks successors until the Agent, 
   assert.equal(await successors(), 0);
 
   // Round 2: Agent and Runner approve, the Human has not decided yet; still nothing downstream.
-  const revised = await service.withGraph(g => g.report(runId, stepId, { text: "# Draft with rollback", revisionSummary: "Added the rollback plan" }));
+  const revised = await service.withGraph(g => g.report(runId, stepId, { text: draftDocument.replace("All converter tests pass.", "All converter tests pass, including the rollback plan."), revisionSummary: "Added the rollback plan" }));
   const round2 = revised.step.reviewRounds!.at(-1)!.id;
   await agentApproves(round2);
   await reviews.submitArtifactReviewRunnerVote({ ...base, roundId: round2, actorId: "agent", vote: "approve" });

@@ -19,16 +19,23 @@ export type ProcedureFlowGraphOptions = { out?: string };
 /** Test-only fault points; production callers never pass them. */
 export type PublishHooks = {
   beforeWrite?: () => Promise<void> | void;
+  beforeSync?: () => Promise<void> | void;
+  /** Runs before the real close; a throw is reported as a close failure while the handle is still closed. */
+  beforeClose?: () => Promise<void> | void;
   beforeLink?: (temporaryPath: string) => Promise<void> | void;
   link?: (from: string, to: string) => Promise<void>;
   unlink?: (path: string) => Promise<void>;
 };
 
+/** Where publishing failed, exposed publicly together with the operating system's error code. */
+export type PublishStage = "inspect" | "create" | "write" | "sync" | "close" | "link";
+export type PublishFailureDetails = { stage?: PublishStage; cause?: string; temporaryPath?: string };
+
 export type PublishOptions = { signal?: AbortSignal; hooks?: PublishHooks };
 
 export class ProcedureFlowGraphError extends Error {
   constructor(readonly code: "INPUT_UNREADABLE" | "OUTPUT_EXISTS" | "OUTPUT_PUBLISH_UNSUPPORTED" | "OUTPUT_PUBLISH_FAILED",
-    message: string, readonly details?: { temporaryPath?: string }, options?: { cause?: unknown }) {
+    message: string, readonly details?: PublishFailureDetails, options?: { cause?: unknown }) {
     super(message, options);
   }
 }
@@ -62,7 +69,7 @@ export async function migrateProcedureFlowGraphCommand(input: string, options: P
 
   const leftover = await publishNewFile(out, result.outputText, publish);
   const notices: ProcedureFlowGraphNotice[] = leftover
-    ? [...result.notices, { code: "temporary_file_left", paths: [leftover] }]
+    ? [...result.notices, { code: "temporary_file_left", message: "The output was published, but this temporary file created by the command could not be removed; it is safe to delete.", paths: [leftover] }]
     : result.notices;
   return commandFacts(() => ({
     status: "ready", input, out, syntax: result.syntax, issueCount: 0, issues: [],
@@ -75,7 +82,7 @@ async function assertOutputAbsent(out: string): Promise<void> {
     await lstat(out);
   } catch (error) {
     if (isCode(error, "ENOENT")) return;
-    throw new ProcedureFlowGraphError("OUTPUT_PUBLISH_FAILED", `Cannot inspect ${out}`, undefined, { cause: error });
+    throw failure(error, "inspect", out);
   }
   throw new ProcedureFlowGraphError("OUTPUT_EXISTS", `${out} already exists; nothing was written`);
 }
@@ -95,41 +102,60 @@ export async function publishNewFile(out: string, content: string, options: Publ
   // Fixed length, independent of the target name, so near-limit file names still publish.
   const temporaryPath = join(dirname(out), `.migrate-${randomUUID()}.tmp`);
   let created = false;
-  let committed = false;
   try {
-    const handle = await open(temporaryPath, "wx", 0o644).catch(error => {
-      throw new ProcedureFlowGraphError("OUTPUT_PUBLISH_FAILED", `Cannot create a temporary file next to ${out}`, undefined, { cause: error });
-    });
+    const handle = await open(temporaryPath, "wx", 0o644).catch(error => { throw failure(error, "create", out); });
     created = true;
+    // The first failure is the one reported; a later close failure never hides it.
+    let primary: ProcedureFlowGraphError | undefined;
+    let stage: PublishStage = "write";
     try {
       await hooks.beforeWrite?.();
       await handle.writeFile(content, "utf8");
+      stage = "sync";
+      await hooks.beforeSync?.();
       await handle.sync();
-    } finally {
-      await handle.close();
+    } catch (error) {
+      primary = failure(error, stage, out);
     }
-    await hooks.beforeLink?.(temporaryPath);
-    options.signal?.throwIfAborted();
     try {
+      try { await hooks.beforeClose?.(); } finally { await handle.close(); }
+    } catch (error) {
+      primary ??= failure(error, "close", out);
+    }
+    if (primary) throw primary;
+    await hooks.beforeLink?.(temporaryPath);
+    try {
+      options.signal?.throwIfAborted();
       await (hooks.link ?? link)(temporaryPath, out);
     } catch (error) {
-      if (isCode(error, "EEXIST")) throw new ProcedureFlowGraphError("OUTPUT_EXISTS", `${out} appeared while publishing; it was left untouched`, undefined, { cause: error });
-      if (isCode(error, "ENOTSUP") || isCode(error, "EOPNOTSUPP") || isCode(error, "ENOSYS")) {
-        throw new ProcedureFlowGraphError("OUTPUT_PUBLISH_UNSUPPORTED", `The file system of ${dirname(out)} does not support hard links`, undefined, { cause: error });
-      }
-      throw new ProcedureFlowGraphError("OUTPUT_PUBLISH_FAILED", `Cannot publish ${out}: ${(error as Error).message}`, undefined, { cause: error });
+      throw failure(error, "link", out);
     }
-    committed = true;
   } catch (error) {
+    const reported = error instanceof ProcedureFlowGraphError ? error : failure(error, "link", out);
     if (created && !(await removeQuietly(temporaryPath, hooks))) {
-      const failure = error instanceof ProcedureFlowGraphError ? error
-        : new ProcedureFlowGraphError("OUTPUT_PUBLISH_FAILED", `Cannot publish ${out}: ${(error as Error).message}`, undefined, { cause: error });
-      throw new ProcedureFlowGraphError(failure.code, failure.message, { temporaryPath }, { cause: failure.cause });
+      throw new ProcedureFlowGraphError(reported.code, reported.message, { ...reported.details, temporaryPath }, { cause: reported.cause });
     }
-    if (error instanceof ProcedureFlowGraphError) throw error;
-    throw new ProcedureFlowGraphError("OUTPUT_PUBLISH_FAILED", `Cannot publish ${out}: ${(error as Error).message}`, undefined, { cause: error });
+    throw reported;
   }
-  return committed && !(await removeQuietly(temporaryPath, hooks)) ? temporaryPath : undefined;
+  // Committed: a cleanup failure no longer changes the result.
+  return (await removeQuietly(temporaryPath, hooks)) ? undefined : temporaryPath;
+}
+
+/** Maps an operating-system failure to its public code, keeping the stage and the system error code. */
+function failure(error: unknown, stage: PublishStage, out: string): ProcedureFlowGraphError {
+  const cause = errorCode(error);
+  const details = { stage, cause };
+  if (stage === "link" && cause === "EEXIST") return new ProcedureFlowGraphError("OUTPUT_EXISTS", `${out} appeared while publishing; it was left untouched`, details, { cause: error });
+  if (stage === "link" && (cause === "ENOTSUP" || cause === "EOPNOTSUPP" || cause === "ENOSYS")) {
+    return new ProcedureFlowGraphError("OUTPUT_PUBLISH_UNSUPPORTED", `The file system of ${dirname(out)} does not support hard links`, details, { cause: error });
+  }
+  return new ProcedureFlowGraphError("OUTPUT_PUBLISH_FAILED", `Cannot publish ${out} (${stage}: ${cause})`, details, { cause: error });
+}
+
+function errorCode(error: unknown): string {
+  const code = error && typeof error === "object" && "code" in error ? (error as { code?: unknown }).code : undefined;
+  if (typeof code === "string" && /^[A-Z][A-Z0-9_]{1,39}$/.test(code)) return code;
+  return error instanceof Error && error.name === "AbortError" ? "ABORT_ERR" : "UNKNOWN";
 }
 
 async function removeQuietly(path: string, hooks: PublishHooks): Promise<boolean> {
@@ -156,7 +182,7 @@ function publicIssue(issue: ConversionIssue) {
 }
 
 function publicNotice(notice: ProcedureFlowGraphNotice) {
-  return { code: notice.code, paths: [...notice.paths] };
+  return { code: notice.code, message: notice.message, paths: [...notice.paths] };
 }
 
 function isCode(error: unknown, code: string): boolean {

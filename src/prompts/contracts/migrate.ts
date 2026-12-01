@@ -3,7 +3,7 @@ import { publicMigrateSyntaxIssuesItem } from "./fields.js";
 import { receipt } from "./types.js";
 
 const procedureFlowGraphIssue = object({ code: text, path: text, detail: text.optional() });
-const procedureFlowGraphNotice = object({ code: text, paths: list(text) });
+const procedureFlowGraphNotice = object({ code: text, message: text, paths: list(text) });
 
 export const migrateContracts = {
   "migrate procedure-flow-graph": [

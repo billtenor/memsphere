@@ -141,6 +141,9 @@ flow:
 `);
   assert.equal(blocked.status, "blocked");
   assert.deepEqual(blocked.issues.map(issue => issue.code), ["contract_unmappable"]);
+  // The receipt itself must carry every step the user follows below.
+  const guidance = blocked.issues[0].detail ?? "";
+  for (const step of ["Remove store", "schema with item", "store: {store_id, operation: upsert}", "syntax: memsphere-20261118-stable"]) assert.ok(guidance.includes(step), step);
   // Step 1-2 of the guidance: remove store, add a schema with item, convert again.
   const fixed = convertFlowProcedureToGraph(`!procedure
 syntax: memsphere-20261027-stable

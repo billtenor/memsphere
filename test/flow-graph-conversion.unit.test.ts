@@ -189,3 +189,34 @@ flow:
   assert.match(notices.store_binding_unchecked[0], /removed model assertion sales\/count\.json; default record ID becomes <runId>--<stepId>/);
   assert.deepEqual(notices.review_scope_changed, ["step_1_do_1 <- flow[1].do[1]: sample-flow#flow[1].do[1] -> sample-flow#actions[step_1_do_1]"]);
 });
+
+test("a condition cannot keep a Schema and is blocked at the schema", () => {
+  const read = readFlowProcedureSource(`${header}  - !if
+    condition: !action { action: Ok?, artifact: !artifact { name: ok, type: boolean, schema: !schema { type: boolean, asserts: [Explain why] } } }
+    then: [${act("t")}]
+`);
+  assert.ok(read.status === "flow" && read.procedure);
+  const result = convertFlowProcedure(read.procedure);
+  assert.deepEqual(result.issues.map(issue => `${issue.code} ${issue.path}`), ["contract_unmappable flow[1].condition.artifact.schema"]);
+});
+
+test("a valid reference does not hide a locally decidable Schema problem", () => {
+  assert.deepEqual(contract(`
+      name: report
+      type: object
+      format: json
+      schema: !schema
+        type: object
+        fields:
+          - !ref { target: schemas/part }
+          - !schema { name: local, type: impossible-type }`), { issues: ["contract_unmappable flow[1].artifact.schema"] });
+});
+
+test("every notice carries its meaning and handling, and the Store array guidance includes the syntax change", () => {
+  const result = convert(`  - ${act("a")}\n`);
+  for (const notice of result.notices) assert.ok(notice.message.length > 20, notice.code);
+  const read = readFlowProcedureSource(`${header}  - !action { action: Rows, artifact: !artifact { name: rows, type: array, format: json, store: rows } }\n`);
+  assert.ok(read.status === "flow" && read.procedure);
+  const guidance = convertFlowProcedure(read.procedure).issues[0].detail!;
+  for (const step of ["Remove store", "schema with item", "store: {store_id, operation: upsert}", "syntax: memsphere-20261118-stable"]) assert.ok(guidance.includes(step), step);
+});

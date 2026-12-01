@@ -60,9 +60,23 @@ test("a target created by someone else just before linking is left untouched", a
   assert.deepEqual(await entries(root), ["graph.yaml"]);
 });
 
-test("a missing parent directory fails before anything is created", async t => {
+test("a missing parent directory fails at the create stage with ENOENT, before anything is created", async t => {
   const root = await directory(t);
-  await rejectsWith(publishNewFile(join(root, "missing", "graph.yaml"), "x", { signal: t.signal }), "OUTPUT_PUBLISH_FAILED");
+  const error = await rejectsWith(publishNewFile(join(root, "missing", "graph.yaml"), "x", { signal: t.signal }), "OUTPUT_PUBLISH_FAILED");
+  assert.deepEqual({ stage: error.details?.stage, cause: error.details?.cause }, { stage: "create", cause: "ENOENT" });
+  assert.deepEqual(await entries(root), []);
+});
+
+const failing = (code: string) => () => { throw Object.assign(new Error(code), { code }); };
+
+for (const [label, hooks, stage, cause] of [
+  ["sync", { beforeSync: failing("EIO") }, "sync", "EIO"],
+  ["close", { beforeClose: failing("EBADF") }, "close", "EBADF"],
+  ["sync then close", { beforeSync: failing("EIO"), beforeClose: failing("EBADF") }, "sync", "EIO"]
+] as const) test(`a ${label} failure publishes nothing, removes the temporary file and reports the first failure`, async t => {
+  const root = await directory(t);
+  const error = await rejectsWith(publishNewFile(join(root, "graph.yaml"), "x", { signal: t.signal, hooks }), "OUTPUT_PUBLISH_FAILED");
+  assert.deepEqual({ stage: error.details?.stage, cause: error.details?.cause }, { stage, cause });
   assert.deepEqual(await entries(root), []);
 });
 
@@ -86,7 +100,8 @@ test("a file system without hard links is reported as unsupported and nothing is
 test("a permission refusal keeps its real cause instead of claiming missing hard-link support", async t => {
   const root = await directory(t);
   const denied = () => Promise.reject(Object.assign(new Error("operation not permitted"), { code: "EPERM" }));
-  await rejectsWith(publishNewFile(join(root, "graph.yaml"), "x", { signal: t.signal, hooks: { link: denied } }), "OUTPUT_PUBLISH_FAILED");
+  const error = await rejectsWith(publishNewFile(join(root, "graph.yaml"), "x", { signal: t.signal, hooks: { link: denied } }), "OUTPUT_PUBLISH_FAILED");
+  assert.deepEqual({ stage: error.details?.stage, cause: error.details?.cause }, { stage: "link", cause: "EPERM" });
 });
 
 test("when the temporary file cannot be removed after a failure, the primary error is kept and the path is reported", async t => {

@@ -485,7 +485,8 @@ START → prepare → check
 | `!call` | 阻塞（`call_unsupported`） |
 | 条件 boolean | draft-07 `{"type":"boolean"}` + `application/json`，只接受 JSON `true`/`false` |
 | 无 schema 的 string / number / object | draft-07 对应类型；number 改用 `application/json`，`+42`、`0x1F` 等非 JSON 写法被拒；object 拒绝 `null` |
-| 无 schema 的 array | 阻塞（`contract_unmappable`），先补带 `item` 的 schema |
+| 无 schema 的 array | 阻塞（`contract_unmappable`），先补带 `item` 的 schema；绑定 Store 的 array 先去掉 store、补 schema 转换，再在 graph 文件中补回 `store` 并把 syntax 改为 `memsphere-20261118-stable` |
+| 条件 Artifact 带 schema | 阻塞（`contract_unmappable`），graph 条件只能是 JSON boolean |
 | 内联 / 命名 Schema | `memsphere/schema.json` 的 `definition` / `ref`，contentType 由原 format 决定 |
 | `store` / `model` | `store: {store_id, operation: upsert}`；model 断言去掉并提示；默认记录 ID 变为 `<runId>--<stepId>` |
 | `final: true` | 删除并提示结束前用 `run outputs update --add` 补选 |

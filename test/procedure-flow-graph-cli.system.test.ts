@@ -158,6 +158,21 @@ test("both languages render the ready, blocked and skipped receipts in text and 
   }
 });
 
+test("a blocked receipt lists every one of many issues, in text and JSON", async t => {
+  const w = await workspace(t);
+  const body = Array.from({ length: 40 }, (_, index) => `  - !action { action: Step ${index + 1}, artifact: !artifact { name: s${index + 1}, type: array, format: json } }\n`).join("");
+  await writeFile(w.file("many.yaml"), flow("[many-flow]", body));
+  const json = await w.cli(["migrate", "procedure-flow-graph", "many.yaml", "--out", "many.graph.yaml", "--output", "json"]);
+  assert.equal(json.code, 1, json.stderr);
+  const receipt = JSON.parse(json.stdout);
+  assert.equal(receipt.issueCount, 40);
+  assert.equal(receipt.issues.length, 40);
+  assert.equal(receipt.issues[39].path, "flow[40].artifact");
+  const text = await w.cli(["migrate", "procedure-flow-graph", "many.yaml", "--out", "many.graph.yaml", "--output", "text"]);
+  assert.equal(text.code, 1);
+  assert.match(text.stdout, /flow\[40\]\.artifact/);
+});
+
 test("a receipt for a large Procedure is complete: counts match the listed notices", async t => {
   const w = await workspace(t);
   const body = Array.from({ length: 120 }, (_, index) => `  - !action { action: Step ${index + 1}, artifact: !artifact { name: s${index + 1} } }\n`).join("");
@@ -176,7 +191,7 @@ test("an output failure after publishing still exits non-zero and names the save
   t.after(() => closeSync(full));
   const run = await w.cli(["migrate", "procedure-flow-graph", "flow.yaml", "--out", "graph.yaml", "--output", "json"], full);
   assert.notEqual(run.code, 0);
-  assert.match(run.stderr, /graph\.yaml/);
+  assert.equal(JSON.parse(run.stderr).error.details.savedId, "graph.yaml");
   const written = parseMemoryYaml(await readFile(w.file("graph.yaml"), "utf8"));
   assert.ok(memorySyntaxRegistry.require("memsphere-20261027-stable").schemas.procedures.safeParse(written).success);
 });

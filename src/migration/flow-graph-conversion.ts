@@ -1,4 +1,4 @@
-import { Document, YAMLMap, visit } from "yaml";
+import { Document, YAMLMap, isMap, isSeq, visit } from "yaml";
 import type { GraphAction, GraphArtifactSpec, GraphDependency, GraphProcedureNode, RulePart } from "../memory/ast.js";
 import { MEMSPHERE_SCHEMA_MODEL, parseSchemaModel } from "../memory/schema-model.js";
 import { graphMemorySyntax, graphStoreMemorySyntax } from "../memory/syntax.js";
@@ -38,8 +38,25 @@ export type ConversionNoticeCode =
   | "schema_reference_unchecked"
   | "review_scope_changed";
 
-/** One record per code; `paths` lists every affected location as "<output id> <- <source path>[: detail]". */
-export type ConversionNotice = { code: ConversionNoticeCode; paths: string[] };
+/**
+ * One record per code. `message` explains what changed and what to do; `paths` lists every affected location as
+ * "<output id> <- <source path>[: detail]".
+ */
+export type ConversionNotice = { code: ConversionNoticeCode; message: string; paths: string[] };
+
+/** The single source of each notice's meaning and handling, shared by the receipt and the documentation. */
+export const conversionNoticeMessages: Record<ConversionNoticeCode, string> = {
+  structural_conversion_only: "ready only means the structure converted; review the notices below before using the graph Procedure.",
+  upstream_reference: "Each Action now sees only its direct dependencies; where its text relies on earlier material, read it through the graph causal chain or --depends-on, or add a dependency.",
+  condition_boolean_strict: "Condition Artifacts now accept only the JSON literals true or false; text such as 是 or yes is rejected.",
+  json_number_strict: "Number Artifacts are now JSON numbers: 42 or -3.5 work, while +42, 0x1F, 042 and -0 are rejected.",
+  json_boolean_strict: "Store-bound boolean Artifacts now accept only the JSON literals true or false.",
+  final_removed: "graph has no final; before finishing the Run check run outputs list and add the Artifact with run outputs update --add <artifact> when it is a deliverable.",
+  flow_command_reference: "The text mentions flow-only commands or tags; rewrite it for graph Steps (run step enter/report with --step, continue).",
+  store_binding_unchecked: "The Store binding became upsert without checking the Project registration or model identity (graph checks only the root type); confirm the Store, and pass --write-options data_id where a stable record ID matters because the default is now <runId>--<stepId>.",
+  schema_reference_unchecked: "Schema references are resolved and checked only when a Run starts; confirm the referenced Schema matches the declared type and format.",
+  review_scope_changed: "Review policy scopes change to <procedure>#actions[<Action ID>]; regenerate --review-config from the preflight shown by the first run start. Slot names are unchanged."
+};
 
 /** Where each generated Action came from, so graph validation failures can be attributed. */
 export type ActionOrigin = { id: string; sourcePath: string; inlineSchemaPath?: string };
@@ -193,13 +210,14 @@ class Converter {
     const at = `${id} <- ${source.path}`;
     if (condition) {
       if (type !== "boolean" || format.name !== "plain") return this.invalid(source.path, "A condition Artifact must be boolean plain text");
+      if (source.schema) return this.unmappable(source.schema.path, "A graph condition is a JSON boolean and cannot keep a Schema; remove the schema from the condition Artifact and convert again");
       this.notice("condition_boolean_strict", at);
       return draft07("boolean", "application/json");
     }
     if (source.store) {
       this.usesStore = true;
       this.notice("store_binding_unchecked", `${at}: store ${source.store}${source.model ? `, removed model assertion ${source.model}` : ""}; default record ID becomes <runId>--<stepId>`);
-      if (type === "array") return this.unmappable(source.path, "A Store-bound array without element type cannot be expressed in graph draft-07; remove store, add a schema with item, convert, then add store back in the graph file");
+      if (type === "array") return this.unmappable(source.path, "A Store-bound array without element type cannot be expressed in graph draft-07. Remove store and add a schema with item in the flow file, convert, then in the graph file add store: {store_id, operation: upsert} back to this Artifact and set syntax: memsphere-20261118-stable");
       if (format.name === "plain") {
         if (type === "string") return draft07("string", "text/plain");
         if (type === "number" || type === "boolean") {
@@ -241,6 +259,16 @@ class Converter {
       const rootFormat = schema.node.get("format");
       const rootFormatName = typeof rootFormat === "string" ? rootFormat : rootFormat instanceof YAMLMap ? String(rootFormat.get("name") ?? "markdown") : undefined;
       if (rootFormatName !== undefined && rootFormatName !== source.format.name) return this.unmappable(schema.path, `Schema root format ${rootFormatName} conflicts with ${contentType}`);
+      // Problems that do not depend on the referenced Schemas are still reported now.
+      const local = withoutReferences(schema.node);
+      if (local) {
+        try {
+          const localDefinition = inlineSchemaDefinition(local, graphMemorySyntax);
+          createBuiltInArtifactValidatorRegistry().resolvePlan(schemaRuntime(localDefinition).contract(contentType));
+        } catch (error) {
+          return this.unmappable(schema.path, `Schema contract rejected while compiling its local part: ${message(error)}`);
+        }
+      }
       this.notice("schema_reference_unchecked", `${at}: inline Schema references are resolved when the Run starts`);
     } else {
       try {
@@ -266,7 +294,7 @@ class Converter {
       "final_removed", "flow_command_reference", "store_binding_unchecked", "schema_reference_unchecked", "review_scope_changed"
     ];
     if (!this.issues.length) this.notices.set("structural_conversion_only", ["$"]);
-    return ordered.filter(code => this.notices.has(code)).map(code => ({ code, paths: this.notices.get(code)! }));
+    return ordered.filter(code => this.notices.has(code)).map(code => ({ code, message: conversionNoticeMessages[code], paths: this.notices.get(code)! }));
   }
 
   private invalid(path: string, detail: string): undefined {
@@ -303,6 +331,23 @@ function schemaRootType(node: YAMLMap): string {
   const type = node.get("type");
   if (typeof type === "string") return type;
   return node.has("fields") ? "object" : "string";
+}
+
+/**
+ * A copy of the inline Schema without its `!ref` members, so locally decidable problems can be compiled now.
+ * Returns undefined when nothing but references would remain.
+ */
+function withoutReferences(node: YAMLMap): YAMLMap | undefined {
+  const copy = node.clone() as YAMLMap;
+  visit(copy, {
+    // `item: !ref ...` removes the whole key; a `!ref` list member removes just that member.
+    Pair(_key, pair) { return isMap(pair.value) && pair.value.tag === "!ref" ? visit.REMOVE : undefined; },
+    Map(_key, value) { return value.tag === "!ref" ? visit.REMOVE : undefined; }
+  });
+  const fields = copy.get("fields", true);
+  const items = copy.get("items", true);
+  const hasLocalStructure = (isSeq(fields) && fields.items.length > 0) || copy.has("item") || (isSeq(items) && items.items.length > 0);
+  return hasLocalStructure ? copy : undefined;
 }
 
 /** Re-serialises the authored inline `!schema` with an explicit syntax, dropping harmless anchors. */

@@ -113,9 +113,12 @@ export function readFlowProcedureSource(sourceText: string): FlowSourceReadResul
   const root = document.contents;
   if (!isMap(root) || root.tag !== "!procedure") return blocked(issues, "$", "The document root must be a !procedure mapping");
 
-  const mode = scalarText(root.get("mode", true));
-  if (mode === "graph") return { status: "graph" };
-  if (mode !== undefined && mode !== "flow") return blocked(issues, "mode", `Unknown mode: ${mode}`);
+  // An explicit mode must be a known value; only an absent key means the flow default.
+  if (root.has("mode")) {
+    const mode = scalarText(root.get("mode", true));
+    if (mode === "graph") return { status: "graph" };
+    if (mode !== "flow") return blocked(issues, "mode", `mode must be flow or graph, got ${JSON.stringify(toPlain(root.get("mode", true)) ?? null)}`);
+  }
 
   const reuse = rejectReuse(document, lines);
   if (reuse.length) return { status: "flow", issues: reuse };
@@ -234,7 +237,7 @@ class SourceReader {
     const description = scalarText(node.get("action", true));
     if (!description) this.invalid(`${path}.action`, "action must be non-empty text");
     const actor = scalarText(node.get("actor", true));
-    if (actor !== undefined && actor !== "agent" && actor !== "human") this.invalid(`${path}.actor`, "actor must be agent or human");
+    if (node.has("actor") && actor !== "agent" && actor !== "human") this.invalid(`${path}.actor`, "actor must be agent or human");
     const artifactNode = node.get("artifact", true);
     const artifact = isMap(artifactNode) && artifactNode.tag === "!artifact"
       ? this.artifact(artifactNode, `${path}.artifact`)
@@ -251,12 +254,13 @@ class SourceReader {
 
   private artifact(node: YAMLMap, path: string): FlowArtifactSource | undefined {
     this.checkFields(node, artifactFields, path);
+    // Every field is checked independently so that one call reports all of an Artifact's problems.
     const name = scalarText(node.get("name", true));
-    if (!name) return this.invalid(`${path}.name`, "Artifact name must be non-empty text");
+    if (!name) this.invalid(`${path}.name`, "Artifact name must be non-empty text");
     const type = node.has("type") ? scalarText(node.get("type", true)) : "string";
-    if (!type || !builtInTypes.has(type)) return this.invalid(`${path}.type`, `Unsupported Artifact type: ${type ?? "(none)"}`);
+    const typeValid = Boolean(type && builtInTypes.has(type));
+    if (!typeValid) this.invalid(`${path}.type`, `Unsupported Artifact type: ${type ?? "(none)"}`);
     const format = this.format(node.get("format", true), `${path}.format`);
-    if (!format) return undefined;
     const schema = this.schema(node.get("schema", true), `${path}.schema`);
     const finalNode = node.get("final", true);
     if (finalNode !== undefined && !(isScalar(finalNode) && typeof finalNode.value === "boolean")) this.invalid(`${path}.final`, "final must be a boolean");
@@ -267,8 +271,10 @@ class SourceReader {
     const store = node.has("store") ? scalarText(node.get("store", true)) : undefined;
     const model = node.has("model") ? scalarText(node.get("model", true)) : undefined;
     if (node.has("store") && !store) this.invalid(`${path}.store`, "store must be a Store ID");
+    if (node.has("model") && !model) this.invalid(`${path}.model`, "model must be a model ID");
     if (model !== undefined && store === undefined) this.invalid(`${path}.model`, "model requires store");
     if (store !== undefined && schema !== undefined) this.invalid(`${path}.store`, "A Store-bound Artifact cannot declare a schema");
+    if (!name || !typeValid || !format || !type) return undefined;
     return {
       path, name, type, format,
       ...(schema ? { schema } : {}),

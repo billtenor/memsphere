@@ -20,7 +20,7 @@ import {
 
 export type ProcedureFlowGraphNotice =
   | ConversionNotice
-  | { code: "already_graph" | "graph_validation_skipped" | "temporary_file_left"; paths: string[] };
+  | { code: "already_graph" | "graph_validation_skipped" | "temporary_file_left"; message: string; paths: string[] };
 
 export type ProcedureFlowGraphResult =
   | { status: "ready"; syntax: string; outputText: string; issues: []; notices: ProcedureFlowGraphNotice[] }
@@ -29,7 +29,7 @@ export type ProcedureFlowGraphResult =
 
 export function convertFlowProcedureToGraph(sourceText: string): ProcedureFlowGraphResult {
   const read = readFlowProcedureSource(sourceText);
-  if (read.status === "graph") return { status: "skipped", issues: [], notices: [{ code: "already_graph", paths: ["$"] }] };
+  if (read.status === "graph") return { status: "skipped", issues: [], notices: [{ code: "already_graph", message: "The input is already a graph Procedure; nothing was converted or written.", paths: ["$"] }] };
   if (!read.procedure) return { status: "blocked", issues: read.issues, notices: [validationSkipped()] };
 
   const conversion = convertFlowProcedure(read.procedure);
@@ -46,7 +46,7 @@ export function convertFlowProcedureToGraph(sourceText: string): ProcedureFlowGr
 
 /** Graph checks that need a complete AST are skipped while earlier problems remain; the receipt says so. */
 function validationSkipped(): ProcedureFlowGraphNotice {
-  return { code: "graph_validation_skipped", paths: ["$: graph syntax validation runs after the issues above are fixed"] };
+  return { code: "graph_validation_skipped", message: "graph syntax validation runs only after the issues above are fixed, so more issues may appear on the next run.", paths: ["$"] };
 }
 
 /** Validates the serialized bytes through the public graph read path, then checks the round trip. */
