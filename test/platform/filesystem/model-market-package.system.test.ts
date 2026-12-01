@@ -130,7 +130,7 @@ test("Packed distribution creates canonical persistent system models and rejects
       assert.equal((await imported.json()).code, "MODEL_RUNTIME_UNSUPPORTED");
       assert.deepEqual(await snapshot(join(home, "projects/embedded/models")), original);
       const after = await (await fetch(`${origin}/api/projects/embedded/models`)).json();
-      assert.equal(after.models.length, 5);
+      assert.equal(after.models.length, before.models.length, "a rejected import adds no models");
 
     }
     await new Promise<void>(done => server!.close(() => done())); server = undefined;
