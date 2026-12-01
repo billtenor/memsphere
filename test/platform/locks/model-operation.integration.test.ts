@@ -7,6 +7,7 @@ import { businessFixture, snapshotTree } from "../../helpers/business-data.js";
 import { assertModelOperationStamp, commitModelOperation, optionalFileBytes, readModelOperationStamp, recoverModelOperation, withModelMaintenance } from "../../../src/project/model-operation.js";
 import { createProjectModelHost } from "../../../src/project/models.js";
 import { withNativeFileLock } from "../../../src/file-lock.js";
+import { openNewContextControl } from "../../helpers/context-control.js";
 
 test("model transactions that change config hold its file lock and can roll back without reacquiring it", async t => {
   const f = await setup(t);
@@ -177,7 +178,7 @@ test("ordinary model operations cannot write business records and the narrow upg
   const f = await businessFixture(t); await f.createStore();
   const path = join(f.root, "data/records/record.json");
   await assert.rejects(withModelMaintenance(f.root, () => commitModelOperation(f.root, "model.update", [{ path, before: undefined, after: Buffer.from("{}") }])) , { code: "MODEL_OPERATION_DAMAGED" });
-  const { openContextControl } = await import("../../../src/project/context-control.js"); await openContextControl(f.root, true);
+  await openNewContextControl(f.root);
   const metadata = join(f.root, "data/context_control/runs/.memsphere-json-store/invalid.json");
   await assert.rejects(withModelMaintenance(f.root, () => commitModelOperation(f.root, "context-control.outputs-upgrade", [{ path: metadata, before: undefined, after: Buffer.from("{}") }])) , { code: "MODEL_OPERATION_DAMAGED" });
 });

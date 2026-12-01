@@ -11,9 +11,10 @@ import { openContextControl } from "../src/project/context-control.js";
 
 import { graphMemorySyntax } from "../src/memory/syntax.js";
 import type { GraphProcedureMemory } from "../src/memory/ast.js";
+import { openNewContextControl } from "./helpers/context-control.js";
 
 test("graph overview reads neither artifact bodies nor reviews", async t=>{
-  const f=await businessFixture(t,{}),service=(await openContextControl(f.root,true))!;
+  const f=await businessFixture(t,{}),service=(await openNewContextControl(f.root));
   const procedure:GraphProcedureMemory={tag:"!procedure",syntax:graphMemorySyntax,names:["lazy-graph"],mode:"graph",defines:["Lazy overview"],actions:[{tag:"!action",id:"A",description:"Prepare",dependencies:[{tag:"!dependency",from:"START"}],artifact:{name:"Result",model:{definedBy:"raw.json",definition:"{}"},payload:{contentType:"text/plain"}}}]};
   const run=await service.withGraph(async g=>{const started=await g.start({name:"Lazy",procedure,controlPlane:{runner:{permissions:["artifact.read","artifact.submit"]},actors:{},acpProviders:{}}});await g.enter(started.run.id,started.steps[0].id);await g.report(started.run.id,started.steps[0].id,{text:"body must stay lazy"});return started.run;});
   const savedArtifact=service.stores.artifact.get,savedReview=service.stores.review.list;

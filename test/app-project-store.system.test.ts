@@ -424,7 +424,9 @@ test("Settings re-registration assigns a fresh identity and rejects an earlier A
   const removed=await writeProjectConfigDraft({document:initial,expectedRevision:initial.revision,draft:remove,globalConfigPath});
   const recreate=editableProjectConfigDraft(removed);recreate.dataStores!.first=binding;
   const restored=await writeProjectConfigDraft({document:removed,expectedRevision:removed.revision,draft:recreate,globalConfigPath});
-  assert.notEqual(restored.raw.dataStores!.first.registrationId,binding.registrationId);
+  // Identity lives in the binding ledger; re-registration starts a new generation.
+  const before=initial.raw.storeBindings?.first?.generation??binding.registrationId,after=restored.raw.storeBindings?.first?.generation;
+  assert.ok(after);assert.notEqual(after,before);
   await assert.rejects(f.invoke("write",{token:first.token,value:{name:"wrong",count:3}}),{code:"APP_STORE_BINDING_CHANGED"});
   assert.deepEqual((await f.readData({},f.fixture.root,"first","one")).value,{name:"old",count:1});
 });

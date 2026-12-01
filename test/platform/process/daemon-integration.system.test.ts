@@ -26,6 +26,7 @@ import { randomUUID } from "node:crypto";
 import type { GraphProcedureMemory } from "../../../src/memory/ast.js";
 import { completeReview } from "../../helpers/review-node-materials.js";
 import { stripRunnerEnvironment } from "../../../src/runner/agent-types.js";
+import { activateDefaultContextControl } from "../../../src/project/store-sets/bootstrap.js";
 const exec = promisify(execFile);
 const cli = resolve("dist/cli.js");
 const notification = (reviewId: string) => `[Memsphere 自动消息]\n请执行命令以继续：\nmemsphere --project 'test-project' run review wait --review '${reviewId}'`;
@@ -843,6 +844,7 @@ test("a Runner without artifact.read cannot reach asynchronous review registrati
   const f = await businessFixture(t, {});
   await exec("git", ["init", "-b", "master"], { cwd: f.root });
   await writeFile(join(f.root, "config.json"), JSON.stringify({ store: { type: "embedded", repository_path: f.root, memory_path: "memory" }, control_plane: { runner: { permissions: ["artifact.submit", "decision.decide"] }, actors: { human: { kind: "human", permissions: ["artifact.read", "decision.decide"] } } } }));
+  await activateDefaultContextControl(f.root, { writer: "project-create" });
   await writeFile(join(f.home, "config.json"), JSON.stringify({ runner_agents: { codex: { identity_enabled: true, async_enabled: true } } }));
   const env = { ...process.env, MEMSPHERE_HOME: f.home, CODEX_THREAD_ID: "denied-session", TRAECLI_THREAD_ID: "" };
   const call = (...args: string[]) => exec(process.execPath, [cli, "--project", "test-project", ...args], { cwd: f.root, env });

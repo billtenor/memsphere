@@ -98,7 +98,9 @@ test("Packed distribution creates canonical persistent system models and rejects
         console.log(JSON.stringify({ records: records.records, models }));
       `, root])) as { records: { origin: string; registration: { modelRef: string; storage: string; store_id: string } }[]; models: { id: string; source: string; origin: string; metaModel: string }[] };
       assert.equal(reopened.records.filter(record => record.origin === "system").length, 5);
-      assert.equal(reopened.models.length, 5);
+      // project create activates context_control-local, which installs its five Project models.
+      assert.equal(reopened.models.filter(model => model.origin === "system").length, 5);
+      assert.equal(reopened.models.filter(model => model.id.startsWith("memsphere/context_control/")).length, 5);
       for (const source of catalog.systemModels) {
         const model = reopened.models.find(model => model.id === source.registration.modelRef)!;
         assert.equal(model.source, source.source);

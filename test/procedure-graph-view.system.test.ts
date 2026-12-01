@@ -10,9 +10,10 @@ import { createViewServer } from "../src/commands/view.js";
 import { graphReviewHandle } from "../src/context_control/review-repository.js";
 import { graphMemorySyntax } from "../src/memory/syntax.js";
 import type { GraphProcedureMemory } from "../src/memory/ast.js";
+import { openNewContextControl } from "./helpers/context-control.js";
 
 test("graph View detail is read-only and each Step opens its own formal Review", { timeout: 60000 }, async t => {
-  const f = await businessFixture(t, {}), service = (await openContextControl(f.root, true))!;
+  const f = await businessFixture(t, {}), service = (await openNewContextControl(f.root));
   const procedure: GraphProcedureMemory = { tag: "!procedure", syntax: graphMemorySyntax, names: ["view-graph"], mode: "graph", defines: ["View graph"], actions: ["A", "B"].map(id => ({ tag: "!action", id, description: `Produce ${id}`, dependencies: [{ tag: "!dependency", from: "START" }], artifact: { name: `${id} result`, model: { definedBy: "raw.json", definition: "{}" }, payload: { contentType: "text/markdown" }, review: ["human"] } })) };
   const snapshot = await service.withGraph(async g => {
     const start = await g.start({ name: "View graph", procedure, controlPlane: { runner: { permissions: ["artifact.read", "artifact.submit", "decision.decide"] }, actors: { human: { kind: "human", name: "Human", permissions: ["artifact.read", "decision.decide"] } }, acpProviders: {} }, reviewConfiguration: { reviews: { "view-graph#actions[A]": { policy: "artifact_acceptance.unanimous" }, "view-graph#actions[B]": { policy: "artifact_acceptance.unanimous" } }, slots: { "view-graph::human": { actorIds: ["human"] } } } });
@@ -85,7 +86,7 @@ test("graph View detail is read-only and each Step opens its own formal Review",
 
 for (const mode of ['missing', 'malformed', 'wrong-kind', 'cycle'] as const) test(`display-only frozen rule ${mode} cannot hide a Run or fail a successful abandon response`, {timeout:60000}, async t=>{
  const {serializeMemoryYaml}=await import('../src/memory/serializer.js');
- const f=await businessFixture(t,{}),service=(await openContextControl(f.root,true))!;
+ const f=await businessFixture(t,{}),service=(await openNewContextControl(f.root));
  const refs=['statements/bad-rules','statements/good-rules'];
  const procedure:GraphProcedureMemory={tag:'!procedure',syntax:graphMemorySyntax,names:['best-effort-rules'],defines:['Frozen display'],asserts:refs.map(target=>({tag:'!ref',target})),mode:'graph',actions:[{tag:'!action',id:'A',description:'Read rules',asserts:refs.map(target=>({tag:'!ref',target})),dependencies:[{tag:'!dependency',from:'START'}],artifact:{name:'Result',asserts:refs.map(target=>({tag:'!ref',target})),model:{definedBy:'raw.json',definition:'{}'},payload:{contentType:'text/plain'}}},{tag:'!action',id:'B',description:'Other action',asserts:refs.map(target=>({tag:'!ref',target})),dependencies:[{tag:'!dependency',from:'A'}],artifact:{name:'Other result',asserts:refs.map(target=>({tag:'!ref',target})),model:{definedBy:'raw.json',definition:'{}'},payload:{contentType:'text/plain'}}}]};
  const memoryRef='procedures/best-effort-rules';
