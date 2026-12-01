@@ -30,10 +30,10 @@ async function readAll(stores: Stores, runId: string): Promise<RunRecords> {
 }
 
 /**
- * Slot bindings for a new review Round. A Reviewer start assigns only the
+ * Slot bindings for the new review Round only. A Reviewer start assigns the
  * located Actor; if neither that Actor nor the Runner can decide, the original
- * deciders stay so the frozen policy keeps a decision-maker. No permission is
- * copied or widened.
+ * deciders stay (also in the Actor's own Slot) so the frozen policy keeps a
+ * decision-maker. No permission is copied or widened.
  */
 export function restartBindings(round: ReviewRound, actorId?: string): NonNullable<Run["reviewConfig"]>["reviewBindings"] {
   const reviewers = round.reviewConfig.reviewers;
@@ -43,9 +43,11 @@ export function restartBindings(round: ReviewRound, actorId?: string): NonNullab
   for (const [slot, binding] of Object.entries(round.reviewConfig.bindings)) {
     if (binding.skipped || !binding.actorIds.length) { out[slot] = { skip: true }; continue; }
     if (!actorId) { out[slot] = { actorIds: [...binding.actorIds] }; continue; }
-    if (binding.actorIds.includes(actorId)) { out[slot] = { actorIds: [actorId] }; continue; }
-    const deciders = !decides(actorId) && !runnerDecides ? binding.actorIds.filter(decides) : [];
-    out[slot] = deciders.length ? { actorIds: deciders } : { skip: true };
+    // Deciders stay in every Slot, including the located Actor's own Slot, when
+    // neither that Actor nor the Runner can decide.
+    const deciders = !decides(actorId) && !runnerDecides ? binding.actorIds.filter(id => id !== actorId && decides(id)) : [];
+    const kept = [...(binding.actorIds.includes(actorId) ? [actorId] : []), ...deciders];
+    out[slot] = kept.length ? { actorIds: kept } : { skip: true };
   }
   return out;
 }
@@ -78,6 +80,7 @@ export async function replaySnapshot(input: { source: SourceRecords; plan: Selec
   await service.withGraph(async graph => {
     await graph.importRun({ id: runId, name: input.name, language: source.run.language, createdAt: input.createdAt, memoryRef: source.run.memoryRef!, memorySnapshot: source.run.memorySnapshot!,
       permissionConfig: source.run.permissionConfig, reviewConfig: source.run.reviewConfig, schemaContracts: source.run.schemaContracts, extra: input.extra });
+    for (const external of plan.externals) await graph.importExternal(runId, external);
     const target = plan.steps.at(-1)!;
     const importedSteps = new Set<string>(), done = new Set<string>();
     const importedTriggers = new Set(plan.steps.flatMap(s => triggerOf.get(s.id) ? [triggerOf.get(s.id)!.id] : []));

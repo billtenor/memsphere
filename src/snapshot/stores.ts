@@ -129,5 +129,9 @@ export async function resolveSnapshotRef(root: string, ref: SnapshotRef): Promis
     }
     resolved[entity] = found;
   }
-  return (await openStoreGroups(root, [resolved])).groups[0];
+  const group = (await openStoreGroups(root, [resolved])).groups[0];
+  // Registrations may change between lookup and open; use the group only if it is still the referenced storage.
+  for (const entity of ENTITIES) if (group.identities[entity] !== ref.stores[entity].identity)
+    throw failure("SNAPSHOT_STORE_CHANGED", `${entity} Store registration changed while the snapshot reference was resolved; retry`);
+  return group;
 }

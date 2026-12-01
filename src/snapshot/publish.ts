@@ -13,7 +13,7 @@ export const claimExternalId = (runId: string) => `${CLAIM_EXTERNAL_PREFIX}-${ru
 /** Normalized request: what makes two create calls "the same request". */
 export type SnapshotRequest = {
   sourceRunId: string; sourceStores: Record<Entity, string>; locator: SnapshotLocator; tier: SnapshotTier;
-  purpose?: string; tags?: string[];
+  name?: string; purpose?: string; tags?: string[];
 };
 
 export type SnapshotManifest = {
@@ -49,7 +49,8 @@ export function verifyClaim(external: External, expected?: { runId: string; init
   catch { throw failure("SNAPSHOT_CLAIM_CORRUPTED", `Snapshot claim ${external.id} is not readable JSON`); }
   if (claim?.manifest?.format !== "memsphere-run-snapshot" || !claim.records?.run) throw failure("SNAPSHOT_CLAIM_CORRUPTED", `Snapshot claim ${external.id} has an unknown format`);
   const digest = initialDigest(claim);
-  if (digest !== claim.initialDigest) throw failure("SNAPSHOT_CLAIM_CORRUPTED", `Snapshot claim ${external.id} does not match its digest`);
+  // The Run record inside the claim repeats the digest; both copies must agree or a resumed publish would write an unreadable Run.
+  if (digest !== claim.initialDigest || claim.records.run.origin?.snapshot?.initialDigest !== digest) throw failure("SNAPSHOT_CLAIM_CORRUPTED", `Snapshot claim ${external.id} does not match its digest`);
   if (expected && (claim.records.run.id !== expected.runId || (expected.initialDigest !== undefined && expected.initialDigest !== digest))) throw failure("SNAPSHOT_CLAIM_CORRUPTED", `Snapshot claim ${external.id} does not belong to Run ${expected.runId}`);
   return claim;
 }
@@ -61,11 +62,13 @@ const errorCode = (error: unknown) => (error as { code?: string }).code;
 /** create, treating "already exists with identical value" as done; anything else is a conflict. */
 async function ensure(stores: Stores, entity: Entity, runId: string, value: { id: string }) {
   const k = key(entity, runId, value.id);
+  let failed: unknown;
   try { await stores[entity].create({}, k, value); return; }
-  catch (error) {
-    if (!["ALREADY_EXISTS", "EEXIST"].includes(errorCode(error) ?? "")) throw unknownOutcome(error, `writing ${entity} ${value.id}`);
-  }
-  const existing = await stores[entity].get({}, k);
+  catch (error) { failed = error; }
+  // Whatever the error said, the key is read back: an identical value means the write happened.
+  const existing = await stores[entity].get({}, k).catch(() => undefined);
+  if (existing && isDeepStrictEqual(existing.value, value)) return;
+  if (!["ALREADY_EXISTS", "EEXIST"].includes(errorCode(failed) ?? "")) throw unknownOutcome(failed, `writing ${entity} ${value.id}`);
   if (!existing || !isDeepStrictEqual(existing.value, value)) throw failure("SNAPSHOT_REQUEST_CONFLICT", `Target already holds a different ${entity} ${value.id}`);
 }
 
@@ -106,9 +109,9 @@ export async function publishSnapshot(stores: Stores, runId: string, request: Sn
     const external: External = { id: claimId, runId, source: `memsphere run snapshot · ${request.sourceRunId}`, capturedAt: claim.manifest.claimedAt, content: textContent(canonicalJson(claim), "application/json") };
     try { await stores.external.create({}, key("external", runId, claimId), external); }
     catch (error) {
-      if (!["ALREADY_EXISTS", "EEXIST"].includes(errorCode(error) ?? "")) throw unknownOutcome(error, "claiming the request");
-      // A concurrent identical request won the claim; continue from its content.
-      const raced = (await stores.external.get({}, key("external", runId, claimId)))!.value as External;
+      // Read the key back: our own write that reported an error, or a concurrent identical request, both continue from the stored claim.
+      const raced = (await stores.external.get({}, key("external", runId, claimId)).catch(() => undefined))?.value as External | undefined;
+      if (!raced) throw unknownOutcome(error, "claiming the request");
       claim = verifyClaim(raced, { runId });
       if (claim.manifest.requestDigest !== digest) throw failure("SNAPSHOT_REQUEST_CONFLICT", `--request-id already claimed for a different request`);
     }

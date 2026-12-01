@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { failure } from "../context_control/errors.js";
+import { projectGraphRound } from "../context_control/graph-review.js";
 import type { Artifact, External, Ref, Review, Run, Step } from "../context_control/types.js";
 
 /**
@@ -108,8 +109,9 @@ function resolveGraphStart(source: SourceRecords, locator: SnapshotLocator, idx:
     const roundId = locator.attempt.rework;
     const round = step.reviewRounds?.find(r => r.id === roundId);
     if (!round) throw failure("SNAPSHOT_LOCATOR_INVALID", `Step ${step.id} has no Review Round ${roundId}`);
-    const reviews = source.reviews.filter(r => r.roundId === roundId);
-    if (!reviews.some(r => r.vote?.value === "request_changes")) throw failure("SNAPSHOT_LOCATOR_INVALID", `Round ${roundId} did not request changes; it is not a rework start`);
+    // The Round's formal decision, not any single (possibly advisory) vote, makes it a rework start.
+    if (projectGraphRound(source.run, step, round, source.reviews).status !== "changes_requested") throw failure("SNAPSHOT_LOCATOR_INVALID", `Round ${roundId} was not decided as changes requested; it is not a rework start`);
+    requireNonBusiness(idx.requireArtifact(round.artifactId, `Round ${roundId}`), "rework");
     return { mode: "rework", stepId: step.id, candidateId: round.artifactId, roundId };
   }
   if (locator.kind === "review") {
@@ -118,13 +120,24 @@ function resolveGraphStart(source: SourceRecords, locator: SnapshotLocator, idx:
     if (!review.roundId || review.reviewer.role !== "reviewer" || !review.reviewer.actorId) throw failure("SNAPSHOT_LOCATOR_INVALID", `Review ${review.id} is not a formal Reviewer assignment`);
     const step = source.steps.find(s => s.reviewRounds?.some(r => r.id === review.roundId));
     if (!step) throw failure("SNAPSHOT_SOURCE_CORRUPT", `Review ${review.id} references a missing Round ${review.roundId}`);
+    requireNonBusiness(idx.requireArtifact(review.artifactId, `Review ${review.id}`), "Reviewer");
     return { mode: "review", stepId: step.id, candidateId: review.artifactId, roundId: review.roundId, actorId: review.reviewer.actorId, reviewId: review.id };
   }
   const artifact = idx.requireArtifact(locator.artifactId, "Locator");
   if (artifact.status !== "submitted") throw failure("SNAPSHOT_LOCATOR_INVALID", `Artifact ${artifact.id} is a draft`);
   const step = idx.requireStep(artifact.stepId, `Artifact ${artifact.id}`);
   const round = step.reviewRounds?.find(r => r.artifactId === artifact.id);
+  if (round) requireNonBusiness(artifact, "Reviewer");
   return round ? { mode: "artifact-review", stepId: step.id, candidateId: artifact.id, roundId: round.id } : { mode: "artifact-accepted", stepId: step.id, candidateId: artifact.id };
+}
+
+/**
+ * A business candidate under review or rework writes to a business target that
+ * only its own Run froze; the snapshot cannot continue it. Accepted business
+ * Artifacts of predecessors are ordinary history and stay exportable.
+ */
+function requireNonBusiness(candidate: Artifact, start: string) {
+  if (candidate.business) throw failure("SNAPSHOT_START_UNSUPPORTED", `Artifact ${candidate.id} is a business Artifact; a ${start} start cannot continue a business write in a snapshot`);
 }
 
 function selectGraph(source: SourceRecords, locator: SnapshotLocator, tier: SnapshotTier): SelectionPlan {
@@ -203,6 +216,7 @@ function selectGraph(source: SourceRecords, locator: SnapshotLocator, tier: Snap
   // Body status and propagation: a skipped or missing object makes its dependents skipped.
   const status = new Map<string, ItemStatus>();
   const items: ManifestItem[] = [];
+  const blockedBy = new Map<string, string>();
   for (const id of externalIds) { const info = bodyInfo(idx.externals.get(id)!); status.set(`external:${id}`, info.status); }
   for (const id of artifactIds) { const info = bodyInfo(idx.artifacts.get(id)!); status.set(`artifact:${id}`, info.status); }
   let changed = true;
@@ -211,7 +225,7 @@ function selectGraph(source: SourceRecords, locator: SnapshotLocator, tier: Snap
     for (const id of artifactIds) {
       if (status.get(`artifact:${id}`) !== "included") continue;
       const bad = idx.artifacts.get(id)!.dependencies.find(ref => status.get(`${ref.kind}:${ref.id}`) !== "included");
-      if (bad) { status.set(`artifact:${id}`, "skipped_content_ref"); changed = true; }
+      if (bad) { status.set(`artifact:${id}`, "skipped_content_ref"); blockedBy.set(id, `${bad.kind}:${bad.id}`); changed = true; }
     }
   }
   if (candidateId && status.get(`artifact:${candidateId}`) !== "included" && tier !== "structure")
@@ -245,7 +259,7 @@ function selectGraph(source: SourceRecords, locator: SnapshotLocator, tier: Snap
   for (const id of artifactIds) {
     const a = idx.artifacts.get(id)!, info = bodyInfo(a);
     const st = status.get(`artifact:${id}`)!;
-    items.push({ kind: "artifact", id, stepId: a.stepId, ...info, status: tier === "structure" && st === "included" ? "trimmed" : st, ...(st === "skipped_content_ref" && info.status === "included" ? { reason: "depends on a skipped object" } : {}) });
+    items.push({ kind: "artifact", id, stepId: a.stepId, ...info, status: tier === "structure" && st === "included" ? "trimmed" : st, ...(blockedBy.has(id) ? { reason: `depends on ${blockedBy.get(id)}, which cannot be exported with its body` } : {}) });
   }
   for (const review of source.reviews.filter(r => artifactIds.has(r.artifactId) && reviewKeep(r)))
     items.push({ kind: "review", id: review.id, status: keptReviews.includes(review) ? "included" : "trimmed" });
@@ -258,7 +272,10 @@ function selectGraph(source: SourceRecords, locator: SnapshotLocator, tier: Snap
 function selectExploration(source: SourceRecords, locator: SnapshotLocator, tier: SnapshotTier): SelectionPlan {
   const idx = index(source);
   let start: StartPoint, rootArtifact: string, located: Review | undefined;
-  if (locator.kind === "artifact") { idx.requireArtifact(locator.artifactId, "Locator"); start = { mode: "exploration-artifact", artifactId: locator.artifactId }; rootArtifact = locator.artifactId; }
+  if (locator.kind === "artifact") {
+    if (idx.requireArtifact(locator.artifactId, "Locator").status !== "submitted") throw failure("SNAPSHOT_LOCATOR_INVALID", `Artifact ${locator.artifactId} is a draft`);
+    start = { mode: "exploration-artifact", artifactId: locator.artifactId }; rootArtifact = locator.artifactId;
+  }
   else if (locator.kind === "review") {
     located = source.reviews.find(r => r.id === locator.reviewId);
     if (!located) throw failure("SNAPSHOT_LOCATOR_INVALID", `Review not found: ${locator.reviewId}`);
@@ -296,6 +313,25 @@ function selectExploration(source: SourceRecords, locator: SnapshotLocator, tier
     { kind: "memory", id: "*", status: "not_frozen_by_source", reason: "Free exploration Runs have no frozen Memory snapshot" }
   ];
   return { kind: "exploration", start, tier, steps, accepted: {}, artifacts: keptArtifacts, externals: keptExternals, reviews: keptReviews, items, edges, completeness: completeness(items) };
+}
+
+/**
+ * Align the manifest with what the replay actually wrote. Selected objects the
+ * Run did not materialize (a predecessor stayed pending, or the tier trimmed
+ * them) are reported as trimmed with the reason; an Artifact or External in the
+ * Run that the manifest does not list as included is a broken invariant.
+ */
+export function reconcileManifest(items: ManifestItem[], records: { steps: Step[]; artifacts: Artifact[]; externals: External[]; reviews: Review[] }): Pick<SelectionPlan, "items" | "completeness"> {
+  const present = {
+    step: new Set(records.steps.map(s => s.id)), artifact: new Set(records.artifacts.map(a => a.id)),
+    external: new Set(records.externals.map(e => e.id)), review: new Set(records.reviews.map(r => r.id))
+  };
+  const out = items.map(item => item.kind !== "memory" && item.id !== "*" && item.status === "included" && !present[item.kind].has(item.id)
+    ? { ...item, status: "trimmed" as const, reason: item.kind === "step" ? "not materialized: a predecessor result was trimmed or skipped" : "not materialized in the snapshot Run" }
+    : item);
+  for (const kind of ["artifact", "external"] as const) for (const id of present[kind])
+    if (!out.some(item => item.kind === kind && item.id === id && item.status === "included")) throw failure("INVALID_STATE", `Snapshot ${kind} ${id} is not listed as included in the manifest`);
+  return { items: out, completeness: completeness(out) };
 }
 
 export function completeness(items: ManifestItem[]): SelectionPlan["completeness"] {

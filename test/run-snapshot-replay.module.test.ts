@@ -7,8 +7,8 @@ import type { GraphAction, GraphProcedureMemory } from "../src/memory/ast.js";
 import type { GraphRuntime } from "../src/context_control/graph-runtime.js";
 import { textContent, type Artifact, type External, type Review, type Run, type Step } from "../src/context_control/types.js";
 import type { ControlPlaneConfig, RunReviewConfiguration } from "../src/control-plane/index.js";
-import { selectSnapshot, type SnapshotLocator, type SnapshotTier, type SourceRecords } from "../src/snapshot/select.js";
-import { replaySnapshot } from "../src/snapshot/replay.js";
+import { reconcileManifest, selectSnapshot, type SnapshotLocator, type SnapshotTier, type SourceRecords } from "../src/snapshot/select.js";
+import { replaySnapshot, restartBindings } from "../src/snapshot/replay.js";
 import { ContextControl, type Stores } from "../src/context_control/service.js";
 import { MemoryValueStore } from "../src/data/memory-value-store.js";
 import { ENTITIES, modelId, storeId } from "../src/context_control/model-assets.js";
@@ -84,6 +84,11 @@ test("structure tier imports no Artifact and stops at the first Step without a r
   assert.deepEqual(snap.steps.map(s => [s.source?.actionId, s.status]), [["A", "pending"]]);
   assert.ok(plan.items.filter(i => i.kind === "artifact").every(i => i.status === "trimmed"));
   assert.equal(plan.completeness.result, "trimmed_only");
+  // The published manifest follows what was materialized: Steps after the first pending one are trimmed, not included.
+  const { snap: _snap, out } = await snapshot(src, { kind: "step", stepId: target.id, attempt: "first" }, "structure");
+  const actual = reconcileManifest(plan.items, out);
+  assert.deepEqual(actual.items.filter(i => i.kind === "step").map(i => [src.steps.find(s => s.id === i.id)!.source!.actionId, i.status]), [["A", "included"], ["B", "trimmed"], ["C", "trimmed"]]);
+  assert.match(actual.items.find(i => i.id === target.id)!.reason!, /not materialized/);
 });
 
 test("a sibling branch outside the closure is scheduled as a new pending task without source content", async t => {
@@ -199,4 +204,86 @@ test("a free exploration source exports the dependency closure with source IDs a
   assert.ok(out.steps.every(s => s.runId === "run-snapshot-x"));
   assert.equal(plan.items.find(i => i.kind === "memory")?.status, "not_frozen_by_source");
   assert.equal(plan.completeness.result, "incomplete");
+});
+
+test("a graph snapshot imports the Externals in the closure so the normal Run can read them", async t => {
+  const f = await source(t);
+  const { runId, externalId } = await f.use(async g => {
+    const snap = await g.start({ name: "external", procedure: procedure([action("A"), action("B", "A")]) });
+    const external = await f.service.addExternal(snap.run.id, "user", { content: textContent("captured fact", "text/plain") });
+    const a = pendingOf(snap.steps, "A")[0];
+    await g.enter(snap.run.id, a.id);
+    await g.report(snap.run.id, a.id, { text: JSON.stringify("a"), dependencies: [{ kind: "external", id: external.id }] });
+    return { runId: snap.run.id, externalId: external.id };
+  });
+  const src = await records(f.service, runId);
+  const target = pendingOf(src.steps, "B")[0];
+  for (const tier of ["full", "no-review"] as const) {
+    const { snap, out, plan } = await snapshot(src, { kind: "step", stepId: target.id, attempt: "first" }, tier);
+    assert.deepEqual(snap.externals.map(e => [e.id, e.content?.payload.content]), [[externalId, "captured fact"]]);
+    const actual = reconcileManifest(plan.items, out);
+    assert.equal(actual.items.find(i => i.kind === "external" && i.id === externalId)?.status, "included");
+    assert.equal(actual.completeness.result, "complete");
+  }
+});
+
+const sharedSlot: ControlPlaneConfig = { runner: { permissions: ["artifact.read", "artifact.submit", "decision.decide"] }, acpProviders: {},
+  actors: { alice: { kind: "human", name: "Alice", permissions: ["artifact.read", "decision.decide"] }, bob: { kind: "human", name: "Bob", permissions: ["artifact.read", "decision.assess"] } } };
+const sharedReviews = (): RunReviewConfiguration => ({ reviews: { "snapshot-graph#actions[A]": { policy: "artifact_acceptance.unanimous" }, "snapshot-graph#actions[B]": { policy: "artifact_acceptance.unanimous" } },
+  slots: { "snapshot-graph::approval": { actorIds: ["alice", "bob"] } } });
+
+test("a Reviewer start narrows only the new Round; a later Action sharing the Slot keeps its configured Reviewers", async t => {
+  const f = await source(t);
+  const { runId, reviewId } = await f.use(async g => {
+    const snap = await g.start({ name: "shared slot", procedure: procedure([action("A", "START", ["approval"]), action("B", "A", ["approval"])]), controlPlane: sharedSlot, reviewConfiguration: sharedReviews() });
+    const reported = await produce(g, snap.run.id, pendingOf(snap.steps, "A")[0].id, "a-v1");
+    const round = reported.step.reviewRounds!.at(-1)!;
+    return { runId: snap.run.id, reviewId: reported.snapshot.reviews.find(r => r.roundId === round.id && r.reviewer.actorId === "bob")!.id };
+  });
+  const src = await records(f.service, runId);
+  const { snap, service } = await snapshot(src, { kind: "review", reviewId });
+  const a = snap.steps.find(s => s.source?.actionId === "A")!;
+  const round = a.reviewRounds!.at(-1)!;
+  assert.deepEqual(Object.keys(round.reviewConfig.reviewers), ["bob"]);
+  assert.deepEqual(snap.run.reviewConfig?.reviewBindings, src.run.reviewConfig?.reviewBindings, "the Run's Slot bindings are unchanged");
+  const next = await service.withGraph(async g => {
+    await g.submitReview("run-snapshot-1", a.id, round.id, "bob", "approve");
+    await g.submitReview("run-snapshot-1", a.id, round.id, "runner", "approve");
+    const advanced = await g.advance("run-snapshot-1");
+    const b = pendingOf(advanced.steps, "B")[0];
+    return (await produce(g, "run-snapshot-1", b.id, "b")).step;
+  });
+  assert.deepEqual(Object.keys(next.reviewRounds!.at(-1)!.reviewConfig.reviewers).sort(), ["alice", "bob"]);
+});
+
+test("restart bindings keep a decider that shares the located advisor's Slot when nobody else can decide", () => {
+  const round = { id: "round-1", artifactId: "artifact-1", createdAt: "2026-11-30T00:00:00.000Z", reviewConfig: {
+    policy: {} as never, bindings: { "p::approval": { actorIds: ["alice", "bob"] }, "p::other": { actorIds: ["carol"] } },
+    reviewers: { alice: { id: "alice", kind: "human" as const, name: "Alice", permissions: ["artifact.read", "decision.decide"] as never },
+      bob: { id: "bob", kind: "human" as const, name: "Bob", permissions: ["artifact.read", "decision.assess"] as never },
+      carol: { id: "carol", kind: "agent" as const, name: "Carol", permissions: ["artifact.read", "decision.assess"] as never } },
+    runner: { permissions: ["artifact.read", "artifact.submit"] as never } } };
+  assert.deepEqual(restartBindings(round, "bob"), { "p::approval": { actorIds: ["bob", "alice"] }, "p::other": { skip: true } });
+  assert.deepEqual(restartBindings({ ...round, reviewConfig: { ...round.reviewConfig, runner: { permissions: ["artifact.read", "decision.decide"] as never } } }, "bob"), { "p::approval": { actorIds: ["bob"] }, "p::other": { skip: true } });
+});
+
+test("a rework start needs the Round's formal decision; an advisory change request on an accepted Round is not one", async t => {
+  const f = await source(t);
+  const { runId, stepId, roundId, candidateId } = await f.use(async g => {
+    const snap = await g.start({ name: "advisory", procedure: procedure([action("A", "START", ["approval"])]), controlPlane: sharedSlot, reviewConfiguration: { reviews: reviewOn("A").reviews, slots: sharedReviews().slots } });
+    const a = pendingOf(snap.steps, "A")[0];
+    const reported = await produce(g, snap.run.id, a.id, "a-v1");
+    const round = reported.step.reviewRounds!.at(-1)!;
+    await g.submitReview(snap.run.id, a.id, round.id, "bob", "request_changes", [{ body: "maybe", severity: "suggestion" } as never]);
+    await g.submitReview(snap.run.id, a.id, round.id, "alice", "approve");
+    await g.submitReview(snap.run.id, a.id, round.id, "runner", "approve");
+    await g.advance(snap.run.id);
+    return { runId: snap.run.id, stepId: a.id, roundId: round.id, candidateId: round.artifactId };
+  });
+  const src = await records(f.service, runId);
+  assert.equal(src.steps.find(s => s.id === stepId)!.status, "done");
+  assert.throws(() => selectSnapshot(src, { kind: "step", stepId, attempt: { rework: roundId } }, "full"), (e: { code?: string }) => e.code === "SNAPSHOT_LOCATOR_INVALID");
+  // A business candidate cannot be reopened for review in a snapshot.
+  const business = { ...src, artifacts: src.artifacts.map(a => a.id === candidateId ? { ...a, business: { destination: {} as never, valueJson: "\"a\"", sha256: "x" } } : a) };
+  assert.throws(() => selectSnapshot(business, { kind: "artifact", artifactId: candidateId }, "full"), (e: { code?: string }) => e.code === "SNAPSHOT_START_UNSUPPORTED");
 });

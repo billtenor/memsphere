@@ -481,8 +481,8 @@ export async function contextRunList(options: object) {
     // Uncategorized is the default; omit it to keep the list within its output budget.
     ...(runPurposeView(run) === "uncategorized" ? {} : { purpose: runPurposeView(run) })
   })), { limit: o.limit, cursor: o.cursor }, { command: "run.status", scope: { project: config.project?.name ?? null }, filters: runListFilterScope(filter) }, "summary");
-  // The total adds information only for a filtered or paginated list; an unfiltered single page already shows every Run.
-  const total = page.nextCursor || !isFilterEmpty(filter) ? { total: filtered.length } : {};
+  // The total adds information only for a filtered or paginated list (every page of it, including the last); an unfiltered single page already shows every Run.
+  const total = page.nextCursor || o.cursor || !isFilterEmpty(filter) ? { total: filtered.length } : {};
   return commandFacts(() => runPageSchema.parse({ runs: page.items, ...total, nextCursor: page.nextCursor }), { locale: config.language });
 
 }

@@ -1511,6 +1511,20 @@ async function handleRequest(
     return;
   }
 
+  const materialMatch = url.pathname.match(/^\/api\/run-snapshots\/materials\/([^/]+)$/);
+  if (request.method === "GET" && materialMatch) {
+    try {
+      const snapshots = await import("../snapshot/service.js");
+      const stores = await import("../snapshot/stores.js");
+      let refValue: unknown;
+      try { refValue = JSON.parse(url.searchParams.get("ref") ?? ""); } catch { throw Object.assign(new Error("ref must be the snapshot reference JSON"), { code: "INVALID_ARGUMENT" }); }
+      const material = await snapshots.snapshotMaterial(config.scopeRoot, stores.parseSnapshotRef(refValue), snapshots.parseExportState(url.searchParams.get("state") ?? undefined), materialMatch[1]);
+      response.writeHead(200, { "content-type": material.contentType, "content-length": material.bytes.length, "x-content-sha256": material.sha256, "x-content-type-options": "nosniff", "content-disposition": "attachment" });
+      response.end(material.bytes);
+    } catch (error) { const code = (error as { code?: string }).code; sendJson(response, code === "NOT_FOUND" ? 404 : 400, { error: error instanceof Error ? error.message : String(error), code }); }
+    return;
+  }
+
   if (request.method === "POST" && ["/api/run-snapshots", "/api/run-snapshots/show", "/api/run-snapshots/export"].includes(url.pathname)) {
     if (url.pathname === "/api/run-snapshots" && !authorizeSettingsRequest(request, response, config, options, true)) return;
     try {
@@ -1518,24 +1532,27 @@ async function handleRequest(
       const snapshots = await import("../snapshot/service.js");
       const stores = await import("../snapshot/stores.js");
       if (url.pathname === "/api/run-snapshots") {
-        const created = await snapshots.createSnapshot({ root: config.scopeRoot, now: new Date().toISOString(),
-          sourceStores: stores.parseStoreGroup(body.sourceStores as Record<string, unknown>, "sourceStores"), targetStores: stores.parseStoreGroup(body.targetStores as Record<string, unknown>, "targetStores"),
-          sourceRunId: String(body.sourceRunId ?? ""), locator: body.locator, tier: String(body.tier ?? "full"), requestId: String(body.requestId ?? ""),
-          ...(typeof body.name === "string" ? { name: body.name } : {}), ...(typeof body.purpose === "string" ? { purpose: body.purpose } : {}), ...(Array.isArray(body.tags) ? { tags: body.tags.map(String) } : {}) });
+        // Same request schema and service function as the CLI.
+        const created = await snapshots.createSnapshot({ root: config.scopeRoot, now: new Date().toISOString(), ...snapshots.parseSnapshotCreateRequest(body) });
         const summary = snapshots.summarizeClaim(created.claim);
         sendJson(response, 200, { runId: created.runId, reused: created.reused, tier: summary.tier, completeness: summary.completeness, initialDigest: summary.initialDigest, ref: created.ref });
         return;
       }
+      const extra = Object.keys(body).filter(key => !["ref", ...(url.pathname.endsWith("/export") ? ["state"] : [])].includes(key));
+      if (extra.length) throw Object.assign(new Error(`Unknown request fields: ${extra.join(", ")}`), { code: "INVALID_ARGUMENT" });
       const ref = stores.parseSnapshotRef(body.ref);
-      const state = body.state === "current" ? "current" : "initial";
-      const { run, claim, content, currentDigest } = await snapshots.snapshotContent(config.scopeRoot, ref, url.pathname.endsWith("/export") ? state : "initial");
+      const state = url.pathname.endsWith("/export") ? snapshots.parseExportState(body.state) : "initial";
+      const { run, claim, content } = await snapshots.snapshotContent(config.scopeRoot, ref, state);
       if (url.pathname === "/api/run-snapshots/show") {
         const summary = snapshots.summarizeClaim(claim);
         sendJson(response, 200, { runId: run.id, sourceRunId: summary.sourceRunId, tier: summary.tier, start: summary.start.mode, completeness: summary.completeness, counts: summary.counts, initialDigest: summary.initialDigest });
         return;
       }
-      // Export returns the same manifest structure as the offline package; bodies stay inline in records.
-      sendJson(response, 200, { runId: run.id, state, initialDigest: claim.initialDigest, ...(currentDigest ? { currentDigest } : {}), snapshot: content.manifest, records: content.records });
+      // Export returns the offline package manifest; each material entry gets its read address.
+      const manifest = snapshots.packageManifest(run, claim, content, state);
+      const query = new URLSearchParams({ ref: JSON.stringify(ref), state });
+      const base = requestedPathname.slice(0, -"/export".length);
+      sendJson(response, 200, { ...manifest, bodies: manifest.bodies.map(body => ({ ...body, url: `${base}/materials/${body.sha256}?${query}` })) });
     } catch (error) { sendJson(response, 400, { error: error instanceof Error ? error.message : String(error), code: (error as { code?: string }).code }); }
     return;
   }

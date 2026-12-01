@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { businessFixture } from "./helpers/business-data.js";
@@ -72,6 +72,7 @@ test("retrying the same request returns the same Run, and changed parameters con
   const again = await createSnapshot(base(s));
   assert.equal(again.runId, first.runId); assert.equal(again.reused, true);
   await assert.rejects(createSnapshot(base(s, { tier: "structure" })), (e: { code?: string }) => e.code === "SNAPSHOT_REQUEST_CONFLICT");
+  await assert.rejects(createSnapshot(base(s, { name: "renamed copy" })), (e: { code?: string }) => e.code === "SNAPSHOT_REQUEST_CONFLICT", "the effective name is part of the request");
   const other = await createSnapshot(base(s, { requestId: "req-2" }));
   assert.notEqual(other.runId, first.runId);
 });
@@ -124,4 +125,28 @@ test("the initial package exports and verifies offline, and tampering is detecte
   const manifest = JSON.parse(await readFile(join(out, "manifest.json"), "utf8"));
   await writeFile(join(out, manifest.bodies[0].path), "tampered");
   await assert.rejects(verifyPackage(out), /size or SHA-256 mismatch/);
+});
+
+test("offline verification derives the material index from the digested records and rejects incomplete or unknown packages", async t => {
+  const s = await graphSource(t);
+  const created = await createSnapshot(base(s));
+  const dir = await mkdtemp(join(tmpdir(), "memsphere-snapshot-verify-")); t.after(() => rm(dir, { recursive: true, force: true }));
+  const out = join(dir, "pkg");
+  await exportSnapshot(s.root, created.ref, out);
+  const variant = async (name: string, change: (manifest: Record<string, any>, root: string) => Promise<void>) => {
+    const copy = join(dir, name); await cp(out, copy, { recursive: true });
+    const path = join(copy, "manifest.json"), manifest = JSON.parse(await readFile(path, "utf8"));
+    await change(manifest, copy); await writeFile(path, JSON.stringify(manifest));
+    return copy;
+  };
+  // A body removed from both the index and the materials directory is still required by the records.
+  const dropped = await variant("dropped", async (m, root) => { const [body] = m.bodies.splice(0, 1); await unlink(join(root, body.path)); });
+  await assert.rejects(verifyPackage(dropped), (e: { code?: string; message: string }) => e.code === "SNAPSHOT_PACKAGE_INVALID" && /material entry missing/.test(e.message));
+  // An index entry that no record body backs is rejected.
+  const forged = await variant("forged", async m => { m.bodies.push({ ...m.bodies[0], id: "artifact-forged" }); });
+  await assert.rejects(verifyPackage(forged), /no matching record body/);
+  // Unknown states never fall back to a default.
+  const unknown = await variant("unknown", async m => { m.state = "latest"; });
+  await assert.rejects(verifyPackage(unknown), /Unknown package state/);
+  await assert.rejects(verifyPackage(join(dir, "missing")), (e: { code?: string }) => e.code === "SNAPSHOT_PACKAGE_INVALID");
 });

@@ -1075,6 +1075,12 @@ export class GraphRuntime {
     await this.saveRun(row, run);
   }
 
+  /** Import a captured External as it is; it keeps its identity, source and body. */
+  async importExternal(runId: string, external: External): Promise<void> {
+    await this.run(runId);
+    await this.records.create("external", runId, { ...structuredClone(external), runId });
+  }
+
   private historicalReview(review: Review, runId: string): Review {
     const { attempts: _attempts, ...rest } = structuredClone(review);
     const value: Review = { ...rest, status: review.status === "submitted" ? "submitted" : "cancelled", ...(review.status === "submitted" || review.endedAt ? {} : { endedAt: review.createdAt }) };
@@ -1113,7 +1119,7 @@ export class GraphRuntime {
    * review: a new Round is opened with the given Slot bindings; the runtime creates its Review rows and rule trees.
    */
   async importCandidate(runId: string, stepId: string, input: { artifact: Artifact; history: { rounds: ReviewRound[]; reviews: Review[] }; next: "revise" } | { artifact: Artifact; history: { rounds: ReviewRound[]; reviews: Review[] }; next: "review"; bindings: NonNullable<Run["reviewConfig"]>["reviewBindings"] }): Promise<void> {
-    let runRow = await this.run(runId); const run = structuredClone(runRow.value);
+    const run = structuredClone((await this.run(runId)).value);
     const row = await this.step(run, stepId); const step = structuredClone(row.value); const action = this.action(run, step);
     if (step.status !== "pending" || input.artifact.stepId !== stepId || !action.artifact) throw failure("INVALID_STATE", `Cannot import a candidate into Step ${stepId}`);
     for (const review of input.history.reviews) await this.records.create("review", runId, this.historicalReview(review, runId));
@@ -1126,11 +1132,11 @@ export class GraphRuntime {
       return;
     }
     if (!run.reviewConfig) throw failure("INVALID_STATE", "A review start needs frozen Review configuration");
-    Object.assign(run.reviewConfig.reviewBindings, structuredClone(input.bindings));
-    const round = createGraphRound(run, this.procedure(run), action, input.artifact.id);
+    // The restart bindings shape only this new Round; the Run keeps its own Slot
+    // bindings so later Actions that share a Slot are reviewed as configured.
+    const scoped = structuredClone(run); Object.assign(scoped.reviewConfig!.reviewBindings, structuredClone(input.bindings));
+    const round = createGraphRound(scoped, this.procedure(run), action, input.artifact.id);
     if (!round) throw failure("SNAPSHOT_START_UNSUPPORTED", "The selected Reviewer start has no Reviewer left to assign");
-    await this.saveRun(runRow, run);
-    runRow = await this.run(runId);
     Object.assign(step, { status: "running", startedAt: this.runtime.now(), ...(input.history.rounds.length ? { reviewRounds: structuredClone(input.history.rounds) } : {}),
       frames: [{ id: newId("frame"), type: "submission", submissionFrame: { artifact: structuredClone(input.artifact), nextStatus: "awaiting_review", round } }] });
     await this.records.update("step", runId, row, step);

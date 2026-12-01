@@ -1,9 +1,9 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { z } from "zod";
 import { readConfig } from "../config.js";
 import { failure } from "../context_control/errors.js";
 import { openContextControl } from "../project/context-control.js";
-import { createSnapshot, exportSnapshot, openSnapshot, summarizeClaim, verifyPackage } from "../snapshot/service.js";
+import { createSnapshot, exportSnapshot, openSnapshot, parseExportState, parseSnapshotCreateRequest, summarizeClaim, verifyPackage } from "../snapshot/service.js";
 import { parseSnapshotRef, parseStoreAssignments } from "../snapshot/stores.js";
 import { cliCommand, commandFacts } from "./output.js";
 
@@ -32,13 +32,20 @@ async function readRefFile(path: string | undefined) {
 export async function snapshotCreateFacts(options: SnapshotCreateOptions) {
   const config = await readConfig();
   const locator = JSON.parse(await readFile(required(options.atFile, "--at-file"), "utf8"));
-  const result = await createSnapshot({
-    root: config.scopeRoot, now: new Date().toISOString(),
+  const request = parseSnapshotCreateRequest({
     sourceStores: parseStoreAssignments(options.sourceStore, "--source-store"), targetStores: parseStoreAssignments(options.targetStore, "--target-store"),
-    sourceRunId: required(options.sourceRun, "--source-run"), locator, tier: options.tier ?? "full", requestId: required(options.requestId, "--request-id"),
-    name: options.name, purpose: options.purpose, tags: options.tag
+    sourceRunId: required(options.sourceRun, "--source-run"), locator, tier: options.tier, requestId: required(options.requestId, "--request-id"),
+    ...(options.name !== undefined ? { name: options.name } : {}), ...(options.purpose !== undefined ? { purpose: options.purpose } : {}), ...(options.tag !== undefined ? { tags: options.tag } : {})
   });
-  if (options.refOut) await writeFile(options.refOut, JSON.stringify(result.ref, null, 2) + "\n", { flag: "wx" });
+  // Fail before publishing when the reference file cannot be written as a new file.
+  if (options.refOut && await stat(options.refOut).then(() => true, () => false)) throw failure("ALREADY_EXISTS", `--ref-out already exists: ${options.refOut}`);
+  const result = await createSnapshot({ root: config.scopeRoot, now: new Date().toISOString(), ...request });
+  if (options.refOut) {
+    try { await writeFile(options.refOut, JSON.stringify(result.ref, null, 2) + "\n", { flag: "wx" }); }
+    catch (error) {
+      throw Object.assign(failure("SNAPSHOT_REF_WRITE_FAILED", `Snapshot ${result.runId} is published, but --ref-out could not be written (${(error as NodeJS.ErrnoException).code ?? "error"}); rerun with the same --request-id and another --ref-out to receive its reference`), { details: { runId: result.runId } });
+    }
+  }
   const summary = summarizeClaim(result.claim);
   return commandFacts(() => snapshotCreateSchema.parse({ runId: result.runId, reused: result.reused, tier: summary.tier, completeness: summary.completeness, initialDigest: summary.initialDigest, ref: result.ref,
     ...(options.refOut ? { nextAction: cliCommand(["--project", config.project!.name, "run", "snapshot", "show", "--ref-file", options.refOut]) } : {}) }), { locale: config.language });
@@ -54,8 +61,7 @@ export async function snapshotShowFacts(options: SnapshotRefOptions) {
 
 export async function snapshotExportFacts(options: SnapshotRefOptions) {
   const config = await readConfig();
-  if (options.state !== undefined && !["initial", "current"].includes(options.state)) throw failure("INVALID_ARGUMENT", "--state must be initial or current");
-  const result = await exportSnapshot(config.scopeRoot, await readRefFile(options.refFile), required(options.out, "--out"), (options.state ?? "initial") as "initial" | "current");
+  const result = await exportSnapshot(config.scopeRoot, await readRefFile(options.refFile), required(options.out, "--out"), parseExportState(options.state));
   return commandFacts(() => snapshotExportSchema.parse({ runId: result.runId, state: result.state, materialCount: result.materialCount, initialDigest: result.initialDigest }), { locale: config.language });
 }
 
