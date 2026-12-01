@@ -115,3 +115,74 @@ ${artifact("B result")}
   const unknown = run(["run", "purpose", "set", "--run", runId, "--purpose", "evaluation", "--reason", "x", "--output", "json"]);
   assert.notEqual(unknown.status, 0);
 });
+
+test("a consumer Project snapshots another Project's Run into its own Run Stores and continues it through the normal entry", async t => {
+  const root = await mkdtemp(join(tmpdir(), "memsphere-snapshot-consumer-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const home = join(root, "home"); await mkdir(home, { recursive: true });
+  const projects: Record<string, string> = {};
+  for (const name of ["source", "consumer"]) {
+    const dir = join(root, name); projects[name] = dir;
+    await mkdir(join(dir, "memory", "procedures"), { recursive: true });
+    await runGit(["init", "-b", "master"], { cwd: dir });
+    await writeFile(join(dir, "project.json"), JSON.stringify({ format_version: 1, name, created_at: new Date().toISOString() }) + "\n");
+    await writeFile(join(dir, "config.json"), JSON.stringify({ store: { type: "embedded", repository_path: dir, memory_path: "memory" } }) + "\n");
+  }
+  await writeFile(join(home, "registry.json"), JSON.stringify({ format_version: 1, projects: { source: { root: projects.source }, consumer: { root: projects.consumer } }, workspaces: {} }) + "\n");
+  await writeFile(join(projects.source, "memory", "procedures", "chain.yaml"), withCurrentMemorySyntax(`!procedure
+names: [snapshot-chain]
+defines: [A two-step graph for snapshot CLI checks.]
+mode: graph
+actions:
+  - !action
+    id: A
+    description: Produce A.
+    dependencies:
+      - !dependency
+        from: START
+    actor: agent
+${artifact("A result")}
+  - !action
+    id: B
+    description: Produce B.
+    dependencies:
+      - !dependency
+        from: A
+    actor: agent
+${artifact("B result")}
+`));
+  const source = (args: string[]) => cli(projects.source, home, "source", args);
+  const consumer = (args: string[]) => cli(projects.consumer, home, "consumer", args);
+  const started = source(["run", "start", "snapshot-chain", "--name", "business run", "--purpose", "business", "--output", "json"]);
+  assert.equal(started.status, 0, started.stderr);
+  const runId = started.json().runId as string;
+  const steps = () => source(["run", "show", "--run", runId, "--output", "json"]).json().steps as Array<{ id: string; actionId: string }>;
+  const stepA = steps().find(s => s.actionId === "A")!.id;
+  assert.equal(source(["run", "step", "enter", "--run", runId, "--step", stepA]).status, 0);
+  assert.equal(source(["run", "report", "--run", runId, "--step", stepA, "--artifact", '"a"']).status, 0);
+  const stepB = steps().find(s => s.actionId === "B")!.id;
+
+  // The consumer initializes its own Run Stores, then registers the source Stores as ordinary Stores.
+  assert.equal(consumer(["run", "start", "--name", "consumer workspace", "--output", "json"]).status, 0);
+  for (const entity of entities) {
+    const config = join(root, `src-${entity}.json`);
+    await writeFile(config, JSON.stringify({ directory: join(projects.source, "data", "context_control", sourceIds[entity].split("/")[1]) }));
+    const registered = consumer(["data", "store", "create", `src/${entity}`, "--model", `memsphere/context_control/${entity}.json`, "--kind", "value", "--factory", "memsphere/filesystem-json", "--config-file", config, "--output", "json"]);
+    assert.equal(registered.status, 0, registered.stderr);
+  }
+  const locator = join(root, "at.json");
+  await writeFile(locator, JSON.stringify({ kind: "step", stepId: stepB, attempt: "first" }));
+  const created = consumer(["run", "snapshot", "create", ...entities.flatMap(e => ["--source-store", `${e}=src/${e}`]), ...entities.flatMap(e => ["--target-store", `${e}=${sourceIds[e]}`]),
+    "--source-run", runId, "--at-file", locator, "--request-id", "replay-1", "--purpose", "eval-replay", "--output", "json"]);
+  assert.equal(created.status, 0, created.stderr);
+  const snapshotRun = created.json().runId as string;
+
+  // The snapshot is an ordinary Run of the consumer: listed by purpose and continued through run step enter/report.
+  assert.deepEqual(consumer(["run", "status", "--purpose", "eval", "--output", "json"]).json().runs.map((r: { runId: string }) => r.runId), [snapshotRun]);
+  assert.equal(source(["run", "status", "--purpose", "business", "--output", "json"]).json().total, 1, "the source Run keeps its purpose");
+  assert.equal(consumer(["run", "step", "enter", "--run", snapshotRun, "--step", stepB]).status, 0);
+  const reported = consumer(["run", "report", "--run", snapshotRun, "--step", stepB, "--artifact", '"b from replay"', "--output", "json"]);
+  assert.equal(reported.status, 0, reported.stderr);
+  assert.equal(consumer(["run", "show", "--run", snapshotRun, "--output", "json"]).json().steps.find((s: { id: string }) => s.id === stepB).status, "done");
+  assert.equal(source(["run", "show", "--run", runId, "--output", "json"]).json().steps.find((s: { id: string }) => s.id === stepB).status !== "done", true, "the source Run is untouched");
+});

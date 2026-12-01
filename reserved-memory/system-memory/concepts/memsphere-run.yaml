@@ -31,3 +31,4 @@ defines:
   - Run 可声明一个主要用途：business 业务执行、eval-authoring 题目提取／发布、eval-replay 答题重放、eval-judging 判分；省略为未分类，历史无值或未知取值按未分类读取并保留原值。Run 还可带少量标签及调用方提供的批次、任务与父 Run 来源。列表、计数、View 与导出按同一用途分组（业务、评测、未分类、全部）先过滤再分页；已有记录的用途只能经 run purpose set 显式补标，同一次更新写入操作者、时间、原值、新值与依据。
   - Run 快照（run snapshot）以五个源 Store ID 和五个目标 Store ID 为输入，只依赖 Store 抽象：从源 Run 中目标任务实际依赖的闭包取 Step、Artifact、External 和 Review，按导出时现状原样写入目标 Store，成为一条可读取、评审和继续执行的普通 Run。裁减只按整条记录进行（完整、去掉 Review、只留结构），不解析或改写正文；首版只支持 Store 中的 graph 与自由探索 Run，正文只支持内嵌 content。
   - 快照的初始题面由目标 External Store 中不可变的认领记录固定，续跑只产生新记录，同一交付引用可反复导出相同的初始题面；补证或更正须以新的请求标识重新生成快照。交付引用列出五个 Store ID 与存储身份，在登记了同一存储的任一 Project 中可解析；快照不复制源 Run 的业务写入目标，需要时由使用方用 run business bind 在自己的 Project 中冻结。
+  - 使用方接入快照时，在自己的 Project 中把源 Run 的五个 Store 用 data store create 登记为普通 Store，再以本 Project 的 context_control/* 作为目标执行 run snapshot create；快照随即成为本 Project 的普通 Run，可按用途列出并用 run step enter、run report 和评审入口继续。
