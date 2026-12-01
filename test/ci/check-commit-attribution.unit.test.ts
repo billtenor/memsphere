@@ -63,7 +63,9 @@ test("The workflow CLI checks every introduced commit and reports the offending 
     check("pull_request", { pull_request: { base: { sha: base }, head: { sha: head } } })
   ]) {
     assert.equal(result.status, 1, result.stderr);
-    assert.deepEqual(result.stderr.trim().split("\n"), ["author", "committer", "Co-authored-by"]
-      .map(field => `${forbidden}: prohibited commit attribution in ${field}`));
+    const [explanation, ...details] = result.stderr.trim().split("\n");
+    assert.match(explanation, /未向中国开发者开放/);
+    assert.deepEqual(details, ["author", "committer", "Co-authored-by"]
+      .map(field => `${forbidden} 的 ${field} 字段命中署名黑名单`));
   }
 });

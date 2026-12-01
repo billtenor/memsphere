@@ -68,6 +68,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
   const range = introducedCommits(process.env.GITHUB_EVENT_NAME, event);
   const violations = findBlockedAttributions(range);
-  for (const { sha, field } of violations) console.error(`${sha}: prohibited commit attribution in ${field}`);
-  if (violations.length) process.exitCode = 1;
+  if (violations.length) {
+    console.error("提交署名检查未通过。按本仓库政策，未向中国开发者开放的工具及其模型服务禁止使用，CI 会拦截其提交署名。");
+    for (const { sha, field } of violations) console.error(`${sha} 的 ${field} 字段命中署名黑名单`);
+    process.exitCode = 1;
+  }
 }
