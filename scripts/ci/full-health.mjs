@@ -60,14 +60,14 @@ export function createApi({ token, fetchImpl = fetch, apiUrl = "https://api.gith
     if (!response.ok) throw new Error(`GitHub ${method} ${path}: HTTP ${response.status}`);
     return response.json();
   }
-  async function list(path, key) {
+  async function list(path, key, pageSize = 100) {
     const items = [];
     for (let page = 1; ; page++) {
-      const data = await request(`${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`);
+      const data = await request(`${path}${path.includes("?") ? "&" : "?"}per_page=${pageSize}&page=${page}`);
       const batch = key ? data[key] : data;
       if (!Array.isArray(batch)) throw new Error(`Invalid GitHub list: ${path}`);
       items.push(...batch);
-      if (batch.length < 100) return items;
+      if (batch.length < pageSize) return items;
     }
   }
   return { request, list };
@@ -92,7 +92,7 @@ export async function fullEvidence(api, run) {
   if (run.event === "push" && !marked) return undefined;
   let jobs;
   if (!marked || run.status === "completed") {
-    jobs = await api.list(`/actions/runs/${run.id}/attempts/${run.run_attempt || 1}/jobs`, "jobs");
+    jobs = await api.list(`/actions/runs/${run.id}/attempts/${run.run_attempt || 1}/jobs`, "jobs", 30);
   }
   const summaries = jobs?.filter(job => job.name === FULL_JOB) || [];
   if (!marked && !summaries.some(job => job.status !== "completed" || job.conclusion !== "skipped")) return undefined;
