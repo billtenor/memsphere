@@ -10,14 +10,14 @@ import { changeShowFixture } from "./helpers/change-show.js";
 import { withMemoryChangeDetailSnapshot, validateMemoryChange } from "../src/memory/changeset.js";
 import { memoryChangePart } from "../src/commands/memory-change-show.js";
 import { openContextControl } from "../src/project/context-control.js";
-import { createAgentReviewCliRuntime } from "../src/acp/cli-runtime.js";
+import { sharedAgentReviewCliRuntime } from "./helpers/agent-review-cli-runtime.js";
 import * as reviews from "../src/context_control/review-repository.js";
 import { currentReviewNode } from "../src/review-nodes.js";
 const execute=promisify(execFile);
 
 test("fixed ChangeSet External survives D2 cleanup and historical restricted Review keeps E1", {timeout:180000}, async t=>{
  const f=await changeShowFixture(t), service=(await openContextControl(f.projectRoot))!, runId=f.env.MEMSPHERE_REVIEW_RUN_ID;
- const entrypoint=fileURLToPath(new URL('../dist/cli.js',import.meta.url)), runtime=await createAgentReviewCliRuntime({nodeExecutable:process.execPath,cliEntrypoint:entrypoint});t.after(()=>runtime.cleanup());
+ const entrypoint=fileURLToPath(new URL('../dist/cli.js',import.meta.url)), runtime=await sharedAgentReviewCliRuntime(entrypoint);t.after(()=>runtime.cleanup());
  const runnerEnv=Object.fromEntries(Object.entries(f.env).filter(([k])=>!k.startsWith('MEMSPHERE_REVIEW_')&&k!=='MEMSPHERE_WORKSPACE_ROOT'&&k!=='MEMSPHERE_CONFIG_PATH'));
  async function capture(digest:string){ const r=await execute(process.execPath,[entrypoint,'--project','project','run','external','add','--run',runId,'--change',f.edit.change.id,'--checkpoint',digest,'--output','json'],{cwd:f.env.MEMSPHERE_WORKSPACE_ROOT,env:runnerEnv});return JSON.parse(r.stdout).externalId as string; }
  const e1=await capture(f.checkpoint.checkpointDigest), fixed1=await service.readExternal(runId,e1);

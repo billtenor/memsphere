@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { parse } from 'yaml';
-import { ciProfile, createCiPlan } from '../../scripts/ci/ci-plan.mjs';
-import { selectTests, selectWindowsPackageSmokeTests } from '../../scripts/ci/test-plan.mjs';
+import { ciProfile, createCiPlan, rowTests, systemShards } from '../../scripts/ci/ci-plan.mjs';
+import { parseShard, selectTests, selectWindowsPackageSmokeTests, shardTests } from '../../scripts/ci/test-plan.mjs';
 const workflow = parse(await readFile('.github/workflows/ci.yml', 'utf8'));
 const files = ['memory.unit.test.ts', 'nested/new.unit.test.ts', 'business.module.test.ts', 'future/business.module.test.ts', 'platform/process/future-native.integration.test.ts', 'platform/filesystem/future-paths.integration.test.ts', 'domain.integration.test.ts', 'browser.system.test.ts', 'journey.e2e.test.ts'];
 const sources = Object.fromEntries(files.map(file => [file, file === 'browser.system.test.ts' ? 'helpers/browser' : '']));
@@ -24,7 +24,7 @@ test('every profile runs every unit on all systems without mixing integration in
 test('default runs portable integration on Linux and native contracts on all systems', () => {
   const rows=createCiPlan('default',files,sources).include;
   for (const os of systems) {
-    const integration=rows.filter(row=>row.os===os&&row.layer==='integration').flatMap(row=>selectTests(files,sources,row.suite));
+    const integration=rows.filter(row=>row.os===os&&row.layer==='integration').flatMap(row=>rowTests(files,sources,row));
     const expected=os==='ubuntu-24.04'?files.filter(file=>file.endsWith('.integration.test.ts')):files.filter(file=>file.startsWith('platform/'));
     assert.deepEqual(integration.sort(),expected.sort());
   }
@@ -32,7 +32,7 @@ test('default runs portable integration on Linux and native contracts on all sys
 
 test('full assigns every discovered layer exactly once per system', () => {
   for (const os of systems) {
-    const assigned=createCiPlan('full',files,sources).include.filter(row=>row.os===os).flatMap(row=>selectTests(files,sources,row.suite));
+    const assigned=createCiPlan('full',files,sources).include.filter(row=>row.os===os).flatMap(row=>rowTests(files,sources,row));
     assert.deepEqual(assigned.sort(),[...files].sort());
   }
   assert.throws(()=>createCiPlan('full',[...files,'platform/unowned/new.integration.test.ts'],{...sources,'platform/unowned/new.integration.test.ts':''}),/Unassigned or duplicate/);
@@ -88,7 +88,7 @@ test('default excludes system and end-to-end tests while full runs every file on
   const discovered=[...files,...systemFiles.slice(1),rootNative];
   const texts={...sources,'platform/process/cli.system.test.ts':'', [rootNative]:'// @integration-platform: native'};
   for(const profile of ['default','full'])for(const os of systems){
-    const assigned=createCiPlan(profile,discovered,texts).include.filter(row=>row.os===os).flatMap(row=>selectTests(discovered,texts,row.suite));
+    const assigned=createCiPlan(profile,discovered,texts).include.filter(row=>row.os===os).flatMap(row=>rowTests(discovered,texts,row));
     assert(assigned.includes(rootNative));
     for(const file of [...systemFiles,'journey.e2e.test.ts'])assert.equal(assigned.filter(f=>f===file).length,profile==='full'?1:0);
   }
@@ -103,7 +103,7 @@ test('full-only system and packaged tests have thirty-minute deadlines', () => {
   const job=workflow.jobs['system-tests'];
   assert.equal(job.strategy.matrix,'${{ fromJSON(needs.plan.outputs.system_matrix) }}');
   assert.equal(job.if,"needs.plan.outputs.profile == 'full'");
-  assert(job.steps.some(step=>step.run==='npm run test:ci -- --suite=${{ matrix.suite }}'));
+  assert(job.steps.some(step=>step.run==='npm run test:ci -- --suite=${{ matrix.suite }} --shard=${{ matrix.shardIndex }}/${{ matrix.shardCount }}'));
   assert(job.steps.some(step=>step.run==='npx playwright install chromium'&&step.if==='matrix.browser'));
   for(const profile of ['default','full']){
     const rows=createCiPlan(profile,files,sources).include.filter(row=>row.layer==='system');
@@ -150,4 +150,48 @@ test('full discovers future end-to-end tests without generating empty suites', (
   const rows=createCiPlan('full',files,sources).include.filter(row=>row.layer==='e2e');
   assert.deepEqual(rows.map(row=>row.os),systems);
   for(const row of rows)assert.deepEqual(selectTests(files,sources,row.suite),['journey.e2e.test.ts']);
+});
+
+test('shards split a sorted selection round-robin so each file runs in exactly one shard', () => {
+  const selected = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+  const shards = [1, 2, 3].map(index => shardTests(selected, { index, count: 3 }));
+  assert.deepEqual(shards, [['a', 'd', 'g'], ['b', 'e'], ['c', 'f']]);
+  assert.deepEqual(shardTests(selected, parseShard('1/1')), selected);
+  assert.deepEqual(parseShard('2/4'), { index: 2, count: 4 });
+  for (const invalid of ['0/2', '3/2', '1/0', '1', 'a/b', '1/2/3', '-1/2']) assert.throws(() => parseShard(invalid), /Invalid test shard/);
+});
+
+test('full splits the system layer into per-platform shards that keep exactly-once coverage', () => {
+  const systemFiles = Array.from({ length: 10 }, (_, index) => `case-${index}.system.test.ts`);
+  const browserFile = 'case-0.system.test.ts';
+  const discovered = [...files.filter(file => !file.endsWith('.system.test.ts')), ...systemFiles];
+  const texts = Object.fromEntries(discovered.map(file => [file, file === browserFile ? 'helpers/browser' : '']));
+  const plan = createCiPlan('full', discovered, texts);
+  for (const os of systems) {
+    const rows = plan.include.filter(row => row.os === os && row.layer === 'system');
+    assert.equal(rows.length, systemShards[os], os);
+    assert.deepEqual(rows.map(row => [row.shardIndex, row.shardCount]), rows.map((_, index) => [index + 1, systemShards[os]]));
+    const assigned = rows.map(row => rowTests(discovered, texts, row));
+    assert.deepEqual(assigned.flat().sort(), [...systemFiles].sort(), `${os} runs every system file once`);
+    const sizes = assigned.map(shard => shard.length);
+    assert(Math.max(...sizes) - Math.min(...sizes) <= 1, `${os} shard sizes stay balanced by count`);
+    for (const row of rows) {
+      assert.equal(row.title, `System tests ${row.shardIndex}/${row.shardCount}`);
+      assert.equal(row.timeoutMinutes, 30);
+      assert.equal(row.browser, rowTests(discovered, texts, row).includes(browserFile), 'Chromium only where the shard needs it');
+    }
+  }
+  // A layer smaller than the shard count never produces empty shards.
+  const single = createCiPlan('full', files, sources).include.filter(row => row.layer === 'system');
+  for (const row of single) assert.equal(row.shardCount, 1);
+  // Non-system rows are never split.
+  for (const row of plan.include.filter(row => row.layer !== 'system')) assert.equal(row.shardCount, 1);
+});
+
+test('system shard jobs keep distinct names, result files and timing artifacts', () => {
+  const job = workflow.jobs['system-tests'];
+  assert.equal(job.name, '${{ matrix.title }} · full only (${{ matrix.os }})');
+  assert.equal(job.env.CI_TEST_RESULTS, 'ci-results/${{ matrix.os }}-${{ matrix.suite }}-${{ matrix.shardIndex }}.json');
+  const upload = job.steps.find(step => step.name === 'Preserve test timings');
+  assert.equal(upload.with.name, 'timings-${{ matrix.os }}-${{ matrix.suite }}-${{ matrix.shardIndex }}');
 });

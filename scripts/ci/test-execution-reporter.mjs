@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
 
 export default async function* testExecutionReporter(source) {
   let executed = 0;
@@ -6,7 +7,10 @@ export default async function* testExecutionReporter(source) {
   let summary;
   for await (const { type, data } of source) {
     // Node can emit a passing file wrapper without running a single test.
-    if (type === "test:pass" && data.details?.type === "test" && Number.isInteger(data.line)
+    const fileWrapper = data.line === 1 && data.column === 1 && (data.nesting ?? 0) === 0
+      && typeof data.file === "string" && typeof data.name === "string"
+      && resolve(data.file) === resolve(data.name);
+    if (!fileWrapper && type === "test:pass" && data.details?.type === "test" && Number.isInteger(data.line)
       && !data.skip && !data.todo) executed++;
     // Node 22 can report a late suite or root hook failure with summary.failed=0.
     if (type === "test:fail" && !data.skip && !data.todo) failedEvents++;

@@ -67,7 +67,7 @@ for (const signal of [undefined, "SIGINT", "SIGTERM"] as const) {
     await mkdir(join(directory, "scripts/ci"), { recursive: true }); await mkdir(join(directory, "test"));
     // Run the actual runner against a tiny isolated suite. The linked entry
     // exercises temporary directories reached through an alias, as on macOS.
-    for (const file of ["run-tests.mjs", "test-processes.mjs", "test-plan.mjs", "test-runner.mjs"]) {
+    for (const file of ["run-tests.mjs", "test-processes.mjs", "test-plan.mjs", "test-runner.mjs", "test-cost-report.mjs"]) {
       await copyFile(resolve("scripts/ci", file), join(directory, "scripts/ci", file));
     }
     const runnerAlias = join(directory, "runner-alias");

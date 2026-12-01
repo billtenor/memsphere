@@ -3,10 +3,11 @@ import { spawn } from "node:child_process";
 import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { terminateTestProcesses } from "./test-processes.mjs";
+import { parseTopLevelTests } from "./test-cost-report.mjs";
 
 export async function runTestFiles({
   testDirectory, selected, fileCount, suite, title, concurrency = availableParallelism(),
-  nodeArguments = [], resultsPath, cwd, build, executionProof
+  nodeArguments = [], resultsPath, cwd, build, executionProof, shard
 }) {
   const testName = file => relative(testDirectory, file).split(sep).join("/");
 
@@ -95,6 +96,7 @@ export async function runTestFiles({
           ? await executionProof.read(proofPath, { ...result, signal: result.signal ?? cancelled })
           : undefined;
         results.push({ file: testName(file), seconds, exitCode: result.code, signal: result.signal,
+          ...(resultsPath ? { tests: parseTopLevelTests(result.output) } : {}),
           ...(evidence ? { execution: evidence } : {}) });
         await rm(home, { recursive: true, force: true });
       }
@@ -109,7 +111,7 @@ export async function runTestFiles({
     if (resultsPath) {
       const path = resolve(resultsPath);
       await mkdir(dirname(path), { recursive: true });
-      await writeFile(path, JSON.stringify({ platform: process.platform, suite, title,
+      await writeFile(path, JSON.stringify({ platform: process.platform, suite, shard, title,
         seconds: (performance.now() - started) / 1000, planned: selected.map(testName), results }, null, 2) + "\n");
     }
   }

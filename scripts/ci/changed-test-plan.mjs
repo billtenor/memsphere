@@ -2,8 +2,8 @@ import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { createCiPlan } from "./ci-plan.mjs";
-import { isWindowsPackageSmokeTest, selectTests } from "./test-plan.mjs";
+import { createCiPlan, rowTests } from "./ci-plan.mjs";
+import { isWindowsPackageSmokeTest, testSuites } from "./test-plan.mjs";
 
 const exec = promisify(execFile);
 const git = async (cwd, ...args) =>
@@ -145,13 +145,24 @@ export function createChangedTestPlan({ base, candidate, files, sources, changes
   }
 
   const mapped = new Set();
-  const jobs = full.filter(row => !defaultJobs.has(jobKey(row))).flatMap(row => {
-    const targets = selectTests(files, sources, row.suite).filter(file => selected.has(file)).map(file => {
-      mapped.add(file);
-      return { path: file, triggers: selected.get(file) };
-    });
-    return targets.length ? [{ ...row, files: targets }] : [];
-  });
+  const targetsByJob = new Map();
+  for (const row of full) {
+    const key = jobKey(row);
+    if (defaultJobs.has(key)) continue;
+    const targets = rowTests(files, sources, row).filter(file => selected.has(file));
+    if (!targets.length) continue;
+    const job = targetsByJob.get(key) ?? {
+      os: row.os, suite: row.suite, layer: row.layer, title: testSuites[row.suite].title,
+      timeoutMinutes: row.timeoutMinutes, browser: false, files: []
+    };
+    job.browser ||= row.browser;
+    for (const path of targets) {
+      mapped.add(path);
+      job.files.push({ path, triggers: selected.get(path) });
+    }
+    targetsByJob.set(key, job);
+  }
+  const jobs = [...targetsByJob.values()];
   for (const [file, triggers] of selected) {
     if (!mapped.has(file)) excluded.push({ path: "test/" + file, triggers, reason: "Already covered by default CI." });
   }

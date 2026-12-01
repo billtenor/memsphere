@@ -4,6 +4,8 @@ import { createChangedTestPlan, readChanges } from "../../scripts/ci/changed-tes
 import { summarizeChangedTests } from "../../scripts/ci/changed-test-results.mjs";
 import testExecutionReporter, { interpretTestExecution } from "../../scripts/ci/test-execution-reporter.mjs";
 
+import { createCiPlan, rowTests } from "../../scripts/ci/ci-plan.mjs";
+
 const reviewerConsumers = [
   "changeset-external.system.test.ts",
   "list-pagination-cli.system.test.ts",
@@ -156,4 +158,25 @@ test("aggregate requires one genuine result for each candidate, platform, suite 
   assert.equal(summarizeChangedTests(planned, reports.slice(1)).issues[0].reason, "missing_job");
   assert.equal(summarizeChangedTests(planned, [reports[0], ...reports]).issues[0].reason, "duplicate_job");
   assert.equal(summarizeChangedTests(planned, [{...reports[0], status: "cancelled"}, ...reports.slice(1)]).status, "cancelled");
+});
+
+test("changed files from different Full shards combine into one receipt per platform and suite", () => {
+  const browser = "a-browser.system.test.ts", plain = "b-cli.system.test.ts";
+  const portable = "c-contract.integration.test.ts";
+  const selectedFiles = [browser, plain, portable, "unit.unit.test.ts"];
+  const source = { [browser]: 'import { chromium } from "playwright"', [plain]: "",
+    [portable]: "", "unit.unit.test.ts": "" };
+  const full = createCiPlan("full", selectedFiles, source).include;
+  for (const os of platformNames) {
+    const shards = full.filter(row => row.os === os && row.suite === "system");
+    assert.equal(shards.length, 2);
+    assert.ok(shards.every(row => rowTests(selectedFiles, source, row).length === 1));
+  }
+  const actual = createChangedTestPlan({ base, candidate, files: selectedFiles, sources: source,
+    changes: [browser, plain, portable].map(file => changed("test/" + file)) });
+  assert.deepEqual(actual.jobs.filter(job => job.suite === "system").map(job =>
+    [job.os, job.browser, job.files.map(file => file.path).sort()]),
+    platformNames.map(os => [os, true, [browser, plain]]));
+  assert.deepEqual(actual.jobs.filter(job => job.layer === "integration").map(job =>
+    [job.os, job.files.map(file => file.path)]), [["macos-latest", [portable]], ["windows-latest", [portable]]]);
 });

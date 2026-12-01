@@ -25,7 +25,7 @@ test("the observation workflow's Ubuntu shell gate verifies the live candidate i
   const candidate = "c".repeat(40);
   const changed = "d".repeat(40);
   const current = {
-    state: "open", mergeable: true, base: { sha: base }, head: { sha: head }, merge_commit_sha: candidate
+    state: "open", mergeable: true, base: { ref: "master", sha: base }, head: { sha: head }, merge_commit_sha: candidate
   };
   const run = (overrides: Partial<typeof current> | { mergeable: null }) => {
     const result = spawnSync("bash", ["--noprofile", "--norc", "-c", step.run], {
@@ -50,7 +50,8 @@ test("the observation workflow's Ubuntu shell gate verifies the live candidate i
     assert.equal(stderr, "");
   });
   for (const [reason, overrides] of [
-    ["base changed", { base: { sha: changed } }],
+    ["base changed", { base: { ref: "master", sha: changed } }],
+    ["base branch changed without changing SHA", { base: { ref: "release", sha: base } }],
     ["head changed", { head: { sha: changed } }],
     ["candidate changed", { merge_commit_sha: changed }],
     ["PR is not mergeable", { mergeable: false }],
