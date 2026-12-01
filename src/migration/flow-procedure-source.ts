@@ -238,16 +238,20 @@ class SourceReader {
     if (!description) this.invalid(`${path}.action`, "action must be non-empty text");
     const actor = scalarText(node.get("actor", true));
     if (node.has("actor") && actor !== "agent" && actor !== "human") this.invalid(`${path}.actor`, "actor must be agent or human");
+    // Rules and the Artifact are read even when the description is invalid, so every problem of the
+    // Action - including its contract mapping - is reported in the same pass.
+    const asserts = node.has("asserts") ? this.rules(node.get("asserts", true), `${path}.asserts`) : undefined;
+    const suggests = node.has("suggests") ? this.rules(node.get("suggests", true), `${path}.suggests`) : undefined;
     const artifactNode = node.get("artifact", true);
     const artifact = isMap(artifactNode) && artifactNode.tag === "!artifact"
       ? this.artifact(artifactNode, `${path}.artifact`)
       : this.invalid(`${path}.artifact`, "artifact must be an !artifact mapping");
-    if (!description || !artifact) return undefined;
+    if (!artifact) return undefined;
     return {
-      kind: "action", path, description,
+      kind: "action", path, description: description ?? "",
       ...(actor === "agent" || actor === "human" ? { actor } : {}),
-      ...(node.has("asserts") ? { asserts: this.rules(node.get("asserts", true), `${path}.asserts`) } : {}),
-      ...(node.has("suggests") ? { suggests: this.rules(node.get("suggests", true), `${path}.suggests`) } : {}),
+      ...(asserts ? { asserts } : {}),
+      ...(suggests ? { suggests } : {}),
       artifact
     };
   }

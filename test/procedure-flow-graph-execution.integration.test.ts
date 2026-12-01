@@ -414,3 +414,37 @@ test("arrays with a typed element Schema run as JSON lists and as Markdown table
     assert.equal(done.step.status, "done");
   });
 });
+
+test("structured Markdown: a Repeat whose members come from a named Schema converts, freezes and is accepted", async t => {
+  const procedure = converted(`${header("repeat-ref")}flow:
+  - !action
+    action: Report
+    artifact: !artifact
+      name: report
+      type: object
+      format: { name: markdown, layout: outline }
+      schema: !schema
+        type: object
+        fields:
+          - summary
+          - !repeat { limit: { min: 1, max: 2 }, body: [!ref { target: schemas/evidence }] }
+`);
+  const evidence = "!schema\nsyntax: memsphere-20261027-stable\nnames: [evidence]\ntype: string\n";
+  const memorySnapshot = { memories: {
+    "procedures/repeat-ref": { memoryRef: "procedures/repeat-ref", payload: { contentType: "application/yaml", content: serializeMemoryYaml(procedure) } },
+    "schemas/evidence": { memoryRef: "schemas/evidence", payload: { contentType: "application/yaml", content: evidence } }
+  } };
+  const service = await graph(t);
+  await service.withGraph(async g => {
+    const start = await g.start({ name: "repeat-ref", procedure, memorySnapshot });
+    const runId = start.run.id, stepId = start.steps[0].id;
+    await g.enter(runId, stepId);
+    let state = await g.enterSchema(runId, stepId);
+    state = await g.schemaWrite(runId, stepId, "report", state.position!, "# Report");
+    state = await g.schemaWrite(runId, stepId, "report", state.position!, "Conclusion");
+    state = await g.schemaWrite(runId, stepId, "repeat", state.position!, 1);
+    state = await g.schemaWrite(runId, stepId, "report", state.position!, "Log line 42");
+    assert.equal(state.phase, "awaiting_finalization");
+    assert.equal((await g.report(runId, stepId, { text: state.draft!.content!.payload.content })).step.status, "done");
+  });
+});

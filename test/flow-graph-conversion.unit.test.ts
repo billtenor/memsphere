@@ -220,3 +220,17 @@ test("every notice carries its meaning and handling, and the Store array guidanc
   const guidance = convertFlowProcedure(read.procedure).issues[0].detail!;
   for (const step of ["Remove store", "schema with item", "store: {store_id, operation: upsert}", "syntax: memsphere-20261118-stable"]) assert.ok(guidance.includes(step), step);
 });
+
+test("a Repeat made only of references is kept for the Run to resolve, not judged locally as empty", () => {
+  const ok = contract(`
+      name: report
+      type: object
+      format: { name: markdown, layout: outline }
+      schema: !schema
+        type: object
+        fields:
+          - summary
+          - !repeat { limit: { min: 1, max: 3 }, body: [!ref { target: schemas/evidence }] }`);
+  assert.equal((ok as { contentType?: string }).contentType, "text/markdown", JSON.stringify(ok));
+  assert.match((ok.model as { definition: string }).definition, /target: schemas\/evidence/);
+});

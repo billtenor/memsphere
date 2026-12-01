@@ -53,7 +53,7 @@ export const conversionNoticeMessages: Record<ConversionNoticeCode, string> = {
   json_boolean_strict: "Store-bound boolean Artifacts now accept only the JSON literals true or false.",
   final_removed: "graph has no final; before finishing the Run check run outputs list and add the Artifact with run outputs update --add <artifact> when it is a deliverable.",
   flow_command_reference: "The text mentions flow-only commands or tags; rewrite it for graph Steps (run step enter/report with --step, continue).",
-  store_binding_unchecked: "The Store binding became upsert without checking the Project registration or model identity (graph checks only the root type); confirm the Store, and pass --write-options data_id where a stable record ID matters because the default is now <runId>--<stepId>.",
+  store_binding_unchecked: "The Store binding became upsert without checking the Project registration or model identity (graph checks only the root type); confirm the Store, and where a stable record ID matters report with --write-options '{\"data_id\":\"<record-id>\"}', because the default is now <runId>--<stepId>.",
   schema_reference_unchecked: "Schema references are resolved and checked only when a Run starts; confirm the referenced Schema matches the declared type and format.",
   review_scope_changed: "Review policy scopes change to <procedure>#actions[<Action ID>]; regenerate --review-config from the preflight shown by the first run start. Slot names are unchanged."
 };
@@ -343,6 +343,14 @@ function withoutReferences(node: YAMLMap): YAMLMap | undefined {
     // `item: !ref ...` removes the whole key; a `!ref` list member removes just that member.
     Pair(_key, pair) { return isMap(pair.value) && pair.value.tag === "!ref" ? visit.REMOVE : undefined; },
     Map(_key, value) { return value.tag === "!ref" ? visit.REMOVE : undefined; }
+  });
+  // A Repeat whose members were all references has no local content; removing it avoids judging an empty body
+  // that only exists in this projection.
+  visit(copy, {
+    Map(_key, value) {
+      const body = value.tag === "!repeat" ? value.get("body", true) : undefined;
+      return isSeq(body) && body.items.length === 0 ? visit.REMOVE : undefined;
+    }
   });
   const fields = copy.get("fields", true);
   const items = copy.get("items", true);

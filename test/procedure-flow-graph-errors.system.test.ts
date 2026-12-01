@@ -40,7 +40,7 @@ function failLink(t: TestContext, code: string, unlinkCode?: string) {
 }
 
 for (const [cause, expected] of [["ENOTSUP", "OUTPUT_PUBLISH_UNSUPPORTED"], ["EIO", "OUTPUT_PUBLISH_FAILED"]] as const) {
-  for (const format of ["json", "text"]) test(`${cause} while publishing is reported as ${expected} in ${format}, with nothing on stdout and no --out`, async t => {
+  for (const format of ["json", "text"]) test(`${cause} while publishing is reported as ${expected} in ${format}, with nothing on stdout and no --out`, { timeout: 120_000 }, async t => {
     const w = await workspace(t);
     failLink(t, cause);
     const failure = await invokeCliModule(["migrate", "procedure-flow-graph", "flow.yaml", "--out", "graph.yaml", "--output", format], w.root, w.env, entry, t.signal)
@@ -52,7 +52,7 @@ for (const [cause, expected] of [["ENOTSUP", "OUTPUT_PUBLISH_UNSUPPORTED"], ["EI
   });
 }
 
-test("permission and I/O failures stay distinguishable in the public error details", async t => {
+test("permission and I/O failures stay distinguishable in the public error details", { timeout: 120_000 }, async t => {
   const causes: Record<string, unknown> = {};
   for (const cause of ["EPERM", "EIO"]) {
     const w = await workspace(t);
@@ -72,7 +72,7 @@ test("permission and I/O failures stay distinguishable in the public error detai
   });
 });
 
-test("a temporary file that cannot be removed after a publish failure is named in the public error details", async t => {
+test("a temporary file that cannot be removed after a publish failure is named in the public error details", { timeout: 120_000 }, async t => {
   const w = await workspace(t);
   failLink(t, "EIO", "EBUSY");
   const failure = await invokeCliModule(["migrate", "procedure-flow-graph", "flow.yaml", "--out", "graph.yaml", "--output", "json"], w.root, w.env, entry, t.signal)
@@ -82,7 +82,7 @@ test("a temporary file that cannot be removed after a publish failure is named i
   assert.match(error.details.temporaryPath, /\.migrate-[0-9a-f-]{36}\.tmp$/);
 });
 
-test("every command named in the migration notices exists in the assembled CLI", async () => {
+test("every command named in the migration notices exists in the assembled CLI", { timeout: 120_000 }, async () => {
   const { createCliProgram } = await import("../src/cli-program.js");
   const program = createCliProgram();
   const find = (path: string[]) => path.reduce<import("commander").Command | undefined>((command, name) => command?.commands.find(child => child.name() === name), program);

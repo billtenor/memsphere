@@ -69,6 +69,8 @@ test("a reviewed number record is written once, as a number, only after acceptan
   const row = await store.get({}, `${runId}--${stepId}`);
   assert.ok(row);
   assert.strictEqual(row.value, 42);
+  // The filesystem JSON ValueStore counts writes per record (public decimal revision): "1" proves exactly one write.
+  assert.equal(row.revision, "1");
   assert.equal(done.businessReceipt?.revision, row.revision);
 });
 
@@ -83,7 +85,8 @@ test("an explicit data_id replaces the existing record with a single new revisio
   const row = await store.get({}, "fixed");
   assert.ok(row);
   assert.strictEqual(row.value, 7);
-  assert.notEqual(row.revision, before.revision);
+  // One upsert over the existing record advances its write counter by exactly one.
+  assert.equal(Number(row.revision), Number(before.revision) + 1);
   assert.equal(done.step.businessReceipt?.revision, row.revision);
   assert.deepEqual((await records(f.root, "counts")).map(item => item.id), ["fixed"]);
 });

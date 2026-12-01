@@ -94,3 +94,24 @@ test("a blocked conversion says that graph validation has not run yet", () => {
   assert.ok(result.notices.some(notice => notice.code === "graph_validation_skipped"));
   assert.ok(!result.notices.some(notice => notice.code === "structural_conversion_only"));
 });
+
+test("an invalid description does not hide the Action's rule and contract problems", () => {
+  const result = convertFlowProcedureToGraph(`!procedure
+syntax: memsphere-20261027-stable
+names: [sample-flow]
+defines: [A sample]
+flow:
+  - !action
+    action: ""
+    asserts: [42]
+    suggests: []
+    artifact: !artifact { name: rows, type: array, format: json }
+`);
+  assert.equal(result.status, "blocked");
+  assert.deepEqual(result.issues.map(issue => `${issue.code} ${issue.path}`), [
+    "invalid_flow_input flow[1].action",
+    "invalid_flow_input flow[1].asserts[1]",
+    "invalid_flow_input flow[1].suggests",
+    "contract_unmappable flow[1].artifact"
+  ]);
+});
