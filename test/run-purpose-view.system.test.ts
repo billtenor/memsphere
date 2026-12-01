@@ -35,20 +35,20 @@ async function serve(t: TestContext, config: MemsphereConfig, settingsToken?: st
 test("the Run list API filters by purpose group before paging and reports the total", async t => {
   const f = await fixture(t);
   const base = await serve(t, f.config("127.0.0.1"));
-  const list = async (query: Record<string, string>) => (await (await fetch(`${base}/api/runs?${new URLSearchParams({ representation: "summary", ...query })}`)).json()) as { runs: Array<{ id: string; purpose: string }>; total: number; nextCursor?: string };
+  const list = async (query: Record<string, string>) => (await (await fetch(`${base}/api/projects/memsphere/runs?${new URLSearchParams({ representation: "summary", ...query })}`)).json()) as { runs: Array<{ id: string; purpose: string }>; total: number; nextCursor?: string };
   assert.deepEqual(await Promise.all(["business", "eval", "uncategorized", "all"].map(async purpose => (await list({ purpose })).total)), [1, 2, 1, 4]);
   assert.deepEqual((await list({ purpose: "eval", archived: "true" })).runs.map(r => r.id), [f.ids.replayB]);
   const page = await list({ purpose: "eval", limit: "1" });
   assert.equal(page.runs.length, 1); assert.equal(page.total, 2); assert.ok(page.nextCursor);
   assert.deepEqual((await list({ tag: "mr-4", q: "replay" })).runs.map(r => r.id), [f.ids.replayA]);
   assert.equal((await list({ purpose: "uncategorized" })).runs[0].purpose, "uncategorized");
-  assert.equal((await fetch(`${base}/api/runs?representation=summary&purpose=evaluation`)).status, 400);
+  assert.equal((await fetch(`${base}/api/projects/memsphere/runs?representation=summary&purpose=evaluation`)).status, 400);
 });
 
 test("purpose backfill through the View uses the Settings write gate and records how it was authorized", async t => {
   const f = await fixture(t);
   const local = await serve(t, f.config("127.0.0.1"));
-  const post = (base: string, runId: string, headers: Record<string, string> = {}) => fetch(`${base}/api/runs/${runId}/purpose`, {
+  const post = (base: string, runId: string, headers: Record<string, string> = {}) => fetch(`${base}/api/projects/memsphere/runs/${runId}/purpose`, {
     method: "POST", headers: { "content-type": "application/json", origin: base, ...headers }, body: JSON.stringify({ purpose: "business", reason: "known business Run" }) });
   const loopback = await post(local, f.ids.old);
   assert.equal(loopback.status, 200, await loopback.clone().text());

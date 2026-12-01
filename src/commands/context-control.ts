@@ -477,7 +477,9 @@ export async function contextRunList(options: object) {
   )].map(run => ({ ...run, name: run.name ?? run.id }));
   const filtered = filterRuns(rows, filter).sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
   const page = paginateCliItems(filtered.map(run => ({
-    runId: run.id, name: previewText(run.name, 110).text, status: run.status, purpose: runPurposeView(run)
+    runId: run.id, name: previewText(run.name, 110).text, status: run.status,
+    // Uncategorized is the default; omit it to keep the list within its output budget.
+    ...(runPurposeView(run) === "uncategorized" ? {} : { purpose: runPurposeView(run) })
   })), { limit: o.limit, cursor: o.cursor }, { command: "run.status", scope: { project: config.project?.name ?? null }, filters: runListFilterScope(filter) }, "summary");
   return commandFacts(() => runPageSchema.parse({ runs: page.items, total: filtered.length, nextCursor: page.nextCursor }), { locale: config.language });
 

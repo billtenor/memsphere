@@ -149,9 +149,9 @@ export default defineViewPlugin<RunConfig>({
     if (!ctx.router || !ctx.ui || !ctx.theme) throw new Error("Run View requires router, theme, and ui services");
     const navigate:Navigate=target=>ctx.router!.navigate(target);
     const routes: RunRoutes = {
-      index: ctx.router.register({ id: "index", path: "/tasks", query: ["status"] }),
-      detail: ctx.router.register({ id: "detail", path: "/tasks/:runId", query: ["status"] }),
-      review: ctx.router.register({ id: "artifact-review", path: "/tasks/:runId/artifact-reviews/:reviewId", query: ["status", "round", "material"] })
+      index: ctx.router.register({ id: "index", path: "/tasks", query: ["status", "purpose", "q"] }),
+      detail: ctx.router.register({ id: "detail", path: "/tasks/:runId", query: ["status", "purpose", "q"] }),
+      review: ctx.router.register({ id: "artifact-review", path: "/tasks/:runId/artifact-reviews/:reviewId", query: ["status", "purpose", "q", "round", "material"] })
     };
     const runDetailCache = new Map<string, Json>();
     const summaries = new RunSummaryRequests();

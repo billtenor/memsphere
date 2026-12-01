@@ -784,7 +784,7 @@ export const publicRunStatusRunsItem: z.ZodTypeAny = object({
   runId: text,
   name: text,
   status: text,
-  purpose: text
+  purpose: text.optional()
 });
 
 export const publicMigrateSyntaxIssuesItem: z.ZodTypeAny = object({

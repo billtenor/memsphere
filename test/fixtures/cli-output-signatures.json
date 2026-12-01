@@ -2912,7 +2912,7 @@
       "nextAction?": "Action"
     },
     "cli-run-status-7": {
-      "runs": "[{name:string,purpose:string,runId:string,status:string}]",
+      "runs": "[{name:string,purpose?:string,runId:string,status:string}]",
       "total": "int",
       "nextCursor?": "string"
     },
