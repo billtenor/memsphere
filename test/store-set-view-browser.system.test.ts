@@ -85,7 +85,8 @@ test("editing an active set renders the draft live, names invalid fields and req
     await panel(page).getByText("biz/c: — → fs:rel:data/ab-c").waitFor();
     assert.equal((await readBusinessProject(root)).storeSets?.ab?.members["biz/c"], undefined, "nothing is saved before confirmation");
     await page.locator('[data-action="storeset-confirm"]').click();
-    await card(page, "ab").getByText("biz/c").waitFor();
+    await panel(page).waitFor({ state: "detached" });
+    await card(page, "ab").getByRole("listitem").filter({ hasText: "biz/c → fs:rel:data/ab-c" }).waitFor();
     assert.deepEqual((await readBusinessProject(root)).storeSets?.ab?.members["biz/c"], { name: "ab-c" });
   });
 });
