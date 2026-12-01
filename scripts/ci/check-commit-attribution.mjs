@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 
 const shaPattern = /^[0-9a-f]{40}$/;
 const zeroSha = "0".repeat(40);
+// 按本仓库政策，这些工具及其模型服务因未向中国开发者开放而禁用，CI 拦截其提交署名。
 const blockedNames = new Set([
   "codex", "openai codex", "chatgpt codex",
   "claude", "claude code",
