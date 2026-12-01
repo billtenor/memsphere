@@ -1,6 +1,6 @@
-# TOS JSON ValueStore
+# TOS JSON EntityStore
 
-Factory `memsphere/tos-json` stores model values directly as readable UTF-8 JSON at `prefix + id + ".json"`, using the official Volcengine SDK. ValueStore has one behavior and no `mode` field.
+Factory `memsphere/tos-json` stores model values directly as readable UTF-8 JSON at `prefix + id + ".json"`, using the official Volcengine SDK. EntityStore has one behavior and no `mode` field.
 
 ```json
 {
@@ -14,9 +14,9 @@ Factory `memsphere/tos-json` stores model values directly as readable UTF-8 JSON
 }
 ```
 
-Credentials also support the existing `source: "env"` AK/SK/optional STS variable references. Each Store binds one model. Factory creation accepts its Runtime, validates JSON support and the never-versioned bucket requirement. CLI `data store create --kind value --factory memsphere/tos-json --config-file ...` and View use this binding; timeout and credential references remain editable while identity, model and location stay fixed.
+Credentials also support the existing `source: "env"` AK/SK/optional STS variable references. Each Store binds one model. Factory creation accepts its Runtime, validates JSON support and the never-versioned bucket requirement. CLI `data store create --kind entity --factory memsphere/tos-json --config-file ...` and View use this binding; timeout and credential references remain editable while identity, model and location stay fixed.
 
-All standard methods are supported: get, has, create, update, atomic upsert, delete and paginated list. Update/delete accept optional expectedRevision. The public token is the raw single object ETag; wildcard and condition lists are invalid. Pass a token back unchanged. A write observes metadata through HEAD and submits at most one conditional PUT; a competing change fails directly, with no automatic retry. Create rejects a live ID, but may replace a tombstone. Delete is hidden by get/has/list and same-ID create is allowed. This differs from the DataStore's publicly readable deletion marker.
+All standard methods are supported: get, has, create, update, atomic upsert, delete and paginated list. Update/delete accept optional expectedRevision. The public token is the raw single object ETag; wildcard and condition lists are invalid. Pass a token back unchanged. A write observes metadata through HEAD and submits at most one conditional PUT; a competing change fails directly, with no automatic retry. Create rejects a live ID, but may replace a tombstone. Delete is hidden by get/has/list and same-ID create is allowed. This differs from the PayloadStore's publicly readable deletion marker.
 
 The envelope holds storageVersion, id, model, mutationId, is_delete and, when live, timestamps and value. An internal eight-byte cryptographic random mutation identity is encoded as sixteen lowercase hex characters; callers never supply it and it is not part of value. It changes the body for repeated business values, reducing historical ETag reuse; uniqueness is probabilistic, not an ordering or permanent ABA guarantee.
 

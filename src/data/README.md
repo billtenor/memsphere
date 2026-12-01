@@ -14,12 +14,12 @@
 
 | 文件 | 内容 |
 | --- | --- |
-| [data.ts](./api/data.ts)、[payload.ts](./api/payload.ts) | Data 身份、模型引用及内容读取协议 |
+| [data.ts](./api/data.ts)、[payload.ts](./api/payload.ts) | PayloadRecord（序列化记录）、模型引用及内容读取协议 |
 | [context.ts](./api/context.ts)、[config.ts](./api/config.ts) | 操作上下文和 JSON 配置 |
 | [model.ts](./api/model.ts)、[model-runtime.ts](./api/model-runtime.ts) | 模型定义、Runtime、Registry 和 Factory |
 | [serializer.ts](./api/serializer.ts) | Payload 与值实例之间的转换接口 |
 | [store.ts](./api/store.ts) | StoreId、两种 Store 的公共参数、分页结果和 Registry |
-| [data-store.ts](./api/data-store.ts)、[value-store.ts](./api/value-store.ts) | Store、可选追加能力、读取记录及对应 Factory |
+| [payload-store.ts](./api/payload-store.ts)、[entity-store.ts](./api/entity-store.ts) | Store、可选追加能力、读取记录及对应 Factory |
 | [extension.ts](./api/extension.ts) | DataExtension 能力清单 |
 | [extension-registry.ts](./api/extension-registry.ts) | 进程共享的扩展登记及 Serializer、Factory 查询接口 |
 | [data-manager.ts](./api/data-manager.ts) | Project 内的模型加载、Runtime 与 Store 准备接口 |
@@ -40,19 +40,19 @@ declare const context: Context;
 declare const dataManager: DataManager; // 宿主绑定当前 Project。
 
 const store = await dataManager.getStore(context, "orders");
-if (store.kind !== "ValueStore") throw new Error("orders 不是 ValueStore");
+if (store.kind !== "EntityStore") throw new Error("orders 不是 EntityStore");
 await store.create(context, "order-001", { orderNo: "O-001", amount: 100 });
 ```
 
-模型可以直接提供已解码的 Model，或通过 `loadData(context)` 读取原始模型 Data，由 Manager 准备元模型 Runtime 后解码。模型依赖通过 `dependencies` 显式声明；Manager 不解析 JSON Schema 等标准的引用语法。并发准备合并为一次共享创建，调用方取消只停止自己的等待，共享工作仍可完成并缓存。`DataManager` 不代替 Store 的业务数据增删改查接口，也不提供热更新或 `close()`。
+模型可以直接提供已解码的 Model，或通过 `loadPayloadRecord(context)` 读取原始模型 PayloadRecord，由 Manager 准备元模型 Runtime 后解码。模型依赖通过 `dependencies` 显式声明；Manager 不解析 JSON Schema 等标准的引用语法。并发准备合并为一次共享创建，调用方取消只停止自己的等待，共享工作仍可完成并缓存。`DataManager` 不代替 Store 的业务数据增删改查接口，也不提供热更新或 `close()`。
 
 ## 内容流与写入
 
 `PayloadContent.stream()` 提供内容读取流，仅保证一次消费，不保证重复调用或从头重放。内容可以在读取过程中产生；需要再次读取已保存的数据时，重新调用 `store.get()`。
 
-DataStore 的 `create/update` 消费输入流至正常 EOF，并在保存完成后返回 `Promise<void>`；流错误、取消或存储失败时拒绝，不返回 StoredData，也不自动重放输入。`get()` 才返回 StoredData。ValueStore 的 `create/update` 仍返回 StoredValue。
+PayloadStore 的 `create/update` 消费输入流至正常 EOF，并在保存完成后返回 `Promise<void>`；流错误、取消或存储失败时拒绝，不返回 StoredPayload，也不自动重放输入。`get()` 才返回 StoredPayload。EntityStore 的 `create/update` 仍返回 StoredEntity。
 
-`AppendableDataStore` 是可选能力，`append(context, data)` 只追加 Payload 中的新字节。目标必须存在，model 与 contentType 必须一致；不自动创建或补换行。失败可能留下已写部分，不保证回滚或安全重试，也不保证并发操作的整流排序。是否支持追加、追加何时可见，由具体实现声明。
+`AppendablePayloadStore` 是可选能力，`append(context, data)` 只追加 Payload 中的新字节。目标必须存在，model 与 contentType 必须一致；不自动创建或补换行。失败可能留下已写部分，不保证回滚或安全重试，也不保证并发操作的整流排序。是否支持追加、追加何时可见，由具体实现声明。
 
 ## 反射接口
 
@@ -84,14 +84,14 @@ tuple、Record、Set 不另设类型。动态对象字段仍由 `ObjectDescripto
 
 ## 内置扩展
 
-- 文件系统 DataStore：以可读的相对文件路径保存原始 Payload，支持子目录，通过文件扩展名恢复 contentType；逐块写入，支持可选追加能力，无锁，不维护 revision。
+- 文件系统 PayloadStore：以可读的相对文件路径保存原始 Payload，支持子目录，通过文件扩展名恢复 contentType；逐块写入，支持可选追加能力，无锁，不维护 revision。
 - JSON Schema Draft-07 ModelRuntimeFactory：将模型定义转换为 Descriptor，并提供值实例反射。
 - JSON Schema 元模型 Factory：单独匹配 `json-schema/draft-07.json` 本身，启动模型定义的读取与校验。
 - Raw ModelRuntimeFactory：匹配 `raw.json` 模型定义标准，提供 `bytes` 标量的整体读取与替换，不暴露内部字段或元素。
 - JSON PayloadSerializer：在 JSON 字节与原生值实例之间转换。
-- 文件系统 JSON ValueStore：保存包含 id、值实例及记录信息的格式化 JSON；按真实目录和记录文件共享操作系统文件锁，保护多进程 revision 条件写；删除后重建同 ID 延续 revision。
+- 文件系统 JSON EntityStore：保存包含 id、值实例及记录信息的格式化 JSON；按真实目录和记录文件共享操作系统文件锁，保护多进程 revision 条件写；删除后重建同 ID 延续 revision。
 
-六项分别注册、替换，导入不会自动装配。配置、使用示例和支持范围见[内置扩展说明](./extensions/README.md)。raw 的 Runtime 不负责 Payload 编解码；原始 DataStore 的内容读写仍不要求创建 Runtime 或进行反射。
+六项分别注册、替换，导入不会自动装配。配置、使用示例和支持范围见[内置扩展说明](./extensions/README.md)。raw 的 Runtime 不负责 Payload 编解码；原始 PayloadStore 的内容读写仍不要求创建 Runtime 或进行反射。
 
 ## 尚未展开的部分
 
@@ -101,6 +101,6 @@ tuple、Record、Set 不另设类型。动态对象字段仍由 `ObjectDescripto
 - Project 模型目录通过 `src/project/models.ts` 装配。模型定义 Store 绑定 Draft-07，ModelId 是包含 `.json` 的相对文件路径。相对 `modelsDirectory` 以 Registry 的 Project 根目录为基准，不依赖 Git、Memory 或 cwd。刷新创建新的宿主，不承诺跨请求的文件快照。
 - Manager 的 dependencies 接口保留，但 Project 和内置 JSON Schema Runtime 全部拒绝跨模型引用，只允许本模型内部复用，不下载远端定义或建立 `$id` 别名。所有模型与元模型 ID 统一带 `.json`；未支持的 Runtime 规则明确报错，不改写定义约束。
 
-- TOS DataStore：`memsphere/tos`，通过官方 SDK 使用已有 bucket/prefix；raw 模式不加头且拒绝覆盖，revision 模式用十四字节随机标识头和 ETag 条件 PUT 支持更新、逻辑删除和普通 update 重新写入。详见 [TOS 扩展](extensions/tos-datastore/README.md)。所有 Store 的公开 revision/expectedRevision 均为字符串，调用方原样回传。
+- TOS PayloadStore：`memsphere/tos`，通过官方 SDK 使用已有 bucket/prefix；raw 模式不加头且拒绝覆盖，revision 模式用十四字节随机标识头和 ETag 条件 PUT 支持更新、逻辑删除和普通 update 重新写入。详见 [TOS 扩展](extensions/tos-payloadstore/README.md)。所有 Store 的公开 revision/expectedRevision 均为字符串，调用方原样回传。
 
-- TOS JSON ValueStore：`memsphere/tos-json`，直接存储 JSON 值，不提供 mode；支持可选条件更新/删除、原子 upsert、删除后同 ID 重建。两种 TOS 的公开 revision 都是原始 ETag，内部随机标识由 Store 生成。两类请求超时均默认 120000 毫秒，支持配置和 View 编辑。详见 [TOS ValueStore](extensions/tos-json-valuestore/README.md)。
+- TOS JSON EntityStore：`memsphere/tos-json`，直接存储 JSON 值，不提供 mode；支持可选条件更新/删除、原子 upsert、删除后同 ID 重建。两种 TOS 的公开 revision 都是原始 ETag，内部随机标识由 Store 生成。两类请求超时均默认 120000 毫秒，支持配置和 View 编辑。详见 [TOS EntityStore](extensions/tos-json-entitystore/README.md)。

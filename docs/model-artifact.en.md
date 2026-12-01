@@ -1,6 +1,6 @@
 # Model data Artifacts
 
-A normal Action can declare a business `store` and an optional `.json` `model`. The model is inferred from the Store; an explicit model must match. The first version supports filesystem JSON ValueStores with atomic upsert. `schema` cannot be combined with model data. Objects and arrays use JSON/YAML; strings, numbers and booleans also support plain. Control-condition Artifacts cannot write business data.
+A normal Action can declare a business `store` and an optional `.json` `model`. The model is inferred from the Store; an explicit model must match. The first version supports filesystem JSON EntityStores with atomic upsert. `schema` cannot be combined with model data. Objects and arrays use JSON/YAML; strings, numbers and booleans also support plain. Control-condition Artifacts cannot write business data.
 
 ```yaml
 - !action
@@ -25,7 +25,7 @@ memsphere run report --run <run-id> --artifact-file result.json --write-options 
 
 `--write-options` accepts an inline JSON object describing the Store write after acceptance. The only supported field is optional string `data_id`. Only normal model Artifacts bound to a business Store support it, including an empty object `{}` (Run API: optional `writeOptions: { data_id?: string }`). File references and YAML are unsupported. Unknown fields (including unimplemented `expected_revision`), non-objects and non-string IDs are rejected. The business Artifact remains pure model data. Different steps, loop iterations and Runs may select the same ID in the same Store. Omitting the option or passing `{}` retains generated IDs, or inherits an already frozen target.
 
-An explicit ID must be nonempty and contain non-whitespace characters. Both the ID and `<id>.json` must satisfy the filesystem JSON ValueStore portable filename rules, including NFC, reserved names, forbidden characters and the 255-byte/character limit. IDs are neither trimmed nor encoded. Invalid IDs and use on non-model Artifacts are rejected before target freezing or business writes.
+An explicit ID must be nonempty and contain non-whitespace characters. Both the ID and `<id>.json` must satisfy the filesystem JSON EntityStore portable filename rules, including NFC, reserved names, forbidden characters and the 255-byte/character limit. IDs are neither trimmed nor encoded. Invalid IDs and use on non-model Artifacts are rejected before target freezing or business writes.
 
 The first candidate passing format and model validation persists its target before review or upsert. Retries and review revisions inherit it when the option is omitted; the same explicit ID is accepted, a different ID is rejected. A generated target also cannot be changed during review. Failed format/model validation has not selected a target. New loop/Call executions do not inherit the previous execution target.
 

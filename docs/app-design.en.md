@@ -78,7 +78,7 @@ The composition relationships in the diagram include App-owned assets and requir
 | --- | --- | --- |
 | Module | Pages, interactions, navigation, Slot contributions, and visualization. | The interface modules and business entrypoints it uses, and their dependencies. |
 | Model | Structural and semantic definitions of business data. | The referenced models, definition standards, and storage bindings. |
-| DataExtension | Implementations such as ModelRuntimeFactory, Serializer, DataStoreFactory, and ValueStoreFactory. | The runtime and storage capabilities it provides itself and those supplied by shared dependencies. |
+| DataExtension | Implementations such as ModelRuntimeFactory, Serializer, PayloadStoreFactory, and EntityStoreFactory. | The runtime and storage capabilities it provides itself and those supplied by shared dependencies. |
 | CLI Registration | Tool identity, purpose, invocation entrypoint, and usage instructions. | How the tool resolves in the current environment and obtains business context. |
 | Memory | The App's own Concept, Statement, Schema, and Procedure. | Which memories ship with the App and belong to it within a Project, and which external Memory it depends on. |
 

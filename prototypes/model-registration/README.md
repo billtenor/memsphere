@@ -1,6 +1,6 @@
 # 模型登记界面原型
 
-独立静态展示原型，沿用 Memsphere 的模块栏、二级菜单、模型列表和详情布局，不接入管理 ValueStore 或真实市场安装。
+独立静态展示原型，沿用 Memsphere 的模块栏、二级菜单、模型列表和详情布局，不接入管理 EntityStore 或真实市场安装。
 
 ## 最新管理模型
 
@@ -16,7 +16,7 @@
 - 订单示例归入 memsphere.examples.orders / 订单示例；其他 7 个项目示例未定义包。4 个运行模型与登记模型的草案归入 memsphere.builtin / Memsphere 内置。
 - origin 只在原型外层上下文区分 project/system/market，不属于 ModelRegistration，也不作为新增登记字段。正式持久化中来源范围如何组织，由敏捷实施方案确定。
 - 已删除 packages.json；菜单分组从模型的 package、package_name 及原型上下文产生。
-- 当前 Project 中的登记模型定义已同步最新 Schema；13 条业务登记草案仍未写入真实管理 ValueStore。
+- 当前 Project 中的登记模型定义已同步最新 Schema；13 条业务登记草案仍未写入真实管理 EntityStore。
 
 ## 展示与交互
 
@@ -46,7 +46,7 @@ storage 显式取 builtin / store，界面显示“代码内置” / “持久�
 
 ## 登记存储设置（第 5 轮）
 
-左下角设置打开“设置 / 存储”面板，选择登记 ValueStore ID，默认 memsphere/model-registrations；所选 Store 类型 filesystem、项目相对目录 models/registrations、固定只读系统登记模型作为配置摘要展示。保存仅反馈，不改真实配置。正式设置包含有效目标校验、持久化与显式切换迁移，待需求评审后实施。
+左下角设置打开“设置 / 存储”面板，选择登记 EntityStore ID，默认 memsphere/model-registrations；所选 Store 类型 filesystem、项目相对目录 models/registrations、固定只读系统登记模型作为配置摘要展示。保存仅反馈，不改真实配置。正式设置包含有效目标校验、持久化与显式切换迁移，待需求评审后实施。
 
 原型和登记草案统一使用 memsphere/model-registration.json；所有模型和元模型身份均以 .json 结尾，不提供旧 ID 别名。用例 06 只引用自身 definitions，状态枚举直接定义在模型内。历史 Project 的显式身份修正由正式 initialize 服务负责。
 

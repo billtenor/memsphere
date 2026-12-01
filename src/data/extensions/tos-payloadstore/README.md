@@ -1,6 +1,6 @@
-# TOS DataStore
+# TOS PayloadStore
 
-`TosDataStoreFactory` (`memsphere/tos`) uses the official `@volcengine/tos-sdk` to store business Payloads in an existing bucket and dedicated prefix. Only these Store records are stored in TOS; this does not back up the Project, Memory or Run stores.
+`TosPayloadStoreFactory` (`memsphere/tos`) uses the official `@volcengine/tos-sdk` to store business Payloads in an existing bucket and dedicated prefix. Only these Store records are stored in TOS; this does not back up the Project, Memory or Run stores.
 
 ```json
 {

@@ -78,7 +78,7 @@ flowchart TB
 | --- | --- | --- |
 | Module | 页面、交互、导航、Slot 贡献和可视化。 | 使用哪些界面模块、业务入口及其依赖。 |
 | Model | 业务数据的结构与语义定义。 | 引用哪些模型、定义标准及其存储绑定。 |
-| DataExtension | ModelRuntimeFactory、Serializer、DataStoreFactory 和 ValueStoreFactory 等实现。 | 哪些运行和存储能力由自身提供，哪些来自共享依赖。 |
+| DataExtension | ModelRuntimeFactory、Serializer、PayloadStoreFactory 和 EntityStoreFactory 等实现。 | 哪些运行和存储能力由自身提供，哪些来自共享依赖。 |
 | CLI 登记 | 工具身份、用途、调用入口和使用说明。 | 工具如何解析到当前环境，以及如何取得业务上下文。 |
 | Memory | App 自身的 Concept、Statement、Schema 和 Procedure。 | 哪些记忆随 App 交付、在 Project 中属于该 App，以及依赖哪些外部 Memory。 |
 

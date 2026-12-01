@@ -19,7 +19,7 @@ This contract describes local App integration. See [App Design](./app-design.en.
 | `entrypoints.agent` | Canonical Memory references: read Concepts/Statements/Schemas, start Runs from Procedures. |
 | `entrypoints.view` | `{packageKey,instanceId,path?,config?}[]`; path is a Module-relative route beginning with `/`, used by show. |
 | `configuration` | Configuration JSON Schema file, validated on install/configure. |
-| `stores` | `{key,model,kind,factory,config}[]`; kind is DataStore or ValueStore, using existing StoreBinding contracts. |
+| `stores` | `{key,model,kind,factory,config}[]`; kind is PayloadStore or EntityStore, using existing StoreBinding contracts. |
 | `projectStores` | `{key,model,kind,configKey}[]`; declares a Project business Store requirement whose ID is supplied by the named top-level App configuration field. |
 | `cliBindings` | `{cli,args?,cwd?,env?}[]`; values may reference installation configuration with `{configKey:"ledgerDirectory"}`. |
 | `backend` | `{entry,operations}`; trusted ESM entry and operation-name-to-read/write mapping. |
@@ -68,7 +68,7 @@ An App-bound View Plugin injects api and calls `ctx.api.invoke(operation,input)`
 
 The backend default export has operations containing `{kind,execute(ctx,input)}`, exactly matching the Manifest. ctx provides project, app, readonly config, signal, and `getStore(key)` restricted to declared App Store keys. Types are exported from `memsphere/app`. Independent CLIs may use public `memsphere/data` and `memsphere/data/extensions` directly without host HTTP.
 
-An App may declare `{ "key": "expenses", "model": "example/expense.json", "kind": "ValueStore", "configKey": "expensesStore" }` in `projectStores`; the Project user supplies `{"expensesStore":"business/expenses"}` at installation or when replacing its configuration. The target must be a registered business Store in the current Project with the specified model and kind. `app show` displays bindings; `app check` and enable validate them. An unbound App may be installed disabled if its configuration schema allows it, but must be configured before enabling.
+An App may declare `{ "key": "expenses", "model": "example/expense.json", "kind": "EntityStore", "configKey": "expensesStore" }` in `projectStores`; the Project user supplies `{"expensesStore":"business/expenses"}` at installation or when replacing its configuration. The target must be a registered business Store in the current Project with the specified model and kind. `app show` displays bindings; `app check` and enable validate them. An unbound App may be installed disabled if its configuration schema allows it, but must be configured before enabling.
 
 Within a backend operation, obtain `{storeId, token}` using `ctx.getProjectStoreBinding("expenses")`, then read using `ctx.getStore("expenses", {expectedBinding: token})`. Return the token with the data and pass it back to `getStore` for writes. After rebinding or removal, stale tokens fail and the App should ask the user to refresh. Shared Store handles are valid only during the current operation. Shared operations are serialized per Project; backend code and I/O should respect `ctx.signal` and finish before returning. Trusted code that ignores cancellation and cannot finish can block shared operations until its host is stopped and the data inspected. Do not invoke Project Store registration, App configuration, or model maintenance synchronously inside an operation. Direct edits to Project configuration bypass this coordination.
 
@@ -88,7 +88,7 @@ Export a regular `defineViewPlugin({apiVersion:1,inject:['slots','ui'],uiVersion
 
 The framework owns layout, tokens, controls, feedback, save actions and responsive styling. Business descriptors supply sections, labels, paths and fields of kind `text/number/integer/boolean/select/json/projectStore`. `projectStore` refers to a declared App requirement key. Typed select values preserve booleans and numbers. `visible(state)` and `disabled(state)` may add constraints but cannot relax Schema, read-only or busy constraints. `options` accepts an array or `(state,{signal}) => options | Promise<options>`; obsolete requests are cancelled, requests time out after 15 seconds, and choices never silently replace configuration.
 
-`AppSettingsPresentationContext` exposes `projectId/app/canWrite/signal`, `getState/subscribe`, `setValue/removeValue/setText`, `validate/save/reset`, and bound `getStoreChoices(key)`. The shared `AppSettingsStoreChoices` result requires `key/configKey/model/kind/candidates`, with optional `storeId/diagnostic`; kind is ValueStore or DataStore. After resolving configKey, the public Store field applies the actual field Schema readOnly/required/enum constraints and stays disabled until constraints and candidates are ready. Snapshots include saved values, draft, Schema, revision, dirty/busy state, issues and raw text buffers. Object properties and array items (including tuples) share one Schema path resolver. Form, full JSON, and context root/ancestor replacement all preserve saved readOnly values while allowing sibling edits. Violations return `APP_SETTINGS_READ_ONLY` without changing the draft; raw text remains as an error buffer and blocks submission. Settings APIs independently compare readOnly values before persistence. Paths are arrays of property segments; `[]` denotes the full JSON object. `setText(path,text,kind?)` accepts json (default), number or integer, supplied by the public field. Invalid JSON and intermediate numeric input remain dirty and block validation/save requests. Active text paths cannot overlap; same-path corrections use `setText`. Saving or explicit reset clears buffers. Removing an array element that would shift any active text buffer rejects with `APP_SETTINGS_TEXT_CONFLICT` before changing the draft or buffers; save or reset before deleting.
+`AppSettingsPresentationContext` exposes `projectId/app/canWrite/signal`, `getState/subscribe`, `setValue/removeValue/setText`, `validate/save/reset`, and bound `getStoreChoices(key)`. The shared `AppSettingsStoreChoices` result requires `key/configKey/model/kind/candidates`, with optional `storeId/diagnostic`; kind is EntityStore or PayloadStore. After resolving configKey, the public Store field applies the actual field Schema readOnly/required/enum constraints and stays disabled until constraints and candidates are ready. Snapshots include saved values, draft, Schema, revision, dirty/busy state, issues and raw text buffers. Object properties and array items (including tuples) share one Schema path resolver. Form, full JSON, and context root/ancestor replacement all preserve saved readOnly values while allowing sibling edits. Violations return `APP_SETTINGS_READ_ONLY` without changing the draft; raw text remains as an error buffer and blocks submission. Settings APIs independently compare readOnly values before persistence. Paths are arrays of property segments; `[]` denotes the full JSON object. `setText(path,text,kind?)` accepts json (default), number or integer, supplied by the public field. Invalid JSON and intermediate numeric input remain dirty and block validation/save requests. Active text paths cannot overlap; same-path corrections use `setText`. Saving or explicit reset clears buffers. Removing an array element that would shift any active text buffer rejects with `APP_SETTINGS_TEXT_CONFLICT` before changing the draft or buffers; save or reset before deleting.
 
 Validation/saving locks edits, resets and duplicate submissions with `APP_SETTINGS_BUSY`. Cancelled navigation preserves the route and draft; accepted navigation disposes the presentation. Refresh/close uses the native unsaved prompt. Late responses cannot update another presentation. Validation has a 15-second deadline and saving a 30-second deadline. A save timeout means the outcome is unconfirmed: reload to check persisted state rather than automatically retrying.
 
@@ -99,3 +99,43 @@ Authorization follows existing Settings listener modes: loopback reads require n
 See `examples/apps/expense/settings` for a standard Slot contribution and `examples/apps/preferences` for Schema-only configuration. Host SDK 1.1.0 preserves Plugin/UI version 1 and compatibility with existing ^1.0.0 packages.
 
 Native reload/close warns for invalid or formatting-only JSON and cancellation preserves raw text and errors. After an explicit discard when switching Projects, the Host disposes the current View and leave listeners before document navigation, avoiding a second native prompt. Clean and disposed presentations do not retain unsaved warnings.
+
+## Migrating from the old Store names
+
+Since Memsphere 0.2.0 the two business Stores are named EntityStore and PayloadStore. An older App's `app.json` still installs and reads, because the platform treats legacy kinds as the new ones; code inside the App that depends on the old names must be updated and republished. An Agent maintaining an App checks each item:
+
+1. `stores[].kind` and `projectStores[].kind` in `app.json`: `ValueStore` → `EntityStore`, `DataStore` → `PayloadStore`. Legacy values remain readable; prefer the new ones.
+2. Backend checks on `store.kind`: compare with `"EntityStore"` / `"PayloadStore"`.
+3. PayloadStore read results: `stored.data` → `stored.payloadRecord` (for example `stored.payloadRecord.payload.content.stream()`).
+4. Data extensions: `DataExtension.valueStoreFactories` / `dataStoreFactories` → `entityStoreFactories` / `payloadStoreFactories`; custom Store objects use the new `kind` literals.
+5. Settings views: `AppSettingsStoreChoices.kind` is `"EntityStore"` / `"PayloadStore"`.
+6. Custom data extensions and Runtime factories: `Model.data` → `Model.payloadRecord`, `ModelBinding.loadData` → `loadPayloadRecord`, `DataExtensionRegistry.getValueStoreFactory` / `getDataStoreFactory` → `getEntityStoreFactory` / `getPayloadStoreFactory`.
+7. Types, classes, npm subpaths and extension IDs:
+
+| Old name | New name |
+|---|---|
+| `ValueStore` / `DataStore` | `EntityStore` / `PayloadStore` |
+| `ValueStoreFactory` / `DataStoreFactory` | `EntityStoreFactory` / `PayloadStoreFactory` |
+| `StoredValue` / `StoredData` (field `data`) | `StoredEntity` / `StoredPayload` (field `payloadRecord`) |
+| `DeletedStoredData` / `DataStoreReadResult` / `AppendableDataStore` | `DeletedStoredPayload` / `PayloadStoreReadResult` / `AppendablePayloadStore` |
+| `Data` | `PayloadRecord` |
+| `FilesystemJsonValueStoreFactory` / `FilesystemDataStoreFactory` | `FilesystemJsonEntityStoreFactory` / `FilesystemPayloadStoreFactory` |
+| `TosJsonValueStoreFactory` / `TosDataStoreFactory` | `TosJsonEntityStoreFactory` / `TosPayloadStoreFactory` |
+| `filesystemJsonValueStoreExtension` / `filesystemDataStoreExtension` | `filesystemJsonEntityStoreExtension` / `filesystemPayloadStoreExtension` |
+| `memsphere/data/extensions/filesystem-json-valuestore` | `memsphere/data/extensions/filesystem-json-entitystore` |
+| `memsphere/data/extensions/filesystem-datastore` | `memsphere/data/extensions/filesystem-payloadstore` |
+| `memsphere/data/extensions/tos-json-valuestore` | `memsphere/data/extensions/tos-json-entitystore` |
+| `memsphere/data/extensions/tos-datastore`, `memsphere/tos-datastore` | `memsphere/data/extensions/tos-payloadstore`, `memsphere/tos-payloadstore` (`memsphere/tos` is unchanged) |
+
+Example (backend reading Project Stores):
+
+```js
+// old
+if (store.kind !== "ValueStore") throw new Error("ledger requires a ValueStore");
+const text = await readAll(ctx, (await files.get(ctx, id)).data.payload.content);
+// new
+if (store.kind !== "EntityStore") throw new Error("ledger requires an EntityStore");
+const text = await readAll(ctx, (await files.get(ctx, id)).payloadRecord.payload.content);
+```
+
+This section covers code changes only; how an updated App takes effect in a Project where it is already installed follows the existing installation rules.

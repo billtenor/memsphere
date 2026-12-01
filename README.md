@@ -280,7 +280,7 @@ View 的 Memory 下提供“当前项目 / 记忆市场”入口。记忆市场�
 
 Project 的“模型”页面按包管理模型：“本项目”下有未定义包和项目包，“已导入的包”下有系统包和市场导入包，另有模型市场入口。列表展示名称、模型 ID、说明与标签，可组合包范围、标签和搜索；详情默认以“模型信息”表格展示管理属性，再查看树形模型结构或完整原始 JSON。
 
-模型结构与管理信息分别存储。JSON Schema Draft-07 定义直接保存为可阅读的 `.json` 文件，项目模型 ID 是包含后缀的相对路径，例如 `sales/order.json`。`memsphere/model-registration.json` 定义登记信息：`modelRef`、`name`、`description`、`package`、`package_name`、`tags`、`storage`、`store_id`。持久化模型使用 `storage=store` 和 `store_id` 指向保存其结构的 DataStore，登记记录放在独立的 filesystem ValueStore 中。登记 Runtime 直接读取固定位置的定义，不依赖自己的登记记录。
+模型结构与管理信息分别存储。JSON Schema Draft-07 定义直接保存为可阅读的 `.json` 文件，项目模型 ID 是包含后缀的相对路径，例如 `sales/order.json`。`memsphere/model-registration.json` 定义登记信息：`modelRef`、`name`、`description`、`package`、`package_name`、`tags`、`storage`、`store_id`。持久化模型使用 `storage=store` 和 `store_id` 指向保存其结构的 PayloadStore，登记记录放在独立的 filesystem EntityStore 中。登记 Runtime 直接读取固定位置的定义，不依赖自己的登记记录。
 
 `project create` 为 Managed 和 Embedded Project 自动安装五个内置模型（登记模型和四个 raw Run 模型）。原始 JSON 在发行包的 `reserved-models/system-models/`，统一由 `reserved-models/manifest.json` 管理。实际定义和登记进入所选登记目录的 `system/definitions/` 与 `system/registrations/`，所有模型 ID 都包含 `.json` 后缀，Store ID 分别为 `models/system/json-schema/draft-07` 和 `models/system/raw`。
 
@@ -296,7 +296,7 @@ memsphere --project my-project project models initialize
 
 在“设置 → 模型登记存储”先选择存储 ID，再配置该 Store 的类型和目录，登记模型固定只读。默认使用 `memsphere/model-registrations`，filesystem 目录为 `models/registrations`。已有数据时切换 ID 或目录需要明确确认迁移；目标校验成功后才切换配置，失败保留原数据，旧目录仍保留且不参与模型扫描。项目原有“模型存储”配置独立：`modelsDirectory` 默认 `models/json-schema/draft-07`，相对 Registry 登记的 Project 根目录解析，也可指定绝对路径；修改它不自动迁移模型文件。
 
-模型市场通过同一清单管理 `reserved-models/market-models/` 中的原始 JSON，提供包含用例 01–08 的示例包 `memsphere.examples`，订单示例保留在用例 02 中，不再单列市场包。新 Project 不自动安装示例；市场移除包不会删除已导入数据，当前不提供卸载入口。导入后定义进入独立模型 DataStore，登记进入导入区域。重复导入相同内容显示无变更；已修改的内容或同模型 ID 冲突拒绝整包，并返回冲突清单，不静默覆盖。未导入和导入失败的候选不会进入正常模型列表。模型定义和数据记录可通过下方 CLI 管理；远程市场不在当前范围内。模型市场与项目写入使用相同的定义和 Runtime 校验，不保留不合规模型的使用豁免。当前示例 04/05 保留超出 Runtime 支持范围的原约束，因此八例整包导入会明确失败且不发布任何模型；不会为了导入而删减约束。
+模型市场通过同一清单管理 `reserved-models/market-models/` 中的原始 JSON，提供包含用例 01–08 的示例包 `memsphere.examples`，订单示例保留在用例 02 中，不再单列市场包。新 Project 不自动安装示例；市场移除包不会删除已导入数据，当前不提供卸载入口。导入后定义进入独立模型 PayloadStore，登记进入导入区域。重复导入相同内容显示无变更；已修改的内容或同模型 ID 冲突拒绝整包，并返回冲突清单，不静默覆盖。未导入和导入失败的候选不会进入正常模型列表。模型定义和数据记录可通过下方 CLI 管理；远程市场不在当前范围内。模型市场与项目写入使用相同的定义和 Runtime 校验，不保留不合规模型的使用豁免。当前示例 04/05 保留超出 Runtime 支持范围的原约束，因此八例整包导入会明确失败且不发布任何模型；不会为了导入而删减约束。
 
 查看当前绑定的 Project，并验证其中的 Memory：
 
@@ -374,8 +374,8 @@ Agent 会发现并读取适用的 Procedure，创建 Run，并按照步骤推进
 | `model update <model-ref>` | 可替换 `--definition-file` 或修改上述登记字段；可重复 `--unset name\|description\|package\|package_name\|tags` 清除字段 |
 | `model delete <model-ref>` | 删除未被业务 Store 使用的项目或导入模型 |
 | `model validate <model-ref>` | 可选 `--definition-file <path\|->`、`--check definition\|runtime`（默认 runtime）、`--check-data`、可重复 `--store <id>` |
-| `data store list / read <store-id>` | list 可用 `--model <ref>`、`--kind data\|value` 筛选直接绑定 |
-| `data store create <store-id>` | 必填 `--model <ref>`、`--kind data\|value`、`--factory <id>`、`--config-file <path\|->` |
+| `data store list / read <store-id>` | list 可用 `--model <ref>`、`--kind payload\|value` 筛选直接绑定 |
+| `data store create <store-id>` | 必填 `--model <ref>`、`--kind payload\|value`、`--factory <id>`、`--config-file <path\|->` |
 | `data store remove <store-id>` | 仅移除登记，保留数据目录和内容 |
 | `data list / read <id> / has <id>` | 必填 `--store <id>`；read 可用 `--metadata-only` 或 `--path <path>` |
 | `data create <id> / update <id>` | 必填 `--store <id>`，输入三选一：`--value <json>`、`--value-file <path\|->`、`--payload-file <path\|->`；Payload 还须 `--content-type <mime>` |
@@ -396,7 +396,7 @@ Agent 会发现并读取适用的 Procedure，创建 Run，并按照步骤推进
 
 ```sh
 memsphere model create counter.json --definition-file counter.json --tag sample --output json
-memsphere data store create counters --model counter.json --kind value --factory memsphere/filesystem-json --config-file store.json --output json
+memsphere data store create counters --model counter.json --kind entity --factory memsphere/filesystem-json --config-file store.json --output json
 memsphere data create one --store counters --value '{"count":1}' --output json
 memsphere data read one --store counters --path '$.count' --output json
 memsphere data edit one --store counters --patch '[{"op":"replace","path":"/count","value":2}]' --expected-revision 1 --output json
@@ -405,18 +405,18 @@ memsphere data export one --store counters --as json --out one.json --output jso
 
 `--path <path>` 本轮使用 RFC 9535 JSONPath。传入时 `value` 始终为匹配值数组：未命中 `[]`，命中 null 为 `[null]`，命中数组不展开；省略时返回整条值。JSON Patch 的 `path/from` 使用 RFC 6901 JSON Pointer，和读取路径不同。文件参数中的 `-` 从 stdin 读取一次；JSON 输入接受 UTF-8 BOM，拒绝无效 UTF-8 或 JSON。
 
-业务数据必须显式选择已登记的 Store，不会通过模型名猜测，也不会访问 Run、归档或系统模型存储。Store 配置中的 directory 可以是绝对路径或相对路径：绝对路径按指定位置使用，相对路径以 Registry Project 根目录解析；两者都检查存储重叠和内容兼容性。ValueStore 使用 `memsphere/filesystem-json`，记录 ID 不带物理文件后缀；DataStore 使用 `memsphere/filesystem`，ID 包含 MIME 映射后缀，Payload 输入只适用于 DataStore。`update` 是整条替换；ValueStore 的 update/edit/delete 可带 `--expected-revision` 防止覆盖旧版本，filesystem DataStore 不支持该选项和 edit；TOS 的 revision 模式支持条件更新和逻辑删除，raw 模式拒绝覆盖。公开 revision 均为不透明字符串，读取后原样回传。模型没有面向用户的修订号或 CAS 参数。
+业务数据必须显式选择已登记的 Store，不会通过模型名猜测，也不会访问 Run、归档或系统模型存储。Store 配置中的 directory 可以是绝对路径或相对路径：绝对路径按指定位置使用，相对路径以 Registry Project 根目录解析；两者都检查存储重叠和内容兼容性。EntityStore 使用 `memsphere/filesystem-json`，记录 ID 不带物理文件后缀；PayloadStore 使用 `memsphere/filesystem`，ID 包含 MIME 映射后缀，Payload 输入只适用于 PayloadStore。`update` 是整条替换；EntityStore 的 update/edit/delete 可带 `--expected-revision` 防止覆盖旧版本，filesystem PayloadStore 不支持该选项和 edit；TOS 的 revision 模式支持条件更新和逻辑删除，raw 模式拒绝覆盖。公开 revision 均为不透明字符串，读取后原样回传。模型没有面向用户的修订号或 CAS 参数。
 
 模型、数据和 Store 的写命令支持 `--dry-run`，只检查拟议变更；export 例外，只写显式指定的导出目标，已有目标拒绝覆盖。`--out -` 输出原始内容，与 `--output json` 回执互斥。普通读取不创建目录、修复登记或更新业务状态。文件写入通过本机跨进程锁协调，进程退出后由系统释放；锁文件可保留，不能当成过期锁删除。保护范围是通过该协议访问的本地文件系统，不承诺网络文件系统锁或外部程序直接改文件时的并发一致性；平台不支持锁时明确失败。
 
-TOS Store 在“设置 → 火山云配置 → TOS 凭据”按名称新增、编辑或删除多组 AK/SK（可选 STS Token），再在当前 Project 的“业务 Store”选择模型、已有 bucket、专用 prefix、region/endpoint 和 raw/revision 模式，并从下拉框选择已保存凭据；也可用 `data store create ... --kind data --factory memsphere/tos --config-file tos.json`。配置示例及限制见 [TOS DataStore](src/data/extensions/tos-datastore/README.md)。保存后模型、位置和模式固定，凭据引用可修改。删除凭据不会删除 Store 或云端数据，但引用它的 Store 需更换凭据；Store 列表外侧的删除按钮只解除绑定。只有接入 TOS 的 Store 数据在云端。revision 模式读取的删除态仍含 revision，以普通 update 携该版本及新 Payload 即可重新写入；没有额外恢复命令。首版最多 5 GiB 总对象大小，无分片，仅支持从未启用版本控制的桶。
+TOS Store 在“设置 → 火山云配置 → TOS 凭据”按名称新增、编辑或删除多组 AK/SK（可选 STS Token），再在当前 Project 的“业务 Store”选择模型、已有 bucket、专用 prefix、region/endpoint 和 raw/revision 模式，并从下拉框选择已保存凭据；也可用 `data store create ... --kind payload --factory memsphere/tos --config-file tos.json`。配置示例及限制见 [TOS PayloadStore](src/data/extensions/tos-payloadstore/README.md)。保存后模型、位置和模式固定，凭据引用可修改。删除凭据不会删除 Store 或云端数据，但引用它的 Store 需更换凭据；Store 列表外侧的删除按钮只解除绑定。只有接入 TOS 的 Store 数据在云端。revision 模式读取的删除态仍含 revision，以普通 update 携该版本及新 Payload 即可重新写入；没有额外恢复命令。首版最多 5 GiB 总对象大小，无分片，仅支持从未启用版本控制的桶。
 
 全部六种 `list`（model、data、data store、project、memory、archive）都支持 `--limit <n>` 和 `--cursor <token>`，默认 100，范围 1–1000。先筛选再分页；JSON/YAML 输出为 `{ "items": [...], "nextCursor": "..." }`，末页省略 nextCursor，空页为 items 空数组。继续时可改 limit，必须保持命令、Project/Store/Run、筛选条件及 Memory 父节点等查询范围。Memory 子节点保持声明顺序；Reviewer 列表继续使用 Session 绑定的 Project 与冻结 Run。
 
 ```sh
 memsphere model list --origin project --limit 20 --output json
 memsphere model list --origin project --limit 20 --cursor '<nextCursor>' --output json
-memsphere data store list --kind value --limit 20 --output json
+memsphere data store list --kind entity --limit 20 --output json
 memsphere memory list --kind procedures --limit 20 --output json
 ```
 
@@ -538,4 +538,4 @@ memsphere run step enter --run R --step <replacementStepId>
 
 执行后须显式 enter 新 pending 目标；受影响后继重建、独立分支保留，旧步骤不能继续提交。写入失败用同一 Run 的 status 恢复。回溯不撤销代码或外部副作用。
 
-TOS JSON ValueStore 使用 `--kind value --factory memsphere/tos-json`，无需 mode。支持原子 upsert、可选 expectedRevision 更新/删除和删除后重建。所有写冲突直接报错。两种 TOS Store 的 `dataTimeoutMs` 与 `controlTimeoutMs` 均默认 120000 毫秒，可在配置和 View 编辑。
+TOS JSON EntityStore 使用 `--kind entity --factory memsphere/tos-json`，无需 mode。支持原子 upsert、可选 expectedRevision 更新/删除和删除后重建。所有写冲突直接报错。两种 TOS Store 的 `dataTimeoutMs` 与 `controlTimeoutMs` 均默认 120000 毫秒，可在配置和 View 编辑。

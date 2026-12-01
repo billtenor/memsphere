@@ -124,7 +124,7 @@ graph 可用 `run external add --run R --source S --content C` 登记原始依�
 Reviewer 可用 `run review assignment show` 获取固定对象及读取命令；`run artifact show --run R --artifact A --out F` 和 `run external show --run R --external E --out F` 导出完整正文。资源命令不自动混入 assignment，合法全局 Project 参数仍须匹配 Session；直接上下文及其 External、原接纳确认可读，其他分支和当前候选他人草稿不可读。失效/被替换/回溯撤销 Attempt 不能读取；本人成功提交后可回读原轮次。导出在当前 Attempt 目录内新建文件，不覆盖。当前候选和授权上游的 contract show 都须读取完整冻结契约；Schema 模型只返回该合法 Artifact 的 Run 冻结 Schema 定义与规则来源，不回退当前 Project 或返回其他 Action 契约。graph 支持固定 Artifact/External/确认；历史 flow 按 assignment/step 读取固定候选和上下文，遵循提示中的协议适用性。本人读取不依赖其他轮次记录或同轮他人的草稿锚点。导出先在目录内完整暂存正文、核对路径及文件身份，再以不覆盖方式发布；写入失败不产生部分目标文件，不覆盖或删除已有及并发替换的目标，无法发布或核验时明确失败。默认 Memory 辅助读取与显式 Run 冻结读取语义保持区别。
 #### graph：业务 Store 写入
 
-使用 `syntax: memsphere-20261118-stable`，在普通生产 Action 的 `artifact.store` 声明 `store_id` 与 `operation`。ValueStore 的 `upsert` 整条写入校验值；DataStore 的 `create` 保留通过校验的原始字节和媒体类型，已有 ID 时冲突。正式接纳后写入，完成状态及回执保存后推进。JSON/YAML 保留完整解码值，普通文本和 Markdown 保留字符串，Schema 产物写入 ValueStore 时使用结构化校验值。collect 由后继生产 Action 写入。
+使用 `syntax: memsphere-20261118-stable`，在普通生产 Action 的 `artifact.store` 声明 `store_id` 与 `operation`。EntityStore 的 `upsert` 整条写入校验值；PayloadStore 的 `create` 保留通过校验的原始字节和媒体类型，已有 ID 时冲突。正式接纳后写入，完成状态及回执保存后推进。JSON/YAML 保留完整解码值，普通文本和 Markdown 保留字符串，Schema 产物写入 EntityStore 时使用结构化校验值。collect 由后继生产 Action 写入。
 
 用 `run report` 或 `continue report --write-options '{"data_id":"record-001"}'` 指定记录 ID，同一 Step 修订和恢复沿用合法候选的 ID。目标变化时先恢复原绑定。结果未确认时查看固定候选和 Store 记录。需要重做时显式执行 `run step store retry --run R --step S`，upsert 可能覆盖期间的新值，同内容的 create 冲突不代表本次成功。历史 Artifact 保存原文，回溯、废弃、归档和恢复归档保留业务写入。
 
@@ -248,23 +248,23 @@ memsphere model list --output json
 memsphere model read sales/order.json --part all --output json
 memsphere model create sales/order.json --definition-file order.json --name 订单
 memsphere model validate sales/order.json --definition-file candidate.json --check runtime
-memsphere data store create orders --model sales/order.json --kind value --factory memsphere/filesystem-json --config-file store.json
+memsphere data store create orders --model sales/order.json --kind entity --factory memsphere/filesystem-json --config-file store.json
 memsphere data create order-001 --store orders --value-file order-value.json
 memsphere data read order-001 --store orders --output json
 ```
 
 - model update 修改定义或登记，`--unset` 移除允许的登记字段；delete 可先 dry-run。创建/更新同时要求定义合法和 Runtime 支持，不把只读 definition 诊断当准入豁免。不支持跨模型引用，本模型内部引用可用；unavailable 模型先读诊断，不删规则让它勉强通过。
-- `config.json.dataStores` 显式登记业务 Store 与模型；支持 `value + memsphere/filesystem-json`、`value + memsphere/tos-json`、`data + memsphere/filesystem` 和 `data + memsphere/tos`。配置文件例如 `{"directory":"data/orders"}`，相对 Project 根解析；目录不得与管理资源、其他业务 Store 或 Embedded 各 worktree Memory 重叠，不复用保留 Store ID。
-- ValueStore 的 update/delete 可用 `--expected-revision` 条件写；遇到冲突重新读取并判断，不盲目重试。`data edit --patch-file` 使用 JSON Patch，在副本校验后条件保存；`data read --path` 使用 JSONPath，结果为匹配数组。`data upsert` 整条写入，不支持条件 revision 或 patch。
-- DataStore 保存 Payload，支持文件/MIME 校验及流式导出，不支持 edit 或对二进制做 JSON 路径查询；条件写由 Store 能力决定，filesystem DataStore 不支持。`data export --out <file>` 的文件目标须不存在，`--out -` 只输出原始正文，不是 JSON 回执；`data store remove` 只解绑，不删除记录或 revision 历史。重新绑定非空目录需通过格式与模型兼容检查。
+- `config.json.dataStores` 显式登记业务 Store 与模型；支持 `entity + memsphere/filesystem-json`、`entity + memsphere/tos-json`、`payload + memsphere/filesystem` 和 `payload + memsphere/tos`。配置文件例如 `{"directory":"data/orders"}`，相对 Project 根解析；目录不得与管理资源、其他业务 Store 或 Embedded 各 worktree Memory 重叠，不复用保留 Store ID。
+- EntityStore 的 update/delete 可用 `--expected-revision` 条件写；遇到冲突重新读取并判断，不盲目重试。`data edit --patch-file` 使用 JSON Patch，在副本校验后条件保存；`data read --path` 使用 JSONPath，结果为匹配数组。`data upsert` 整条写入，不支持条件 revision 或 patch。
+- PayloadStore 保存 Payload，支持文件/MIME 校验及流式导出，不支持 edit 或对二进制做 JSON 路径查询；条件写由 Store 能力决定，filesystem PayloadStore 不支持。`data export --out <file>` 的文件目标须不存在，`--out -` 只输出原始正文，不是 JSON 回执；`data store remove` 只解绑，不删除记录或 revision 历史。重新绑定非空目录需通过格式与模型兼容检查。
 - 模型写入中断时按诊断重试原写命令以恢复一致状态；外部改动冲突保留新内容，不以 initialize 代替所有恢复。业务 Store 的 revision 与 Run 历史快照分别管理。
 
-- 所有 Store 的公开 revision/expectedRevision 都是不透明字符串，读取后原样传回；不要转数字或自行递增。filesystem JSON ValueStore 的磁盘计数仍为数字，公开 token 为十进制字符串。
-- TOS Store 先读 `memsphere-data-store`。使用已有 bucket、专用 prefix、region 和 endpoint；DataStore 的 raw/revision 模式创建时固定，ValueStore 无 mode，凭据只引用 Home 保存的名称或 AK/SK/可选 STS Token 环境变量。View 的 Home“火山云配置”内以 TOS 凭据列表新增、编辑或删除命名身份，编辑密钥留空保留原值；删除凭据需确认，仅移除本机保存项，引用它的 Store 需更换凭据；Project 业务 Store 页分组创建绑定，从下拉框选择已保存凭据；已有 Store 可改凭据引用及 dataTimeoutMs/controlTimeoutMs，首版不切换或迁移。
+- 所有 Store 的公开 revision/expectedRevision 都是不透明字符串，读取后原样传回；不要转数字或自行递增。filesystem JSON EntityStore 的磁盘计数仍为数字，公开 token 为十进制字符串。
+- TOS Store 先读 `memsphere-data-store`。使用已有 bucket、专用 prefix、region 和 endpoint；PayloadStore 的 raw/revision 模式创建时固定，EntityStore 无 mode，凭据只引用 Home 保存的名称或 AK/SK/可选 STS Token 环境变量。View 的 Home“火山云配置”内以 TOS 凭据列表新增、编辑或删除命名身份，编辑密钥留空保留原值；删除凭据需确认，仅移除本机保存项，引用它的 Store 需更换凭据；Project 业务 Store 页分组创建绑定，从下拉框选择已保存凭据；已有 Store 可改凭据引用及 dataTimeoutMs/controlTimeoutMs，首版不切换或迁移。
 - TOS raw 模式保存原始 Payload，create 不覆盖，拒绝 update/expectedRevision，delete 物理删除。revision 模式必须在 update/delete 携带读取的 token，单次条件 PUT；删除态 read 返回 deleted 和 revision，普通 update 带该 token 及新 Payload 重新写入，没有 restore 命令。has 包含删除态，普通 list 隐藏；空 items 仍可能有 nextCursor。
 - TOS 使用官方 SDK，首版仅接入从未启用版本控制的桶，普通上传最多 5 GiB（带头 Payload 少十四字节），不支持分片。失败明确报错，无本地回退、自动重试或自动删除补偿；超时后先重读确认。只有 TOS Store 的数据在云端，不表示整个 Project 备份。
-- 两种 TOS Store 的对象元数据统一使用 `memsphere-storage-version`；DataStore 兼容读取旧 `memsphere-store-format`，新写入不再产生旧键。
-- TOS JSON ValueStore 使用 `--kind value --factory memsphere/tos-json`，配置无 mode；使用可读 JSON 外层记录与 metadata 镜像，支持全部标准值接口和原子 upsert。更新/删除可选 expectedRevision，冲突直接报错，无重试；删除后 get/has/list 按不存在处理，可重新 create。两种 TOS 的 revision 都是原始单对象 ETag，业务不用提供内部随机标识。dataTimeoutMs/controlTimeoutMs 为可选正整数毫秒、均默认 120000；可在 Store 配置与 View 创建/编辑，留空恢复默认。ValueStore 的 4 GiB 上限仅为防御，不进行容量上限、超限边界或大对象压力测试。
+- 两种 TOS Store 的对象元数据统一使用 `memsphere-storage-version`；PayloadStore 兼容读取旧 `memsphere-store-format`，新写入不再产生旧键。
+- TOS JSON EntityStore 使用 `--kind entity --factory memsphere/tos-json`，配置无 mode；使用可读 JSON 外层记录与 metadata 镜像，支持全部标准值接口和原子 upsert。更新/删除可选 expectedRevision，冲突直接报错，无重试；删除后 get/has/list 按不存在处理，可重新 create。两种 TOS 的 revision 都是原始单对象 ETag，业务不用提供内部随机标识。dataTimeoutMs/controlTimeoutMs 为可选正整数毫秒、均默认 120000；可在 Store 配置与 View 创建/编辑，留空恢复默认。EntityStore 的 4 GiB 上限仅为防御，不进行容量上限、超限边界或大对象压力测试。
 
 
 ### 从模型市场导入
@@ -273,7 +273,7 @@ View 的模型市场提供精选模型的显式导入；未导入模型不在 Pr
 
 ### 在 Procedure 中写入业务数据
 
-普通 Action 的 Artifact 可用 `store` 绑定业务 JSON ValueStore，`model` 可从 Store 推导且须一致，不能同时声明 schema。Run 冻结目标和模型指纹。格式、模型及 Review 通过后才整条 upsert 业务记录，写入成功后才推进，历史 Artifact 快照独立保留。
+普通 Action 的 Artifact 可用 `store` 绑定业务 JSON EntityStore，`model` 可从 Store 推导且须一致，不能同时声明 schema。Run 冻结目标和模型指纹。格式、模型及 Review 通过后才整条 upsert 业务记录，写入成功后才推进，历史 Artifact 快照独立保留。
 
 稳定业务 ID 用 `run report --write-options '{"data_id":"<id>"}'`，仅支持内联 JSON 对象；首个合法候选冻结 ID，后续重试和修订沿用。写入不做字段合并或 revision 条件检查；接受后状态保存失败按 CLI 指示重试同一步，不另建业务对象。
 
