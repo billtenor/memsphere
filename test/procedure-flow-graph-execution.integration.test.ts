@@ -318,7 +318,8 @@ test("review gate: the specified schema-artifact-composition-review sample block
   const service = (await contextModuleFixture(t)).reopen();
   // The sample omits defines (class B3); the test supplies them, as the empty_defines guidance asks.
   const sample = await readFile("test/fixtures/schema-artifact-composition-review/procedure.yaml", "utf8");
-  const procedure = converted(sample.replace("name: schema-artifact-composition-review\n", "name: schema-artifact-composition-review\ndefines: [Review a complete Schema delivery]\n"));
+  // Fixtures may be checked out with CRLF line endings (Windows).
+  const procedure = converted(sample.replace(/^name: schema-artifact-composition-review\r?$/m, "name: schema-artifact-composition-review\ndefines: [Review a complete Schema delivery]"));
   const memorySnapshot = { memories: {
     "procedures/schema-artifact-composition-review": { memoryRef: "procedures/schema-artifact-composition-review", payload: { contentType: "application/yaml", content: serializeMemoryYaml(procedure) } },
     "schemas/reviewed-delivery": { memoryRef: "schemas/reviewed-delivery", payload: { contentType: "application/yaml", content: await readFile("test/fixtures/schema-artifact-composition-review/schema.yaml", "utf8") } }

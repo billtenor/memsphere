@@ -113,7 +113,11 @@ test("skipped: a graph input exits 0 and creates nothing", async t => {
   await writeFile(w.file("graph-in.yaml"), graph);
   const run = await w.cli(["migrate", "procedure-flow-graph", "graph-in.yaml", "--out", "out.yaml", "--output", "json"]);
   assert.equal(run.code, 0, run.stderr);
-  assert.deepEqual(JSON.parse(run.stdout), { status: "skipped", input: "graph-in.yaml", issueCount: 0, noticeCount: 1, notices: [{ code: "already_graph", paths: ["$"] }] });
+  const receipt = JSON.parse(run.stdout);
+  assert.deepEqual({ status: receipt.status, input: receipt.input, issueCount: receipt.issueCount, noticeCount: receipt.noticeCount }, { status: "skipped", input: "graph-in.yaml", issueCount: 0, noticeCount: 1 });
+  assert.deepEqual(receipt.notices.map((notice: { code: string; paths: string[] }) => [notice.code, notice.paths]), [["already_graph", ["$"]]]);
+  assert.match(receipt.notices[0].message, /already a graph Procedure/);
+  assert.equal(receipt.out, undefined);
   assert.equal(await readFile(w.file("out.yaml")).catch(() => "absent"), "absent");
 });
 
