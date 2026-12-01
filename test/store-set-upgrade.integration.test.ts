@@ -1,0 +1,86 @@
+// Real filesystem and config locks: one-time conversion of pre-StoreSet Projects.
+import assert from "node:assert/strict";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import test from "node:test";
+import { upgradeStoreBindings } from "../src/compat/context-control-store-set/index.js";
+import { initializeContextControl, openContextControl } from "../src/project/context-control.js";
+import { createBusinessStore } from "../src/project/business-stores.js";
+import { inspectModelArtifactTarget } from "../src/project/model-artifact.js";
+import { businessFixture } from "./helpers/business-data.js";
+
+const CC = ["runs", "steps", "artifacts", "externals", "reviews"];
+const readConfig = async (root: string) => JSON.parse(await readFile(join(root, "config.json"), "utf8"));
+const writeConfig = (root: string, value: unknown) => writeFile(join(root, "config.json"), JSON.stringify(value, null, 2));
+const legacyEntry = (name: string, i: number, directory = `data/context_control/${name}`) => ({
+  model: `memsphere/context_control/${name.replace(/s$/, "")}.json`, kind: "value", factory: "memsphere/filesystem-json",
+  registrationId: `0000000${i}-0000-4000-8000-000000000000`, config: { directory }
+});
+
+async function legacyProject(t: Parameters<typeof businessFixture>[0], entries: (name: string, i: number) => object | undefined) {
+  const f = await businessFixture(t);
+  await initializeContextControl(f.root);
+  const config = await readConfig(f.root);
+  config.dataStores = { ...config.dataStores };
+  CC.forEach((name, i) => { const entry = entries(name, i); if (entry) config.dataStores[`context_control/${name}`] = entry; });
+  for (const name of CC) await mkdir(join(f.root, "data", "context_control", name), { recursive: true });
+  await writeConfig(f.root, config);
+  return f;
+}
+
+test("unmigrated legacy context_control is refused until upgrade", async t => {
+  const f = await legacyProject(t, legacyEntry);
+  await assert.rejects(openContextControl(f.root), { code: "STORE_SET_MIGRATION_REQUIRED" });
+});
+
+test("five default legacy entries convert to context_control-local and keep their identities", async t => {
+  const f = await legacyProject(t, legacyEntry);
+  const result = await upgradeStoreBindings(f.root);
+  assert.deepEqual(result, { status: "upgraded", case: "legacy-default" });
+  const config = await readConfig(f.root);
+  assert.equal(config.storeSetsMigration, 1);
+  assert.deepEqual(Object.keys(config.activeStoreSets), ["context_control-local"]);
+  assert.equal(Object.keys(config.dataStores ?? {}).some((id: string) => id.startsWith("context_control/")), false);
+  CC.forEach((name, i) => assert.equal(config.storeBindings[`context_control/${name}`].generation, `0000000${i}-0000-4000-8000-000000000000`));
+  assert.equal(config.contextControlLocationHistory.length, 1);
+  assert.ok(await openContextControl(f.root));
+  assert.deepEqual(await upgradeStoreBindings(f.root), { status: "unchanged" });
+});
+
+test("partial, non-default or mismatched legacy layouts are blocked and leave config untouched", async t => {
+  for (const variant of [
+    (name: string, i: number) => name === "reviews" ? undefined : legacyEntry(name, i),
+    (name: string, i: number) => legacyEntry(name, i, `custom/${name}`),
+    (name: string, i: number) => ({ ...legacyEntry(name, i), model: "memsphere/context_control/run.json" })
+  ]) {
+    const f = await legacyProject(t, variant);
+    const before = await readFile(join(f.root, "config.json"), "utf8");
+    await assert.rejects(upgradeStoreBindings(f.root), { code: "STORE_BINDINGS_UPGRADE_BLOCKED" });
+    assert.equal(await readFile(join(f.root, "config.json"), "utf8"), before);
+  }
+});
+
+test("zero-binding projects activate local; existing default data needs --adopt-existing", async t => {
+  const f = await businessFixture(t);
+  assert.deepEqual(await upgradeStoreBindings(f.root), { status: "upgraded", case: "zero-binding" });
+  assert.ok(await openContextControl(f.root));
+  const g = await businessFixture(t);
+  await mkdir(join(g.root, "data", "context_control", "runs"), { recursive: true });
+  await writeFile(join(g.root, "data", "context_control", "runs", "run-x.json"), "{}");
+  await assert.rejects(upgradeStoreBindings(g.root), { code: "CONTEXT_CONTROL_DEFAULT_NOT_EMPTY" });
+  assert.equal((await readConfig(g.root)).storeSetsMigration, undefined);
+});
+
+test("business Store fingerprints are byte-identical before and after upgrade, with or without registrationId", async t => {
+  const f = await legacyProject(t, legacyEntry);
+  await createBusinessStore({}, f.root, "biz/new", { model: "record.json", kind: "value", factory: "memsphere/filesystem-json", config: { directory: "data/biz-new" } });
+  const config = await readConfig(f.root);
+  config.dataStores["biz/with-id"] = { model: "record.json", kind: "value", factory: "memsphere/filesystem-json", registrationId: "11111111-1111-4111-8111-111111111111", config: { directory: "data/biz-with" } };
+  config.dataStores["biz/legacy"] = { model: "record.json", kind: "value", factory: "memsphere/filesystem-json", config: { directory: "data/biz-legacy" } };
+  await writeConfig(f.root, config);
+  for (const directory of ["biz-with", "biz-legacy"]) await mkdir(join(f.root, "data", directory), { recursive: true });
+  const before = Object.fromEntries(await Promise.all(["biz/new", "biz/with-id", "biz/legacy"].map(async id => [id, (await inspectModelArtifactTarget(f.root, id)).target.fingerprint])));
+  await upgradeStoreBindings(f.root);
+  for (const [id, fingerprint] of Object.entries(before)) assert.equal((await inspectModelArtifactTarget(f.root, id)).target.fingerprint, fingerprint, id);
+  assert.equal((await readConfig(f.root)).dataStores["biz/new"].registrationId, undefined, "new writes no longer produce registrationId");
+});
