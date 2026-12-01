@@ -6,8 +6,8 @@ import { MemoryDataStore } from "../support/memory-data-store.js";
 /** App binding is real; external Project registry, Store and canonical paths are in memory. */
 export function appStoreModuleFixture() {
   const root = "/module-project";
-  type Binding = Awaited<ReturnType<ProjectStoreBindingAdapters["getBinding"]>>["binding"];
-  const registry = new Map<string, Binding>();
+  type Binding = Awaited<ReturnType<ProjectStoreBindingAdapters["openStore"]>>["binding"];
+  const registry = new Map<string, { binding: Binding; generation: string }>();
   const stores = new Map<string, MemoryValueStore | MemoryDataStore>();
   let registration = 0;
   const target = (id: string) => {
@@ -16,13 +16,12 @@ export function appStoreModuleFixture() {
     return binding;
   };
   const adapters: ProjectStoreBindingAdapters = {
-    async getBinding(project, id) { assert.equal(project,root); return {binding:target(id)}; },
-    async openStore(_context, project, id) { assert.equal(project,root); target(id); return {store:stores.get(id)!.fork()}; },
+    async openStore(_context, project, id) { assert.equal(project,root); const current = target(id); return {...current, store:stores.get(id)!.fork()}; },
     async realpath(path) { assert([root,`${root}/memory`].includes(path)); return path; }
   };
   return {root,adapters,
     createStore(id="records",model="record.json",kind:"value"|"data"="value") {
-      registry.set(id,{model,kind,factory:kind==="value"?"memsphere/filesystem-json":"memsphere/filesystem",config:{directory:`data/${id}`},registrationId:`registration-${++registration}`});
+      registry.set(id,{binding:{model,kind,factory:kind==="value"?"memsphere/filesystem-json":"memsphere/filesystem",config:{directory:`data/${id}`}} as Binding,generation:`generation-${++registration}`});
       if (!stores.has(id)) stores.set(id,kind==="value"?new MemoryValueStore(id,model):new MemoryDataStore(id,model));
     },
     remove(id:string) { registry.delete(id); }

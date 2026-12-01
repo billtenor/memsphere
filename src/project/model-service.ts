@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { resolveEffectiveBindings } from "./store-sets/effective.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -118,7 +119,7 @@ export async function mutateModel(context: Context, root: string, operation: "cr
     const original = previous?.registration ?? { modelRef: ref, storage: "store" as const, store_id: MODEL_DEFINITIONS_STORE };
     const registration = operation === "delete" ? original : { ...mergeRegistration(original, input), definition_sha256: modelDefinitionHash(source) };
     if (operation !== "delete") await checkModelDefinition(context, { modelRef: ref, metaModel: previous?.metaModel, source, definition });
-    const inUse = Object.entries(project.dataStores ?? {}).filter(([, binding]) => binding.model === ref).map(([id]) => id);
+    const inUse = [...resolveEffectiveBindings(project).bindings.values()].filter(item => item.binding.model === ref).map(item => item.id);
     if (inUse.length && (operation === "delete" || previous && !isDeepStrictEqual(previous.definition, definition)))
       throw serviceError("MODEL_IN_USE", `Model is used by business Stores: ${ref}`, { storeIds: inUse });
     for (const record of state.records) if (record.registration.modelRef !== ref && registration.package && record.registration.package === registration.package
@@ -188,18 +189,19 @@ async function validateModelOnce(context: Context, root: string, ref: string, op
   const data: Array<{ storeId: string; checked: number; failures: Array<{ id: string; message: string }> }> = [];
   if (options.checkData) {
     await validateBusinessBindings(root, project);
-    const ids = options.stores ?? Object.entries(project.dataStores ?? {}).filter(([, binding]) => binding.model === ref).map(([id]) => id);
+    const effective = resolveEffectiveBindings(project).bindings;
+    const ids = options.stores ?? [...effective.values()].filter(item => item.binding.model === ref).map(item => item.id);
     for (const storeId of [...new Set(ids)]) {
-      if (project.dataStores?.[storeId]?.model !== ref) throw serviceError("STORE_MODEL_MISMATCH", `Store ${storeId} does not use ${ref}`);
+      if (effective.get(storeId)?.binding.model !== ref) throw serviceError("STORE_MODEL_MISMATCH", `Store ${storeId} does not use ${ref}`);
       const { store } = await openBusinessStore(context, root, storeId, { runtime: checked.runtime! });
       const result = { storeId, checked: 0, failures: [] as Array<{ id: string; message: string }> };
-      if (project.dataStores?.[storeId]?.factory === "memsphere/tos-json") {
+      if (effective.get(storeId)?.binding.factory === "memsphere/tos-json") {
         const { TosJsonValueStore } = await import("../data/extensions/tos-json-valuestore/index.js");
         if (!(store instanceof TosJsonValueStore)) throw serviceError("STORE_INCOMPATIBLE", "Expected TOS ValueStore");
         for await (const _record of store.inspectPhysicalRecords(context)) result.checked++;
         data.push(result); continue;
       }
-      if (project.dataStores?.[storeId]?.factory === "memsphere/tos") {
+      if (effective.get(storeId)?.binding.factory === "memsphere/tos") {
         const { inspectPhysicalRecords } = await import("../data/extensions/tos-datastore/index.js");
         const { validateTosRecord } = await import("./tos-record-validation.js");
         if (store.kind !== "DataStore") throw serviceError("STORE_INCOMPATIBLE", "TOS requires a DataStore");

@@ -1,8 +1,7 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { withConfigFileLock } from "../../config-file-lock.js";
-import { configRevision } from "../../config-management.js";
 import { atomicWriteJson } from "../../persistence.js";
 import { projectConfigSchema, type BindingOperation, type ProjectConfigFile } from "../model.js";
 import { assertModelOperationStamp, readModelOperationStamp } from "../model-operation.js";
@@ -11,6 +10,8 @@ import { CONTEXT_CONTROL_STORE_IDS, isReservedContextControlId, serviceError } f
 import { bindingEditViolation } from "./edit-rule.js";
 import { bindingSnapshotDigest, contextControlCoverage, deriveBindings, resolveEffectiveBindings, type BindingSource, type EffectiveBinding } from "./effective.js";
 import { locationIdOf, locationsOverlap } from "./locations.js";
+
+export const configRevision = (source: string | Buffer) => `sha256:${createHash("sha256").update(source).digest("hex")}`;
 
 export type BindingWriter = "data-store" | "settings" | "store-set" | "compat" | "model-registration" | "project-create";
 

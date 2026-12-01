@@ -4,7 +4,7 @@ import { parseTosConfig } from "./data/extensions/tos-datastore/config.js";
 import { withConfigFileLock } from "./config-file-lock.js";
 import { withSharedStoreLock } from "./project/shared-store-lock.js";
 import { isDeepStrictEqual } from "node:util";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { mkdir, readFile, rmdir, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { ZodError, type z } from "zod";
@@ -200,7 +200,10 @@ export function validateProjectConfigDraft(
     ...(draft.modelsDirectory === undefined ? {} : { modelsDirectory: draft.modelsDirectory }),
     ...(draft.modelRegistration === undefined ? {} : { modelRegistration: structuredClone(draft.modelRegistration) }),
     ...(draft.control_plane === undefined ? {} : { control_plane: structuredClone(draft.control_plane) }),
-    ...(draft.view === undefined ? {} : { view: structuredClone(draft.view) })
+    ...(draft.view === undefined ? {} : { view: structuredClone(draft.view) }),
+    // StoreSet state is managed by its own commands and API; settings drafts carry it unchanged.
+    ...Object.fromEntries((["storeSets", "activeStoreSets", "storeBindings", "lastBindingOperation", "contextControlLocationHistory", "storeSetsMigration"] as const)
+      .filter(key => document.raw[key] !== undefined).map(key => [key, structuredClone(document.raw[key])]))
   };
 
   try {
@@ -319,7 +322,10 @@ export async function writeProjectConfigDraft(input: {
   const candidate = validation.candidate;
   const stamp = await readModelOperationStamp(baseline.scopeRoot);
   const { validateBusinessBindings, preflightBusinessBinding } = await import("./project/business-stores.js");
-  const directories = await validateBusinessBindings(baseline.scopeRoot, candidate);
+  const { planBindingChange } = await import("./project/store-sets/ledger.js");
+  const placements = async (root: string, project: ProjectConfigFile) => { await validateBusinessBindings(root, project); };
+  const preview = await planBindingChange(baseline.scopeRoot, projectConfigSchema.parse(baseline.raw), candidate, { writer: "settings", validatePlacements: placements });
+  const directories = await validateBusinessBindings(baseline.scopeRoot, preview.config);
   const added = Object.entries(candidate.dataStores ?? {}).filter(([id]) => !Object.hasOwn(baseline.raw.dataStores ?? {}, id));
   if (added.length) {
     const { createProjectModelHost } = await import("./project/models.js");
@@ -346,13 +352,12 @@ export async function writeProjectConfigDraft(input: {
     assertExpectedRevision(baseline.revision, latest.revision);
     assertExpectedRevision(globalBaseline.revision, global.revision);
     await assertModelOperationStamp(baseline.scopeRoot, stamp);
-    // Every new registration receives a fresh identity, including TOS and Settings-created Stores.
-    for (const [id,binding] of Object.entries(candidate.dataStores ?? {})) {
-      if (!Object.hasOwn(latest.raw.dataStores ?? {},id)) binding.registrationId=randomUUID();
-    }
+    // Identities live in the binding ledger: new Stores get a fresh generation, removals drop theirs.
+    const planned = await planBindingChange(latest.scopeRoot, projectConfigSchema.parse(latest.raw), candidate, { writer: "settings", validatePlacements: placements });
+    Object.assign(candidate, planned.config);
+    for (const key of ["storeBindings", "lastBindingOperation", "contextControlLocationHistory"] as const) if (planned.config[key] === undefined) delete candidate[key];
     const { validateModelStoragePaths } = await import("./project/model-storage-paths.js");
     await validateModelStoragePaths({ root: latest.scopeRoot, modelsDirectory: candidate.modelsDirectory, modelRegistration: candidate.modelRegistration });
-    await validateBusinessBindings(latest.scopeRoot, candidate);
     const { prepareModelRegistrationMigration, DEFAULT_MODEL_REGISTRATION_CONFIG } = await import("./project/model-registration.js");
     const migration = await prepareModelRegistrationMigration({}, { root: latest.scopeRoot, modelsDirectory: latest.raw.modelsDirectory, modelRegistration: latest.raw.modelRegistration }, candidate.modelRegistration ?? DEFAULT_MODEL_REGISTRATION_CONFIG, { migrate: input.migrateModelRegistrations });
     if (migration.migrated) candidate.modelRegistration = { ...(candidate.modelRegistration ?? structuredClone(DEFAULT_MODEL_REGISTRATION_CONFIG)), excludedDirectories: migration.excludedDirectories };
