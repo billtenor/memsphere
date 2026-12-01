@@ -150,3 +150,34 @@ test("offline verification derives the material index from the digested records 
   await assert.rejects(verifyPackage(unknown), /Unknown package state/);
   await assert.rejects(verifyPackage(join(dir, "missing")), (e: { code?: string }) => e.code === "SNAPSHOT_PACKAGE_INVALID");
 });
+
+test("a TOS target group publishes, reopens and exports a snapshot, and a write whose result was lost is confirmed by reading it back", async t => {
+  const { useTosService } = await import("./support/tos-sdk-service.js");
+  const { TosRequestError } = await import("../src/data/extensions/tos-datastore/response.js");
+  const transport = useTosService(t);
+  for (const [name, value] of [["SNAPSHOT_TOS_TEST_AK", "fake-ak"], ["SNAPSHOT_TOS_TEST_SK", "fake-sk"]] as const) {
+    const previous = process.env[name]; process.env[name] = value;
+    t.after(() => { if (previous === undefined) delete process.env[name]; else process.env[name] = previous; });
+  }
+  const s = await graphSource(t);
+  for (const entity of ENTITIES) await createBusinessStore({}, s.root, `cloud/${entity}`, { kind: "value", factory: "memsphere/tos-json", model: modelId(entity), config: {
+    region: "cn-beijing", endpoint: "tos-cn-beijing.volces.com", bucket: "test-bucket", prefix: `snapshot/${entity}/`,
+    credentials: { source: "env", accessKeyIdEnv: "SNAPSHOT_TOS_TEST_AK", accessKeySecretEnv: "SNAPSHOT_TOS_TEST_SK" } } });
+  // The first Step write reaches TOS but its response is lost.
+  const put = transport.put.bind(transport);
+  let lost = false;
+  transport.put = async (...args: Parameters<typeof put>) => {
+    const result = await put(...args);
+    if (!lost && String(args[1]).startsWith("snapshot/step/")) { lost = true; throw new TosRequestError("TOS_DEADLINE"); }
+    return result;
+  };
+  const created = await createSnapshot(base(s, { targetStores: group("cloud") }));
+  assert.ok(lost, "the lost response was exercised");
+  assert.equal(created.reused, false);
+  const opened = await openSnapshot(s.root, created.ref);
+  assert.equal(opened.run.origin?.snapshot?.sourceRunId, s.runId);
+  assert.equal((await createSnapshot(base(s, { targetStores: group("cloud") }))).reused, true);
+  const dir = await mkdtemp(join(tmpdir(), "memsphere-snapshot-tos-")); t.after(() => rm(dir, { recursive: true, force: true }));
+  await exportSnapshot(s.root, created.ref, join(dir, "pkg"));
+  assert.equal((await verifyPackage(join(dir, "pkg"))).initialDigest, created.claim.initialDigest);
+});
