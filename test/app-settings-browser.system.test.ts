@@ -189,10 +189,16 @@ test("persisted save with a lost response stays unconfirmed without retry; reloa
         await route.abort().catch(()=>{});
         } catch(error){fail(error);await route.abort().catch(()=>{});}
     });
+    // The page's 30s save deadline is product behavior whose timing is covered by
+    // app-settings-controller.unit. Control the page clock instead of waiting: the
+    // deadline timer is registered before the PUT leaves the page, so once the
+    // server has committed (handshake) the clock jumps past it.
+    await page.clock.install();
     try {
     await page.getByRole("button",{name:"保存配置",exact:true}).click();await handshake;
     const b=await readAppSettings(project,"example.app");assert.equal(b.config.name,"B");assert.equal(b.config.store,"second");assert.notEqual(b.revision,a.revision);
-    await page.getByText("保存结果未确认，请重新读取后核实",{exact:true}).waitFor({timeout:35000});
+    await page.clock.fastForward(30_000);
+    await page.getByText("保存结果未确认，请重新读取后核实",{exact:true}).waitFor();
     const state=await page.evaluate(()=>(globalThis as any).__appSettingsContext.getState());
     assert.equal(state.status,"unconfirmed");assert.equal(state.draft.name,"B");assert.equal(state.revision,a.revision);assert.equal(state.dirty,true);assert.equal(state.busy,false);assert.equal(requests,1);
     release();await page.unrouteAll({behavior:"wait"});

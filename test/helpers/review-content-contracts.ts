@@ -8,11 +8,17 @@ import * as reviews from "../../src/context_control/review-repository.js";
 import { currentReviewNode, reviewCommentId, reviewNodeProgress } from "../../src/review-nodes.js";
 
 export function reviewContentContracts(commands: string[]) {
-  for (const command of commands) test(`restricted CLI: ${command} has equivalent route and artifact combinations`, { timeout: 120000 }, async t => {
+  for (const command of commands) test(`restricted CLI: ${command} persists the same result through both routes`, { timeout: 120000 }, async t => {
   const results = [];
   // Cases mutate separate Runs/Reviews; model installation is shared setup.
   let project: Parameters<typeof reviewCliFixture>[1];
-  for (const route of [["run", "review"], ["continue"]]) for (const source of ["string", "file"]) {
+  // Each route persists once with real Review state, and each content source
+  // succeeds end to end on one of them. The full route x source matrix is not
+  // repeated here: review-node-input.unit proves both sources resolve to the
+  // same content and covers the input error matrix, and the atomic invalid-input
+  // case in review-node-cli.system proves each route passes both options through.
+  const nativeSource = command === "report" ? "file" : "string";
+  for (const [route, source] of [[["run", "review"], nativeSource], [["continue"], nativeSource === "file" ? "string" : "file"]] as const) {
     const f = await reviewCliFixture(t, project), n = currentReviewNode(f.claimed.assignment)!;
     project ??= { fixture: f, service: f.input.service! };
     const finding = { rulePath: n.asserts[0].rulePath, result: "undetermined", body: "Need evidence", severity: "risk" };
@@ -27,9 +33,9 @@ export function reviewContentContracts(commands: string[]) {
     } else { await completeReview(f.bound); body = { vote: "approve", summary: "Reviewed" }; }
     const json = JSON.stringify(body), file = join(f.cwd, "artifact.json"); await writeFile(file, json);
     const invocation = [...route, ...args, ...params, ...(source === "string" ? ["--artifact", json] : ["--artifact-file", file]), "--output", "json"];
-    // Every content command crosses the native restricted launcher. Remaining
-    // route/input combinations exercise the same real handlers in-process.
-    if (route[0] === "run" && source === (command === "report" ? "file" : "string")) f.cli(invocation);
+    // Every content command crosses the native restricted launcher on its native
+    // route; the continue route runs the same real command tree in-process.
+    if (route[0] === "run") f.cli(invocation);
     else await f.moduleCli(invocation);
     const c = (await reviews.readArtifactReviewForActor(f.input)).assignment;
     assert.equal(reviewNodeProgress(c)?.processed, command === "report" ? 1 : command === "submit" ? 2 : 0);

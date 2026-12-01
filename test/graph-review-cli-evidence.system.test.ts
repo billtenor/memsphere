@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initializedContextFixture } from './helpers/initialized-context.js';
 import { openContextControl } from '../src/project/context-control.js';
-import { createAgentReviewCliRuntime } from '../src/acp/cli-runtime.js';
+import { sharedAgentReviewCliRuntime } from './helpers/agent-review-cli-runtime.js';
 import { graphMemorySyntax } from '../src/memory/syntax.js';
 import type { GraphAction, GraphProcedureMemory } from '../src/memory/ast.js';
 import * as reviews from '../src/context_control/review-repository.js';
@@ -24,7 +24,7 @@ async function fixture(t:test.TestContext,actions:GraphAction[], humanActors: st
  const start=await service.withGraph(g=>g.start({name:'CLI evidence',procedure,controlPlane:{runner:{permissions:['artifact.read','artifact.submit','decision.decide']},actors:{...humanReviewers,reader:{kind:'agent',name:'Reader',permissions:['artifact.read','decision.assess'],agent:{provider:'test',providerType:'traex',command:process.execPath,args:[],env:{},startupTimeoutMs:10000,idleTimeoutMs:null,maxRuntimeMs:null}}},acpProviders:{}},reviewConfiguration:{reviews:Object.fromEntries(actions.filter(a=>a.artifact?.review).map(a=>[`cli-evidence#actions[${a.id}]`,{policy:'artifact_acceptance.unanimous'}])),slots:{'cli-evidence::check':{actorIds:humanActors.length ? humanActors : ['reader']}}}}));
  const runId=start.run.id,env=Object.fromEntries(Object.entries(process.env).filter(([k])=>!k.startsWith('MEMSPHERE_')));
  Object.assign(env,{MEMSPHERE_HOME:f.home,MEMSPHERE_CONFIG_PATH:join(f.root,'config.json')});
- const runtime=await createAgentReviewCliRuntime({nodeExecutable:process.execPath,cliEntrypoint:entrypoint});t.after(()=>runtime.cleanup());
+ const runtime=await sharedAgentReviewCliRuntime(entrypoint);t.after(()=>runtime.cleanup());
  function runner(args:string[],ok=true){const r=crossSpawn.sync(process.execPath,[entrypoint,'--project','test-project',...args],{cwd:f.cwd,env,encoding:'utf8',timeout:20000,maxBuffer:2000000});assert.ifError(r.error);if(ok)assert.equal(r.status,0,r.stderr);else {assert.notEqual(r.status,0);assert.equal(r.stdout,'');}return r;}
  const active=async(id:string)=>(await service.snapshot(runId)).steps.find(s=>s.source?.actionId===id&&['pending','running'].includes(s.status))!;
  // Non-subject predecessors use the graph API; reports, restricted reads and

@@ -103,14 +103,14 @@ jobs:
   system-tests:
     needs: plan
     if: needs.plan.outputs.profile == 'full'
-    name: System / E2E tests · full only (${{ matrix.os }}, ${{ matrix.suite }})
+    name: ${{ matrix.title }} · full only (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.system_matrix) }}
     env:
-      CI_TEST_RESULTS: ci-results/${{ matrix.os }}-${{ matrix.suite }}.json
+      CI_TEST_RESULTS: ci-results/${{ matrix.os }}-${{ matrix.suite }}-${{ matrix.shardIndex }}.json
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -124,13 +124,14 @@ jobs:
       - name: Install Playwright Chromium
         if: matrix.browser
         run: npx playwright install chromium
-      # Each matrix row runs one complete system or end-to-end suite.
-      - run: npm run test:ci -- --suite=${{ matrix.suite }}
+      # Each matrix row runs one shard of a system or end-to-end suite; the plan
+      # assigns every file to exactly one shard per platform.
+      - run: npm run test:ci -- --suite=${{ matrix.suite }} --shard=${{ matrix.shardIndex }}/${{ matrix.shardCount }}
       - name: Preserve test timings
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: timings-${{ matrix.os }}-${{ matrix.suite }}
+          name: timings-${{ matrix.os }}-${{ matrix.suite }}-${{ matrix.shardIndex }}
           path: ci-results
           if-no-files-found: error
 
@@ -208,6 +209,43 @@ jobs:
       - name: Git Bash smoke
         shell: bash
         run: bash test/packaged-cli/windows-shell-smoke.sh
+
+  test-cost-report:
+    # Observation only: not a dependency of full-result, and job-level
+    # continue-on-error keeps a report failure from changing the run result.
+    name: Test cost report (observation only)
+    runs-on: ubuntu-24.04
+    needs: [plan, unit-tests, module-tests, integration-tests, system-tests]
+    if: always() && needs.plan.outputs.profile == 'full'
+    continue-on-error: true
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: timings-*
+          path: cost/current
+      - name: Download the latest successful master Full timings
+        id: baseline
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          id=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --branch master --event push --status success --limit 10 \
+            --json databaseId,headSha --jq "[.[] | select(.databaseId != $GITHUB_RUN_ID)][0] | select(.) | \"\(.databaseId) \(.headSha[0:7])\"")
+          if [ -n "$id" ]; then
+            set -- $id
+            gh run download "$1" -R "$GITHUB_REPOSITORY" -p 'timings-*' -D cost/baseline && echo "label=master Full run $1 ($2)" >> "$GITHUB_OUTPUT" || echo "Baseline download failed; reporting without deltas."
+          fi
+      - name: Write the cost summary
+        shell: bash
+        env:
+          BASELINE_LABEL: ${{ steps.baseline.outputs.label }}
+        run: node scripts/ci/test-cost-report.mjs cost/current cost/baseline "$BASELINE_LABEL" >> "$GITHUB_STEP_SUMMARY"
 
   full-result:
     name: Full cross-platform regression
