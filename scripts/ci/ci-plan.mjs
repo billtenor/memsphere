@@ -21,15 +21,22 @@ const nativeSuites = ["platform-process", "platform-locks", "platform-cli", "pla
 export const systemShards = { "ubuntu-24.04": 3, "macos-latest": 2, "windows-latest": 4 };
 /**
  * Test files are organized by business responsibility; CI jobs are grouped by
- * execution policy (OS, profile, deadline) and sharded by capacity. macOS has the
- * scarcest runners and spends most of a small job on setup, so its integration
- * runs as one OS-contract group in shards and one portable group. Linux and
- * Windows keep their per-responsibility jobs until their shard balance is measured.
+ * execution policy (OS, profile, deadline) and sharded by capacity.
+ * - macOS has the scarcest runners and spends most of a small job on setup: its
+ *   OS contracts (default and full) run as one group in 2 shards, its portable
+ *   integration (full only) as one group.
+ * - Linux runs all integration in default and full under one deadline, so it is a
+ *   single group, sharded as widely as its former per-responsibility jobs.
+ * Windows keeps its per-responsibility jobs until its shard balance is measured.
  */
-export const shardedIntegration = { "macos-latest": { platform: 2, "integration-portable": 1 } };
+export const shardedIntegration = {
+  "macos-latest": { platform: 2, "integration-portable": 1 },
+  "ubuntu-24.04": { integration: 14 }
+};
+const defaultIntegration = { "macos-latest": ["platform"], "ubuntu-24.04": ["integration"] };
 const integrationSuites = (os, profile) => shardedIntegration[os]
-  ? ["platform", ...(profile === "full" ? ["integration-portable"] : [])]
-  : [...nativeSuites, ...(profile === "full" || os === "ubuntu-24.04" ? portableSuites : [])];
+  ? Object.keys(shardedIntegration[os]).filter(suite => profile === "full" || defaultIntegration[os].includes(suite))
+  : [...nativeSuites, ...(profile === "full" ? portableSuites : [])];
 const shardCount = (os, suite) => suite === "system" ? systemShards[os] : shardedIntegration[os]?.[suite] ?? 1;
 
 /** The files a matrix row executes: its suite selection, narrowed to its shard. */
@@ -46,8 +53,7 @@ export function createCiPlan(profile, files, sources) {
   const include = systems.flatMap(os => ["unit", "module", ...(profile === "full" ? ["system", "e2e"] : []), ...integrationSuites(os, profile)].flatMap(suite => {
     const selected = selectTests(files, sources, suite);
     if (!selected.length) return [];
-    const runsInDefault = ["unit", "module", "platform"].includes(suite) || nativeSuites.includes(suite)
-      || (os === "ubuntu-24.04" && portableSuites.includes(suite));
+    const runsInDefault = ["unit", "module"].includes(suite) || nativeSuites.includes(suite) || (defaultIntegration[os] ?? []).includes(suite);
     const layer = ["unit", "module", "system", "e2e"].includes(suite) ? suite : "integration";
     const count = Math.min(shardCount(os, suite), selected.length);
     return Array.from({ length: count }, (_, position) => {

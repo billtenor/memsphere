@@ -136,10 +136,13 @@ test('full retains five minutes for every default platform/suite and grants thir
   for(const row of defaults) assert.equal(row.timeoutMinutes,5);
   for(const row of full) assert.equal(row.timeoutMinutes,regular.has(`${row.os}/${row.suite}`)?5:30,`${row.os}/${row.suite}`);
   for(const os of systems){
-    const native=full.filter(row=>row.os===os&&(row.suite==='platform'||row.suite.startsWith('platform-')));
-    assert(native.length>0);for(const row of native)assert.equal(row.timeoutMinutes,5);
-    const portable=full.filter(row=>row.os===os&&row.suite.startsWith('integration-'));
-    assert(portable.length>0);for(const row of portable)assert.equal(row.timeoutMinutes,os==='ubuntu-24.04'?5:30);
+    const integration=full.filter(row=>row.os===os&&row.layer==='integration');
+    assert(integration.length>0);
+    for(const row of integration){
+      // OS contracts run in default everywhere; Linux runs all integration in default.
+      const contract=row.suite==='platform'||row.suite.startsWith('platform-');
+      assert.equal(row.timeoutMinutes,os==='ubuntu-24.04'||contract?5:30,`${os}/${row.suite}`);
+    }
     for(const row of full.filter(row=>row.os===os&&['system','e2e'].includes(row.layer)))assert.equal(row.timeoutMinutes,30);
   }
 });
@@ -196,7 +199,7 @@ test('system shard jobs keep distinct names, result files and timing artifacts',
   assert.equal(upload.with.name, 'timings-${{ matrix.os }}-${{ matrix.suite }}-${{ matrix.shardIndex }}');
 });
 
-test('macOS integration runs as policy groups in shards while other platforms keep responsibility jobs', () => {
+test('macOS and Linux integration run as policy groups in shards while Windows keeps responsibility jobs', () => {
   const native = ['process', 'locks', 'cli', 'rewind', 'filesystem', 'git', 'memory-publication'].map(group => `platform/${group}/contract.integration.test.ts`);
   const portable = ['domain.integration.test.ts', 'other.integration.test.ts'];
   const discovered = [...files.filter(file => !file.endsWith('.integration.test.ts')), ...native, ...portable];
@@ -216,10 +219,13 @@ test('macOS integration runs as policy groups in shards while other platforms ke
       assert.equal(portableRows[0].timeoutMinutes, 30);
     }
     assert.ok(mac.every(row => row.suite === 'platform' || row.suite === 'integration-portable'), 'no per-responsibility macOS jobs remain');
-    for (const os of ['ubuntu-24.04', 'windows-latest']) {
-      const own = rows.filter(row => row.os === os);
-      assert.ok(own.length > 0 && own.every(row => row.shardCount === 1 && row.suite !== 'platform' && row.suite !== 'integration-portable'), `${os} keeps its responsibility jobs`);
-    }
+    // Linux runs every integration file in default and full under one deadline: one group.
+    const linux = rows.filter(row => row.os === 'ubuntu-24.04');
+    assert.ok(linux.every(row => row.suite === 'integration' && row.timeoutMinutes === 5));
+    assert.equal(linux.length, Math.min(shardedIntegration['ubuntu-24.04'].integration, native.length + portable.length));
+    assert.deepEqual(linux.flatMap(row => rowTests(discovered, texts, row)).sort(), [...native, ...portable].sort(), `${profile}: each integration file runs once on Linux`);
+    const windows = rows.filter(row => row.os === 'windows-latest');
+    assert.ok(windows.length > 0 && windows.every(row => row.shardCount === 1 && !['platform', 'integration-portable', 'integration'].includes(row.suite)), 'Windows keeps its responsibility jobs');
   }
 });
 

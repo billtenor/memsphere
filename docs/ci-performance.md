@@ -10,7 +10,7 @@
 
 统一 Node 22，Linux 固定 Ubuntu 24.04。当前矩阵以 `scripts/ci/README.md` 为准：default 在三个平台运行单元、模块和 OS 契约集成，普通集成只在 Linux 运行；系统和端到端层仅在 full 运行。
 
-测试文件按业务职责组织（目录、层级后缀和文件内用例）；CI 作业只是执行容器，按执行策略（平台、profile、时限、是否需要浏览器）分组，组内按容量分片，不要求一个职责对应一个作业。Linux、Windows 的集成目前仍每个职责一个作业；macOS runner 最稀缺且小作业的准备开销占比最高，OS 契约集成作为一组分 2 片，普通集成（仅 full）作为一组。分片对排序后的选集轮转分配，不按耗时平衡，分片数需为不均衡留出时限余量。每个文件在适用平台只运行一次；空分组不创建作业。Chromium 安装依据每个作业的实际选集自动计算。平台专属用例仍由测试代码声明适用条件，其他平台记录 skip。
+测试文件按业务职责组织（目录、层级后缀和文件内用例）；CI 作业只是执行容器，按执行策略（平台、profile、时限、是否需要浏览器）分组，组内按容量分片，不要求一个职责对应一个作业。macOS runner 最稀缺且小作业的准备开销占比最高，OS 契约集成作为一组分 2 片，普通集成（仅 full）作为一组；Linux 的全部集成在 default 与 full 中执行策略相同，作为一组分 14 片（与原按职责作业数一致）；Windows 较慢，在测量分片均衡前仍每个职责一个作业。分片对排序后的选集轮转分配，不按耗时平衡，分片数需为不均衡留出时限余量。每个文件在适用平台只运行一次；空分组不创建作业。Chromium 安装依据每个作业的实际选集自动计算。平台专属用例仍由测试代码声明适用条件，其他平台记录 skip。
 
 测试发现、分类、矩阵与覆盖回归均受 CI change guard 保护，新增普通测试不需要编辑 CI 文件。full 保持三平台全量验证。
 
@@ -71,7 +71,7 @@ gh run watch <run-id> --exit-status
 
 必须核验run的head SHA为目标提交；仅看到某次历史full通过不足以证明当前版本可发布。发布前待发布SHA必须具备成功的full记录，失败或缺失不得声明可发布。当前没有自动发布流水线，此项是维护者的发布要求，不宣称已建立平台强制发布门禁。
 
-full 按层生成作业（当前矩阵以 `scripts/ci/README.md` 为准）：单元、模块、集成（Linux、Windows 按职责分作业，macOS 按执行策略分组并分片），系统层按平台分片（Linux 3、macOS 2、Windows 4），再加 Windows 打包。每个OS对所有保留文件恰好执行一次；各作业按 runner CPU 数并发文件，仅 full 新增的作业采用30分钟有界超时，full汇总job采用5分钟。系统层分片前单个 Windows 作业需21–30分钟，分片使单个作业回到明显低于时限的范围，但不减少总计算量；总量由测试设计控制，并由 full 的耗时观察报告暴露增长。`Full cross-platform regression`必须等全部测试/打包成功才成功。
+full 按层生成作业（当前矩阵以 `scripts/ci/README.md` 为准）：单元、模块、集成（macOS、Linux 按执行策略分组并分片，Windows 按职责分作业），系统层按平台分片（Linux 3、macOS 2、Windows 4），再加 Windows 打包。每个OS对所有保留文件恰好执行一次；各作业按 runner CPU 数并发文件，仅 full 新增的作业采用30分钟有界超时，full汇总job采用5分钟。系统层分片前单个 Windows 作业需21–30分钟，分片使单个作业回到明显低于时限的范围，但不减少总计算量；总量由测试设计控制，并由 full 的耗时观察报告暴露增长。`Full cross-platform regression`必须等全部测试/打包成功才成功。
 
 default按PR号或ref分组，继续取消同目标旧default运行。full按run ID独立分组且不取消，保证连续master push不会挤掉旧pending full，与default互不取消。bootstrap独立，不能提供full证明。合入后 full 验证实际 master 提交，失败阻拦后续 PR，修复PR可手动验证其自身full再解锁。无合入时不主动检测依赖或runner变化，仍可手动触发full。full触发自身失败也必须处理。
 
