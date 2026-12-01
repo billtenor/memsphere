@@ -47,9 +47,9 @@ test("System installation persists five exact definitions and registrations with
     const ref = asset.registration.modelRef;
     const store = modelDefinitionStore(asset.registration.store_id!, asset.metaModel, join(root, "models/registrations/system/definitions", asset.metaModel === "raw.json" ? "raw" : "json-schema/draft-07"), true);
     const stored = await store.get({}, ref);
-    assert.equal(stored!.data.id, ref);
-    assert.equal(stored!.data.model, asset.metaModel);
-    assert.equal(Buffer.from(await readAll({}, stored!.data.payload.content)).toString(), asset.source);
+    assert.equal(stored!.payloadRecord.id, ref);
+    assert.equal(stored!.payloadRecord.model, asset.metaModel);
+    assert.equal(Buffer.from(await readAll({}, stored!.payloadRecord.payload.content)).toString(), asset.source);
     const definition = await host.definition(ref);
     assert.equal(definition.source, asset.source);
     assert.equal(definition.origin, "system");

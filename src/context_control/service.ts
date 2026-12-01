@@ -2,7 +2,7 @@ import type { GraphBusinessStores } from "./business-artifact.js";
 import { automaticOutputs, deriveOutputs, outputOverrides } from "./outputs.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { Context } from "../data/api/context.js";
-import type { ValueStore, StoredValue } from "../data/api/value-store.js";
+import type { EntityStore, StoredEntity } from "../data/api/entity-store.js";
 import type { Entity } from "./model-assets.js";
 import type { Artifact, Body, External, NewReviewComment, Ref, ReportInput, Review, Run, Snapshot, Step, StepReviewConfiguration } from "./types.js";
 import { failure } from "./errors.js";
@@ -14,7 +14,7 @@ import { decodeGraphContent, validateGraphBody, validateGraphSpec } from "./grap
 import type { FrozenSchemaContract } from "./schema-contract.js";
 export { failure } from "./errors.js";
 
-export type Stores = Record<Entity, ValueStore>;
+export type Stores = Record<Entity, EntityStore>;
 export type ContentReader = (ref: { storeId: string; dataId: string }, context: Context) => Promise<{ bytes: Uint8Array; contentType: string }>;
 import { systemContextRuntime, type ContextRuntime } from "./runtime.js";
 const id = (kind: string) => `${kind}-${randomUUID()}`;
@@ -23,7 +23,7 @@ const tags = (input: string[] = []) => [...new Set(["default", ...input.map(v =>
 const refKey = (ref: Ref) => `${ref.kind}:${ref.id}`;
 const uniqueRefs = (refs: Ref[]) => [...new Map(refs.map(r => [refKey(r), r])).values()];
 
-/** Domain writes and recovery use each ValueStore record's uniqueness and CAS. */
+/** Domain writes and recovery use each EntityStore record's uniqueness and CAS. */
 export class ContextControl {
   constructor(readonly stores: Stores, private readonly contentReader: ContentReader, readonly runtime: ContextRuntime = systemContextRuntime, private readonly business?: GraphBusinessStores) {}
   /** Graph operations share the same model Stores. */
@@ -31,10 +31,10 @@ export class ContextControl {
     return action(new GraphRuntime(this.stores, this.contentReader, this.runtime, this.business));
   }
   private key(entity: Entity, runId: string, entityId: string) { return entity === "run" ? entityId : `${runId}/${entityId}`; }
-  private async record<T>(entity: Entity, runId: string, entityId: string, context: Context = {}): Promise<(StoredValue & { value: T }) | undefined> {
+  private async record<T>(entity: Entity, runId: string, entityId: string, context: Context = {}): Promise<(StoredEntity & { value: T }) | undefined> {
     const row = await this.stores[entity].get(context, this.key(entity, runId, entityId));
     if (row && (row.value as { id: string }).id !== entityId) throw failure("INVALID_STATE", `Stored identity mismatch: ${entityId}`);
-    return row as (StoredValue & { value: T }) | undefined;
+    return row as (StoredEntity & { value: T }) | undefined;
   }
   private async require<T>(entity: Entity, runId: string, entityId: string, context: Context = {}) {
     const row = await this.record<T>(entity, runId, entityId, context);
@@ -46,7 +46,7 @@ export class ContextControl {
   private create<T extends { id: string }>(entity: Entity, runId: string, value: T, context: Context = {}) {
     return this.stores[entity].create(context, this.key(entity, runId, value.id), value);
   }
-  private update<T extends { id: string }>(entity: Entity, runId: string, row: StoredValue, value: T, context: Context = {}) {
+  private update<T extends { id: string }>(entity: Entity, runId: string, row: StoredEntity, value: T, context: Context = {}) {
     if (row.revision === undefined) throw failure("UNSUPPORTED_CAPABILITY", "Context control requires revision CAS");
     return this.stores[entity].update(context, this.key(entity, runId, value.id), value, { expectedRevision: row.revision });
   }

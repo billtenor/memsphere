@@ -3,9 +3,9 @@ import { access, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs
 import { join, resolve, dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { Context } from "../data/api/context.js";
-import type { ValueStore } from "../data/api/value-store.js";
+import type { EntityStore } from "../data/api/entity-store.js";
 import { Config } from "../data/api/config.js";
-import { filesystemJsonValueStoreExtension, jsonSchemaExtension, jsonSchemaMetaModelExtension, jsonSerializerExtension, JSON_SCHEMA_DRAFT_07 } from "../data/extensions/index.js";
+import { filesystemJsonEntityStoreExtension, jsonSchemaExtension, jsonSchemaMetaModelExtension, jsonSerializerExtension, JSON_SCHEMA_DRAFT_07 } from "../data/extensions/index.js";
 import { bytesContent, readAll } from "../data/extensions/shared/payload.js";
 import { DefaultDataManager } from "../data/management/data-manager.js";
 import { DefaultDataExtensionRegistry } from "../data/management/extension-registry.js";
@@ -15,7 +15,7 @@ import type { ModelRuntime } from "../data/api/model-runtime.js";
 import { checkModelDefinition } from "./model-validation.js";
 import { discoverModelIds, assertModelPath } from "./model-storage-paths.js";
 import { RAW_MODEL } from "../data/extensions/raw/index.js";
-import { FilesystemJsonValueStoreFactory, assertRecord } from "../data/extensions/filesystem-json-valuestore/index.js";
+import { FilesystemJsonEntityStoreFactory, assertRecord } from "../data/extensions/filesystem-json-entitystore/index.js";
 import { validateModelStoragePaths, within } from "./model-storage-paths.js";
 import {
   MODEL_REGISTRATION_MODEL, MODEL_ID_UPGRADES, IMPORTED_MODEL_DEFINITIONS_STORE,
@@ -28,7 +28,7 @@ import { validateJsonSchemaDefinition } from "../data/extensions/json-schema-met
 export * from "./model-registration-contract.js";
 export const modelRegistrationSchema = readBundledSystemModels().find(model => model.registration.modelRef === MODEL_REGISTRATION_MODEL)!.definition;
 export function modelRegistrationBinding(definition = modelRegistrationSchema, source = JSON.stringify(definition)) {
-  return { model: { data: { id: MODEL_REGISTRATION_MODEL, model: JSON_SCHEMA_DRAFT_07,
+  return { model: { payloadRecord: { id: MODEL_REGISTRATION_MODEL, model: JSON_SCHEMA_DRAFT_07,
     payload: { contentType: "application/json", content: bytesContent(Buffer.from(source)) } }, definition } };
 }
 async function registrationBootstrap(context: Context, directory: string) {
@@ -40,7 +40,7 @@ async function registrationBootstrap(context: Context, directory: string) {
     const store = modelDefinitionStore(SYSTEM_JSON_SCHEMA_MODELS_STORE, JSON_SCHEMA_DRAFT_07, join(systemRoot, "definitions/json-schema/draft-07"), true);
     const stored = await store.get(context, MODEL_REGISTRATION_MODEL);
     if (!stored || stored.deleted) throw new Error("Missing definition");
-    source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await readAll(context, stored.data.payload.content));
+    source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await readAll(context, stored.payloadRecord.payload.content));
   }
   catch (error) { throw new TypeError(`Installed system registration definition is missing: ${filename}`, { cause: error }); }
   let definition: unknown;
@@ -55,12 +55,12 @@ async function registrationBootstrap(context: Context, directory: string) {
   }
   return modelRegistrationBinding(definition, source);
 }
-const registry = new DefaultDataExtensionRegistry([filesystemJsonValueStoreExtension, jsonSchemaExtension, jsonSchemaMetaModelExtension, jsonSerializerExtension]);
-export async function createModelRegistrationStore(context: Context, id: string, directory: string, binding = modelRegistrationBinding(), readOnly = false): Promise<ValueStore> {
-  const manager = new DefaultDataManager({ extensions: registry, models: [binding], stores: [{ id, model: MODEL_REGISTRATION_MODEL, kind: "ValueStore", factory: "memsphere/filesystem-json", config: new Config({ directory }) }] });
+const registry = new DefaultDataExtensionRegistry([filesystemJsonEntityStoreExtension, jsonSchemaExtension, jsonSchemaMetaModelExtension, jsonSerializerExtension]);
+export async function createModelRegistrationStore(context: Context, id: string, directory: string, binding = modelRegistrationBinding(), readOnly = false): Promise<EntityStore> {
+  const manager = new DefaultDataManager({ extensions: registry, models: [binding], stores: [{ id, model: MODEL_REGISTRATION_MODEL, kind: "EntityStore", factory: "memsphere/filesystem-json", config: new Config({ directory }) }] });
   const store = readOnly
-    ? await new FilesystemJsonValueStoreFactory().openExisting(context, id, await manager.getRuntime(context, MODEL_REGISTRATION_MODEL), new Config({ directory }))
-    : await manager.getStore(context, id) as ValueStore;
+    ? await new FilesystemJsonEntityStoreFactory().openExisting(context, id, await manager.getRuntime(context, MODEL_REGISTRATION_MODEL), new Config({ directory }))
+    : await manager.getStore(context, id) as EntityStore;
   return {
     id: store.id, kind: store.kind, model: store.model,
     list: store.list.bind(store), has: store.has.bind(store), delete: store.delete.bind(store),
@@ -378,7 +378,8 @@ const confirmedSeedDefinitions: Record<string, {
   }
 };
 export type ModelInitializationOptions = {
-  config?: { path: string; value: Record<string, unknown> };
+  /** `rawBytes` 是调用方解析 `value` 时读到的原始字节：CAS 与日志 before 都基于它，归一化后的 value 只用于构造候选。 */
+  config?: { path: string; value: Record<string, unknown>; rawBytes: Buffer };
   afterSystemInstall?: () => Promise<void>;
   afterRegistrations?: () => Promise<void>;
 };
@@ -407,8 +408,8 @@ async function planProjectModelRegistrations(context: Context, input: ProjectMod
   const records: Array<{ id: string; registration: ModelRegistration; origin: ModelOrigin; path: string }> = [];
   const upgrade = (ref: string) => MODEL_ID_UPGRADES[ref] ?? (ref.endsWith(".json") ? ref : `${ref}.json`);
   const jsonBytes = (value: unknown) => Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
-  const put = async (path: string, after: Buffer) => {
-    const before = await optionalFileBytes(path);
+  const put = async (path: string, after: Buffer, expectedBefore?: Buffer) => {
+    const before = expectedBefore ?? await optionalFileBytes(path);
     if (!before?.equals(after)) {
       const prior = changes.findIndex(change => change.path === path);
       if (prior >= 0) changes[prior] = { path, before, after };
@@ -559,14 +560,14 @@ async function planProjectModelRegistrations(context: Context, input: ProjectMod
   const config = input.modelRegistration ?? structuredClone(DEFAULT_MODEL_REGISTRATION_CONFIG);
   if (options.config) {
     const before = await optionalFileBytes(options.config.path);
-    if (before && !isDeepStrictEqual(JSON.parse(before.toString("utf8")), options.config.value)) throw new Error("Model initialization configuration conflict");
+    if (before && !before.equals(options.config.rawBytes)) throw new Error("Model initialization configuration conflict");
     const next = structuredClone(options.config.value);
     next.modelRegistration = config;
     if (next.dataStores && typeof next.dataStores === "object") for (const binding of Object.values(next.dataStores as Record<string, { model: string }>)) {
       if (typeof binding.model !== "string") throw new TypeError("Invalid business Store model binding");
       binding.model = upgrade(binding.model);
     }
-    if (!isDeepStrictEqual(next, options.config.value)) await put(options.config.path, jsonBytes(next));
+    if (!isDeepStrictEqual(next, options.config.value)) await put(options.config.path, jsonBytes(next), before);
   }
   if (upgrading) await validateUpgradeCandidate(context, input, options, records, changes, candidateRuntimes);
   let systemHookCalled = false;
@@ -637,30 +638,30 @@ async function validateUpgradeCandidate(context: Context, input: ProjectModelInp
     }
     const validated = projectConfigSchema.parse(candidate);
     const directories = await validateBusinessBindings(input.root, validated);
-    const { FilesystemDataStoreFactory } = await import("../data/extensions/filesystem-datastore/index.js");
+    const { FilesystemPayloadStoreFactory } = await import("../data/extensions/filesystem-payloadstore/index.js");
     const { assertJsonDescriptor } = await import("../data/extensions/json-serializer/index.js");
     for (const [id, binding] of Object.entries(validated.dataStores ?? {})) {
       const runtime = await runtimeFor(binding.model);
-      if (binding.kind === "value") assertJsonDescriptor(runtime.descriptor.root);
+      if (binding.kind === "entity") assertJsonDescriptor(runtime.descriptor.root);
       if (binding.factory === "memsphere/tos-json") {
         const { preflightBusinessBinding } = await import("./business-stores.js");
         await preflightBusinessBinding(context, input.root, id, binding, runtime);
         continue;
       }
       if (binding.factory === "memsphere/tos") {
-        const { TosDataStoreFactory, inspectPhysicalRecords } = await import("../data/extensions/tos-datastore/index.js");
+        const { TosPayloadStoreFactory, inspectPhysicalRecords } = await import("../data/extensions/tos-payloadstore/index.js");
         const { resolveTosCredentials } = await import("../tos-credentials.js");
         const { validateTosRecord } = await import("./tos-record-validation.js");
-        const store = await new TosDataStoreFactory(resolveTosCredentials).createStore(context, id, binding.model, new Config(binding.config));
+        const store = await new TosPayloadStoreFactory(resolveTosCredentials).createStore(context, id, binding.model, new Config(binding.config));
         for await (const record of inspectPhysicalRecords(context, store)) await validateTosRecord(context, record, runtime);
         continue;
       }
       const directory = directories.get(id)!;
       if (!await pathExists(directory)) continue;
       const config = new Config({ ...binding.config, directory });
-      const store = binding.kind === "value"
-        ? await new FilesystemJsonValueStoreFactory().openExisting(context, id, runtime, config)
-        : await new FilesystemDataStoreFactory().openExisting(context, id, binding.model, config);
+      const store = binding.kind === "entity"
+        ? await new FilesystemJsonEntityStoreFactory().openExisting(context, id, runtime, config)
+        : await new FilesystemPayloadStoreFactory().openExisting(context, id, binding.model, config);
       let cursor: string | undefined;
       do {
         const page = await store.list(context, { limit: 1000, ...(cursor ? { cursor } : {}) });
@@ -668,14 +669,14 @@ async function validateUpgradeCandidate(context: Context, input: ProjectModelInp
         for (const item of page.items) {
           const saved = await store.get(context, item.id);
           if (!saved) throw new TypeError(`Store record disappeared during upgrade: ${id}/${item.id}`);
-          if ("data" in saved) {
-            const bytes = await readAll(context, saved.data.payload.content);
-            if (saved.data.model !== binding.model) throw new TypeError(`Store model binding mismatch: ${id}/${item.id}`);
-            // A DataStore preserves opaque Payloads, even for a JSON-schema model.
+          if ("payloadRecord" in saved) {
+            const bytes = await readAll(context, saved.payloadRecord.payload.content);
+            if (saved.payloadRecord.model !== binding.model) throw new TypeError(`Store model binding mismatch: ${id}/${item.id}`);
+            // A PayloadStore preserves opaque Payloads, even for a JSON-schema model.
             // Only raw models promise Runtime reflection of these bytes.
             if (runtime.descriptor.root.kind === "scalar" && runtime.descriptor.root.scalar === "bytes") runtime.reflect(bytes);
           }
-          // ValueStore.get already checks envelope and deserializes with the candidate runtime.
+          // EntityStore.get already checks envelope and deserializes with the candidate runtime.
         }
       } while (cursor !== undefined);
     }

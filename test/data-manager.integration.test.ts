@@ -5,12 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { Config } from "../src/data/api/config.js";
-import type { DataStore } from "../src/data/api/data-store.js";
+import type { PayloadStore } from "../src/data/api/payload-store.js";
 import type { DataExtension } from "../src/data/api/extension.js";
 import type { Model } from "../src/data/api/model.js";
 import type { ModelRuntime } from "../src/data/api/model-runtime.js";
-import type { ValueStore } from "../src/data/api/value-store.js";
-import { filesystemJsonValueStoreExtension, jsonSchemaExtension, JSON_SCHEMA_DRAFT_07 } from "../src/data/extensions/index.js";
+import type { EntityStore } from "../src/data/api/entity-store.js";
+import { filesystemJsonEntityStoreExtension, jsonSchemaExtension, JSON_SCHEMA_DRAFT_07 } from "../src/data/extensions/index.js";
 import { bytesContent } from "../src/data/extensions/shared/payload.js";
 import { createPlainRuntime } from "../src/data/extensions/shared/reflection.js";
 import { DefaultDataManager } from "../src/data/management/data-manager.js";
@@ -18,7 +18,7 @@ import { DefaultDataExtensionRegistry } from "../src/data/management/extension-r
 
 function model(id: string, metaModel = "test/schema.json", definition: unknown = {}): Model {
   return {
-    data: {
+    payloadRecord: {
       id, model: metaModel,
       payload: {
         contentType: "application/json",
@@ -37,18 +37,18 @@ function extension(capabilities: Omit<DataExtension, "id" | "version">, id = "te
   return { id, version: "1", ...capabilities };
 }
 
-function dataStore(id: string, model = id): DataStore {
+function payloadStore(id: string, model = id): PayloadStore {
   return {
-    id, kind: "DataStore", model,
+    id, kind: "PayloadStore", model,
     async get() { return undefined; }, async has() { return false; },
     async create() {}, async update() {},
     async delete() { return false; }, async list() { return { items: [] }; }
   };
 }
 
-function valueStore(id: string, model = id): ValueStore {
+function entityStore(id: string, model = id): EntityStore {
   return {
-    id, kind: "ValueStore", model,
+    id, kind: "EntityStore", model,
     async get() { return undefined; }, async has() { return false; },
     async create(_context, itemId, value) { return { id: itemId, value }; },
     async update(_context, itemId, value) { return { id: itemId, value }; },
@@ -67,14 +67,14 @@ test("DataManager integrates JSON Schema and filesystem JSON value stores with p
   try {
     const firstDirectory = join(directory, "first");
     const secondDirectory = join(directory, "second");
-    const extensions = new DefaultDataExtensionRegistry([jsonSchemaExtension, filesystemJsonValueStoreExtension]);
+    const extensions = new DefaultDataExtensionRegistry([jsonSchemaExtension, filesystemJsonEntityStoreExtension]);
     const order = model("order.json", JSON_SCHEMA_DRAFT_07, {
       type: "object", properties: { title: { type: "string", minLength: 1 } },
       required: ["title"], additionalProperties: false
     });
     const createManager = (storeDirectory: string) => new DefaultDataManager({
       extensions, models: [{ model: order }], stores: [{
-        id: "orders", model: "order.json", kind: "ValueStore", factory: "memsphere/filesystem-json", config: new Config({ directory: storeDirectory })
+        id: "orders", model: "order.json", kind: "EntityStore", factory: "memsphere/filesystem-json", config: new Config({ directory: storeDirectory })
       }]
     });
     const first = createManager(firstDirectory);
@@ -87,7 +87,7 @@ test("DataManager integrates JSON Schema and filesystem JSON value stores with p
     assert.equal(firstStore.id, "orders");
     assert.notEqual(firstStore, secondStore);
     assert.notEqual(await first.getRuntime({}, "order.json"), await second.getRuntime({}, "order.json"));
-    if (firstStore.kind !== "ValueStore" || secondStore.kind !== "ValueStore") throw new Error("Expected ValueStores");
+    if (firstStore.kind !== "EntityStore" || secondStore.kind !== "EntityStore") throw new Error("Expected EntityStores");
     const created = await firstStore.create({}, "item", { title: "first project" });
     assert.equal(await secondStore.get({}, "item"), undefined);
     await secondStore.create({}, "item", { title: "second project" });

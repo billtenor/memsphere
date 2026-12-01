@@ -40,10 +40,10 @@ export class RawModelRuntime implements ModelRuntime {
   private readonly runtime: ModelRuntime;
 
   constructor(model: Model) {
-    if (model.data.model !== RAW_MODEL) {
-      throw new TypeError(`Raw factory requires model.data.model to be ${RAW_MODEL}`);
+    if (model.payloadRecord.model !== RAW_MODEL) {
+      throw new TypeError(`Raw factory requires model.payloadRecord.model to be ${RAW_MODEL}`);
     }
-    const id = model.data.id;
+    const id = model.payloadRecord.id;
     if (typeof id !== "string" || id.trim().length === 0) {
       throw new TypeError("Raw model ID must be a non-empty string");
     }

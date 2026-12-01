@@ -59,9 +59,9 @@ async function evidenceFixture(t: test.TestContext, businessBody?: string, extra
     });
   }
   const bytes = Buffer.from(("中文完整证据\n".repeat(160)));
-  await f.createStore("sources", "text.json", "data");
-  const opened = await openBusinessStore({}, f.root, "sources"); assert.equal(opened.store.kind, "DataStore");
-  if (opened.store.kind !== "DataStore") throw new Error("Expected source DataStore");
+  await f.createStore("sources", "text.json", "payload");
+  const opened = await openBusinessStore({}, f.root, "sources"); assert.equal(opened.store.kind, "PayloadStore");
+  if (opened.store.kind !== "PayloadStore") throw new Error("Expected source PayloadStore");
   await opened.store.create({}, { id: "source.txt", model: "text.json", payload: { contentType: "text/plain", content: bytesContent(bytes) } });
   const eRef = await service.addExternal(runId, "fixed-content-ref", { contentRef: { storeId: "sources", dataId: "source.txt", sha256: createHash("sha256").update(bytes).digest("hex") } });
   const e = await service.addExternal(runId, "fixed-source", { content: { model: { definedBy: "raw.json", definition: "{}" }, payload: { contentType: "text/plain", content: bytes.toString() } } });
@@ -481,7 +481,7 @@ test("scoped Reviewer reads bound Artifact previews and exports its original bod
   assert.equal(retry.status, 1);
   assert.match(retry.stderr, /REVIEW_SESSION_DENIED/);
   const { store } = await openBusinessStore({}, f.root, "records");
-  assert.equal(store.kind, "ValueStore");
+  assert.equal(store.kind, "EntityStore");
   assert.deepEqual((await store.get({}, projected.destination.dataId))?.value, body);
   assert.equal((await store.get({}, projected.destination.dataId))?.revision, "1");
 });

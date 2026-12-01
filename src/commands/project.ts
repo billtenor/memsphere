@@ -1169,8 +1169,9 @@ export async function projectModelsInitializeCommand(nameInput?: string, options
     const context = await resolveProjectContext({ project: process.env.MEMSPHERE_PROJECT });
     const { initializeProjectModelRegistrations, withModelRegistrationMaintenance } = await import("../project/model-registration.js");
     return withModelRegistrationMaintenance(context.primary.paths.root, async () => {
-      const current = projectConfigSchema.parse(JSON.parse(await readFile(context.primary.paths.configPath, "utf8")));
-      const initialized = await initializeProjectModelRegistrations({}, { root: context.primary.paths.root, modelsDirectory: current.modelsDirectory, modelRegistration: current.modelRegistration }, { config: { path: context.primary.paths.configPath, value: current } });
+      const rawBytes = await readFile(context.primary.paths.configPath);
+      const current = projectConfigSchema.parse(JSON.parse(rawBytes.toString("utf8")));
+      const initialized = await initializeProjectModelRegistrations({}, { root: context.primary.paths.root, modelsDirectory: current.modelsDirectory, modelRegistration: current.modelRegistration }, { config: { path: context.primary.paths.configPath, rawBytes, value: current } });
       const { upgradeContextControlOutputs } = await import("../project/context-control-upgrade.js");
       const contextControl = await upgradeContextControlOutputs(context.primary.paths.root);
       return {

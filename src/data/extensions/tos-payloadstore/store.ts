@@ -2,8 +2,8 @@ import { randomBytes } from "node:crypto";
 import { validateTosWriteOptions } from "./write-policy.js";
 import { Readable } from "node:stream";
 import type { Context } from "../../api/context.js";
-import type { Data } from "../../api/data.js";
-import type { DataStore, DataStoreReadResult, DeletedStoredData, StoredData } from "../../api/data-store.js";
+import type { PayloadRecord } from "../../api/data.js";
+import type { PayloadStore, PayloadStoreReadResult, DeletedStoredPayload, StoredPayload } from "../../api/payload-store.js";
 import type { DeleteOptions, ListOptions, ListResult, UpdateOptions } from "../../api/store.js";
 import { throwIfAborted } from "../shared/payload.js";
 import type { TosConfig } from "./config.js";
@@ -32,9 +32,9 @@ export function validateTosMime(value: unknown): string {
   return value;
 }
 
-export class TosDataStore implements DataStore {
-  readonly kind = "DataStore" as const;
-  readonly capabilities: NonNullable<DataStore["capabilities"]>;
+export class TosPayloadStore implements PayloadStore {
+  readonly kind = "PayloadStore" as const;
+  readonly capabilities: NonNullable<PayloadStore["capabilities"]>;
   private readonly scope: string;
   private readonly encodedModel: string;
   constructor(readonly id: string, readonly model: string, private readonly config: TosConfig, private readonly client: TosObjectClient, private readonly mutation: () => Uint8Array = () => randomBytes(8)) {
@@ -115,16 +115,16 @@ export class TosDataStore implements DataStore {
       return { headers, etag, deleted, length, contentType: this.identity(headers, deleted) };
     } finally { response.stream.destroy(); }
   }
-  async get(context: Context, id: string): Promise<DataStoreReadResult | undefined> {
+  async get(context: Context, id: string): Promise<PayloadStoreReadResult | undefined> {
     throwIfAborted(context);
     const snapshot = await this.snapshot(context, id);
     if (!snapshot) return undefined;
     const revision = this.config.mode === "raw" ? undefined : snapshot.etag;
     const stamp = Date.parse(snapshot.headers["last-modified"] ?? "");
     const updated = Number.isFinite(stamp) ? { updatedAt: stamp } : {};
-    if (snapshot.deleted) return { id, model: this.model, deleted: true, revision: revision!, ...updated } satisfies DeletedStoredData;
-    return { data: { id, model: this.model, payload: { contentType: snapshot.contentType!, content: { stream: this.lazyContent(context, id, snapshot) } } },
-      ...(revision === undefined ? {} : { revision }), ...updated } satisfies StoredData;
+    if (snapshot.deleted) return { id, model: this.model, deleted: true, revision: revision!, ...updated } satisfies DeletedStoredPayload;
+    return { payloadRecord: { id, model: this.model, payload: { contentType: snapshot.contentType!, content: { stream: this.lazyContent(context, id, snapshot) } } },
+      ...(revision === undefined ? {} : { revision }), ...updated } satisfies StoredPayload;
   }
   async has(context: Context, id: string): Promise<boolean> { return (await this.snapshot(context, id)) !== undefined; }
 
@@ -174,7 +174,7 @@ export class TosDataStore implements DataStore {
     };
   }
 
-  private target(data: Data): string {
+  private target(data: PayloadRecord): string {
     const key = this.key(data.id);
     if (data.model !== this.model) throw storeError("STORE_INCOMPATIBLE", "Data model does not match TOS Store");
     validateTosMime(data.payload.contentType);
@@ -186,14 +186,14 @@ export class TosDataStore implements DataStore {
     }
     return writeOutcome(error);
   }
-  async create(context: Context, data: Data): Promise<void> {
+  async create(context: Context, data: PayloadRecord): Promise<void> {
     throwIfAborted(context); const key = this.target(data);
     const body = createTosUploadBody(context, data, this.config.mode === "revision" ? createHeader(false, this.mutation) : undefined);
     try { await this.client.put(context, key, body, { create: true, contentType: this.config.mode === "raw" ? data.payload.contentType : "application/octet-stream", meta: this.metadata(data.payload.contentType) }); }
     catch (error) { throw this.writeError(error, true); }
     finally { body.destroy(); }
   }
-  async update(context: Context, data: Data, options?: UpdateOptions): Promise<void> {
+  async update(context: Context, data: PayloadRecord, options?: UpdateOptions): Promise<void> {
     throwIfAborted(context); const key = this.target(data);
     const { etag } = validateTosWriteOptions(this.config.mode, "update", options?.expectedRevision)!;
     const body = createTosUploadBody(context, data, createHeader(false, this.mutation));
@@ -249,7 +249,7 @@ export class TosDataStore implements DataStore {
     }
   }
   /** Physical enumeration includes tombstones; used only for compatibility checks. */
-  async *inspectPhysicalRecords(context: Context): AsyncGenerator<DataStoreReadResult> {
+  async *inspectPhysicalRecords(context: Context): AsyncGenerator<PayloadStoreReadResult> {
     let token: string | undefined;
     do {
       const page = await this.client.list(context, { prefix: this.config.prefix, limit: 128, token });
@@ -265,7 +265,7 @@ export class TosDataStore implements DataStore {
   }
 }
 
-export function createTosUploadBody(context: Context, data: Data, header?: Uint8Array): Readable {
+export function createTosUploadBody(context: Context, data: PayloadRecord, header?: Uint8Array): Readable {
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     let cancelled = false, sentHeader = false, bytes = header?.byteLength ?? 0;
     const cancel = () => {

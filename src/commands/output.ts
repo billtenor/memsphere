@@ -383,7 +383,7 @@ export type PublicCliError = {
     path?: string;
     protocol?: "graph" | "flow";
     storeIds?: string[];
-    diagnostics?: { code: string; path?: string[]; field?: string }[];
+    diagnostics?: { code: string; path?: string[]; field?: string; allowed?: string[] }[];
     correctable?: boolean;
     issueCount?: number;
     data?: { storeId: string; checked: number; failureCount: number; failures: { id: string }[] }[];

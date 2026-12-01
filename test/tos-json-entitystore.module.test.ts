@@ -2,20 +2,20 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Readable } from "node:stream";
 import { Config } from "../src/data/api/config.js";
-import { TosJsonValueStore, TosJsonValueStoreFactory } from "../src/data/extensions/tos-json-valuestore/index.js";
+import { TosJsonEntityStore, TosJsonEntityStoreFactory } from "../src/data/extensions/tos-json-entitystore/index.js";
 import { createPlainRuntime } from "../src/data/extensions/shared/reflection.js";
 import { MemoryTosClient } from "./support/tos-object-client.js";
-import { valueStoreContract } from "./support/value-store-contract.js";
-import { TosRequestError } from "../src/data/extensions/tos-datastore/response.js";
+import { entityStoreContract } from "./support/entity-store-contract.js";
+import { TosRequestError } from "../src/data/extensions/tos-payloadstore/response.js";
 
 const runtime = createPlainRuntime({ id: "value.json", root: { kind: "object", fields: [], field: () => undefined, additionalProperties: { kind: "scalar", scalar: "string" } } });
 const config = { region: "cn-beijing", endpoint: "tos-cn-beijing.volces.com", bucket: "test-bucket", prefix: "values/", credentials: { source: "env" as const, accessKeyIdEnv: "TEST_AK", accessKeySecretEnv: "TEST_SK" } };
 function fixture() {
   const client = new MemoryTosClient(); let serial = 0;
-  const open = () => new TosJsonValueStore("values", runtime, config, client, () => 1000, () => (++serial).toString(16).padStart(16, "0"));
+  const open = () => new TosJsonEntityStore("values", runtime, config, client, () => 1000, () => (++serial).toString(16).padStart(16, "0"));
   return { client, store: open(), open };
 }
-valueStoreContract("TOS JSON", async () => { const f = fixture(); return { store: f.store, reopen: async () => f.open() }; });
+entityStoreContract("TOS JSON", async () => { const f = fixture(); return { store: f.store, reopen: async () => f.open() }; });
 
 test("same-value update uses HEAD+onePUT and preserves creation metadata without downloading old value", async () => {
   const { store, client } = fixture(), first = await store.create({}, "a", { name: "same" });
@@ -60,7 +60,7 @@ test("pagination filters mixed tombstones without losing candidates or empty-pag
 });
 test("factory rejects mode and versioned buckets, resolves credentials once and preserves Store identity", async () => {
   const client = new MemoryTosClient(); let resolved = 0;
-  const factory = new TosJsonValueStoreFactory(async () => { resolved++; return { accessKeyId: "fake-ak", accessKeySecret: "fake-sk" }; }, () => client);
+  const factory = new TosJsonEntityStoreFactory(async () => { resolved++; return { accessKeyId: "fake-ak", accessKeySecret: "fake-sk" }; }, () => client);
   await assert.rejects(factory.createStore({}, "values", runtime, new Config({ ...config, mode: "revision" })));
   const store = await factory.createStore({}, "values", runtime, new Config(config)); assert.equal(store.id, "values"); assert.equal(store.model, "value.json"); assert.equal(resolved, 1);
   client.version = "Suspended"; await assert.rejects(factory.createStore({}, "values", runtime, new Config(config)), { code: "STORE_INCOMPATIBLE" });
@@ -100,7 +100,7 @@ for (const scenario of ['missing-create', 'deleted-create', 'update-delete', 'up
     await valueRace(scenario, first);
   });
 }
-test('ValueStore CAS oracle rejects a transport that removes conditional headers', async () => {
+test('EntityStore CAS oracle rejects a transport that removes conditional headers', async () => {
   await assert.rejects(valueRace('missing-create', 0, true), /Exactly one conditional writer may commit/);
 });
 for (const first of [0, 1] as const) test(`upsert with reverse PUT arrival still commits chosen writer ${first}`, async () => {
@@ -134,7 +134,7 @@ async function valueRace(scenario: 'missing-create' | 'deleted-create' | 'update
           if (index === 1) releaseFirst();
           return result;
         }) as typeof gated.put };
-        const handle = new TosJsonValueStore('values', runtime, config, observed, () => 2000, () => (++mutation).toString(16).padStart(16, '0'));
+        const handle = new TosJsonEntityStore('values', runtime, config, observed, () => 2000, () => (++mutation).toString(16).padStart(16, '0'));
         if (scenario === 'upsert-upsert') await handle.upsert(context, 'race', { name: index === 0 ? 'A' : 'B' });
         else if (scenario !== 'update-delete') await handle.create(context, 'race', { name: index === 0 ? 'A' : 'B' });
         else if (index === 0) await handle.update(context, 'race', { name: 'updated' }, { expectedRevision: revision });
@@ -171,7 +171,7 @@ test('CAS preparation failure preserves its cause and settles the writer held at
     write: async (gated, context, index) => {
       if (index === 1) { await firstPrepared; throw failure; }
       const observed = { ...gated, put: ((...args) => { const result = gated.put(...args); arrived(); return result; }) as typeof gated.put };
-      try { await new TosJsonValueStore('values', runtime, config, observed, () => 2000, () => '0000000000000002').upsert(context, 'early', { name: 'never committed' }); }
+      try { await new TosJsonEntityStore('values', runtime, config, observed, () => 2000, () => '0000000000000002').upsert(context, 'early', { name: 'never committed' }); }
       finally { finished = true; }
     }
   }), error => error === failure);

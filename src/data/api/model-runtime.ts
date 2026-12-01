@@ -38,7 +38,7 @@ export interface ModelRuntimeFactory<TDefinition = unknown> {
   /**
    * 根据已解码的模型定义创建 Runtime，并检查定义是否受支持。
    * registry 只查询已准备好的依赖，依赖未就绪时报错。
-   * 返回 Runtime 的 descriptor.id 必须等于 model.data.id。
+   * 返回 Runtime 的 descriptor.id 必须等于 model.payloadRecord.id。
    */
   createRuntime(
     context: Context,

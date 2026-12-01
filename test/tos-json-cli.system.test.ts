@@ -9,7 +9,7 @@ import { ownedSetup } from "./support/owned-setup.js";
 import { readConfigAt } from "../src/config.js";
 import { readProjectConfigDocument, editableProjectConfigDraft, writeProjectConfigDraft } from "../src/config-management.js";
 
-test("TOS ValueStore CLI supports JSON operations, CAS, tombstone recreation and timeout changes between pages", { timeout: 30000 }, async t => {
+test("TOS EntityStore CLI supports JSON operations, CAS, tombstone recreation and timeout changes between pages", { timeout: 30000 }, async t => {
   const f = await businessFixture(t), service = useTosService(t);
   const env = { ...process.env, MEMSPHERE_HOME: f.home, CLI_TOS_AK: 'fake-ak', CLI_TOS_SK: 'fake-sk' };
   const owner = ownedSetup(t.signal, async () => {});

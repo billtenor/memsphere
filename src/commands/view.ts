@@ -863,7 +863,7 @@ async function handleRequest(
       }
       const keys = Object.keys(body.credentials as object);
       if (keys.some(key => !["accessKeyId", "accessKeySecret", "stsToken"].includes(key))) throw new TypeError("Invalid TOS credential fields");
-      const saved = await saveTosCredential(document.configPath, body.id, body.credentials as import("../data/extensions/tos-datastore/config.js").TosCredentials, body.expectedRevision);
+      const saved = await saveTosCredential(document.configPath, body.id, body.credentials as import("../data/extensions/tos-payloadstore/config.js").TosCredentials, body.expectedRevision);
       sendJson(response, 200, { ...saved, saved: true });
     } catch (error) {
       if (error instanceof ConfigRevisionConflictError) sendJson(response, 409, { code: "revision_conflict", error: "Settings changed; reload before saving credentials" });
@@ -1019,7 +1019,7 @@ async function handleRequest(
         if (typeof body.expectedRevision !== "string" || body.expectedRevision !== document.revision) throw new ConfigRevisionConflictError(String(body.expectedRevision), document.revision);
         const input = { root: document.scopeRoot, modelsDirectory: document.raw.modelsDirectory, modelRegistration: document.raw.modelRegistration };
         if (url.pathname === "/api/models/initialize") {
-          const initialized = await initializeProjectModelRegistrations({ signal: controller.signal }, input, { config: { path: document.configPath, value: document.raw } });
+          const initialized = await initializeProjectModelRegistrations({ signal: controller.signal }, input, { config: { path: document.configPath, value: document.raw, rawBytes: Buffer.from(document.source, "utf8") } });
           return initialized;
         }
         if (url.pathname === "/api/models/market/cleanup") {

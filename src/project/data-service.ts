@@ -1,20 +1,20 @@
 import { writeCliChunk } from "../cli-transport.js";
 import { Readable } from "node:stream";
 import { encodeJsonChunks } from "../data/extensions/json-serializer/streaming.js";
-import { assertEtag } from "../data/extensions/tos-datastore/revision.js";
-import { validateTosWriteOptions } from "../data/extensions/tos-datastore/write-policy.js";
-import { validateTosMime } from "../data/extensions/tos-datastore/store.js";
+import { assertEtag } from "../data/extensions/tos-payloadstore/revision.js";
+import { validateTosWriteOptions } from "../data/extensions/tos-payloadstore/write-policy.js";
+import { validateTosMime } from "../data/extensions/tos-payloadstore/store.js";
 import { withContextControlAccess, isContextControlStore } from "./context-control-access.js";
 import { randomUUID } from "node:crypto";
 import { open, link, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type { PayloadContent } from "../data/api/payload.js";
 import type { Context } from "../data/api/context.js";
-import type { StoredValue } from "../data/api/value-store.js";
-import type { StoredData, DataStoreReadResult } from "../data/api/data-store.js";
+import type { StoredEntity } from "../data/api/entity-store.js";
+import type { StoredPayload, PayloadStoreReadResult } from "../data/api/payload-store.js";
 import { assertJsonValue, JsonPayloadSerializer, decodeJsonBytes, assertJsonDescriptor, encodeJsonValue } from "../data/extensions/json-serializer/index.js";
 import { bytesContent, consumeContent, readAll, throwIfAborted } from "../data/extensions/shared/payload.js";
-import { parseFilesystemDataStoreConfig } from "../data/extensions/filesystem-datastore/index.js";
+import { parseFilesystemPayloadStoreConfig } from "../data/extensions/filesystem-payloadstore/index.js";
 import { validateRelativeFilePath } from "../data/extensions/shared/filesystem.js";
 import { Config } from "../data/api/config.js";
 import { applyJsonPatch } from "../data/operations/json-patch.js";
@@ -110,7 +110,7 @@ export function createDataService(adapters: Partial<DataServiceAdapters> = {}) {
   }
   function requireCas(opened: Opened, expected?: string, edit = false, modifying = false) {
     assertRevision(expected);
-    if (opened.store.kind === "ValueStore") {
+    if (opened.store.kind === "EntityStore") {
       if (opened.binding.factory === "memsphere/tos-json" && expected !== undefined) {
         try { assertEtag(expected); } catch { throw serviceError("INVALID_ARGUMENT", "Expected a single Store revision"); }
       }
@@ -119,21 +119,21 @@ export function createDataService(adapters: Partial<DataServiceAdapters> = {}) {
     if (edit || expected !== undefined && !opened.store.capabilities?.conditionalWrite) throw serviceError("UNSUPPORTED_CAPABILITY", "Store has no requested conditional-write capability");
     if (modifying && opened.store.capabilities?.conditionalWrite?.required && expected === undefined) throw serviceError("INVALID_ARGUMENT", "expectedRevision is required");
   }
-  function metadata(record: StoredValue | DataStoreReadResult) {
+  function metadata(record: StoredEntity | PayloadStoreReadResult) {
     const { revision, createdAt, createdBy, updatedAt, updatedBy } = record;
     return { ...(revision === undefined ? {} : { revision }), ...(createdAt === undefined ? {} : { createdAt }),
       ...(createdBy === undefined ? {} : { createdBy }), ...(updatedAt === undefined ? {} : { updatedAt }), ...(updatedBy === undefined ? {} : { updatedBy }) };
   }
-  async function recordValue(context: Context, opened: Opened, record: StoredValue | DataStoreReadResult): Promise<unknown> {
+  async function recordValue(context: Context, opened: Opened, record: StoredEntity | PayloadStoreReadResult): Promise<unknown> {
     if ("deleted" in record && record.deleted) throw serviceError("DATA_DELETED", "Record is deleted", { revision: record.revision });
     if ("value" in record) return record.value;
-    if (record.data.payload.contentType !== "application/json") throw serviceError("UNSUPPORTED_CAPABILITY", "Payload cannot be decoded as a value; use metadata-only or export");
+    if (record.payloadRecord.payload.contentType !== "application/json") throw serviceError("UNSUPPORTED_CAPABILITY", "Payload cannot be decoded as a value; use metadata-only or export");
     const incompatible = (cause: unknown) => serviceError("UNSUPPORTED_CAPABILITY", "Payload cannot be decoded and validated; use metadata-only or export", { cause: String(cause) });
     throwIfAborted(context);
     try { assertJsonDescriptor(opened.runtime.descriptor.root); } catch (cause) { throw incompatible(cause); }
     // A conditional GET, permission failure or cancellation is a storage fact,
     // not evidence that the JSON model is unsupported.
-    const bytes = await readAll(context, record.data.payload.content);
+    const bytes = await readAll(context, record.payloadRecord.payload.content);
     throwIfAborted(context);
     let value: unknown;
     try { value = decodeJsonBytes(opened.runtime.descriptor, bytes); opened.runtime.reflect(value); }
@@ -143,7 +143,7 @@ export function createDataService(adapters: Partial<DataServiceAdapters> = {}) {
   }
   function contentTypeFor(opened: Opened, id: string): string | undefined {
     if (opened.binding.factory === "memsphere/tos") return undefined;
-    const { extensions } = parseFilesystemDataStoreConfig(new Config({ ...opened.binding.config, directory: opened.directory! }));
+    const { extensions } = parseFilesystemPayloadStoreConfig(new Config({ ...opened.binding.config, directory: opened.directory! }));
     const match = extensions.find(([suffix]) => id.slice(id.lastIndexOf("/") + 1).toLowerCase().endsWith(suffix));
     if (!match) throw serviceError("INVALID_ARGUMENT", "Data ID has no configured MIME suffix", { id });
     return match[1];
@@ -171,7 +171,7 @@ export function createDataService(adapters: Partial<DataServiceAdapters> = {}) {
       return { kind: "deleted" as const, record: { id, modelRef: opened.binding.model, deleted: true as const, revision: record.revision } };
     }
     const fields = { id, modelRef: opened.binding.model, ...metadata(record),
-      ...("data" in record ? { contentType: record.data.payload.contentType } : {}) };
+      ...("payloadRecord" in record ? { contentType: record.payloadRecord.payload.contentType } : {}) };
     if (options.metadataOnly) {
       await assertModelOperationStamp(root, opened.stamp);
       return { kind: "metadata" as const, record: fields };
@@ -195,22 +195,22 @@ export function createDataService(adapters: Partial<DataServiceAdapters> = {}) {
   }
   async function prepareInput(context: Context, opened: Opened, id: string, input: DataInput) {
     if (input.kind !== "value") {
-      if (opened.store.kind !== "DataStore") throw serviceError("UNSUPPORTED_CAPABILITY", "Payload input requires a DataStore");
+      if (opened.store.kind !== "PayloadStore") throw serviceError("UNSUPPORTED_CAPABILITY", "Payload input requires a PayloadStore");
       if (opened.binding.factory === "memsphere/tos") validateTosMime(input.contentType);
       if (contentTypeFor(opened, id) !== undefined && contentTypeFor(opened, id) !== input.contentType) throw serviceError("INVALID_ARGUMENT", "Payload MIME does not match Data ID suffix");
       return { payload: { contentType: input.contentType, content: input.kind === "payload" ? bytesContent(input.bytes) : input.content } };
     }
     opened.runtime.reflect(input.value);
-    if (opened.store.kind === "ValueStore") { assertJsonValue(input.value); return { value: input.value }; }
+    if (opened.store.kind === "EntityStore") { assertJsonValue(input.value); return { value: input.value }; }
     const content = await new JsonPayloadSerializer().serialize(context, opened.runtime.descriptor, input.value);
-    if (opened.store.kind === "DataStore" && contentTypeFor(opened, id) !== undefined && contentTypeFor(opened, id) !== "application/json") throw serviceError("UNSUPPORTED_CAPABILITY", "Structured JSON writes require an application/json Data ID");
+    if (opened.store.kind === "PayloadStore" && contentTypeFor(opened, id) !== undefined && contentTypeFor(opened, id) !== "application/json") throw serviceError("UNSUPPORTED_CAPABILITY", "Structured JSON writes require an application/json Data ID");
     return { value: input.value, payload: { contentType: "application/json", content } };
   }
   async function writeData(context: Context, root: string, storeId: string, id: string, operation: "create" | "update", input: DataInput, options: { expectedRevision?: string; dryRun?: boolean } = {}) {
     assertRevision(options.expectedRevision);
     const execute = async () => {
       const opened = await openBusinessStore(context, root, storeId); assertId(opened, id); requireCas(opened, options.expectedRevision, false, operation === "update");
-      if (operation === "update" && opened.store.kind === "DataStore" && opened.store.capabilities?.update === false) throw serviceError("UNSUPPORTED_CAPABILITY", "This Store does not permit updates");
+      if (operation === "update" && opened.store.kind === "PayloadStore" && opened.store.capabilities?.update === false) throw serviceError("UNSUPPORTED_CAPABILITY", "This Store does not permit updates");
       if (operation === "create" && options.expectedRevision !== undefined) throw serviceError("INVALID_ARGUMENT", "create does not accept expectedRevision");
       if (opened.binding.factory === "memsphere/tos") validateTosWriteOptions(opened.binding.config.mode, operation, options.expectedRevision);
       const prepared = await prepareInput(context, opened, id, input);
@@ -221,8 +221,8 @@ export function createDataService(adapters: Partial<DataServiceAdapters> = {}) {
         if (options.expectedRevision !== undefined && record?.revision !== options.expectedRevision) throw serviceError("REVISION_CONFLICT", "Record revision does not match");
         return { operation: `data.${operation}`, id, modelRef: opened.binding.model, dryRun: true };
       }
-      let result: StoredValue | DataStoreReadResult | undefined;
-      if (opened.store.kind === "ValueStore") result = operation === "create" ? await opened.store.create(context, id, prepared.value) : await opened.store.update(context, id, prepared.value, { expectedRevision: options.expectedRevision });
+      let result: StoredEntity | PayloadStoreReadResult | undefined;
+      if (opened.store.kind === "EntityStore") result = operation === "create" ? await opened.store.create(context, id, prepared.value) : await opened.store.update(context, id, prepared.value, { expectedRevision: options.expectedRevision });
       else {
         const data = { id, model: opened.binding.model, payload: prepared.payload! };
         if (operation === "create") await opened.store.create(context, data); else await opened.store.update(context, data, { expectedRevision: options.expectedRevision });
@@ -236,8 +236,8 @@ export function createDataService(adapters: Partial<DataServiceAdapters> = {}) {
     const execute = async () => {
       const opened = await openBusinessStore(context, root, storeId);
       assertId(opened, id);
-      if (opened.store.kind !== "ValueStore" || !opened.store.upsert || input.kind !== "value")
-        throw serviceError("UNSUPPORTED_CAPABILITY", "upsert requires a value and an atomic-upsert ValueStore");
+      if (opened.store.kind !== "EntityStore" || !opened.store.upsert || input.kind !== "value")
+        throw serviceError("UNSUPPORTED_CAPABILITY", "upsert requires a value and an atomic-upsert EntityStore");
       await prepareInput(context, opened, id, input);
       if (options.dryRun) return { operation: "data.upsert", id, modelRef: opened.binding.model, dryRun: true };
       const record = await opened.store.upsert(context, id, input.value);
@@ -263,7 +263,7 @@ export function createDataService(adapters: Partial<DataServiceAdapters> = {}) {
   }
   async function editData(context: Context, root: string, storeId: string, id: string, patch: unknown, options: { expectedRevision?: string; dryRun?: boolean } = {}) {
     const opened = await openBusinessStore(context, root, storeId); assertId(opened, id); requireCas(opened, options.expectedRevision, true);
-    if (opened.store.kind !== "ValueStore") throw serviceError("UNSUPPORTED_CAPABILITY", "edit requires conditional ValueStore writes");
+    if (opened.store.kind !== "EntityStore") throw serviceError("UNSUPPORTED_CAPABILITY", "edit requires conditional EntityStore writes");
     const record = await opened.store.get(context, id);
     if (!record) throw serviceError("NOT_FOUND", `Record not found: ${id}`);
     if (options.expectedRevision !== undefined && record.revision !== options.expectedRevision) throw serviceError("REVISION_CONFLICT", "Record revision does not match");
@@ -279,7 +279,7 @@ export function createDataService(adapters: Partial<DataServiceAdapters> = {}) {
     }
     return withContextControlAccess(root, async () => {
       const current = await openBusinessStore(context, root, storeId);
-      if (current.store.kind !== "ValueStore" || !isSameBinding(opened, current)) throw serviceError("REVISION_CONFLICT", "Store binding changed during edit");
+      if (current.store.kind !== "EntityStore" || !isSameBinding(opened, current)) throw serviceError("REVISION_CONFLICT", "Store binding changed during edit");
       const saved = await current.store.update(context, id, value, { expectedRevision: record.revision });
       return { operation: "data.edit", id, modelRef: current.binding.model, ...metadata(saved) };
     }, context.signal);
@@ -306,8 +306,8 @@ export function createDataService(adapters: Partial<DataServiceAdapters> = {}) {
     if ("deleted" in record && record.deleted) throw serviceError("DATA_DELETED", "Record is deleted", { revision: record.revision });
     let bytes: Uint8Array;
     if (as === "payload") {
-      if (!("data" in record)) throw serviceError("UNSUPPORTED_CAPABILITY", "Payload export requires a DataStore");
-      const result = await exportContent(context, record.data.payload.content, out, () => assertModelOperationStamp(root, opened.stamp));
+      if (!("payloadRecord" in record)) throw serviceError("UNSUPPORTED_CAPABILITY", "Payload export requires a PayloadStore");
+      const result = await exportContent(context, record.payloadRecord.payload.content, out, () => assertModelOperationStamp(root, opened.stamp));
       return result.destination === undefined ? undefined : { operation: "data.export", id, modelRef: opened.binding.model, out: result.destination, bytes: result.bytes };
     } else {
       const value = await recordValue(context, opened, record);

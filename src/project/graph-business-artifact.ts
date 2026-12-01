@@ -4,7 +4,7 @@ import { mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { withNativeFileLock } from "../file-lock.js";
 import { Config } from "../data/api/config.js";
-import { parseFilesystemDataStoreConfig } from "../data/extensions/filesystem-datastore/index.js";
+import { parseFilesystemPayloadStoreConfig } from "../data/extensions/filesystem-payloadstore/index.js";
 import { validateRelativeFilePath } from "../data/extensions/shared/filesystem.js";
 import { bytesContent } from "../data/extensions/shared/payload.js";
 import { inspectModelArtifactTarget, validateModelArtifactDataId } from "./model-artifact.js";
@@ -21,14 +21,14 @@ export function graphBusinessStores(root: string): GraphBusinessStores {
   }
   function acceptsBytes(opened: Awaited<ReturnType<typeof inspect>>) {
     const descriptor = opened.runtime.descriptor.root;
-    return opened.store.kind === "DataStore" && descriptor.kind === "scalar" && descriptor.scalar === "bytes";
+    return opened.store.kind === "PayloadStore" && descriptor.kind === "scalar" && descriptor.scalar === "bytes";
   }
   function validate(opened: Awaited<ReturnType<typeof inspect>>, payload: BusinessPayload) {
     opened.runtime.reflect(acceptsBytes(opened) ? payload.bytes : payload.value);
   }
   function dataId(opened: Awaited<ReturnType<typeof inspect>>, mime: string, fallback: string, requested?: string) {
-    if (opened.store.kind === "DataStore" && opened.directory) {
-      const mapping = parseFilesystemDataStoreConfig(new Config({ ...opened.binding.config, directory: opened.directory })).extensions;
+    if (opened.store.kind === "PayloadStore" && opened.directory) {
+      const mapping = parseFilesystemPayloadStoreConfig(new Config({ ...opened.binding.config, directory: opened.directory })).extensions;
       const suffix = mapping.find(([, type]) => type === mime)?.[0];
       const id = requested ?? (suffix ? fallback + suffix : fallback);
       validateRelativeFilePath(id);
@@ -51,7 +51,7 @@ export function graphBusinessStores(root: string): GraphBusinessStores {
       if (isContextControlStore(binding.store_id)) throw serviceError("SYSTEM_STORE_FORBIDDEN", `Artifact requires a business Store: ${binding.store_id}`);
       const { opened, target } = await inspectModelArtifactTarget(root, binding.store_id, undefined, binding.operation);
       const contentType = spec.payload.contentType;
-      if (opened.store.kind === "DataStore" && opened.directory)
+      if (opened.store.kind === "PayloadStore" && opened.directory)
         dataId(opened, contentType, "artifact");
       if (!acceptsBytes(opened)) {
         const type = opened.runtime.descriptor.root;
@@ -79,11 +79,11 @@ export function graphBusinessStores(root: string): GraphBusinessStores {
       validate(opened, payload);
       const id = dataId(opened, payload.contentType, destination.dataId, destination.dataId);
       const store = opened.store;
-      if (destination.operation === "create" && store.kind === "DataStore") {
+      if (destination.operation === "create" && store.kind === "PayloadStore") {
         await store.create({}, { id, model: destination.modelRef, payload: { contentType: payload.contentType, content: bytesContent(payload.bytes) } });
         return { committedAt: new Date().toISOString() };
       }
-      if (destination.operation === "upsert" && store.kind === "ValueStore" && store.upsert) {
+      if (destination.operation === "upsert" && store.kind === "EntityStore" && store.upsert) {
         const stored = await store.upsert({}, id, payload.value);
         return { committedAt: new Date().toISOString(), ...(stored.revision === undefined ? {} : { revision: stored.revision }) };
       }

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
 import { createDataService } from "../../../src/project/data-service.js";
-import type { DataStore } from "../../../src/data/api/data-store.js";
+import type { PayloadStore } from "../../../src/data/api/payload-store.js";
 import { createPlainRuntime } from "../../../src/data/extensions/shared/reflection.js";
 import { bytesContent } from "../../../src/data/extensions/shared/payload.js";
 
@@ -28,8 +28,8 @@ for(const failure of ["read-error","cancel","publication-race"] as const){
     const relay=()=>controller.abort(t.signal.reason);t.signal.addEventListener("abort",relay,{once:true});
     let owned:Readable|undefined,started=false,reads=0;
     const unexpected=async():Promise<never>=>{throw Error("Export must only read its source Store");};
-    const store:DataStore={
-      kind:"DataStore",id:"assets",model:"file.json",
+    const store:PayloadStore={
+      kind:"PayloadStore",id:"assets",model:"file.json",
       async get(context,id){
         reads++;assert.equal(id,"item");
         let content=bytesContent(bytes);
@@ -49,7 +49,7 @@ for(const failure of ["read-error","cancel","publication-race"] as const){
     };
     let publications=0;
     const runtime=createPlainRuntime({id:"file.json",root:{kind:"scalar",scalar:"bytes"}});
-    const service=createDataService({async openStore(){return {store,runtime,stamp:"fixed",binding:{kind:"data",factory:"test/stream-source",model:"file.json",config:{}}};},async assertStamp(){
+    const service=createDataService({async openStore(){return {store,runtime,stamp:"fixed",binding:{kind:"payload",factory:"test/stream-source",model:"file.json",config:{}}};},async assertStamp(){
       publications++;
       if(failure === "publication-race"){
         const staging=(await fs.readdir(directory)).filter(name=>name.startsWith(".memsphere-export-"));assert.equal(staging.length,1);

@@ -1,8 +1,8 @@
 import type { Stats } from "node:fs";
 import { Config } from "../../api/config.js";
 import type { Context } from "../../api/context.js";
-import type { Data, DataId, ModelRef } from "../../api/data.js";
-import type { AppendableDataStore, DataStoreFactory, StoredData } from "../../api/data-store.js";
+import type { PayloadRecord, DataId, ModelRef } from "../../api/data.js";
+import type { AppendablePayloadStore, PayloadStoreFactory, StoredPayload } from "../../api/payload-store.js";
 import type { DataExtension } from "../../api/extension.js";
 import type { DeleteOptions, ListOptions, ListResult, StoreId, UpdateOptions } from "../../api/store.js";
 import {
@@ -40,30 +40,30 @@ const DEFAULT_CONTENT_TYPE_EXTENSIONS: Readonly<Record<string, readonly string[]
  * Append writes progressively into the existing file; chunks may be visible
  * before EOF and survive a failure. Concurrent operations are not serialized.
  */
-export class FilesystemDataStoreFactory implements DataStoreFactory {
+export class FilesystemPayloadStoreFactory implements PayloadStoreFactory {
   readonly id = "memsphere/filesystem";
 
-  async createStore(context: Context, id: StoreId, model: ModelRef, config: Config): Promise<AppendableDataStore> {
+  async createStore(context: Context, id: StoreId, model: ModelRef, config: Config): Promise<AppendablePayloadStore> {
     return this.open(context, id, model, config, prepareDirectory);
   }
 
-  async openExisting(context: Context, id: StoreId, model: ModelRef, config: Config): Promise<AppendableDataStore> {
+  async openExisting(context: Context, id: StoreId, model: ModelRef, config: Config): Promise<AppendablePayloadStore> {
     return this.open(context, id, model, config, openExistingDirectory);
   }
 
-  private async open(context: Context, id: StoreId, model: ModelRef, config: Config, open: typeof prepareDirectory): Promise<AppendableDataStore> {
+  private async open(context: Context, id: StoreId, model: ModelRef, config: Config, open: typeof prepareDirectory): Promise<AppendablePayloadStore> {
     throwIfAborted(context);
     requireString(id, "store id");
     requireString(model, "model");
     // Snapshot and validate the entire configuration before the first await.
-    const { directory, extensions } = parseFilesystemDataStoreConfig(config);
+    const { directory, extensions } = parseFilesystemPayloadStoreConfig(config);
     const root = await open(context, new Config({ directory }));
-    return new FilesystemDataStore(id, model, root, extensions);
+    return new FilesystemPayloadStore(id, model, root, extensions);
   }
 }
 
-class FilesystemDataStore implements AppendableDataStore {
-  readonly kind = "DataStore" as const;
+class FilesystemPayloadStore implements AppendablePayloadStore {
+  readonly kind = "PayloadStore" as const;
   private readonly cursorScope: string;
 
   constructor(
@@ -75,7 +75,7 @@ class FilesystemDataStore implements AppendableDataStore {
     this.cursorScope = JSON.stringify(["filesystem", id, directory, model, extensions]);
   }
 
-  async get(context: Context, id: DataId): Promise<StoredData | undefined> {
+  async get(context: Context, id: DataId): Promise<StoredPayload | undefined> {
     throwIfAborted(context);
     const contentType = this.requireContentType(id);
     const parent = await resolveFileParent(context, this.directory, id);
@@ -91,20 +91,20 @@ class FilesystemDataStore implements AppendableDataStore {
     return parent !== undefined && (await findFile(context, parent.directory, parent.filename)) !== undefined;
   }
 
-  async create(context: Context, data: Data): Promise<void> {
+  async create(context: Context, data: PayloadRecord): Promise<void> {
     await this.write(context, data, "create");
   }
 
-  async update(context: Context, data: Data, options?: UpdateOptions): Promise<void> {
+  async update(context: Context, data: PayloadRecord, options?: UpdateOptions): Promise<void> {
     rejectRevision(options?.expectedRevision);
     await this.write(context, data, "replace");
   }
 
-  async append(context: Context, data: Data): Promise<void> {
+  async append(context: Context, data: PayloadRecord): Promise<void> {
     throwIfAborted(context);
     const { id, content } = this.writeTarget(data);
     const parent = await resolveFileParent(context, this.directory, id);
-    if (!parent) throw Object.assign(new Error(`Data does not exist: ${id}`), { code: "ENOENT" });
+    if (!parent) throw Object.assign(new Error(`PayloadRecord does not exist: ${id}`), { code: "ENOENT" });
     await appendFileContent(context, parent.directory, parent.filename, content);
   }
 
@@ -138,24 +138,24 @@ class FilesystemDataStore implements AppendableDataStore {
     return contentType;
   }
 
-  private writeTarget(data: Data) {
+  private writeTarget(data: PayloadRecord) {
     const { id, model, payload } = data;
     const { contentType, content } = payload;
     const expectedType = this.requireContentType(id);
-    if (model !== this.model) throw new TypeError(`Data model does not match the store model: ${this.model}`);
+    if (model !== this.model) throw new TypeError(`PayloadRecord model does not match the store model: ${this.model}`);
     if (contentType !== expectedType) {
       throw new TypeError(`payload.contentType must match the filename mapping (${expectedType}): ${id}`);
     }
     return { id, content };
   }
 
-  private async write(context: Context, data: Data, mode: "create" | "replace"): Promise<void> {
+  private async write(context: Context, data: PayloadRecord, mode: "create" | "replace"): Promise<void> {
     throwIfAborted(context);
     const { id, content } = this.writeTarget(data);
     const createdDirectories: string[] = [];
     try {
       const parent = await resolveFileParent(context, this.directory, id, mode === "create", createdDirectories);
-      if (!parent) throw Object.assign(new Error(`Data does not exist: ${id}`), { code: "ENOENT" });
+      if (!parent) throw Object.assign(new Error(`PayloadRecord does not exist: ${id}`), { code: "ENOENT" });
       await atomicPublish(context, parent.directory, parent.filename, content, mode);
     } catch (error) {
       await cleanupCreatedDirectories(createdDirectories);
@@ -163,9 +163,9 @@ class FilesystemDataStore implements AppendableDataStore {
     }
   }
 
-  private stored(id: DataId, contentType: string, bytes: Uint8Array, stat: Stats): StoredData {
+  private stored(id: DataId, contentType: string, bytes: Uint8Array, stat: Stats): StoredPayload {
     return {
-      data: { id, model: this.model, payload: { contentType, content: bytesContent(bytes) } },
+      payloadRecord: { id, model: this.model, payload: { contentType, content: bytesContent(bytes) } },
       updatedAt: stat.mtimeMs
     };
   }
@@ -176,14 +176,14 @@ function rejectRevision(expectedRevision: string | undefined): void {
   if (typeof expectedRevision !== "string" || expectedRevision.length === 0) {
     throw Object.assign(new TypeError("expectedRevision must be a non-empty revision string"), { code: "INVALID_ARGUMENT" });
   }
-  throw Object.assign(new Error("Filesystem DataStore does not support expectedRevision"), { code: "UNSUPPORTED_CAPABILITY" });
+  throw Object.assign(new Error("Filesystem PayloadStore does not support expectedRevision"), { code: "UNSUPPORTED_CAPABILITY" });
 }
 
-export function parseFilesystemDataStoreConfig(config: Config): { directory: string; extensions: Array<readonly [string, string]> } {
+export function parseFilesystemPayloadStoreConfig(config: Config): { directory: string; extensions: Array<readonly [string, string]> } {
   const json = config.json;
   if (typeof json !== "object" || json === null || Array.isArray(json)) throw new TypeError("config must be a JSON object");
   for (const key of Object.keys(json)) {
-    if (key !== "directory" && key !== "contentTypeExtensions") throw new TypeError(`Unknown filesystem DataStore config field: ${key}`);
+    if (key !== "directory" && key !== "contentTypeExtensions") throw new TypeError(`Unknown filesystem PayloadStore config field: ${key}`);
   }
   const directory = json.directory;
   requireString(directory, "config.directory");
@@ -223,8 +223,8 @@ export function parseFilesystemDataStoreConfig(config: Config): { directory: str
   return { directory, extensions };
 }
 
-export const filesystemDataStoreExtension: DataExtension = {
-  id: "memsphere/filesystem-datastore",
+export const filesystemPayloadStoreExtension: DataExtension = {
+  id: "memsphere/filesystem-payloadstore",
   version: "0.1.0",
-  dataStoreFactories: [new FilesystemDataStoreFactory()]
+  payloadStoreFactories: [new FilesystemPayloadStoreFactory()]
 };

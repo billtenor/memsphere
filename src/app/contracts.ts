@@ -1,5 +1,6 @@
 import { z } from "zod";
 import semver from "semver";
+import { normalizeLegacyManifestKind } from "../compat/store-naming/normalize.js";
 
 export const appId = z.string().regex(/^[a-z0-9][a-z0-9._-]*$/).max(120)
   .refine(value => !["__proto__", "constructor", "prototype"].includes(value), "reserved identity");
@@ -33,9 +34,9 @@ export const appManifestSchema = z.object({
     packageKey: appId, instanceId: appId, path: text.refine(value => value.startsWith("/") && !value.startsWith("//") && !/[?#]/.test(value), "expected a relative Module route beginning with /").optional(), config: z.record(z.unknown()).optional()
   }).strict()).default([]) }).strict().default({}),
   configuration: relativePath.optional(),
-  stores: z.array(z.object({ key: appId, model: text, kind: z.enum(["DataStore", "ValueStore"]),
+  stores: z.array(z.object({ key: appId, model: text, kind: z.preprocess(normalizeLegacyManifestKind, z.enum(["PayloadStore", "EntityStore"])),
     factory: text, config: z.record(z.unknown()) }).strict()).default([]),
-  projectStores: z.array(z.object({ key: appId, model: text, kind: z.enum(["DataStore", "ValueStore"]),
+  projectStores: z.array(z.object({ key: appId, model: text, kind: z.preprocess(normalizeLegacyManifestKind, z.enum(["PayloadStore", "EntityStore"])),
     configKey: text }).strict()).default([]),
   cliBindings: z.array(z.object({ cli: appId, args: z.array(configValue).optional(),
     cwd: configValue.optional(), env: z.record(configValue).optional() }).strict()).default([]),

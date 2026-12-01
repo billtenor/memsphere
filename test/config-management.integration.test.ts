@@ -389,7 +389,7 @@ test("registration directory switches require explicit migration, preserve bytes
 test("ordinary Project settings saves preserve all business Store bindings", async () => {
   const fixture = await fixtureConfig();
   try {
-    const dataStores = { orders: { model: "order.json", kind: "value", factory: "memsphere/filesystem-json", config: { directory: "data/orders" } } };
+    const dataStores = { orders: { model: "order.json", kind: "entity", factory: "memsphere/filesystem-json", config: { directory: "data/orders" } } };
     await writeFile(fixture.configPath, JSON.stringify({ ...fixture.projectDocument.raw, dataStores }));
     const latest = await readProjectConfigDocument(fixture.configPath, fixture.resolved);
     const draft = editableProjectConfigDraft(latest); draft.control_plane!.actors.human!.name = "Changed name";
@@ -403,7 +403,7 @@ test("ordinary Project settings saves preserve all business Store bindings", asy
 test("Project settings reject model directories overlapping any business Store before changing config or data", async () => {
   const fixture = await fixtureConfig();
   try {
-    const dataStores = { orders: { model: "order.json", kind: "value", factory: "memsphere/filesystem-json", config: { directory: "data/orders" } } };
+    const dataStores = { orders: { model: "order.json", kind: "entity", factory: "memsphere/filesystem-json", config: { directory: "data/orders" } } };
     await writeFile(fixture.configPath, JSON.stringify({ ...fixture.projectDocument.raw, dataStores }));
     const dataPath = join(fixture.resolved.scopeRoot, "data/orders"); await mkdir(dataPath, { recursive: true });
     await writeFile(join(dataPath, "existing.json"), "retained original data");
@@ -441,7 +441,7 @@ test("Runner Agent settings persist independently of ACP and Project permissions
 test("TOS binding drafts expose credential references, preserve omitted bindings and reject identity changes", async () => {
   const f = await fixtureConfig();
   try {
-    const binding = { kind: "data", factory: "memsphere/tos", model: "file.json", config: { region: "cn-beijing", endpoint: "tos-cn-beijing.volces.com", bucket: "test-bucket", prefix: "records/", mode: "revision", credentials: { source: "settings", id: "test" } } };
+    const binding = { kind: "payload", factory: "memsphere/tos", model: "file.json", config: { region: "cn-beijing", endpoint: "tos-cn-beijing.volces.com", bucket: "test-bucket", prefix: "records/", mode: "revision", credentials: { source: "settings", id: "test" } } };
     await writeFile(f.configPath, JSON.stringify({ ...f.projectDocument.raw, dataStores: { images: binding } }));
     const document = await readProjectConfigDocument(f.configPath, f.resolved);
     const draft = editableProjectConfigDraft(document);

@@ -144,7 +144,7 @@ test("full JSON editing preserves unknown keys and requires confirmation before 
 });
 
 test("a missing matching Store explains preparation without changing the saved target",async t=>{
- const {origin,project,f}=await appSettingsServer(t,"127.0.0.1",true);await removeBusinessStore({},f.root,"first");await removeBusinessStore({},f.root,"second");const browser=await browserScope();t.after(()=>browser.close());const page=await browser.newPage();await page.goto(`${origin}/projects/test-project/settings/apps?app=example.app`);await page.getByText(/请先在当前 Project 登记符合所需模型和类型的 Store/).waitFor();assert.equal(await page.getByLabel("记录 Store",{exact:true}).isDisabled(),true);await page.getByText("用途：records · 模型：record.json · 类型：ValueStore",{exact:true}).waitFor();assert.equal((await readAppSettings(project,"example.app")).config.store,"first");
+ const {origin,project,f}=await appSettingsServer(t,"127.0.0.1",true);await removeBusinessStore({},f.root,"first");await removeBusinessStore({},f.root,"second");const browser=await browserScope();t.after(()=>browser.close());const page=await browser.newPage();await page.goto(`${origin}/projects/test-project/settings/apps?app=example.app`);await page.getByText(/请先在当前 Project 登记符合所需模型和类型的 Store/).waitFor();assert.equal(await page.getByLabel("记录 Store",{exact:true}).isDisabled(),true);await page.getByText("用途：records · 模型：record.json · 类型：EntityStore",{exact:true}).waitFor();assert.equal((await readAppSettings(project,"example.app")).config.store,"first");
 });
 
 for (const action of ["validate", "save"] as const) test(`real HTTP ${action} locks public controls and SDK until the response is released`,async t=>{
@@ -280,7 +280,7 @@ for (const custom of [false,true]) test(`${custom?"custom":"generic"} Store fiel
     const browser=await browserScope();t.after(()=>browser.close());const page=await browser.newPage();
     await page.goto(`${origin}/projects/test-project/settings/apps?app=example.app`);
     const store=page.getByLabel(custom?"记录 Store":"records",{exact:true});
-    await page.getByText("用途：records · 模型：record.json · 类型：ValueStore",{exact:true}).waitFor({timeout:10000});
+    await page.getByText("用途：records · 模型：record.json · 类型：EntityStore",{exact:true}).waitFor({timeout:10000});
     assert.equal(await store.isDisabled(),false);
     assert.equal(await store.getAttribute("required"),"");
     assert.deepEqual(await store.locator("option").allTextContents(),["请选择","first"]);
@@ -592,7 +592,7 @@ test("custom readOnly settings retain their original disabled controls and omit 
     await page.goto(`${origin}/projects/test-project/settings/apps?app=example.app`);
     await page.getByText("App 自定义分组",{exact:true}).waitFor();
     const name=page.getByLabel("名称",{exact:true});assert.equal(await name.isDisabled(),true);assert.equal(await name.inputValue(),"A");
-    await page.getByText("用途：records · 模型：record.json · 类型：ValueStore",{exact:true}).waitFor();
+    await page.getByText("用途：records · 模型：record.json · 类型：EntityStore",{exact:true}).waitFor();
     assert.equal(await page.getByLabel("记录 Store",{exact:true}).isDisabled(),true);
     for(const label of ["保存配置","取消修改","校验"])assert.equal(await page.getByRole("button",{name:label,exact:true}).count(),0);
     assert.equal((await readAppSettings(project,"example.app")).config.name,"A");

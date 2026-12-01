@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import type { ValueStore } from "../../src/data/api/value-store.js";
+import type { EntityStore } from "../../src/data/api/entity-store.js";
 
 /** Shared logical contract; native durability/permissions remain adapter integration tests. */
-export function valueStoreContract(name: string, fixture: (t: TestContext) => Promise<{ store: ValueStore; reopen: () => Promise<ValueStore> }>) {
+export function entityStoreContract(name: string, fixture: (t: TestContext) => Promise<{ store: EntityStore; reopen: () => Promise<EntityStore> }>) {
   test(`${name}: independent handles enforce create uniqueness`, async t => {
     const { store, reopen } = await fixture(t), second = await reopen();
     await store.create({}, "item", { name: "first" });

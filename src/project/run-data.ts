@@ -2,9 +2,9 @@ import { dirname, join, resolve } from "node:path";
 import { readFile } from "node:fs/promises";
 import type { Context } from "../data/api/context.js";
 import type { DataManager } from "../data/api/data-manager.js";
-import type { DataStore } from "../data/api/data-store.js";
+import type { PayloadStore } from "../data/api/payload-store.js";
 import { Config } from "../data/api/config.js";
-import { filesystemDataStoreExtension } from "../data/extensions/filesystem-datastore/index.js";
+import { filesystemPayloadStoreExtension } from "../data/extensions/filesystem-payloadstore/index.js";
 import { rawExtension } from "../data/extensions/raw/index.js";
 import { bytesContent, readAll } from "../data/extensions/shared/payload.js";
 import { DefaultDataExtensionRegistry } from "../data/management/extension-registry.js";
@@ -20,21 +20,21 @@ export const runDataModels = Object.freeze({
   activitySnapshot: "memsphere/run/agent-activity-snapshot.json"
 });
 /** Persisted ContentRef addresses are independent of model identities. */
-export const runDataStoreIds = Object.freeze({
+export const runPayloadStoreIds = Object.freeze({
   artifact: "memsphere/run/artifact", memory: "memsphere/run/memory-snapshot-file",
   activityLog: "memsphere/run/agent-activity-log", activitySnapshot: "memsphere/run/agent-activity-snapshot"
 });
 export type RunDataKind = keyof typeof runDataModels;
 export type RunDataArea = "current" | "archive";
 
-const extensions = new DefaultDataExtensionRegistry([rawExtension, filesystemDataStoreExtension]);
+const extensions = new DefaultDataExtensionRegistry([rawExtension, filesystemPayloadStoreExtension]);
 const hosts = new Map<string, { manager: DataManager; area: RunDataArea; archiveRoot: string; projectKey?: string }>();
 
 /** The same definitions used by Run assembly and the Project model catalog. */
 export function runModelBindings() {
   const ids = new Set<string>(Object.values(runDataModels));
   return readBundledSystemModels().filter(entry => ids.has(entry.registration.modelRef)).map(entry => ({ model: {
-    data: { id: entry.registration.modelRef, model: entry.metaModel, payload: { contentType: "application/json", content: bytesContent(Buffer.from(entry.source)) } },
+    payloadRecord: { id: entry.registration.modelRef, model: entry.metaModel, payload: { contentType: "application/json", content: bytesContent(Buffer.from(entry.source)) } },
     definition: entry.definition
   } }));
 }
@@ -54,9 +54,9 @@ export function prepareRunData(input: { runsRoot: string; archiveRoot: string; m
     extensions,
     models: runModelBindings(),
     stores: Object.entries(runDataModels).flatMap(([kind, model]) => (["current", "archive"] as const).map((area) => ({
-      id: `${runDataStoreIds[kind as RunDataKind]}/${area}`,
+      id: `${runPayloadStoreIds[kind as RunDataKind]}/${area}`,
       model,
-      kind: "DataStore" as const,
+      kind: "PayloadStore" as const,
       factory: "memsphere/filesystem",
       config: new Config({
         directory: area === "current" ? runsRoot : join(archiveRoot, "runs"),
@@ -142,18 +142,18 @@ async function implicitProjectInput(root: string): Promise<ProjectModelInput | u
   return snapshotProjectInput({ root, modelsDirectory: config.modelsDirectory, modelRegistration: config.modelRegistration });
 }
 
-export async function runDataStore(root: string, kind: RunDataKind): Promise<DataStore> {
+export async function runPayloadStore(root: string, kind: RunDataKind): Promise<PayloadStore> {
   const key = resolve(root);
   if (!hosts.has(key)) prepareRunData({ runsRoot: key, archiveRoot: join(dirname(key), "archives") });
   const host = hosts.get(key)!;
-  const store = await host.manager.getStore({}, `${runDataStoreIds[kind]}/${host.area}`);
-  if (store.kind !== "DataStore") throw new Error(`Run content requires a DataStore: ${store.id}`);
+  const store = await host.manager.getStore({}, `${runPayloadStoreIds[kind]}/${host.area}`);
+  if (store.kind !== "PayloadStore") throw new Error(`Run content requires a PayloadStore: ${store.id}`);
   return store;
 }
 
 export async function readRunContent(root: string, kind: RunDataKind, id: string): Promise<Buffer | undefined> {
-  const stored = await (await runDataStore(root, kind)).get({}, id);
-  return stored && !stored.deleted ? Buffer.from(await readAll({}, stored.data.payload.content)) : undefined;
+  const stored = await (await runPayloadStore(root, kind)).get({}, id);
+  return stored && !stored.deleted ? Buffer.from(await readAll({}, stored.payloadRecord.payload.content)) : undefined;
 }
 
 export async function requireRunContent(root: string, kind: RunDataKind, id: string): Promise<Buffer> {
@@ -164,12 +164,12 @@ export async function requireRunContent(root: string, kind: RunDataKind, id: str
 
 /** Business-level replacement, not a change to Store create/update semantics. */
 export async function saveRunContent(root: string, kind: RunDataKind, id: string, contentType: string, bytes: Uint8Array, mode: "create" | "replace" = "replace"): Promise<void> {
-  const store = await runDataStore(root, kind);
+  const store = await runPayloadStore(root, kind);
   const data = { id, model: store.model, payload: { contentType, content: bytesContent(bytes) } };
   if (mode === "create" || !await store.has({}, id)) await store.create({}, data);
   else await store.update({}, data);
 }
 
 export async function deleteRunContent(root: string, kind: RunDataKind, id: string): Promise<void> {
-  await (await runDataStore(root, kind)).delete({}, id);
+  await (await runPayloadStore(root, kind)).delete({}, id);
 }

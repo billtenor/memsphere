@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Config } from "../src/data/api/config.js";
-import { parseTosConfig, parseTosConnectionConfig } from "../src/data/extensions/tos-datastore/config.js";
+import { parseTosConfig, parseTosConnectionConfig } from "../src/data/extensions/tos-payloadstore/config.js";
 const base = { region: "cn-beijing", endpoint: "tos-cn-beijing.volces.com", bucket: "test-bucket", prefix: "values/", credentials: { source: "settings", id: "test" } };
 test("TOS timeout fields are optional positive milliseconds for both Factory configurations", () => {
   assert.equal(parseTosConnectionConfig(new Config(base)).dataTimeoutMs, undefined);

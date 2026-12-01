@@ -5,14 +5,14 @@ import { join } from "node:path";
 import test from "node:test";
 import { Config } from "../../../src/data/api/config.js";
 import type { ModelRuntime } from "../../../src/data/api/model-runtime.js";
-import type { ValueStore } from "../../../src/data/api/value-store.js";
-import { FILESYSTEM_JSON_METADATA_DIRECTORY, FilesystemJsonValueStoreFactory } from "../../../src/data/extensions/filesystem-json-valuestore/index.js";
+import type { EntityStore } from "../../../src/data/api/entity-store.js";
+import { FILESYSTEM_JSON_METADATA_DIRECTORY, FilesystemJsonEntityStoreFactory } from "../../../src/data/extensions/filesystem-json-entitystore/index.js";
 import { JSON_SCHEMA_DRAFT_07, JsonSchemaModelRuntimeFactory } from "../../../src/data/extensions/json-schema/index.js";
 import { bytesContent } from "../../../src/data/extensions/shared/payload.js";
 import { withRecordLock } from "../../../src/data/extensions/shared/filesystem.js";
 import { createPlainRuntime } from "../../../src/data/extensions/shared/reflection.js";
 
-test("hierarchical ValueStore IDs preserve full paths, CAS and deleted revisions independently", async () => {
+test("hierarchical EntityStore IDs preserve full paths, CAS and deleted revisions independently", async () => {
   await withStore(async (store, directory, runtime) => {
     const value = { name: "nested", count: 1 };
     await store.create({}, "run-a/artifact", value);
@@ -25,7 +25,7 @@ test("hierarchical ValueStore IDs preserve full paths, CAS and deleted revisions
     assert.equal((await store.create({}, "run-a/artifact", value)).revision, "3");
     await assert.rejects(store.delete({}, "run-a/artifact", { expectedRevision: "1" }), { code: "REVISION_CONFLICT" });
     assert.equal((await store.get({}, "run-b/artifact"))!.revision, "1");
-    const reopened = await new FilesystemJsonValueStoreFactory().openExisting({}, STORE_ID, runtime, new Config({ directory }));
+    const reopened = await new FilesystemJsonEntityStoreFactory().openExisting({}, STORE_ID, runtime, new Config({ directory }));
     assert.equal((await reopened.get({}, "run-a/artifact"))!.revision, "3");
   });
 });
@@ -63,7 +63,7 @@ async function makeRuntime(): Promise<ModelRuntime> {
     additionalProperties: false
   };
   return new JsonSchemaModelRuntimeFactory().createRuntime({}, {
-    data: {
+    payloadRecord: {
       id: MODEL,
       model: JSON_SCHEMA_DRAFT_07,
       payload: { contentType: "application/json", content: bytesContent(new TextEncoder().encode(JSON.stringify(definition))) }
@@ -72,20 +72,20 @@ async function makeRuntime(): Promise<ModelRuntime> {
   }, { get: () => undefined, register() { throw new Error("unexpected runtime registration"); } });
 }
 
-async function withStore(action: (store: ValueStore, directory: string, runtime: ModelRuntime) => Promise<void>): Promise<void> {
+async function withStore(action: (store: EntityStore, directory: string, runtime: ModelRuntime) => Promise<void>): Promise<void> {
   const directory = await mkdtemp(join(tmpdir(), "memsphere-filesystem-json-value-"));
   try {
     const runtime = await makeRuntime();
-    const store = await new FilesystemJsonValueStoreFactory().createStore({}, STORE_ID, runtime, new Config({ directory }));
+    const store = await new FilesystemJsonEntityStoreFactory().createStore({}, STORE_ID, runtime, new Config({ directory }));
     await action(store, directory, runtime);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
 }
 
-test("filesystem JSON ValueStore persists raw values, metadata and exact JSON across reopening", async () => {
+test("filesystem JSON EntityStore persists raw values, metadata and exact JSON across reopening", async () => {
   await withStore(async (store, directory, runtime) => {
-    assert.equal(store.kind, "ValueStore");
+    assert.equal(store.kind, "EntityStore");
     assert.equal(store.id, STORE_ID);
     assert.equal(store.model, MODEL);
     assert.equal("contentStore" in store, false);
@@ -100,7 +100,7 @@ test("filesystem JSON ValueStore persists raw values, metadata and exact JSON ac
     assert.equal(created.updatedAt, created.createdAt);
     assert.equal("createdBy" in created, false);
     assert.equal("updatedBy" in created, false);
-    assert.equal("data" in created, false);
+    assert.equal("payloadRecord" in created, false);
     runtime.reflect(created.value);
     const text = await readFile(join(directory, "item.json"), "utf8");
     assert.equal(text, `${JSON.stringify({ ...created, revision: Number(created.revision) }, null, 2)}\n`);
@@ -116,7 +116,7 @@ test("filesystem JSON ValueStore persists raw values, metadata and exact JSON ac
     assert.equal(updated.revision, "2");
     assert.equal(updated.createdAt, created.createdAt);
     assert.equal("tags" in (updated.value as object), false);
-    const reopened = await new FilesystemJsonValueStoreFactory().createStore({}, STORE_ID, runtime, new Config({ directory }));
+    const reopened = await new FilesystemJsonEntityStoreFactory().createStore({}, STORE_ID, runtime, new Config({ directory }));
     assert.deepEqual(await reopened.get({}, "item"), updated);
     assert.deepEqual(created.value, value);
     await assert.rejects(reopened.delete({}, "item", { expectedRevision: "1" }), /revision conflict/);
@@ -128,7 +128,7 @@ test("filesystem JSON ValueStore persists raw values, metadata and exact JSON ac
   });
 });
 
-test("filesystem JSON ValueStore snapshots before awaiting and never stores caller or returned references", async () => {
+test("filesystem JSON EntityStore snapshots before awaiting and never stores caller or returned references", async () => {
   await withStore(async (store) => {
     const value = { name: "original", count: 1, tags: ["before"], details: { active: true } };
     const pending = store.create({}, "snapshot", value);
@@ -152,7 +152,7 @@ test("filesystem JSON ValueStore snapshots before awaiting and never stores call
   });
 });
 
-test("filesystem JSON ValueStore enforces complete runtime validation before writing and during reads", async () => {
+test("filesystem JSON EntityStore enforces complete runtime validation before writing and during reads", async () => {
   await withStore(async (store, directory) => {
     const value = { name: "valid", count: 1 };
     await store.create({}, "kept", value);
@@ -180,17 +180,17 @@ test("filesystem JSON ValueStore enforces complete runtime validation before wri
   });
 });
 
-test("filesystem JSON ValueStore rejects unsupported JSON values and descriptors without changing records", async () => {
+test("filesystem JSON EntityStore rejects unsupported JSON values and descriptors without changing records", async () => {
   await withStore(async (_store, directory) => {
     const runtime = createPlainRuntime({ id: "loose-json.json", root: { kind: "object", fields: [], field: () => undefined } });
-    const store = await new FilesystemJsonValueStoreFactory().createStore({}, STORE_ID, runtime, new Config({ directory }));
+    const store = await new FilesystemJsonEntityStoreFactory().createStore({}, STORE_ID, runtime, new Config({ directory }));
     await store.create({}, "kept", { valid: true });
     const before = await readFile(join(directory, "kept.json"));
     await assert.rejects(store.update({}, "kept", { value: 1n }), /JSON/);
     assert.deepEqual((await store.get({}, "kept"))!.value, { valid: true });
     assert.equal((await store.get({}, "kept"))!.revision, "1");
     assert.deepEqual(await readFile(join(directory, "kept.json")), before);
-    const unsupported = await new FilesystemJsonValueStoreFactory().createStore({}, "unsupported-store",
+    const unsupported = await new FilesystemJsonEntityStoreFactory().createStore({}, "unsupported-store",
       createPlainRuntime({ id: "unsupported.json", root: { kind: "scalar", scalar: "bigint" } }), new Config({ directory }));
     await assert.rejects(unsupported.create({}, "missing", 1n), /JSON does not support/);
     assert.equal(await unsupported.has({}, "missing"), false);
@@ -198,10 +198,10 @@ test("filesystem JSON ValueStore rejects unsupported JSON values and descriptors
   });
 });
 
-test("filesystem JSON ValueStore validates unknown nested numbers on detached reads without normalizing records", async () => {
+test("filesystem JSON EntityStore validates unknown nested numbers on detached reads without normalizing records", async () => {
   await withStore(async (_store, directory) => {
     const runtime = createPlainRuntime({ id: "loose-json.json", root: { kind: "object", fields: [], field: () => undefined } });
-    const store = await new FilesystemJsonValueStoreFactory().createStore({}, STORE_ID, runtime, new Config({ directory }));
+    const store = await new FilesystemJsonEntityStoreFactory().createStore({}, STORE_ID, runtime, new Config({ directory }));
     const path = join(directory, "edited.json");
     for (const literal of ["-0", "-0.0", "1e999", "9007199254740993", "-9007199254740993"]) {
       const source = `{"id":"edited","revision":1,"createdAt":1,"updatedAt":1,"value":{"unknown":[{"number":${literal}}]}}`;
@@ -218,14 +218,14 @@ test("filesystem JSON ValueStore validates unknown nested numbers on detached re
   });
 });
 
-test("filesystem JSON ValueStore rejects a runtime-incompatible round trip before publication", async () => {
+test("filesystem JSON EntityStore rejects a runtime-incompatible round trip before publication", async () => {
   await withStore(async (_store, directory) => {
     const runtime = createPlainRuntime({ id: "null-prototype-only.json", root: { kind: "object", fields: [], field: () => undefined } }, {
       validate(value) {
         if (Object.getPrototypeOf(value) !== null) throw new Error("Only null-prototype values accepted");
       }
     });
-    const store = await new FilesystemJsonValueStoreFactory().createStore({}, STORE_ID, runtime, new Config({ directory }));
+    const store = await new FilesystemJsonEntityStoreFactory().createStore({}, STORE_ID, runtime, new Config({ directory }));
     const value = Object.assign(Object.create(null) as object, { value: true });
     runtime.reflect(value);
     await assert.rejects(store.create({}, "incompatible", value), /Only null-prototype/);
@@ -233,9 +233,9 @@ test("filesystem JSON ValueStore rejects a runtime-incompatible round trip befor
   });
 });
 
-test("filesystem JSON ValueStore shares per-record atomic CAS and pagination across same-realm Store instances", async () => {
+test("filesystem JSON EntityStore shares per-record atomic CAS and pagination across same-realm Store instances", async () => {
   await withStore(async (first, directory, runtime) => {
-    const second = await new FilesystemJsonValueStoreFactory().createStore({}, STORE_ID, runtime, new Config({ directory }));
+    const second = await new FilesystemJsonEntityStoreFactory().createStore({}, STORE_ID, runtime, new Config({ directory }));
     const creates = await Promise.allSettled([
       first.create({}, "a", { name: "first", count: 1 }),
       second.create({}, "a", { name: "second", count: 2 })
@@ -262,7 +262,7 @@ test("filesystem JSON ValueStore shares per-record atomic CAS and pagination acr
   });
 });
 
-test("filesystem JSON ValueStore respects cancellation and portable configuration/ID validation", async () => {
+test("filesystem JSON EntityStore respects cancellation and portable configuration/ID validation", async () => {
   await withStore(async (store, directory, runtime) => {
     const value = { name: "valid", count: 1 };
     await store.create({}, "kept", value);
@@ -278,13 +278,13 @@ test("filesystem JSON ValueStore respects cancellation and portable configuratio
     await assert.rejects(store.list(aborted), { name: "AbortError" });
     await assert.rejects(store.delete(aborted, "kept"), { name: "AbortError" });
     await assert.rejects(store.create(aborted, "missing", value), { name: "AbortError" });
-    await assert.rejects(new FilesystemJsonValueStoreFactory().createStore(aborted, STORE_ID, runtime, new Config({ directory })), { name: "AbortError" });
+    await assert.rejects(new FilesystemJsonEntityStoreFactory().createStore(aborted, STORE_ID, runtime, new Config({ directory })), { name: "AbortError" });
     await assert.rejects(store.create({}, "", value));
-    await assert.rejects(new FilesystemJsonValueStoreFactory().createStore({}, STORE_ID, runtime, new Config({})), /directory/);
-    await assert.rejects(new FilesystemJsonValueStoreFactory().createStore({}, STORE_ID, runtime, new Config({ directory, lockTimeoutMs: 0 })), /lockTimeoutMs/);
-    await assert.rejects(new FilesystemJsonValueStoreFactory().createStore({}, STORE_ID, runtime, new Config({ directory, contentTypeExtensions: {} })), /contentTypeExtensions/);
+    await assert.rejects(new FilesystemJsonEntityStoreFactory().createStore({}, STORE_ID, runtime, new Config({})), /directory/);
+    await assert.rejects(new FilesystemJsonEntityStoreFactory().createStore({}, STORE_ID, runtime, new Config({ directory, lockTimeoutMs: 0 })), /lockTimeoutMs/);
+    await assert.rejects(new FilesystemJsonEntityStoreFactory().createStore({}, STORE_ID, runtime, new Config({ directory, contentTypeExtensions: {} })), /contentTypeExtensions/);
     for (const id of ["", " ", undefined as unknown as string]) {
-      await assert.rejects(new FilesystemJsonValueStoreFactory().createStore({}, id, runtime, new Config({ directory })), /store id/i);
+      await assert.rejects(new FilesystemJsonEntityStoreFactory().createStore({}, id, runtime, new Config({ directory })), /store id/i);
     }
     const beforeInvalidIds = (await readdir(directory)).sort();
     for (const id of ["../outside", "nested/CON/item"]) {
@@ -307,9 +307,9 @@ test("filesystem JSON ValueStore respects cancellation and portable configuratio
   });
 });
 
-test("filesystem JSON ValueStore identity is logical and pagination does not cross Store IDs", async () => {
+test("filesystem JSON EntityStore identity is logical and pagination does not cross Store IDs", async () => {
   await withStore(async (first, directory, runtime) => {
-    const second = await new FilesystemJsonValueStoreFactory().createStore({}, "another/store", runtime, new Config({ directory }));
+    const second = await new FilesystemJsonEntityStoreFactory().createStore({}, "another/store", runtime, new Config({ directory }));
     assert.equal(second.id, "another/store");
     assert.equal(second.model, first.model);
     for (const id of ["a", "b"]) await first.create({}, id, { name: id, count: 0 });
@@ -321,7 +321,7 @@ test("filesystem JSON ValueStore identity is logical and pagination does not cro
   });
 });
 
-test("filesystem JSON ValueStore snapshots mutable update and delete revision options", async () => {
+test("filesystem JSON EntityStore snapshots mutable update and delete revision options", async () => {
   await withStore(async (store) => {
     const original = { name: "original", count: 1 };
     await store.create({}, "kept", original);
@@ -346,7 +346,7 @@ test("filesystem JSON ValueStore snapshots mutable update and delete revision op
   });
 });
 
-test("filesystem JSON ValueStore rejects malformed metadata and filename/id disagreement", async () => {
+test("filesystem JSON EntityStore rejects malformed metadata and filename/id disagreement", async () => {
   await withStore(async (store, directory) => {
     const record = { id: "edited", revision: 1, createdAt: 1, updatedAt: 1, value: { name: "valid", count: 1 } };
     const path = join(directory, "edited.json");
@@ -375,7 +375,7 @@ test("filesystem JSON ValueStore rejects malformed metadata and filename/id disa
   });
 });
 
-test("filesystem JSON ValueStore preserves creator but does not attribute an update to an earlier updater", async () => {
+test("filesystem JSON EntityStore preserves creator but does not attribute an update to an earlier updater", async () => {
   await withStore(async (store, directory) => {
     for (const [id, creator] of [["created-by-id", "user-1"], ["created-by-null", null]] as const) {
       const record = {
@@ -394,10 +394,10 @@ test("filesystem JSON ValueStore preserves creator but does not attribute an upd
   });
 });
 
-test("filesystem JSON ValueStore preserves dangerous business keys without invoking getters or JSON hooks", async () => {
+test("filesystem JSON EntityStore preserves dangerous business keys without invoking getters or JSON hooks", async () => {
   await withStore(async (_store, directory) => {
     const runtime = createPlainRuntime({ id: "opaque-fields.json", root: { kind: "object", fields: [], field: () => undefined } });
-    const store = await new FilesystemJsonValueStoreFactory().createStore({}, STORE_ID, runtime, new Config({ directory }));
+    const store = await new FilesystemJsonEntityStoreFactory().createStore({}, STORE_ID, runtime, new Config({ directory }));
     const value: unknown = JSON.parse('{"__proto__":{"polluted":true},"constructor":1,"toJSON":"ordinary field","nested":{"value":true}}');
     const stored = await store.create({}, "safe", value);
     assert.deepEqual(stored.value, value);
@@ -415,10 +415,10 @@ test("filesystem JSON ValueStore preserves dangerous business keys without invok
   });
 });
 
-test("filesystem JSON ValueStore uses filename-only lists and portable case collision checks", async () => {
+test("filesystem JSON EntityStore uses filename-only lists and portable case collision checks", async () => {
   await withStore(async (store, directory) => {
     await writeFile(join(directory, "invalid-content.json"), "not JSON");
-    await writeFile(join(directory, "notes.txt"), "not a ValueStore record");
+    await writeFile(join(directory, "notes.txt"), "not a EntityStore record");
     assert.deepEqual(await store.list({}), { items: [{ id: "invalid-content" }] });
     await assert.rejects(store.get({}, "invalid-content"), SyntaxError);
     await store.create({}, "Order", { name: "upper", count: 1 });
@@ -427,7 +427,7 @@ test("filesystem JSON ValueStore uses filename-only lists and portable case coll
   });
 });
 
-test("filesystem JSON ValueStore lock is only per record and a canceled waiter never publishes", async () => {
+test("filesystem JSON EntityStore lock is only per record and a canceled waiter never publishes", async () => {
   await withStore(async (store, directory) => {
     const value = { name: "original", count: 1 };
     await store.create({}, "busy", value);
@@ -502,7 +502,7 @@ test("public revisions are strings while legacy disk counters stay numeric", asy
     const saved = await store.update({}, "legacy", { name: "new", count: 1 }, { expectedRevision: read!.revision });
     assert.equal(saved.revision, "42");
     assert.equal(JSON.parse(await readFile(path, "utf8")).revision, 42);
-    const reopened = await new FilesystemJsonValueStoreFactory().openExisting({}, STORE_ID, runtime, new Config({ directory }));
+    const reopened = await new FilesystemJsonEntityStoreFactory().openExisting({}, STORE_ID, runtime, new Config({ directory }));
     assert.equal((await reopened.get({}, "legacy"))!.revision, "42");
     await reopened.delete({}, "legacy", { expectedRevision: "42" });
     assert.equal((await store.create({}, "legacy", { name: "recreated", count: 0 })).revision, "43");

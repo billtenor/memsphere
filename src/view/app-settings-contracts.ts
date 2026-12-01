@@ -25,7 +25,7 @@ export interface AppSettingsStoreChoices {
     readonly key: string;
     readonly configKey: string;
     readonly model: string;
-    readonly kind: "ValueStore" | "DataStore";
+    readonly kind: "EntityStore" | "PayloadStore";
     readonly candidates: readonly string[];
     readonly diagnostic?: string;
     readonly storeId?: unknown;

@@ -94,7 +94,7 @@ test("Legacy cleanup rejects unrecognized package identities without deleting ca
   }
 }));
 
-test("Market source is shipped as catalog assets; import binds the independent model DataStore and repeated import preserves records", async () => fixture(async (root) => {
+test("Market source is shipped as catalog assets; import binds the independent model PayloadStore and repeated import preserves records", async () => fixture(async (root) => {
   const pack = listModelMarket()[0]!;
   assert.equal(pack.id, packageId);
   const before = await createProjectModelHost({}, { root });

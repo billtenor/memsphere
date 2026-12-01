@@ -61,7 +61,7 @@ export function upgradeContextControlOutputs(root: string, hooks: ModelOperation
       const oldSource = (await host.source(asset.id)).source;
       const oldModel = await checkModelDefinition({}, { modelRef: asset.id, source: oldSource, definition: JSON.parse(oldSource.replace(/^\uFEFF/, "")) });
       const opened = await openBusinessStore({}, root, storeId(asset.entity), { runtime: oldModel.runtime! });
-      if (opened.store.kind !== "ValueStore") throw failure("STORE_INCOMPATIBLE", `Expected ValueStore: ${asset.id}`);
+      if (opened.store.kind !== "EntityStore") throw failure("STORE_INCOMPATIBLE", `Expected EntityStore: ${asset.id}`);
       const { runtime } = await checkModelDefinition({}, { modelRef: asset.id, definition: asset.definition, source: asset.source });
       let cursor: string | undefined;
       do {
@@ -106,7 +106,7 @@ export function upgradeContextControlOutputs(root: string, hooks: ModelOperation
       } while (cursor);
       const runs = await service.listRuns();
       const opened = { store: service.stores.run, binding: config.dataStores![storeId("run")]!, directory: (await getBusinessBinding(root, storeId("run"))).directory };
-      if (opened.store.kind !== "ValueStore" || opened.binding.factory !== "memsphere/filesystem-json") throw failure("UNSUPPORTED_CAPABILITY", "This upgrade requires filesystem-json");
+      if (opened.store.kind !== "EntityStore" || opened.binding.factory !== "memsphere/filesystem-json") throw failure("UNSUPPORTED_CAPABILITY", "This upgrade requires filesystem-json");
       const asset = assets.find(a => a.entity === "run")!;
       const { runtime } = await checkModelDefinition({}, { modelRef: asset.id, definition: asset.definition, source: asset.source });
       for (const run of runs) {

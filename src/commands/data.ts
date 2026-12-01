@@ -6,8 +6,8 @@ import { z } from "zod";
 import { encodeJsonChunks } from "../data/extensions/json-serializer/streaming.js";
 import { Command, Option } from "commander";
 import { readConfig } from "../config.js";
-import { assertEtag } from "../data/extensions/tos-datastore/revision.js";
-import { validateTosWriteOptions } from "../data/extensions/tos-datastore/write-policy.js";
+import { assertEtag } from "../data/extensions/tos-payloadstore/revision.js";
+import { validateTosWriteOptions } from "../data/extensions/tos-payloadstore/write-policy.js";
 import { getBusinessBinding, openBusinessStore, serviceError } from "../project/business-stores.js";
 import { listData, readDataOutcome, hasData, writeData, upsertData, deleteData, editData, validateData, exportData } from "../project/data-service.js";
 import { addCliOutput, cliCommand, commandFromContract, registerResultAction, commandFacts, completedCliProtocol, cliLocale, CliOutputError, escapeDisplayControls, inline, validateCommandResult, type CliFormat } from "./output.js";
@@ -54,7 +54,7 @@ export function registerDataCommands(program: Command) {
         id: result.id, modelRef: result.modelRef, exists: result.exists }));
     });
   for (const operation of ["create", "update"] as const) {
-    const command = stored(valueInput(data.command(`${operation} <id>`)).option("--payload-file <path|->", "Raw bytes; DataStore only")
+    const command = stored(valueInput(data.command(`${operation} <id>`)).option("--payload-file <path|->", "Raw bytes; PayloadStore only")
       .option("--content-type <mime>", "MIME for raw Payload input").option("--dry-run"));
     if (operation === "update") command.option("--expected-revision <revision>", "Require the current record revision");
     registerResultAction(command, async (id, options) => {
@@ -65,8 +65,8 @@ export function registerDataCommands(program: Command) {
       else if (binding.factory === "memsphere/tos-json" && expectedRevision !== undefined) {
         try { assertEtag(expectedRevision); } catch { throw serviceError("INVALID_ARGUMENT", "Expected a single Store revision"); }
       }
-      else if (expectedRevision !== undefined && binding.kind === "data") throw serviceError("UNSUPPORTED_CAPABILITY", "Store has no conditional-write capability");
-      const input = await readDataInput(options, binding.kind === "data", binding.factory === "memsphere/tos-json");
+      else if (expectedRevision !== undefined && binding.kind === "payload") throw serviceError("UNSUPPORTED_CAPABILITY", "Store has no conditional-write capability");
+      const input = await readDataInput(options, binding.kind === "payload", binding.factory === "memsphere/tos-json");
       const result = await writeData({}, config.scopeRoot, options.store, id, operation, input, { expectedRevision, dryRun: options.dryRun });
       return dataWriteFacts("data " + operation, config.project?.name, options.store, result);
     });
@@ -87,7 +87,7 @@ export function registerDataCommands(program: Command) {
       if ((options.patch === undefined) === (options.patchFile === undefined)) throw serviceError("INVALID_ARGUMENT", "Provide exactly one patch or patch-file");
       const expectedRevision = parseRevision(options.expectedRevision); const config = await readConfig();
       const opened = await openBusinessStore({}, config.scopeRoot, options.store);
-      if (opened.store.kind !== "ValueStore") throw serviceError("UNSUPPORTED_CAPABILITY", "edit requires a conditional-write ValueStore");
+      if (opened.store.kind !== "EntityStore") throw serviceError("UNSUPPORTED_CAPABILITY", "edit requires a conditional-write EntityStore");
       const patch = options.patch !== undefined ? parseJsonInput(options.patch) : opened.binding.factory === "memsphere/tos-json" ? await readJsonInput(options.patchFile) : parseJsonInput(await readInputText(options.patchFile));
       const result = await editData({}, config.scopeRoot, options.store, id, patch, { expectedRevision, dryRun: options.dryRun });
       return dataWriteFacts("data edit", config.project?.name, options.store, result);

@@ -8,7 +8,7 @@ import { openContextControl } from "../src/project/context-control.js";
 import { createContextRunReader } from "../src/project/context-run-summaries.js";
 import { contextRunSummary } from "../src/context_control/view.js";
 import { textContent } from "../src/context_control/types.js";
-import { FilesystemJsonValueStoreFactory } from "../src/data/extensions/filesystem-json-valuestore/index.js";
+import { FilesystemJsonEntityStoreFactory } from "../src/data/extensions/filesystem-json-entitystore/index.js";
 import { createBusinessStore, removeBusinessStore } from "../src/project/business-stores.js";
 import { mutateModel } from "../src/project/model-service.js";
 
@@ -18,8 +18,8 @@ test("list summaries read only Run records, include all pages and reuse unchange
   await service.report(a.id, { name: "result", content: textContent("body") });
   const before = await service.stores.run.get({}, a.id);
   const opened: string[] = [], reads: string[] = [];
-  const original = FilesystemJsonValueStoreFactory.prototype.openExisting;
-  t.mock.method(FilesystemJsonValueStoreFactory.prototype, "openExisting", async function(this: FilesystemJsonValueStoreFactory, ...args: Parameters<typeof original>) {
+  const original = FilesystemJsonEntityStoreFactory.prototype.openExisting;
+  t.mock.method(FilesystemJsonEntityStoreFactory.prototype, "openExisting", async function(this: FilesystemJsonEntityStoreFactory, ...args: Parameters<typeof original>) {
     if (!args[1].startsWith("context_control/")) return original.apply(this, args);
     opened.push(args[1]);
     assert.equal(args[1], "context_control/runs", "basic lists must not open child Stores");
@@ -66,8 +66,8 @@ test("View can isolate a corrupt Run using only the Run Store while configuratio
   const healthy = await service.start("healthy"), other = await service.start("other"), broken = await service.start("broken");
   const before = await service.stores.run.get({}, healthy.id);
   await writeFile(join(f.root, "data/context_control/runs", `${broken.id}.json`), "broken JSON");
-  const original = FilesystemJsonValueStoreFactory.prototype.openExisting;
-  t.mock.method(FilesystemJsonValueStoreFactory.prototype, "openExisting", async function(this: FilesystemJsonValueStoreFactory, ...args: Parameters<typeof original>) {
+  const original = FilesystemJsonEntityStoreFactory.prototype.openExisting;
+  t.mock.method(FilesystemJsonEntityStoreFactory.prototype, "openExisting", async function(this: FilesystemJsonEntityStoreFactory, ...args: Parameters<typeof original>) {
     if (args[1].startsWith("context_control/")) assert.equal(args[1], "context_control/runs");
     return original.apply(this, args);
   });
@@ -88,7 +88,7 @@ test("cached Run resources follow binding removal and replacement without a mode
   assert.equal((await read())[0].id, old.id);
   await removeBusinessStore({}, f.root, "context_control/runs");
   await assert.rejects(read(), { code: "INITIALIZATION_INCOMPLETE" });
-  await createBusinessStore({}, f.root, "context_control/runs", { kind: "value", factory: "memsphere/filesystem-json", model: "memsphere/context_control/run.json", config: { directory: "data/rebound-runs" } });
+  await createBusinessStore({}, f.root, "context_control/runs", { kind: "entity", factory: "memsphere/filesystem-json", model: "memsphere/context_control/run.json", config: { directory: "data/rebound-runs" } });
   assert.deepEqual(await read(), []);
   const fresh = (await openContextControl(f.root))!;
   const current = await fresh.start("new location");
@@ -103,7 +103,7 @@ test("cached Run resources reject an incompatible model and recover after a cont
   const changed = JSON.parse(source); changed.description = "incompatible definition";
   await removeBusinessStore({}, f.root, "context_control/runs");
   await mutateModel({}, f.root, "update", "memsphere/context_control/run.json", { source: JSON.stringify(changed) });
-  const binding = { kind: "value", factory: "memsphere/filesystem-json", model: "memsphere/context_control/run.json", config: { directory: "data/context_control/runs" } };
+  const binding = { kind: "entity", factory: "memsphere/filesystem-json", model: "memsphere/context_control/run.json", config: { directory: "data/context_control/runs" } };
   await createBusinessStore({}, f.root, "context_control/runs", binding);
   await assert.rejects(read(), { code: "MODEL_INCOMPATIBLE" });
   await removeBusinessStore({}, f.root, "context_control/runs");

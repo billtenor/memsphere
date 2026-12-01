@@ -80,8 +80,8 @@ test("JSON serializer extension registers one independent capability", () => {
   assert.equal(jsonSerializerExtension.payloadSerializers?.length, 1);
   assert.ok(jsonSerializerExtension.payloadSerializers?.[0] instanceof JsonPayloadSerializer);
   assert.equal(jsonSerializerExtension.modelRuntimeFactories, undefined);
-  assert.equal(jsonSerializerExtension.dataStoreFactories, undefined);
-  assert.equal(jsonSerializerExtension.valueStoreFactories, undefined);
+  assert.equal(jsonSerializerExtension.payloadStoreFactories, undefined);
+  assert.equal(jsonSerializerExtension.entityStoreFactories, undefined);
 });
 
 test("JSON object values preserve falsy, unknown and nested properties without defaults", async () => {

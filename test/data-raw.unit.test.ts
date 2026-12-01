@@ -11,7 +11,7 @@ import { DefaultDataExtensionRegistry } from "../src/data/management/extension-r
 
 function model(definition: unknown = {}, id = "tests/artifact.json", metaModel = RAW_MODEL): Model {
   return {
-    data: {
+    payloadRecord: {
       id, model: metaModel,
       payload: {
         contentType: "application/json",
@@ -41,8 +41,8 @@ test("raw is an independent, meta-model-targeted Runtime extension without stora
   assert.equal(rawExtension.modelRuntimeFactories?.length, 1);
   assert.ok(rawExtension.modelRuntimeFactories?.[0] instanceof RawModelRuntimeFactory);
   assert.deepEqual(new RawModelRuntimeFactory().target, { metaModel: RAW_MODEL });
-  assert.equal(rawExtension.dataStoreFactories, undefined);
-  assert.equal(rawExtension.valueStoreFactories, undefined);
+  assert.equal(rawExtension.payloadStoreFactories, undefined);
+  assert.equal(rawExtension.entityStoreFactories, undefined);
   assert.equal(rawExtension.payloadSerializers, undefined);
 });
 

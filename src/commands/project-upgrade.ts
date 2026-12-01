@@ -79,8 +79,9 @@ export async function projectUpgradeCommand(name?: string, options: { output?: "
     } else plan = await readSystemMemoryUpgradeTargets(context.primary.name);
     stage = "models";
     const models = await withModelRegistrationMaintenance(context.primary.paths.root, async () => {
-      const config = projectConfigSchema.parse(JSON.parse(await readFile(context.primary.paths.configPath, "utf8")));
-      return upgradeProjectModelRegistrations({}, { root: context.primary.paths.root, memoryRoot: context.primary.memoryRoot, modelsDirectory: config.modelsDirectory, modelRegistration: config.modelRegistration }, { config: { path: context.primary.paths.configPath, value: config } });
+      const rawBytes = await readFile(context.primary.paths.configPath);
+      const config = projectConfigSchema.parse(JSON.parse(rawBytes.toString("utf8")));
+      return upgradeProjectModelRegistrations({}, { root: context.primary.paths.root, memoryRoot: context.primary.memoryRoot, modelsDirectory: config.modelsDirectory, modelRegistration: config.modelRegistration }, { config: { rawBytes, path: context.primary.paths.configPath, value: config } });
     });
     result.models = { status: models.changed ? "upgraded" : "unchanged",
       created: models.created, updated: models.updated, retained: models.retained, system: models.system };

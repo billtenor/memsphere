@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Config } from "../src/data/api/config.js";
-import type { DataStore } from "../src/data/api/data-store.js";
+import type { PayloadStore } from "../src/data/api/payload-store.js";
 import type { DataExtension } from "../src/data/api/extension.js";
 import type { Model } from "../src/data/api/model.js";
 import type { ModelRuntime } from "../src/data/api/model-runtime.js";
-import type { ValueStore } from "../src/data/api/value-store.js";
-import { filesystemDataStoreExtension, jsonSerializerExtension } from "../src/data/extensions/index.js";
+import type { EntityStore } from "../src/data/api/entity-store.js";
+import { filesystemPayloadStoreExtension, jsonSerializerExtension } from "../src/data/extensions/index.js";
 import { bytesContent } from "../src/data/extensions/shared/payload.js";
 import { createPlainRuntime } from "../src/data/extensions/shared/reflection.js";
 import { DefaultDataManager } from "../src/data/management/data-manager.js";
@@ -15,7 +15,7 @@ import { DefaultDataExtensionRegistry } from "../src/data/management/extension-r
 
 function model(id: string, metaModel = "test/schema.json", definition: unknown = {}): Model {
   return {
-    data: {
+    payloadRecord: {
       id, model: metaModel,
       payload: {
         contentType: "application/json",
@@ -37,9 +37,9 @@ function extension(capabilities: Omit<DataExtension, "id" | "version">, id = "te
 }
 
 
-function dataStore(id: string, model = id): DataStore {
+function payloadStore(id: string, model = id): PayloadStore {
   return {
-    id, kind: "DataStore", model,
+    id, kind: "PayloadStore", model,
     async get() { return undefined; }, async has() { return false; },
     async create() {}, async update() {},
     async delete() { return false; }, async list() { return { items: [] }; }
@@ -47,9 +47,9 @@ function dataStore(id: string, model = id): DataStore {
 }
 
 
-function valueStore(id: string, model = id): ValueStore {
+function entityStore(id: string, model = id): EntityStore {
   return {
-    id, kind: "ValueStore", model,
+    id, kind: "EntityStore", model,
     async get() { return undefined; }, async has() { return false; },
     async create(_context, itemId, value) { return { id: itemId, value }; },
     async update(_context, itemId, value) { return { id: itemId, value }; },
@@ -72,22 +72,22 @@ test("DataManager constructs lazily and coalesces concurrent runtime and value s
   const extensions = new DefaultDataExtensionRegistry([extension({
     modelRuntimeFactories: [{ target: { metaModel: "test/schema.json" }, async createRuntime(_context, input, registry) {
       calls.push("runtime");
-      assert.equal(registry.get(input.data.id), undefined);
+      assert.equal(registry.get(input.payloadRecord.id), undefined);
       entered.resolve();
       await release.promise;
-      return runtime(input.data.id);
+      return runtime(input.payloadRecord.id);
     } }],
-    valueStoreFactories: [{ id: "test/values", async createStore(_context, id, input) {
+    entityStoreFactories: [{ id: "test/values", async createStore(_context, id, input) {
       calls.push("store");
-      return valueStore(id, input.descriptor.id);
+      return entityStore(id, input.descriptor.id);
     } }]
   })]);
   const manager = new DefaultDataManager({
     extensions, models: [{ model: model("order.json") }],
-    stores: [{ id: "orders", model: "order.json", kind: "ValueStore", factory: "test/values", config: new Config({}) }]
+    stores: [{ id: "orders", model: "order.json", kind: "EntityStore", factory: "test/values", config: new Config({}) }]
   });
   assert.deepEqual(calls, []);
-  assert.equal((await manager.getModel({}, "order.json")).data.id, "order.json");
+  assert.equal((await manager.getModel({}, "order.json")).payloadRecord.id, "order.json");
   assert.deepEqual(calls, []);
   const runtimes = [manager.getRuntime({}, "order.json"), manager.getRuntime({}, "order.json")];
   const stores = [manager.getStore({}, "orders"), manager.getStore({}, "orders")];
@@ -110,18 +110,18 @@ test("DataManager prepares declared cross-standard dependencies and prefers an e
   const calls: string[] = [];
   const extensions = new DefaultDataExtensionRegistry([extension({ modelRuntimeFactories: [
     { target: { metaModel: "test/schema.json" }, async createRuntime(_context, input) {
-      calls.push(`fallback:${input.data.id}`);
-      return runtime(input.data.id);
+      calls.push(`fallback:${input.payloadRecord.id}`);
+      return runtime(input.payloadRecord.id);
     } },
     { target: { metaModel: "other/schema.json" }, async createRuntime(_context, input) {
-      calls.push(`other:${input.data.id}`);
-      return runtime(input.data.id);
+      calls.push(`other:${input.payloadRecord.id}`);
+      return runtime(input.payloadRecord.id);
     } },
     { target: { model: "order.json" }, async createRuntime(_context, input, registry) {
       assert.equal(registry.get("address.json")?.descriptor.id, "address.json");
       assert.equal(registry.get("order.json"), undefined);
       calls.push("exact:order");
-      return runtime(input.data.id);
+      return runtime(input.payloadRecord.id);
     } }
   ] })]);
   const manager = new DefaultDataManager({ extensions, models: [
@@ -143,43 +143,43 @@ test("DataManager decodes raw models with the metamodel runtime without creating
     extension({ modelRuntimeFactories: [
       { target: { model: "test/schema.json" }, async createRuntime(_context, input) {
         calls.push("metamodel");
-        return runtime(input.data.id);
+        return runtime(input.payloadRecord.id);
       } },
       { target: { metaModel: "test/schema.json" }, async createRuntime(_context, input) {
         calls.push("model runtime");
-        return runtime(input.data.id);
+        return runtime(input.payloadRecord.id);
       } }
     ] })
   ]);
   const manager = new DefaultDataManager({ extensions, models: [
     { model: model("test/schema.json", "test/bootstrap.json") },
-    { ref: "order.json", async loadData() { calls.push("load"); return model("order.json", "test/schema.json", definition).data; } }
+    { ref: "order.json", async loadPayloadRecord() { calls.push("load"); return model("order.json", "test/schema.json", definition).payloadRecord; } }
   ] });
   assert.deepEqual(calls, []);
   const [first, second] = await Promise.all([manager.getModel({}, "order.json"), manager.getModel({}, "order.json")]);
   assert.equal(first, second);
   assert.deepEqual(first.definition, definition);
-  assert.equal(first.data.id, "order.json");
+  assert.equal(first.payloadRecord.id, "order.json");
   assert.deepEqual(calls, ["load", "metamodel"]);
   await manager.getRuntime({}, "order.json");
   assert.deepEqual(calls, ["load", "metamodel", "model runtime"]);
 });
 
 
-test("DataManager raw DataStore binding does not require any model loader or runtime factory", async () => {
+test("DataManager raw PayloadStore binding does not require any model loader or runtime factory", async () => {
   let creations = 0;
-  const extensions = new DefaultDataExtensionRegistry([extension({ dataStoreFactories: [{
+  const extensions = new DefaultDataExtensionRegistry([extension({ payloadStoreFactories: [{
     id: "test/raw", async createStore(_context, id, model, config) {
       creations += 1;
       assert.deepEqual(config.json, { directory: "host-owned" });
-      return dataStore(id, model);
+      return payloadStore(id, model);
     }
   }] })]);
   const manager = new DefaultDataManager({ extensions, stores: [{
-    id: "raw-data", model: "unloaded/model.json", kind: "DataStore", factory: "test/raw", config: new Config({ directory: "host-owned" })
+    id: "raw-data", model: "unloaded/model.json", kind: "PayloadStore", factory: "test/raw", config: new Config({ directory: "host-owned" })
   }] });
   const [first, second] = await Promise.all([manager.getStore({}, "raw-data"), manager.getStore({}, "raw-data")]);
-  assert.equal(first.kind, "DataStore");
+  assert.equal(first.kind, "PayloadStore");
   assert.equal(first, second);
   assert.equal(creations, 1);
   assert.equal(first.id, "raw-data");
@@ -193,19 +193,19 @@ test("DataManager snapshots bindings, dependency lists, nested Config JSON, and 
   const calls: string[] = [];
   const extensions = new DefaultDataExtensionRegistry([extension({
     modelRuntimeFactories: [{ target: { metaModel: "test/schema.json" }, async createRuntime(_context, input, registry) {
-      if (input.data.id === "order.json") assert.equal(registry.get("dependency.json")?.descriptor.id, "dependency.json");
-      calls.push(input.data.id);
-      return runtime(input.data.id);
+      if (input.payloadRecord.id === "order.json") assert.equal(registry.get("dependency.json")?.descriptor.id, "dependency.json");
+      calls.push(input.payloadRecord.id);
+      return runtime(input.payloadRecord.id);
     } }],
-    dataStoreFactories: [{ id: "test/raw", async createStore(_context, id, model, config) {
+    payloadStoreFactories: [{ id: "test/raw", async createStore(_context, id, model, config) {
       assert.deepEqual(config.json, { directory: "original", nested: { items: ["original"] } });
-      return dataStore(id, model);
+      return payloadStore(id, model);
     } }]
   })]);
   const dependencies = ["dependency.json"];
   const models = [{ model: model("order.json"), dependencies }, { model: model("dependency.json"), dependencies: [] as string[] }];
   const config = new Config({ directory: "original", nested: { items: ["original"] } });
-  const stores = [{ id: "order", model: "order.json", kind: "DataStore" as const, factory: "test/raw", config }];
+  const stores = [{ id: "order", model: "order.json", kind: "PayloadStore" as const, factory: "test/raw", config }];
   const manager = new DefaultDataManager({ extensions, models, stores });
   dependencies.splice(0, 1, "missing");
   models.length = 0;
@@ -234,13 +234,13 @@ test("DataManager snapshots model, Payload, and store bindings supplied through 
     constructor(private readonly modelId: string, private readonly settings: Config) {}
     get id() { return "orders"; }
     get model() { return this.modelId; }
-    get kind() { return "DataStore" as const; }
+    get kind() { return "PayloadStore" as const; }
     get factory() { return "test/raw"; }
     get config() { return this.settings; }
   }
   class DecodedModel {
     constructor(private readonly input: Model) {}
-    get data() { return this.input.data; }
+    get payloadRecord() { return this.input.payloadRecord; }
     get definition() { return this.input.definition; }
   }
   class DecodedModelBinding {
@@ -251,39 +251,39 @@ test("DataManager snapshots model, Payload, and store bindings supplied through 
   const payload = new ModelPayload(definition);
   const extensions = new DefaultDataExtensionRegistry([jsonSerializerExtension, extension({
     modelRuntimeFactories: [{ target: { model: "test/schema.json" }, async createRuntime(_context, input) {
-      return runtime(input.data.id);
+      return runtime(input.payloadRecord.id);
     } }],
-    dataStoreFactories: [{ id: "test/raw", async createStore(_context, id, model, config) {
+    payloadStoreFactories: [{ id: "test/raw", async createStore(_context, id, model, config) {
       assert.equal(id, "orders");
       assert.equal(model, "order.json");
       assert.deepEqual(config.json, { source: "prototype getters" });
-      return dataStore(id, model);
+      return payloadStore(id, model);
     } }]
   })]);
   const seed = new DecodedModel(model("test/schema.json", "test/bootstrap.json", { seed: true }));
   const manager = new DefaultDataManager({ extensions, models: [
     new DecodedModelBinding(seed),
-    { ref: "order.json", async loadData() { return { id: "order.json", model: "test/schema.json", payload }; } }
+    { ref: "order.json", async loadPayloadRecord() { return { id: "order.json", model: "test/schema.json", payload }; } }
   ], stores: [new RawStoreBinding("order.json", new Config({ source: "prototype getters" }))] });
   const copiedSeed = await manager.getModel({}, "test/schema.json");
-  assert.equal(copiedSeed.data.id, "test/schema.json");
+  assert.equal(copiedSeed.payloadRecord.id, "test/schema.json");
   assert.deepEqual(copiedSeed.definition, { seed: true });
   const decoded = await manager.getModel({}, "order.json");
-  assert.equal(decoded.data.payload.contentType, "application/json");
-  assert.equal(typeof decoded.data.payload.content.stream, "function");
+  assert.equal(decoded.payloadRecord.payload.contentType, "application/json");
+  assert.equal(typeof decoded.payloadRecord.payload.content.stream, "function");
   assert.deepEqual(decoded.definition, definition);
   const prepared = await manager.getStore({}, "orders");
   assert.equal(prepared.id, "orders");
   assert.equal(prepared.model, "order.json");
-  assert.equal(prepared.kind, "DataStore");
+  assert.equal(prepared.kind, "PayloadStore");
 });
 
 
 test("DataManager rejects missing bindings and capabilities instead of guessing defaults", async () => {
-  const extensions = new DefaultDataExtensionRegistry([filesystemDataStoreExtension]);
+  const extensions = new DefaultDataExtensionRegistry([filesystemPayloadStoreExtension]);
   const manager = new DefaultDataManager({ extensions, models: [{ model: model("order.json") }], stores: [
-    { id: "order", model: "order.json", kind: "ValueStore", factory: "missing", config: new Config({}) },
-    { id: "raw", model: "raw.json", kind: "DataStore", factory: "missing", config: new Config({}) }
+    { id: "order", model: "order.json", kind: "EntityStore", factory: "missing", config: new Config({}) },
+    { id: "raw", model: "raw.json", kind: "PayloadStore", factory: "missing", config: new Config({}) }
   ] });
   await assert.rejects(manager.getModel({}, "missing"), /model|binding|locat/i);
   await assert.rejects(manager.getRuntime({}, "order.json"), /factory|runtime/i);
@@ -304,9 +304,9 @@ test("DataManager rejects invalid and duplicate input bindings before any factor
   assert.throws(() => new DefaultDataManager({ extensions, models: [{ model: model("order.json", "") }] }));
   assert.throws(() => new DefaultDataManager({ extensions, models: [{ model: model("order.json") }, { model: model("order.json") }] }));
   assert.throws(() => new DefaultDataManager({ extensions, models: [{ model: model("order.json"), dependencies: [""] }] }));
-  const binding = { id: "orders", model: "order.json", kind: "DataStore" as const, factory: "raw", config: new Config({}) };
+  const binding = { id: "orders", model: "order.json", kind: "PayloadStore" as const, factory: "raw", config: new Config({}) };
   assert.throws(() => new DefaultDataManager({ extensions, stores: [binding, binding] }));
-  assert.throws(() => new DefaultDataManager({ extensions, stores: [binding, { ...binding, model: "other", kind: "ValueStore" }] }), /duplicate/i);
+  assert.throws(() => new DefaultDataManager({ extensions, stores: [binding, { ...binding, model: "other", kind: "EntityStore" }] }), /duplicate/i);
   for (const id of ["", " ", undefined as unknown as string]) {
     assert.throws(() => new DefaultDataManager({ extensions, stores: [{ ...binding, id }] }), /store id/i);
   }
@@ -318,20 +318,20 @@ test("DataManager rejects invalid and duplicate input bindings before any factor
 test("DataManager model load failures and mismatched Data identity are not cached as success", async () => {
   let loads = 0;
   const extensions = new DefaultDataExtensionRegistry([jsonSerializerExtension, extension({ modelRuntimeFactories: [{
-    target: { model: "test/schema.json" }, async createRuntime(_context, input) { return runtime(input.data.id); }
+    target: { model: "test/schema.json" }, async createRuntime(_context, input) { return runtime(input.payloadRecord.id); }
   }] })]);
   const manager = new DefaultDataManager({ extensions, models: [
     { model: model("test/schema.json", "test/bootstrap.json") },
-    { ref: "order.json", async loadData() {
+    { ref: "order.json", async loadPayloadRecord() {
       loads += 1;
       if (loads === 1) return undefined;
-      if (loads === 2) return model("wrong").data;
-      return model("order.json").data;
+      if (loads === 2) return model("wrong").payloadRecord;
+      return model("order.json").payloadRecord;
     } }
   ] });
   await assert.rejects(manager.getModel({}, "order.json"), /model|missing|found|load/i);
   await assert.rejects(manager.getModel({}, "order.json"), /identity|id|match/i);
-  assert.equal((await manager.getModel({}, "order.json")).data.id, "order.json");
+  assert.equal((await manager.getModel({}, "order.json")).payloadRecord.id, "order.json");
   assert.equal(loads, 3);
   await manager.getModel({}, "order.json");
   assert.equal(loads, 3);
@@ -339,13 +339,13 @@ test("DataManager model load failures and mismatched Data identity are not cache
 
 
 test("DataManager raw model decoding requires both a matching serializer and a locatable metamodel", async () => {
-  const unsupported = model("unsupported.json").data;
+  const unsupported = model("unsupported.json").payloadRecord;
   unsupported.payload.contentType = "application/x-test-schema";
   const manager = new DefaultDataManager({
     extensions: new DefaultDataExtensionRegistry([jsonSerializerExtension]),
     models: [
-      { ref: "unsupported.json", async loadData() { return unsupported; } },
-      { ref: "missing-meta.json", async loadData() { return model("missing-meta.json", "unbound/schema.json").data; } }
+      { ref: "unsupported.json", async loadPayloadRecord() { return unsupported; } },
+      { ref: "missing-meta.json", async loadPayloadRecord() { return model("missing-meta.json", "unbound/schema.json").payloadRecord; } }
     ]
   });
   await assert.rejects(manager.getModel({}, "unsupported.json"), /serializer|content.?type/i);
@@ -359,7 +359,7 @@ test("DataManager validates decoded definitions with the metamodel and retries w
   const extensions = new DefaultDataExtensionRegistry([jsonSerializerExtension, extension({ modelRuntimeFactories: [{
     target: { model: "test/schema.json" }, async createRuntime(_context, input) {
       metaCreations += 1;
-      return createPlainRuntime({ id: input.data.id, root: { kind: "object", fields: [], field: () => undefined } }, {
+      return createPlainRuntime({ id: input.payloadRecord.id, root: { kind: "object", fields: [], field: () => undefined } }, {
         validate(value) {
           if ((value as { supported?: boolean }).supported !== true) throw new Error("unsupported definition");
         }
@@ -368,9 +368,9 @@ test("DataManager validates decoded definitions with the metamodel and retries w
   }] })]);
   const manager = new DefaultDataManager({ extensions, models: [
     { model: model("test/schema.json", "test/bootstrap.json") },
-    { ref: "order.json", async loadData() {
+    { ref: "order.json", async loadPayloadRecord() {
       loads += 1;
-      return model("order.json", "test/schema.json", { supported: loads > 1 }).data;
+      return model("order.json", "test/schema.json", { supported: loads > 1 }).payloadRecord;
     } }
   ] });
   await assert.rejects(manager.getModel({}, "order.json"), /unsupported definition/);
@@ -384,10 +384,10 @@ test("DataManager runtime failures and incorrect identities are never published 
   let attempts = 0;
   const extensions = new DefaultDataExtensionRegistry([extension({ modelRuntimeFactories: [{
     target: { metaModel: "test/schema.json" }, async createRuntime(_context, input, registry) {
-      assert.equal(registry.get(input.data.id), undefined);
+      assert.equal(registry.get(input.payloadRecord.id), undefined);
       attempts += 1;
       if (attempts === 1) throw new Error("transient runtime failure");
-      return runtime(attempts === 2 ? "wrong" : input.data.id);
+      return runtime(attempts === 2 ? "wrong" : input.payloadRecord.id);
     }
   }] })]);
   const manager = new DefaultDataManager({ extensions, models: [{ model: model("order.json") }] });
@@ -405,12 +405,12 @@ test("DataManager does not publish malformed runtime roots and can retry with a 
   let attempts = 0;
   const extensions = new DefaultDataExtensionRegistry([extension({ modelRuntimeFactories: [{
     target: { metaModel: "test/schema.json" }, async createRuntime(_context, input, registry) {
-      assert.equal(registry.get(input.data.id), undefined);
-      const prepared = runtime(input.data.id);
+      assert.equal(registry.get(input.payloadRecord.id), undefined);
+      const prepared = runtime(input.payloadRecord.id);
       const attempt = attempts++;
       if (attempt >= malformedRoots.length) return prepared;
       return {
-        descriptor: { id: input.data.id, root: malformedRoots[attempt] },
+        descriptor: { id: input.payloadRecord.id, root: malformedRoots[attempt] },
         reflect: prepared.reflect.bind(prepared)
       } as unknown as ModelRuntime;
     }
@@ -430,9 +430,9 @@ test("DataManager forbids factories from publishing runtime instances through th
     target: { metaModel: "test/schema.json" }, async createRuntime(_context, input, registry) {
       attempts += 1;
       assert.equal(registry.get("rogue.json"), undefined);
-      assert.equal(registry.get(input.data.id), undefined);
+      assert.equal(registry.get(input.payloadRecord.id), undefined);
       if (attempts === 1) registry.register(runtime("rogue.json"));
-      return runtime(input.data.id);
+      return runtime(input.payloadRecord.id);
     }
   }] })]);
   const manager = new DefaultDataManager({ extensions, models: [{ model: model("order.json") }] });
@@ -444,25 +444,25 @@ test("DataManager forbids factories from publishing runtime instances through th
 
 test("DataManager store failures and incorrect ID, model or kind are never published and remain retryable", async () => {
   let attempts = 0;
-  const extensions = new DefaultDataExtensionRegistry([extension({ dataStoreFactories: [{
+  const extensions = new DefaultDataExtensionRegistry([extension({ payloadStoreFactories: [{
     id: "test/raw", async createStore(_context, id, model) {
       attempts += 1;
       if (attempts === 1) throw new Error("transient store failure");
-      if (attempts === 2) return dataStore("wrong", model);
-      if (attempts === 3) return dataStore(id, "wrong");
-      if (attempts === 4) return valueStore(id, model) as unknown as DataStore;
-      return dataStore(id, model);
+      if (attempts === 2) return payloadStore("wrong", model);
+      if (attempts === 3) return payloadStore(id, "wrong");
+      if (attempts === 4) return entityStore(id, model) as unknown as PayloadStore;
+      return payloadStore(id, model);
     }
   }] })]);
   const manager = new DefaultDataManager({ extensions, stores: [{
-    id: "orders", model: "order.json", kind: "DataStore", factory: "test/raw", config: new Config({})
+    id: "orders", model: "order.json", kind: "PayloadStore", factory: "test/raw", config: new Config({})
   }] });
   await assert.rejects(manager.getStore({}, "orders"), /transient store failure/);
   await assert.rejects(manager.getStore({}, "orders"), /identity|id|match/i);
   await assert.rejects(manager.getStore({}, "orders"), /model|match/i);
-  await assert.rejects(manager.getStore({}, "orders"), /kind|DataStore|match/i);
+  await assert.rejects(manager.getStore({}, "orders"), /kind|PayloadStore|match/i);
   const prepared = await manager.getStore({}, "orders");
-  assert.equal(prepared.kind, "DataStore");
+  assert.equal(prepared.kind, "PayloadStore");
   assert.equal(prepared.id, "orders");
   assert.equal(prepared.model, "order.json");
   assert.equal(await manager.getStore({}, "orders"), prepared);
@@ -477,27 +477,27 @@ test("DataManager prepares independent stores for one model and shares only its 
   const extensions = new DefaultDataExtensionRegistry([extension({
     modelRuntimeFactories: [{ target: { metaModel: "test/schema.json" }, async createRuntime(_context, input) {
       runtimeCalls += 1;
-      return runtime(input.data.id);
+      return runtime(input.payloadRecord.id);
     } }],
-    dataStoreFactories: [{ id: "test/raw", async createStore(_context, id, model, config) {
+    payloadStoreFactories: [{ id: "test/raw", async createStore(_context, id, model, config) {
       storeCalls.push(id);
       assert.equal(config.json.directory, id);
-      return dataStore(id, model);
+      return payloadStore(id, model);
     } }],
-    valueStoreFactories: [{ id: "test/values", async createStore(_context, id, input, config) {
+    entityStoreFactories: [{ id: "test/values", async createStore(_context, id, input, config) {
       storeCalls.push(id);
       runtimeInputs.push(input);
       assert.equal(config.json.directory, id);
-      return valueStore(id, input.descriptor.id);
+      return entityStore(id, input.descriptor.id);
     } }]
   })]);
   const manager = new DefaultDataManager({
     extensions, models: [{ model: model("order.json") }], stores: [
       ...["current", "archived"].map(id => ({
-        id, model: "order.json", kind: "DataStore" as const, factory: "test/raw", config: new Config({ directory: id })
+        id, model: "order.json", kind: "PayloadStore" as const, factory: "test/raw", config: new Config({ directory: id })
       })),
       ...["primary", "replica"].map(id => ({
-        id, model: "order.json", kind: "ValueStore" as const, factory: "test/values", config: new Config({ directory: id })
+        id, model: "order.json", kind: "EntityStore" as const, factory: "test/values", config: new Config({ directory: id })
       }))
     ]
   });
@@ -521,7 +521,7 @@ test("DataManager rejects declared dependency cycles before invoking runtime fac
   const extensions = new DefaultDataExtensionRegistry([extension({ modelRuntimeFactories: [{
     target: { metaModel: "test/schema.json" }, async createRuntime(_context, input) {
       creations += 1;
-      return runtime(input.data.id);
+      return runtime(input.payloadRecord.id);
     }
   }] })]);
   const manager = new DefaultDataManager({ extensions, models: [
@@ -543,7 +543,7 @@ test("DataManager cancellation stops one waiter without poisoning shared runtime
       started.resolve();
       await release.promise;
       assert.notEqual(context.signal?.aborted, true);
-      return runtime(input.data.id);
+      return runtime(input.payloadRecord.id);
     }
   }] })]);
   const manager = new DefaultDataManager({ extensions, models: [{ model: model("order.json") }] });

@@ -5,7 +5,7 @@ import { z } from "zod";
 import { openHomeModelStore } from "../home/model-store.js";
 import { resolveMemsphereHome } from "../home.js";
 import { withNativeFileLock } from "../file-lock.js";
-import type { StoredValue } from "../data/api/value-store.js";
+import type { StoredEntity } from "../data/api/entity-store.js";
 import { validateFilename } from "../data/extensions/shared/filesystem.js";
 import { claudeInboxSchema } from "../runner/claude-notifications.js";
 
@@ -46,7 +46,7 @@ export const taskSchema = z.object({
   }
 });
 export type DaemonTask = z.infer<typeof taskSchema>;
-export type TaskRow = StoredValue & { value: DaemonTask };
+export type TaskRow = StoredEntity & { value: DaemonTask };
 const recordErrors = new Map<string, Array<{ id: string; error: string }>>();
 export const taskDiagnostics = (home = resolveMemsphereHome()) => recordErrors.get(home) ?? [];
 export async function readTask(id: string, home?: string): Promise<TaskRow | undefined> {
@@ -79,7 +79,7 @@ export async function listTasks(home?: string): Promise<TaskRow[]> {
 }
 export async function updateTask(row: TaskRow, changes: Partial<DaemonTask>, home?: string) {
   const value = taskSchema.parse({ ...row.value, ...changes, updatedAt: new Date().toISOString() });
-  // ValueStore accepts JSON values; cleared optional properties must be absent.
+  // EntityStore accepts JSON values; cleared optional properties must be absent.
   if (value.error === undefined) delete value.error;
   if (value.daemonInstanceId === undefined) delete value.daemonInstanceId;
   if (value.claudeDelivery === undefined) delete value.claudeDelivery;

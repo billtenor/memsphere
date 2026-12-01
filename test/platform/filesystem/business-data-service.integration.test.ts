@@ -9,7 +9,7 @@ import { createBusinessStore, removeBusinessStore, getBusinessBinding, openBusin
 import { writeData, upsertData, readData, hasData, listData, editData, deleteData, validateData, exportData } from "../../../src/project/data-service.js";
 import { withNativeFileLock } from "../../../src/file-lock.js";
 import { withConfigFileLock } from "../../../src/config-file-lock.js";
-import { FilesystemJsonValueStoreFactory } from "../../../src/data/extensions/filesystem-json-valuestore/index.js";
+import { FilesystemJsonEntityStoreFactory } from "../../../src/data/extensions/filesystem-json-entitystore/index.js";
 import { businessFixture, snapshotTree } from "../../helpers/business-data.js";
 import { filesystemWorker } from "../../helpers/filesystem-process.js";
 import { initializeProjectModelRegistrations } from "../../../src/project/model-registration.js";
@@ -24,7 +24,7 @@ test("Store binding mutations share the config file lock while ordinary CRUD rem
     await writeData({}, root, "records", "item", "create", { kind: "value", value: { name: "independent", count: 1 } });
     await assert.rejects(removeBusinessStore({ signal: AbortSignal.timeout(100) }, root, "records"), { name: "TimeoutError" });
     await assert.rejects(createBusinessStore({ signal: AbortSignal.timeout(100) }, root, "later", {
-      model: "record.json", kind: "value", factory: "memsphere/filesystem-json", config: { directory: "data/later" }
+      model: "record.json", kind: "entity", factory: "memsphere/filesystem-json", config: { directory: "data/later" }
     }), { name: "TimeoutError" });
     assert.equal((await hasData({}, root, "records", "item")).exists, true);
   });
@@ -35,7 +35,7 @@ test("Store binding mutations share the config file lock while ordinary CRUD rem
 test("ordinary business CRUD completes while the Project settings lock is held", async (t) => {
   const { root, directory, createStore } = await businessFixture(t);
   await createStore();
-  await createStore("files", "record.json", "data");
+  await createStore("files", "record.json", "payload");
   const context = { signal: AbortSignal.timeout(3000) };
   await withNativeFileLock(join(root, ".runtime", "settings.lock"), async () => {
     for (const [store, id] of [["records", "item"], ["files", "item.json"]]) {
@@ -59,9 +59,9 @@ test("an edit completes in its opened Store after the binding changes", async (t
   await createStore();
   await writeData({}, root, "records", "item", "create", { kind: "value", value: { name: "old", count: 1 } });
   const oldStore = await openBusinessStore({}, root, "records");
-  const originalOpen = FilesystemJsonValueStoreFactory.prototype.openExisting;
+  const originalOpen = FilesystemJsonEntityStoreFactory.prototype.openExisting;
   let switched = false;
-  t.mock.method(FilesystemJsonValueStoreFactory.prototype, "openExisting", async function (...args: Parameters<typeof originalOpen>) {
+  t.mock.method(FilesystemJsonEntityStoreFactory.prototype, "openExisting", async function (...args: Parameters<typeof originalOpen>) {
     const store = await originalOpen.apply(this, args);
     const originalGet = store.get.bind(store);
     store.get = async (...getArgs) => {
@@ -69,7 +69,7 @@ test("an edit completes in its opened Store after the binding changes", async (t
       if (!switched) {
         switched = true;
         await removeBusinessStore({}, root, "records");
-        await createStore("records", "record.json", "value", { directory: "data/new-records" });
+        await createStore("records", "record.json", "entity", { directory: "data/new-records" });
       }
       return record;
     };
@@ -81,7 +81,7 @@ test("an edit completes in its opened Store after the binding changes", async (t
   assert.equal((await hasData({}, root, "records", "item")).exists, false);
 });
 
-test("business ValueStore hierarchical records remain editable and readable after re-registering the directory", async (t) => {
+test("business EntityStore hierarchical records remain editable and readable after re-registering the directory", async (t) => {
   const { root, createStore } = await businessFixture(t); await createStore();
   await writeData({}, root, "records", "run-1/artifact-1", "create", { kind: "value", value: { name: "first", count: 1 } });
   await editData({}, root, "records", "run-1/artifact-1", [{ op: "replace", path: "/count", value: 2 }]);
@@ -205,7 +205,7 @@ test("read and every data/Store dry-run preserve the complete Project filesystem
   const input = { kind: "value" as const, value: { name: "valid", count: 1 } };
   await writeData({}, root, "records", "item", "create", input);
   const before = await snapshotTree(root);
-  await createStore("planned", "record.json", "value", { directory: "new/nested/data" }, true);
+  await createStore("planned", "record.json", "entity", { directory: "new/nested/data" }, true);
   await removeBusinessStore({}, root, "records", true);
   await writeData({}, root, "records", "new", "create", input, { dryRun: true });
   await writeData({}, root, "records", "item", "update", input, { dryRun: true, expectedRevision: "1" });
@@ -220,22 +220,22 @@ test("Store directories resolve at Project root and aliases/overlap/system Store
   const { root, directory, createStore } = await businessFixture(t); await createStore();
   assert.equal((await getBusinessBinding(root, "records")).directory, join(root, "data/records"));
   for (const path of ["data/records", "data/records/nested", "data", "models/registrations/system", "memory", "runs", "archives", ".runtime", "backups/model-registration"]) {
-    await assert.rejects(createStore("conflict", "record.json", "value", { directory: path }, true), { code: "STORE_PATH_CONFLICT" }, path);
+    await assert.rejects(createStore("conflict", "record.json", "entity", { directory: path }, true), { code: "STORE_PATH_CONFLICT" }, path);
   }
   const alias = join(directory, "alias"); await fs.symlink(join(root, "data/records"), alias, "junction");
-  await assert.rejects(createStore("alias", "record.json", "value", { directory: alias }, true), { code: "STORE_PATH_CONFLICT" });
+  await assert.rejects(createStore("alias", "record.json", "entity", { directory: alias }, true), { code: "STORE_PATH_CONFLICT" });
   for (const id of ["models/system/raw", "memsphere/model-registrations", "memsphere/run/artifact/current"]) await assert.rejects(createStore(id), { code: "SYSTEM_STORE_FORBIDDEN" });
 });
 
 test("new and already configured Stores apply the same strict Factory/config rules", async (t) => {
   const { root } = await businessFixture(t);
   const configFile = join(root, "config.json"); const original = JSON.parse(await fs.readFile(configFile, "utf8"));
-  const valid = { model: "record.json", kind: "value", factory: "memsphere/filesystem-json", config: { directory: "data/new" } };
+  const valid = { model: "record.json", kind: "entity", factory: "memsphere/filesystem-json", config: { directory: "data/new" } };
   for (const binding of [
     { ...valid, factory: "unknown" }, { ...valid, factory: "memsphere/filesystem" },
     { ...valid, config: null }, { ...valid, config: [] }, { ...valid, config: { directory: " " } },
     { ...valid, config: { directory: "data/new", unknown: true } },
-    { ...valid, kind: "data", factory: "memsphere/filesystem", config: { directory: "data/new", contentTypeExtensions: { "text/plain": [".json"] } } }
+    { ...valid, kind: "payload", factory: "memsphere/filesystem", config: { directory: "data/new", contentTypeExtensions: { "text/plain": [".json"] } } }
   ]) {
     await fs.writeFile(configFile, JSON.stringify(original));
     await assert.rejects(createBusinessStore({}, root, "invalid", binding, true));
@@ -264,7 +264,7 @@ test("Embedded Store registration protects Memory in every worktree of its own r
   const storeConfigFile = join(directory, "store-config.json");
   await fs.writeFile(storeConfigFile, JSON.stringify({ directory: linkedMemory }));
   const before = await snapshotTree(directory);
-  await assert.rejects(createStore("main-memory", "record.json", "value", { directory: mainMemory }, true), { code: "STORE_PATH_CONFLICT" });
+  await assert.rejects(createStore("main-memory", "record.json", "entity", { directory: mainMemory }, true), { code: "STORE_PATH_CONFLICT" });
   for (const kind of ["value", "data"] as const) {
     await t.test(`linked Memory rejects ${kind} registration`, async () => {
       await assert.rejects(createStore(`linked-${kind}`, "record.json", kind, { directory: linkedMemory }, true), { code: "STORE_PATH_CONFLICT" });
@@ -273,7 +273,7 @@ test("Embedded Store registration protects Memory in every worktree of its own r
   await t.test("selected Project CLI rejects linked Memory during dry-run", async () => {
     const cliPath = fileURLToPath(new URL("../../../dist/cli.js", import.meta.url));
     await assert.rejects(promisify(execFile)(process.execPath, [cliPath, "--project", "test-project",
-      "data", "store", "create", "linked-cli", "--model", "record.json", "--kind", "value", "--factory", "memsphere/filesystem-json",
+      "data", "store", "create", "linked-cli", "--model", "record.json", "--kind", "entity", "--factory", "memsphere/filesystem-json",
       "--config-file", storeConfigFile, "--dry-run", "--output", "json"], { cwd: linked, env: { ...process.env, MEMSPHERE_HOME: home } }),
     (error: unknown) => {
       const failure = error as { code: number; stdout: string; stderr: string };
@@ -304,19 +304,19 @@ test("the unrepresentable __proto__ Store ID is rejected for both creation and e
   const before = await snapshotTree(root);
   for (const dryRun of [true, false]) {
     await t.test(`new binding dryRun=${dryRun}`, async () => {
-      await assert.rejects(createStore("__proto__", "record.json", "value", { directory: "data/proto" }, dryRun), { code: "INVALID_ARGUMENT" });
+      await assert.rejects(createStore("__proto__", "record.json", "entity", { directory: "data/proto" }, dryRun), { code: "INVALID_ARGUMENT" });
     });
   }
   assert.deepEqual(await snapshotTree(root), before);
   const configFile = join(root, "config.json"); const project = JSON.parse(await fs.readFile(configFile, "utf8"));
-  project.dataStores = JSON.parse('{"__proto__":{"model":"record.json","kind":"value","factory":"memsphere/filesystem-json","config":{"directory":"data/proto"}}}');
+  project.dataStores = JSON.parse('{"__proto__":{"model":"record.json","kind":"entity","factory":"memsphere/filesystem-json","config":{"directory":"data/proto"}}}');
   assert.equal(Object.hasOwn(project.dataStores, "__proto__"), true);
   assert.equal(projectConfigSchema.safeParse(project).success, false, "existing __proto__ must be rejected, not silently dropped");
 });
 
-test("opaque DataStore bytes and MIME survive export and re-registration without invented CAS", async (t) => {
+test("opaque PayloadStore bytes and MIME survive export and re-registration without invented CAS", async (t) => {
   const { root, directory, createStore } = await businessFixture(t);
-  await createStore("payloads", "record.json", "data", { directory: "data/payloads", contentTypeExtensions: { "application/x-ndjson": [".jsonl"] } });
+  await createStore("payloads", "record.json", "payload", { directory: "data/payloads", contentTypeExtensions: { "application/x-ndjson": [".jsonl"] } });
   const bytes = new Uint8Array([0, 255, 128, 10, 0]);
   await writeData({}, root, "payloads", "opaque.jsonl", "create", { kind: "payload", contentType: "application/x-ndjson", bytes });
   const metadata = await readData({}, root, "payloads", "opaque.jsonl", { metadataOnly: true });
@@ -330,19 +330,19 @@ test("opaque DataStore bytes and MIME survive export and re-registration without
   await assert.rejects(exportData({}, root, "payloads", "opaque.jsonl", "payload", target), { code: "EEXIST" });
   assert.deepEqual(await fs.readFile(target), Buffer.from(bytes));
   await removeBusinessStore({}, root, "payloads");
-  await createStore("payloads", "record.json", "data", { directory: "data/payloads", contentTypeExtensions: { "application/x-ndjson": [".jsonl"] } });
+  await createStore("payloads", "record.json", "payload", { directory: "data/payloads", contentTypeExtensions: { "application/x-ndjson": [".jsonl"] } });
   assert.equal((await hasData({}, root, "payloads", "opaque.jsonl")).exists, true);
 });
 
-test("DataStore registration refuses unknown implementation metadata and symlink contents", async (t) => {
+test("PayloadStore registration refuses unknown implementation metadata and symlink contents", async (t) => {
   const { root, directory, createStore } = await businessFixture(t);
   const unknown = join(root, "data/unknown"); await fs.mkdir(unknown, { recursive: true });
   await fs.writeFile(join(unknown, ".memsphere-foreign-metadata"), "must retain");
-  await assert.rejects(createStore("unknown", "record.json", "data", { directory: unknown }, true), { code: "STORE_INCOMPATIBLE" });
+  await assert.rejects(createStore("unknown", "record.json", "payload", { directory: unknown }, true), { code: "STORE_INCOMPATIBLE" });
   const linked = join(root, "data/linked"); await fs.mkdir(linked);
   const foreign = join(directory, "outside"); await fs.mkdir(foreign);
   await fs.symlink(foreign, join(linked, "link"), "junction");
-  await assert.rejects(createStore("linked", "record.json", "data", { directory: linked }, true), { code: "STORE_INCOMPATIBLE" });
+  await assert.rejects(createStore("linked", "record.json", "payload", { directory: linked }, true), { code: "STORE_INCOMPATIBLE" });
   assert.equal(await fs.readFile(join(unknown, ".memsphere-foreign-metadata"), "utf8"), "must retain");
 });
 
@@ -369,8 +369,8 @@ test("business reads remain valid while a direct Factory has staged an atomic re
   assert.deepEqual((await readData({}, root, "records", "item")).value, { name: "published", count: 1 });
 });
 
-test("JSON DataStore supports structured values and queries without advertising record revisions", async (t) => {
-  const { root, createStore } = await businessFixture(t); await createStore("files", "record.json", "data");
+test("JSON PayloadStore supports structured values and queries without advertising record revisions", async (t) => {
+  const { root, createStore } = await businessFixture(t); await createStore("files", "record.json", "payload");
   const created = await writeData({}, root, "files", "item.json", "create", { kind: "value", value: { name: "JSON", count: 1 } });
   assert.equal("revision" in created, false);
   assert.deepEqual((await readData({}, root, "files", "item.json", { path: "$.count" })).value, [1]);
@@ -386,19 +386,19 @@ test("candidate validation without installed systems or Stores does not create P
   assert.deepEqual(await snapshotTree(root), before);
 });
 
-test("JSON ValueStore registration rejects a raw bytes Runtime without creating its directory", async (t) => {
+test("JSON EntityStore registration rejects a raw bytes Runtime without creating its directory", async (t) => {
   const { root, createStore } = await businessFixture(t);
   await initializeProjectModelRegistrations({}, { root });
   const before = await snapshotTree(root);
-  await assert.rejects(createStore("raw-values", "memsphere/run/artifact.json", "value", { directory: "data/raw-values" }, true), { code: "STORE_INCOMPATIBLE" });
+  await assert.rejects(createStore("raw-values", "memsphere/run/artifact.json", "entity", { directory: "data/raw-values" }, true), { code: "STORE_INCOMPATIBLE" });
   assert.deepEqual(await snapshotTree(root), before);
 });
 
-test("already configured JSON ValueStores reject the same incompatible raw Runtime", async (t) => {
+test("already configured JSON EntityStores reject the same incompatible raw Runtime", async (t) => {
   const { root } = await businessFixture(t);
   await initializeProjectModelRegistrations({}, { root });
   const path = join(root, "config.json"); const project = JSON.parse(await fs.readFile(path, "utf8"));
-  project.dataStores = { "raw-values": { model: "memsphere/run/artifact.json", kind: "value", factory: "memsphere/filesystem-json", config: { directory: "data/raw-values" } } };
+  project.dataStores = { "raw-values": { model: "memsphere/run/artifact.json", kind: "entity", factory: "memsphere/filesystem-json", config: { directory: "data/raw-values" } } };
   await fs.writeFile(path, JSON.stringify(project)); await fs.mkdir(join(root, "data/raw-values"), { recursive: true });
   const before = await snapshotTree(root);
   await assert.rejects(openBusinessStore({}, root, "raw-values"), { code: "STORE_INCOMPATIBLE" });
@@ -407,7 +407,7 @@ test("already configured JSON ValueStores reject the same incompatible raw Runti
 
 test("streaming Payload export publishes only complete bytes and preserves existing targets", async t => {
   const { root, directory, createStore } = await businessFixture(t);
-  await createStore("files", "record.json", "data");
+  await createStore("files", "record.json", "payload");
   const parts = [Buffer.alloc(128 * 1024, 1), Buffer.alloc(128 * 1024, 2)];
   await writeData({}, root, "files", "item.json", "create", { kind: "payload-stream", contentType: "application/json", content: { stream: () => new ReadableStream<Uint8Array>({ start(output) { for (const part of parts) output.enqueue(part); output.close(); } }) } });
   const target = join(directory, "streamed.json");

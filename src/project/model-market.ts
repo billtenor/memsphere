@@ -3,9 +3,9 @@ import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { Context } from "../data/api/context.js";
-import type { DataStore } from "../data/api/data-store.js";
+import type { PayloadStore } from "../data/api/payload-store.js";
 import { Config } from "../data/api/config.js";
-import { FilesystemDataStoreFactory } from "../data/extensions/filesystem-datastore/index.js";
+import { FilesystemPayloadStoreFactory } from "../data/extensions/filesystem-payloadstore/index.js";
 import { JSON_SCHEMA_DRAFT_07 } from "../data/extensions/index.js";
 import { bytesContent, readAll } from "../data/extensions/shared/payload.js";
 import { atomicWriteJson } from "../persistence.js";
@@ -103,7 +103,7 @@ async function cleanupModelMarketCandidatesClaimed(context: Context, input: Proj
   const published = await pathExists(publicationPath) ? JSON.parse(await readFile(publicationPath, "utf8")) as {
     recordIds: string[];
   } : { recordIds: [] };
-  const definitionStore = await new FilesystemDataStoreFactory().createStore(context, IMPORTED_MODEL_DEFINITIONS_STORE, JSON_SCHEMA_DRAFT_07, new Config({ directory: join(root, "imported-definitions") }));
+  const definitionStore = await new FilesystemPayloadStoreFactory().createStore(context, IMPORTED_MODEL_DEFINITIONS_STORE, JSON_SCHEMA_DRAFT_07, new Config({ directory: join(root, "imported-definitions") }));
   const recordStore = await createModelRegistrationStore(context, "model-import-cleanup", join(root, "imported"));
   const cleanedModelRefs: string[] = [];
   for (const entry of await readdir(stagingRoot, { withFileTypes: true })) {

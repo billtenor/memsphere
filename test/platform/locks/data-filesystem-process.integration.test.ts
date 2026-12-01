@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { Config } from "../../../src/data/api/config.js";
-import { FilesystemJsonValueStoreFactory, FILESYSTEM_JSON_METADATA_DIRECTORY } from "../../../src/data/extensions/filesystem-json-valuestore/index.js";
+import { FilesystemJsonEntityStoreFactory, FILESYSTEM_JSON_METADATA_DIRECTORY } from "../../../src/data/extensions/filesystem-json-entitystore/index.js";
 import { createPlainRuntime } from "../../../src/data/extensions/shared/reflection.js";
 import { filesystemWorker } from "../../helpers/filesystem-process.js";
 
@@ -12,7 +12,7 @@ async function fixture(t: TestContext) {
   const directory = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "memsphere-process-store-")));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   const runtime = createPlainRuntime({ id: "test/record.json", root: { kind: "object", fields: [], field: () => undefined } });
-  const store = await new FilesystemJsonValueStoreFactory().openExisting({}, "test/records", runtime, new Config({ directory }));
+  const store = await new FilesystemJsonEntityStoreFactory().openExisting({}, "test/records", runtime, new Config({ directory }));
   return { directory, store };
 }
 

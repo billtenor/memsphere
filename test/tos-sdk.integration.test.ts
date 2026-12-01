@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { Readable } from "node:stream";
-import { ContextTosSdk, readBounded } from "../src/data/extensions/tos-datastore/context-sdk.js";
+import { ContextTosSdk, readBounded } from "../src/data/extensions/tos-payloadstore/context-sdk.js";
 
 import { fixture, gate, responseChunk } from "./support/tos-sdk-http.js";
 
@@ -95,8 +95,8 @@ for (const status of [200, 403]) for (const cancel of ["signal", "deadline"] as 
 }
 
 test("production object client sends only one conditional PUT and owns the complete Payload stream", settings, async t => {
-  const { bindTosClient } = await import("../src/data/extensions/tos-datastore/client.js");
-  const { TosDataStore } = await import("../src/data/extensions/tos-datastore/store.js");
+  const { bindTosClient } = await import("../src/data/extensions/tos-payloadstore/client.js");
+  const { TosPayloadStore } = await import("../src/data/extensions/tos-payloadstore/store.js");
   const { bytesContent } = await import("../src/data/extensions/shared/payload.js");
   const methods: string[] = [];
   const f = await fixture(t, (request, response) => {
@@ -108,13 +108,13 @@ test("production object client sends only one conditional PUT and owns the compl
       response.writeHead(200, { etag: '"new"' }); response.end();
     });
   });
-  const store = new TosDataStore("store", "file.json", { region: "cn-beijing", endpoint: "tos-cn-beijing.volces.com", bucket: "probe-bucket", prefix: "test/", mode: "revision", credentials: { source: "settings", id: "test" } }, bindTosClient(f.sdk, "probe-bucket"));
+  const store = new TosPayloadStore("store", "file.json", { region: "cn-beijing", endpoint: "tos-cn-beijing.volces.com", bucket: "probe-bucket", prefix: "test/", mode: "revision", credentials: { source: "settings", id: "test" } }, bindTosClient(f.sdk, "probe-bucket"));
   await store.update({}, { id: "item", model: "file.json", payload: { contentType: "text/plain", content: bytesContent(Buffer.from("original")) } }, { expectedRevision: '"old:etag"' });
   assert.deepEqual(methods, ["PUT"]);
 });
 
 async function assertEarlyResponse(t: TestContext, status: number, waitForEof = true) {
-  const { createTosUploadBody } = await import("../src/data/extensions/tos-datastore/store.js");
+  const { createTosUploadBody } = await import("../src/data/extensions/tos-payloadstore/store.js");
   const started = gate(), cancelled = gate(), handled = gate();
   const f = await fixture(t, (request, response) => { request.once("data", () => {
     response.writeHead(status); response.end(status === 412 ? JSON.stringify({ Code: "PreconditionFailed" }) : status === 403 ? JSON.stringify({ Code: "AccessDenied" }) : "");
@@ -161,7 +161,7 @@ test("full SDK request debug logging blocks transmission without changing other 
 });
 
 test("a failed Payload source cannot become a successful SDK upload or leak its error text", settings, async t => {
-  const { createTosUploadBody } = await import("../src/data/extensions/tos-datastore/store.js");
+  const { createTosUploadBody } = await import("../src/data/extensions/tos-payloadstore/store.js");
   const f = await fixture(t, (request, response) => { request.resume(); request.once("end", () => response.end()); });
   const body = f.track(createTosUploadBody({}, { id: "item", model: "file.json", payload: { contentType: "text/plain", content: { stream: () => new ReadableStream<Uint8Array>({ pull() { throw Error("sensitive producer error"); } }) } } }));
   await assert.rejects(f.sdk.operate({}, [200], () => f.sdk.putObject({ bucket: "probe-bucket", key: "item", body }), { body }), error => {
@@ -184,7 +184,7 @@ test("native SDK requests reach their endpoint despite inherited automatic proxy
 });
 
 test("object client omits absent LIST options before SDK signing and passes actual continuation tokens", settings, async t => {
-  const { bindTosClient } = await import("../src/data/extensions/tos-datastore/client.js");
+  const { bindTosClient } = await import("../src/data/extensions/tos-payloadstore/client.js");
   const queries: string[] = [];
   const f = await fixture(t, (request, response) => { queries.push(request.url!); response.setHeader("content-type", "application/json"); response.end(JSON.stringify({ Contents: [], IsTruncated: false })); });
   const original = f.sdk.listObjectsType2;
@@ -220,8 +220,8 @@ for (const scenario of [
   { operation: "update", first: 0 }, { operation: "update", first: 1 },
   { operation: "update", first: 0, ignoreConditions: true }
 ] as const) test(`controlled SDK ${scenario.operation} first=${scenario.first}${"ignoreConditions" in scenario ? " detects server ignoring conditions" : " preserves original conditions"}`, settings, async t => {
-  const { bindTosClient } = await import("../src/data/extensions/tos-datastore/client.js");
-  const { TosDataStore } = await import("../src/data/extensions/tos-datastore/store.js");
+  const { bindTosClient } = await import("../src/data/extensions/tos-payloadstore/client.js");
+  const { TosPayloadStore } = await import("../src/data/extensions/tos-payloadstore/store.js");
   const { bytesContent } = await import("../src/data/extensions/shared/payload.js");
   const { controlledPutPair } = await import("./support/tos-cas-barrier.js");
   let body: Buffer | undefined = scenario.operation === "update" ? Buffer.from("old") : undefined;
@@ -243,7 +243,7 @@ for (const scenario of [
     condition: scenario.operation === "create" ? { create: true } : { ifMatch: '"original"' },
     conflictCode: scenario.operation === "create" ? "ALREADY_EXISTS" : "REVISION_CONFLICT",
     write: (gated, context, index) => {
-      const store = new TosDataStore("store", "file.json", config, gated);
+      const store = new TosPayloadStore("store", "file.json", config, gated);
       const data = { id: "item", model: "file.json", payload: { contentType: "text/plain", content: bytesContent(Buffer.from(`writer-${index}`)) } };
       return scenario.operation === "create" ? store.create(context, data) : store.update(context, data, { expectedRevision: '"original"' });
     } });
@@ -278,7 +278,7 @@ test("deadline after the server commits reports uncertainty without retrying or 
 });
 
   test("processed early 200 followed by a source error cannot commit success or retain owned streams",settings,async t=>{
-    const {createTosUploadBody}=await import("../src/data/extensions/tos-datastore/store.js");
+    const {createTosUploadBody}=await import("../src/data/extensions/tos-payloadstore/store.js");
     const first=gate(),handled=gate(),stopped=gate(),requestClosed=gate(),methods:string[]=[];
     const f=await fixture(t,(request,response)=>{
       methods.push(request.method!);request.socket.once("close",requestClosed.resolve);

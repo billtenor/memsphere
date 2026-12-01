@@ -31,7 +31,7 @@ export class JsonSchemaMetaModelRuntimeFactory implements ModelRuntimeFactory {
 
   async createRuntime(context: Context, model: Model, _registry: ModelRuntimeRegistry) {
     context.signal?.throwIfAborted();
-    if (model.data.id !== JSON_SCHEMA_DRAFT_07) throw new TypeError("JSON Schema metamodel ID mismatch");
+    if (model.payloadRecord.id !== JSON_SCHEMA_DRAFT_07) throw new TypeError("JSON Schema metamodel ID mismatch");
     const fields: FieldDescriptor[] = [];
     const root: ObjectDescriptor = { kind: "object", fields, field: name => fields.find(field => field.name === name) };
     for (const name of ["$schema", "$id", "title", "description"]) {
@@ -39,7 +39,7 @@ export class JsonSchemaMetaModelRuntimeFactory implements ModelRuntimeFactory {
     }
     Object.freeze(fields);
     Object.freeze(root);
-    return createPlainRuntime(Object.freeze({ id: model.data.id, root }), {
+    return createPlainRuntime(Object.freeze({ id: model.payloadRecord.id, root }), {
       validate: validateJsonSchemaDefinition
     });
   }

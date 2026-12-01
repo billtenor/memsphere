@@ -8,7 +8,7 @@ import { mutateModel, readModel } from "../src/project/model-service.js";
 import { createModelRegistrationStore, initializeProjectModelRegistrations, modelDefinitionHash, readModelRegistrations } from "../src/project/model-registration.js";
 import { createProjectModelHost } from "../src/project/models.js";
 import { withNativeFileLock } from "../src/file-lock.js";
-import { FilesystemJsonValueStoreFactory } from "../src/data/extensions/filesystem-json-valuestore/index.js";
+import { FilesystemJsonEntityStoreFactory } from "../src/data/extensions/filesystem-json-entitystore/index.js";
 
 test("model publication uses a definition hash and ignores the old Project lock", async t => {
   const f = await businessFixture(t, {});
@@ -59,9 +59,9 @@ test("legacy registration hash backfill uses CAS once and preserves metadata and
 test("failure after definition write leaves it unpublished until registration succeeds", async t => {
   const f = await businessFixture(t, {});
   await mutateModel({}, f.root, "create", "order.json", { source: '{"type":"string"}' });
-  const original = FilesystemJsonValueStoreFactory.prototype.createStore;
+  const original = FilesystemJsonEntityStoreFactory.prototype.createStore;
   const replacement = '{"type":"number"}';
-  const mock = t.mock.method(FilesystemJsonValueStoreFactory.prototype, "createStore", async function (...args: Parameters<typeof original>) {
+  const mock = t.mock.method(FilesystemJsonEntityStoreFactory.prototype, "createStore", async function (...args: Parameters<typeof original>) {
     const store = await original.apply(this, args);
     if (args[1] === "registrations/project") store.update = async () => { throw new Error("registration publication failed"); };
     return store;

@@ -4,6 +4,11 @@ import { CliOutputError, cliCommand, emitCliError, flushCliOutput, withCliOutput
 
 import { publicCodes } from "../prompts/contracts/errors.js";
 
+/** An option value outside its fixed choices; `allowed` lets callers recover without reading help. */
+export function invalidCliValue(option: string, allowed: readonly string[]) {
+  return Object.assign(new Error(`invalid value: ${option}`), { code: "INVALID_ARGUMENT", issues: [{ code: "invalid_value", path: [option], allowed: [...allowed] }] });
+}
+
 export function invalidCliOptions(code: "use_artifact" | "mutually_exclusive" | "not_allowed" | "exactly_one_required" | "required" | "invalid_value", ...path: string[]) {
   return Object.assign(new Error(`${code.replaceAll("_", " ")}: ${path.join(", ")}`), { code: "INVALID_ARGUMENT", issues: [{ code, path }] });
 }
@@ -37,13 +42,14 @@ function identifier(value: unknown): string | undefined {
   return typeof value === "string" && /^[\w.:-]{1,160}$/u.test(value) ? value : undefined;
 }
 
-function diagnostics(issues: unknown[]): { code: string; path: string[] }[] {
+function diagnostics(issues: unknown[]): { code: string; path: string[]; allowed?: string[] }[] {
   return issues.slice(0, 10).flatMap(issue => {
     const value = record(issue);
     const code = identifier(value.code);
+    const allowed = Array.isArray(value.allowed) ? value.allowed.slice(0, 10).flatMap(item => identifier(item) ?? []) : [];
     return code ? [{ code, path: Array.isArray(value.path)
       ? value.path.slice(0, 12).flatMap(segment => typeof segment === "number" ? [String(segment)] : identifier(segment) ?? [])
-      : [] }] : [];
+      : [], ...(allowed.length ? { allowed } : {}) }] : [];
   });
 }
 

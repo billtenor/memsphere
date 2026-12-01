@@ -4,23 +4,23 @@ import { join } from "node:path";
 import { resolveMemsphereHome } from "../home.js";
 import { readBundledHomeModels } from "../reserved/models.js";
 import { JsonSchemaModelRuntimeFactory } from "../data/extensions/json-schema/index.js";
-import { FilesystemJsonValueStoreFactory } from "../data/extensions/filesystem-json-valuestore/index.js";
+import { FilesystemJsonEntityStoreFactory } from "../data/extensions/filesystem-json-entitystore/index.js";
 import { Config } from "../data/api/config.js";
 import { bytesContent } from "../data/extensions/shared/payload.js";
-import type { ValueStore, StoredValue } from "../data/api/value-store.js";
+import type { EntityStore, StoredEntity } from "../data/api/entity-store.js";
 import { failure } from "../context_control/service.js";
 
 export type CommandState = { id: string; agentType: AgentIdentity["agentType"]; sessionId: string; updatedAt: string; commandGroup: string; groupId: string; status: "active" | "closed"; parameters: Record<string, string>; state: { lastArtifactId?: string; reads?: Record<string, { readAt: string }> } };
-export type CommandStateRow = StoredValue & { value: CommandState };
-export async function openCommandStates(initialize = false, home = resolveMemsphereHome()): Promise<ValueStore | undefined> {
+export type CommandStateRow = StoredEntity & { value: CommandState };
+export async function openCommandStates(initialize = false, home = resolveMemsphereHome()): Promise<EntityStore | undefined> {
   const directory = join(home, "data", "runner-sessions");
   if (!initialize) {
     try { await stat(directory); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw error; }
   }
   const model = readBundledHomeModels().find(m => m.id === "memsphere/command-state.json");
   if (!model) throw failure("MODEL_NOT_FOUND", "Missing bundled CommandState model");
-  const runtime = await new JsonSchemaModelRuntimeFactory().createRuntime({}, { data: { id: model.id, model: model.metaModel, payload: { contentType: "application/json", content: bytesContent(Buffer.from(model.source)) } }, definition: model.definition }, { get() { return undefined; }, register() { throw Error("Unexpected registration"); } });
-  const factory = new FilesystemJsonValueStoreFactory();
+  const runtime = await new JsonSchemaModelRuntimeFactory().createRuntime({}, { payloadRecord: { id: model.id, model: model.metaModel, payload: { contentType: "application/json", content: bytesContent(Buffer.from(model.source)) } }, definition: model.definition }, { get() { return undefined; }, register() { throw Error("Unexpected registration"); } });
+  const factory = new FilesystemJsonEntityStoreFactory();
   return initialize ? factory.createStore({}, "memsphere/runner-sessions", runtime, new Config({ directory })) : factory.openExisting({}, "memsphere/runner-sessions", runtime, new Config({ directory }));
 }
 export async function requireCommandState(id: string, home?: string): Promise<CommandStateRow> {

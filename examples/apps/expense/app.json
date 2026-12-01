@@ -17,6 +17,6 @@
     "settings": { "packageKey": "settings" }
   },
   "cliBindings": [{ "cli": "org.memsphere.expense-cli", "args": ["--ledger", { "configKey": "ledgerDirectory" }] }],
-  "stores": [{ "key": "ledger", "model": "example/expense.json", "kind": "ValueStore", "factory": "memsphere/filesystem-json", "config": { "directory": { "configKey": "ledgerDirectory" } } }],
+  "stores": [{ "key": "ledger", "model": "example/expense.json", "kind": "EntityStore", "factory": "memsphere/filesystem-json", "config": { "directory": { "configKey": "ledgerDirectory" } } }],
   "backend": { "entry": "backend/index.mjs", "operations": { "list": "read", "create": "write", "submit": "write" } }
 }

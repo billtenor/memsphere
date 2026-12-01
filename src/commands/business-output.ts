@@ -69,7 +69,7 @@ export const dataWriteResult = z.object({
   out: optional, bytes: z.number().int().nonnegative().optional(), valid: z.boolean().optional()
 }).strict();
 export const businessStoreSummary = z.object({
-  storeId: text, model: text, kind: z.enum(["value", "data"]), factory: text, status: text, errorCode: optional
+  storeId: text, model: text, kind: z.enum(["entity", "payload"]), factory: text, status: text, errorCode: optional
 }).strict();
 export const businessStoreListResult = z.object({
   ...project, ...pagination, items: z.array(businessStoreSummary)
@@ -83,7 +83,7 @@ export const businessStoreReadResult = businessStoreSummary.extend({
   contentTypeExtensions: z.record(z.array(text)).optional()
 }).strict();
 export const businessStoreWriteResult = z.object({
-  ...project, operation: text, storeId: text, model: optional, kind: z.enum(["value", "data"]).optional(),
+  ...project, operation: text, storeId: text, model: optional, kind: z.enum(["entity", "payload"]).optional(),
   factory: optional, dataRetained: z.boolean().optional(), pendingCleanup: z.boolean().optional(), dryRun: z.boolean().optional()
 }).strict();
 

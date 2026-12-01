@@ -6,8 +6,8 @@ import { ManualClock } from "./support/manual-clock.js";
 import { FakeWorkers } from "./support/fake-workers.js";
 import { textContent } from "../src/context_control/types.js";
 
-import { MemoryValueStore } from "./support/memory-value-store.js";
-const memoryStore = (model: string) => new MemoryValueStore(model, model);
+import { MemoryEntityStore } from "./support/memory-entity-store.js";
+const memoryStore = (model: string) => new MemoryEntityStore(model, model);
 
 test("free exploration services work with injected Stores without directory or file capabilities", async () => {
   const stores = Object.fromEntries(["run", "step", "artifact", "external", "review"].map(k => [k, memoryStore(`${k}.json`)])) as Stores;

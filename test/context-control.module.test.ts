@@ -165,16 +165,16 @@ for (const operation of ["create", "report-target", "report-direct"] as const) {
   }
 }
 
-import { MemoryDataStore } from "./support/memory-data-store.js";
+import { MemoryPayloadStore } from "./support/memory-payload-store.js";
 import { bytesContent, readAll } from "../src/data/extensions/shared/payload.js";
 test("contentRef checks fixed bytes and unrelated completed references are not replayed", async t => {
-  const store = new MemoryDataStore("sources", "text.json");
+  const store = new MemoryPayloadStore("sources", "text.json");
   const opened = { store };
   const { service } = await contextModuleFixture(t, async (ref, context) => {
     assert.equal(ref.storeId, "sources");
     const row = await store.get(context, ref.dataId);
     if (!row) throw new Error("Missing source");
-    return { bytes: await readAll(context, row.data.payload.content), contentType: row.data.payload.contentType };
+    return { bytes: await readAll(context, row.payloadRecord.payload.content), contentType: row.payloadRecord.payload.contentType };
   });
   const bytes = Buffer.from("固定资料");
   await opened.store.create({}, { id: "source.txt", model: "text.json", payload: { contentType: "text/plain", content: bytesContent(bytes) } });

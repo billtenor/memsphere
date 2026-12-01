@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { DataStoreFactory } from "../src/data/api/data-store.js";
+import type { PayloadStoreFactory } from "../src/data/api/payload-store.js";
 import type { DataExtension } from "../src/data/api/extension.js";
 import type { ModelRuntimeFactory, ModelRuntimeFactoryTarget } from "../src/data/api/model-runtime.js";
 import type { PayloadSerializer } from "../src/data/api/serializer.js";
-import type { ValueStoreFactory } from "../src/data/api/value-store.js";
+import type { EntityStoreFactory } from "../src/data/api/entity-store.js";
 import { DefaultDataExtensionRegistry } from "../src/data/management/extension-registry.js";
 
 function serializer(id = "json", contentType = "application/json"): PayloadSerializer {
@@ -20,11 +20,11 @@ function runtimeFactory(target: ModelRuntimeFactoryTarget): ModelRuntimeFactory 
   return { target, async createRuntime() { throw new Error("Registration must not create a runtime"); } };
 }
 
-function dataFactory(id: string): DataStoreFactory {
+function dataFactory(id: string): PayloadStoreFactory {
   return { id, async createStore() { throw new Error("Registration must not create a data store"); } };
 }
 
-function valueFactory(id: string): ValueStoreFactory {
+function valueFactory(id: string): EntityStoreFactory {
   return { id, async createStore() { throw new Error("Registration must not create a value store"); } };
 }
 
@@ -39,8 +39,8 @@ test("extension registry is empty by default and missing capabilities return und
   assert.equal(registry.getPayloadSerializer("application/unknown"), undefined);
   assert.equal(registry.getModelRuntimeFactory({ model: "missing" }), undefined);
   assert.equal(registry.getModelRuntimeFactory({ metaModel: "missing" }), undefined);
-  assert.equal(registry.getDataStoreFactory("missing"), undefined);
-  assert.equal(registry.getValueStoreFactory("missing"), undefined);
+  assert.equal(registry.getPayloadStoreFactory("missing"), undefined);
+  assert.equal(registry.getEntityStoreFactory("missing"), undefined);
 });
 
 test("extension registry preserves independent capability namespaces without invoking factories", () => {
@@ -52,8 +52,8 @@ test("extension registry preserves independent capability namespaces without inv
   const registry = new DefaultDataExtensionRegistry([extension("first", {
     payloadSerializers: [payload],
     modelRuntimeFactories: [direct, meta],
-    dataStoreFactories: [data],
-    valueStoreFactories: [value]
+    payloadStoreFactories: [data],
+    entityStoreFactories: [value]
   })]);
   const secondPayload = serializer("json", "application/example+json");
   registry.register(extension("second", { payloadSerializers: [secondPayload] }));
@@ -62,8 +62,8 @@ test("extension registry preserves independent capability namespaces without inv
   assert.equal(registry.getPayloadSerializer("application/example+json"), secondPayload);
   assert.equal(registry.getModelRuntimeFactory({ model: "same-ref" }), direct);
   assert.equal(registry.getModelRuntimeFactory({ metaModel: "same-ref" }), meta);
-  assert.equal(registry.getDataStoreFactory("same-store"), data);
-  assert.equal(registry.getValueStoreFactory("same-store"), value);
+  assert.equal(registry.getPayloadStoreFactory("same-store"), data);
+  assert.equal(registry.getEntityStoreFactory("same-store"), value);
   assert.deepEqual(registry.list().map(item => item.id), ["first", "second"]);
 });
 
@@ -83,10 +83,10 @@ test("duplicate extension IDs reject both same-version and different-version rep
   for (const version of ["1.0.0", "2.0.0"]) {
     assert.throws(() => registry.register(extension("stable", {
       version,
-      dataStoreFactories: [dataFactory("not-published")]
+      payloadStoreFactories: [dataFactory("not-published")]
     })), /stable.*already registered.*1\.0\.0/);
     assert.equal(registry.get("stable")?.version, "1.0.0");
-    assert.equal(registry.getDataStoreFactory("not-published"), undefined);
+    assert.equal(registry.getPayloadStoreFactory("not-published"), undefined);
     assert.equal(registry.list().length, 1);
   }
 });
@@ -95,8 +95,8 @@ test("every cross-extension and within-extension conflict leaves all registratio
   const seed = extension("seed", {
     payloadSerializers: [serializer("seed", "application/seed")],
     modelRuntimeFactories: [runtimeFactory({ model: "seed" }), runtimeFactory({ metaModel: "seed" })],
-    dataStoreFactories: [dataFactory("seed")],
-    valueStoreFactories: [valueFactory("seed")]
+    payloadStoreFactories: [dataFactory("seed")],
+    entityStoreFactories: [valueFactory("seed")]
   });
   const cases: Array<[string, Partial<DataExtension>]> = [
     ["duplicate serializer ID", { payloadSerializers: [serializer("duplicate", "application/one"), serializer("duplicate", "application/two")] }],
@@ -106,10 +106,10 @@ test("every cross-extension and within-extension conflict leaves all registratio
     ["existing model", { modelRuntimeFactories: [runtimeFactory({ model: "fresh" }), runtimeFactory({ model: "seed" })] }],
     ["duplicate metaModel", { modelRuntimeFactories: [runtimeFactory({ metaModel: "fresh" }), runtimeFactory({ metaModel: "fresh" })] }],
     ["existing metaModel", { modelRuntimeFactories: [runtimeFactory({ metaModel: "fresh" }), runtimeFactory({ metaModel: "seed" })] }],
-    ["duplicate data store", { dataStoreFactories: [dataFactory("fresh"), dataFactory("fresh")] }],
-    ["existing data store", { dataStoreFactories: [dataFactory("fresh"), dataFactory("seed")] }],
-    ["duplicate value store", { valueStoreFactories: [valueFactory("fresh"), valueFactory("fresh")] }],
-    ["existing value store", { valueStoreFactories: [valueFactory("fresh"), valueFactory("seed")] }]
+    ["duplicate data store", { payloadStoreFactories: [dataFactory("fresh"), dataFactory("fresh")] }],
+    ["existing data store", { payloadStoreFactories: [dataFactory("fresh"), dataFactory("seed")] }],
+    ["duplicate value store", { entityStoreFactories: [valueFactory("fresh"), valueFactory("fresh")] }],
+    ["existing value store", { entityStoreFactories: [valueFactory("fresh"), valueFactory("seed")] }]
   ];
 
   for (const [label, conflicting] of cases) {
@@ -117,8 +117,8 @@ test("every cross-extension and within-extension conflict leaves all registratio
     const candidate = extension("candidate", {
       payloadSerializers: [serializer("fresh", "application/fresh")],
       modelRuntimeFactories: [runtimeFactory({ model: "fresh" }), runtimeFactory({ metaModel: "fresh" })],
-      dataStoreFactories: [dataFactory("fresh")],
-      valueStoreFactories: [valueFactory("fresh")],
+      payloadStoreFactories: [dataFactory("fresh")],
+      entityStoreFactories: [valueFactory("fresh")],
       ...conflicting
     });
     assert.throws(() => registry.register(candidate), /already registered|Duplicate serializer ID/, label);
@@ -129,11 +129,11 @@ test("every cross-extension and within-extension conflict leaves all registratio
     }
     assert.equal(registry.getModelRuntimeFactory({ model: "fresh" }), undefined, label);
     assert.equal(registry.getModelRuntimeFactory({ metaModel: "fresh" }), undefined, label);
-    assert.equal(registry.getDataStoreFactory("fresh"), undefined, label);
-    assert.equal(registry.getValueStoreFactory("fresh"), undefined, label);
+    assert.equal(registry.getPayloadStoreFactory("fresh"), undefined, label);
+    assert.equal(registry.getEntityStoreFactory("fresh"), undefined, label);
     assert.equal(registry.getPayloadSerializer("application/seed"), seed.payloadSerializers![0], label);
-    assert.equal(registry.getDataStoreFactory("seed"), seed.dataStoreFactories![0], label);
-    assert.equal(registry.getValueStoreFactory("seed"), seed.valueStoreFactories![0], label);
+    assert.equal(registry.getPayloadStoreFactory("seed"), seed.payloadStoreFactories![0], label);
+    assert.equal(registry.getEntityStoreFactory("seed"), seed.entityStoreFactories![0], label);
     // A failed registration must not reserve the extension ID either.
     registry.register(extension("candidate"));
   }
@@ -147,7 +147,7 @@ test("metadata and array snapshots resist mutation without freezing caller-owned
   const source = {
     id: "snapshot", version: "1.0.0",
     payloadSerializers: [payload], modelRuntimeFactories: [direct],
-    dataStoreFactories: [data], valueStoreFactories: [value]
+    payloadStoreFactories: [data], entityStoreFactories: [value]
   };
   const registry = new DefaultDataExtensionRegistry([source]);
   const before = registry.list();
@@ -162,18 +162,18 @@ test("metadata and array snapshots resist mutation without freezing caller-owned
   source.version = "changed";
   source.payloadSerializers.length = 0;
   source.modelRuntimeFactories.length = 0;
-  source.dataStoreFactories.length = 0;
-  source.valueStoreFactories.length = 0;
+  source.payloadStoreFactories.length = 0;
+  source.entityStoreFactories.length = 0;
   assert.equal(snapshot.id, "snapshot");
   assert.equal(snapshot.version, "1.0.0");
   assert.deepEqual(snapshot.payloadSerializers, [payload]);
   assert.deepEqual(snapshot.modelRuntimeFactories, [direct]);
-  assert.deepEqual(snapshot.dataStoreFactories, [data]);
-  assert.deepEqual(snapshot.valueStoreFactories, [value]);
+  assert.deepEqual(snapshot.payloadStoreFactories, [data]);
+  assert.deepEqual(snapshot.entityStoreFactories, [value]);
   assert.equal(Reflect.set(snapshot, "id", "corrupt"), false);
   assert.equal(Reflect.set(snapshot, "version", "corrupt"), false);
   assert.equal(Reflect.set(snapshot, "payloadSerializers", []), false);
-  for (const array of [before, snapshot.payloadSerializers!, snapshot.modelRuntimeFactories!, snapshot.dataStoreFactories!, snapshot.valueStoreFactories!]) {
+  for (const array of [before, snapshot.payloadSerializers!, snapshot.modelRuntimeFactories!, snapshot.payloadStoreFactories!, snapshot.entityStoreFactories!]) {
     assert.equal(Object.isFrozen(array), true);
     assert.equal(Reflect.set(array, "length", 0), false);
   }
@@ -183,8 +183,8 @@ test("metadata and array snapshots resist mutation without freezing caller-owned
   assert.equal(registry.get("changed"), undefined);
   assert.equal(registry.getPayloadSerializer("application/json"), payload);
   assert.equal(registry.getModelRuntimeFactory({ model: "model" }), direct);
-  assert.equal(registry.getDataStoreFactory("data"), data);
-  assert.equal(registry.getValueStoreFactory("value"), value);
+  assert.equal(registry.getPayloadStoreFactory("data"), data);
+  assert.equal(registry.getEntityStoreFactory("value"), value);
 });
 
 test("capability methods retain their original receiver and private state", async () => {
@@ -288,8 +288,8 @@ test("practical runtime shape validation rejects malformed metadata and incomple
     null, [], {}, { id: "", version: "1" }, { id: "x", version: "" }, { id: "x", version: 1 },
     extension("bad", { payloadSerializers: {} as never }),
     extension("bad", { modelRuntimeFactories: {} as never }),
-    extension("bad", { dataStoreFactories: {} as never }),
-    extension("bad", { valueStoreFactories: {} as never }),
+    extension("bad", { payloadStoreFactories: {} as never }),
+    extension("bad", { entityStoreFactories: {} as never }),
     extension("bad", { payloadSerializers: [null as never] }),
     extension("bad", { payloadSerializers: [{ ...serializer(), id: "" }] }),
     extension("bad", { payloadSerializers: [{ ...serializer(), contentType: 42 as never }] }),
@@ -297,12 +297,12 @@ test("practical runtime shape validation rejects malformed metadata and incomple
     extension("bad", { payloadSerializers: [{ ...serializer(), serialize: undefined as never }] }),
     extension("bad", { modelRuntimeFactories: [null as never] }),
     extension("bad", { modelRuntimeFactories: [{ target: { model: "x" } } as never] }),
-    extension("bad", { dataStoreFactories: [null as never] }),
-    extension("bad", { dataStoreFactories: [{ ...dataFactory("x"), id: "" }] }),
-    extension("bad", { dataStoreFactories: [{ id: "x" } as never] }),
-    extension("bad", { valueStoreFactories: [null as never] }),
-    extension("bad", { valueStoreFactories: [{ ...valueFactory("x"), id: 1 as never }] }),
-    extension("bad", { payloadSerializers: [serializer()], valueStoreFactories: [{ id: "x" } as never] })
+    extension("bad", { payloadStoreFactories: [null as never] }),
+    extension("bad", { payloadStoreFactories: [{ ...dataFactory("x"), id: "" }] }),
+    extension("bad", { payloadStoreFactories: [{ id: "x" } as never] }),
+    extension("bad", { entityStoreFactories: [null as never] }),
+    extension("bad", { entityStoreFactories: [{ ...valueFactory("x"), id: 1 as never }] }),
+    extension("bad", { payloadSerializers: [serializer()], entityStoreFactories: [{ id: "x" } as never] })
   ];
   for (const invalid of invalidExtensions) {
     const registry = new DefaultDataExtensionRegistry();

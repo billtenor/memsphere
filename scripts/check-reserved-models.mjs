@@ -16,12 +16,12 @@ const { readContextControlModels } = await import("../dist/context_control/model
 const { JsonSchemaModelRuntimeFactory, JSON_SCHEMA_DRAFT_07 } = await import("../dist/data/extensions/json-schema/index.js");
 const { bytesContent } = await import("../dist/data/extensions/shared/payload.js");
 for (const asset of readContextControlModels()) {
-  await new JsonSchemaModelRuntimeFactory().createRuntime({}, { data: { id: asset.id, model: JSON_SCHEMA_DRAFT_07, payload: { contentType: "application/json", content: bytesContent(Buffer.from(asset.source)) } }, definition: asset.definition }, { get: () => undefined, register() { throw new Error("unexpected runtime registration"); } });
+  await new JsonSchemaModelRuntimeFactory().createRuntime({}, { payloadRecord: { id: asset.id, model: JSON_SCHEMA_DRAFT_07, payload: { contentType: "application/json", content: bytesContent(Buffer.from(asset.source)) } }, definition: asset.definition }, { get: () => undefined, register() { throw new Error("unexpected runtime registration"); } });
 }
 console.log("Context control models validated: 5 project model assets.");
 
 for (const model of catalog.homeModels) {
-  const runtime = await new JsonSchemaModelRuntimeFactory().createRuntime({}, { data: { id: model.id, model: model.metaModel, payload: { contentType: "application/json", content: bytesContent(Buffer.from(model.source)) } }, definition: model.definition }, { get() {}, register() { throw Error("unexpected registration"); } });
+  const runtime = await new JsonSchemaModelRuntimeFactory().createRuntime({}, { payloadRecord: { id: model.id, model: model.metaModel, payload: { contentType: "application/json", content: bytesContent(Buffer.from(model.source)) } }, definition: model.definition }, { get() {}, register() { throw Error("unexpected registration"); } });
   for (const sample of model.definition.examples ?? []) runtime.reflect(sample);
 }
 console.log(`Home models validated: ${catalog.homeModels.length}.`);

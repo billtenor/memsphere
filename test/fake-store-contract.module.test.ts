@@ -1,6 +1,6 @@
-import { MemoryValueStore } from "./support/memory-value-store.js";
-import { valueStoreContract } from "./support/value-store-contract.js";
-valueStoreContract("memory ValueStore", async () => {
-  const store = new MemoryValueStore("records", "record.json");
+import { MemoryEntityStore } from "./support/memory-entity-store.js";
+import { entityStoreContract } from "./support/entity-store-contract.js";
+entityStoreContract("memory EntityStore", async () => {
+  const store = new MemoryEntityStore("records", "record.json");
   return { store, reopen: async () => store.fork() };
 });

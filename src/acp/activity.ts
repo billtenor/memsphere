@@ -1,9 +1,9 @@
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { SessionUpdate } from "@agentclientprotocol/sdk";
 import { z } from "zod";
-import type { AppendableDataStore } from "../data/api/data-store.js";
+import type { AppendablePayloadStore } from "../data/api/payload-store.js";
 import { bytesContent } from "../data/extensions/shared/payload.js";
-import { readRunContent, runDataStore, saveRunContent } from "../project/run-data.js";
+import { readRunContent, runPayloadStore, saveRunContent } from "../project/run-data.js";
 
 export const agentActivityMaxEvents = 500;
 export const agentActivityMaxBytes = 512 * 1024;
@@ -431,15 +431,15 @@ async function writeAgentActivitySnapshot(location: AgentActivityLocation, snaps
 }
 
 async function appendAgentActivityRaw(location: AgentActivityLocation, lines: string[]): Promise<boolean> {
-  const store = await runDataStore(location.runsRoot, "activityLog");
+  const store = await runPayloadStore(location.runsRoot, "activityLog");
   const id = agentActivityIds(location).log;
   const data = { id, model: store.model, payload: { contentType: "application/x-ndjson", content: bytesContent(Buffer.from(lines.join(""))) } };
   if (!await store.has({}, id)) {
     await store.create({}, data);
     return true;
   }
-  if (typeof (store as Partial<AppendableDataStore>).append !== "function") throw new Error(`Agent activity Store does not support append: ${store.id}`);
-  await (store as AppendableDataStore).append({}, data);
+  if (typeof (store as Partial<AppendablePayloadStore>).append !== "function") throw new Error(`Agent activity Store does not support append: ${store.id}`);
+  await (store as AppendablePayloadStore).append({}, data);
   return false;
 }
 

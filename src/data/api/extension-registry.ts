@@ -1,8 +1,8 @@
-import type { DataStoreFactory } from "./data-store.js";
+import type { PayloadStoreFactory } from "./payload-store.js";
 import type { DataExtension } from "./extension.js";
 import type { ModelRuntimeFactory, ModelRuntimeFactoryTarget } from "./model-runtime.js";
 import type { PayloadSerializer } from "./serializer.js";
-import type { ValueStoreFactory } from "./value-store.js";
+import type { EntityStoreFactory } from "./entity-store.js";
 
 /**
  * Memsphere 进程内共享的扩展能力目录，不绑定 Project。
@@ -16,7 +16,7 @@ export interface DataExtensionRegistry {
    * 同一扩展内部和不同扩展之间均检查能力冲突：
    * - Serializer 的 contentType 不重复，Serializer ID 在所属扩展内不重复；
    * - Runtime Factory 的 target.model 与 target.metaModel 分别检查唯一性；
-   * - DataStoreFactory 与 ValueStoreFactory 的 ID 在各自类别内唯一。
+   * - PayloadStoreFactory 与 EntityStoreFactory 的 ID 在各自类别内唯一。
    * 重复登记时报错，不按加载顺序覆盖；登记后不得修改清单和能力标识。
    */
   register(extension: DataExtension): void;
@@ -39,9 +39,9 @@ export interface DataExtensionRegistry {
    */
   getModelRuntimeFactory(target: ModelRuntimeFactoryTarget): ModelRuntimeFactory | undefined;
 
-  /** 按 DataStoreFactory ID 查询，未注册时返回 undefined。 */
-  getDataStoreFactory(id: string): DataStoreFactory | undefined;
+  /** 按 PayloadStoreFactory ID 查询，未注册时返回 undefined。 */
+  getPayloadStoreFactory(id: string): PayloadStoreFactory | undefined;
 
-  /** 按 ValueStoreFactory ID 查询，未注册时返回 undefined。 */
-  getValueStoreFactory(id: string): ValueStoreFactory | undefined;
+  /** 按 EntityStoreFactory ID 查询，未注册时返回 undefined。 */
+  getEntityStoreFactory(id: string): EntityStoreFactory | undefined;
 }

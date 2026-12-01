@@ -24,7 +24,7 @@ export type ValueInputOptions = { value?: string; valueFile?: string; payloadFil
 export function assertInputOptions(options: ValueInputOptions, payloadAllowed = true) {
   const count = [options.value, options.valueFile, options.payloadFile].filter(value => value !== undefined).length;
   if (count !== 1) throw serviceError("INVALID_ARGUMENT", "Provide exactly one of value, value-file or payload-file");
-  if (options.payloadFile !== undefined && !payloadAllowed) throw serviceError("UNSUPPORTED_CAPABILITY", "Payload input requires a DataStore");
+  if (options.payloadFile !== undefined && !payloadAllowed) throw serviceError("UNSUPPORTED_CAPABILITY", "Payload input requires a PayloadStore");
   if (options.payloadFile !== undefined && options.contentType === undefined || options.payloadFile === undefined && options.contentType !== undefined)
     throw serviceError("INVALID_ARGUMENT", "payload-file and content-type must be provided together");
 }

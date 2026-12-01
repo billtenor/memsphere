@@ -4,15 +4,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { Config } from "../../../src/data/api/config.js";
-import type { Data } from "../../../src/data/api/data.js";
-import type { AppendableDataStore } from "../../../src/data/api/data-store.js";
+import type { PayloadRecord } from "../../../src/data/api/data.js";
+import type { AppendablePayloadStore } from "../../../src/data/api/payload-store.js";
 import type { PayloadContent } from "../../../src/data/api/payload.js";
-import { FilesystemDataStoreFactory } from "../../../src/data/extensions/filesystem-datastore/index.js";
+import { FilesystemPayloadStoreFactory } from "../../../src/data/extensions/filesystem-payloadstore/index.js";
 import { bytesContent, readAll } from "../../../src/data/extensions/shared/payload.js";
 
 const MODEL = "example/file-v1.json";
 const STORE = "example/files";
-const factory = new FilesystemDataStoreFactory();
+const factory = new FilesystemPayloadStoreFactory();
 
 async function withDirectory(action: (directory: string) => Promise<void>): Promise<void> {
   const directory = await mkdtemp(join(tmpdir(), "memsphere-data-filesystem-"));
@@ -20,13 +20,13 @@ async function withDirectory(action: (directory: string) => Promise<void>): Prom
   finally { await rm(directory, { recursive: true, force: true }); }
 }
 
-async function withStore(action: (store: AppendableDataStore, directory: string) => Promise<void>): Promise<void> {
+async function withStore(action: (store: AppendablePayloadStore, directory: string) => Promise<void>): Promise<void> {
   await withDirectory(async (directory) => {
     await action(await factory.createStore({}, STORE, MODEL, new Config({ directory })), directory);
   });
 }
 
-function data(id: string, bytes: Uint8Array | string = new Uint8Array([0, 255, 128, 13, 10, 0]), contentType = "application/octet-stream", model = MODEL): Data {
+function data(id: string, bytes: Uint8Array | string = new Uint8Array([0, 255, 128, 13, 10, 0]), contentType = "application/octet-stream", model = MODEL): PayloadRecord {
   return { id, model, payload: { contentType, content: bytesContent(typeof bytes === "string" ? new TextEncoder().encode(bytes) : bytes) } };
 }
 
@@ -66,9 +66,9 @@ function streamingData(id: string, firstChunk = "first") {
   };
 }
 
-test("filesystem DataStore saves ordinary readable files and raw binary bytes, without envelopes or locks", async () => {
+test("filesystem PayloadStore saves ordinary readable files and raw binary bytes, without envelopes or locks", async () => {
   await withStore(async (store, directory) => {
-    assert.equal(store.kind, "DataStore");
+    assert.equal(store.kind, "PayloadStore");
     assert.equal(store.id, STORE);
     assert.equal(store.model, MODEL);
     const text = "# 设计文档\n\n普通 Markdown，不增加文件头。\n";
@@ -84,10 +84,10 @@ test("filesystem DataStore saves ordinary readable files and raw binary bytes, w
     assert.deepEqual((await readdir(directory)).sort(), ["design.md", "order-001.json", "photo.jpg"]);
     assert.deepEqual(Object.keys(record).sort(), ["data", "updatedAt"]);
     assert.equal(record.updatedAt, (await stat(join(directory, "photo.jpg"))).mtimeMs);
-    assert.equal(record.data.id, "photo.jpg");
-    assert.equal(record.data.model, MODEL);
-    assert.equal(record.data.payload.contentType, "image/jpeg");
-    assert.deepEqual(await bytesOf(record.data.payload.content), binary);
+    assert.equal(record.payloadRecord.id, "photo.jpg");
+    assert.equal(record.payloadRecord.model, MODEL);
+    assert.equal(record.payloadRecord.payload.contentType, "image/jpeg");
+    assert.deepEqual(await bytesOf(record.payloadRecord.payload.content), binary);
   });
 });
 
@@ -102,25 +102,25 @@ test("filesystem CRUD supports reopens, snapshots, filesystem mtimes and externa
     await assert.rejects(store.create({}, data("item.bin")), /already exists/);
     await assert.rejects(store.update({}, data("missing.bin")), /does not exist/);
     const read = (await store.get({}, "item.bin"))!;
-    (await bytesOf(read.data.payload.content)).fill(0);
+    (await bytesOf(read.payloadRecord.payload.content)).fill(0);
     assert.equal(await store.update({}, data("item.bin", new Uint8Array([4, 5]))), undefined);
     const updated = (await store.get({}, "item.bin"))!;
     assert.equal(updated.revision, undefined);
     assert.equal(updated.createdAt, undefined);
-    assert.deepEqual(await bytesOf(created.data.payload.content), original);
-    assert.deepEqual(await bytesOf(read.data.payload.content), original);
+    assert.deepEqual(await bytesOf(created.payloadRecord.payload.content), original);
+    assert.deepEqual(await bytesOf(read.payloadRecord.payload.content), original);
     const reopened = await factory.createStore({}, STORE, MODEL, new Config({ directory }));
-    assert.deepEqual(await bytesOf((await reopened.get({}, "item.bin"))!.data.payload.content), new Uint8Array([4, 5]));
+    assert.deepEqual(await bytesOf((await reopened.get({}, "item.bin"))!.payloadRecord.payload.content), new Uint8Array([4, 5]));
     const timestamp = 1_700_000_000;
     await utimes(join(directory, "item.bin"), timestamp, timestamp);
     assert.equal((await store.get({}, "item.bin"))!.updatedAt, (await stat(join(directory, "item.bin"))).mtimeMs);
     await writeFile(join(directory, "manual.txt"), "Created by an editor\n", "utf8");
     const manual = (await store.get({}, "manual.txt"))!;
-    assert.equal(manual.data.payload.contentType, "text/plain");
-    assert.equal(new TextDecoder().decode(await bytesOf(manual.data.payload.content)), "Created by an editor\n");
+    assert.equal(manual.payloadRecord.payload.contentType, "text/plain");
+    assert.equal(new TextDecoder().decode(await bytesOf(manual.payloadRecord.payload.content)), "Created by an editor\n");
     assert.equal(await reopened.delete({}, "item.bin"), true);
     assert.equal(await store.delete({}, "item.bin"), false);
-    assert.deepEqual(await bytesOf(updated.data.payload.content), new Uint8Array([4, 5]));
+    assert.deepEqual(await bytesOf(updated.payloadRecord.payload.content), new Uint8Array([4, 5]));
   });
 });
 
@@ -133,22 +133,22 @@ test("relative file IDs support nested CRUD, duplicate leaves, Unicode directori
     const json = '{\n  "orderNo": "订单一"\n}\n';
     await store.create({}, data(id, json, "application/json"));
     const created = (await store.get({}, id))!;
-    assert.equal(created.data.id, id);
-    assert.equal(created.data.model, MODEL);
-    assert.equal(created.data.payload.contentType, "application/json");
+    assert.equal(created.payloadRecord.id, id);
+    assert.equal(created.payloadRecord.model, MODEL);
+    assert.equal(created.payloadRecord.payload.contentType, "application/json");
     assert.equal(await readFile(join(directory, "业务 数据", "订单💾", "order-001.json"), "utf8"), json);
     assert.equal(await store.has({}, id), true);
     await assert.rejects(store.create({}, data(id, json, "application/json")), /already exists/);
     const sibling = "业务 数据/发货/order-001.json";
     await store.create({}, data(sibling, '{"shipment":1}', "application/json"));
     const reopened = await factory.createStore({}, STORE, MODEL, new Config({ directory }));
-    assert.equal((await reopened.get({}, id))!.data.id, id);
+    assert.equal((await reopened.get({}, id))!.payloadRecord.id, id);
     await reopened.update({}, data(id, '{"orderNo":"订单二"}', "application/json"));
     const updated = (await reopened.get({}, id))!;
-    assert.equal(updated.data.id, id);
-    assert.equal(new TextDecoder().decode(await bytesOf((await store.get({}, sibling))!.data.payload.content)), '{"shipment":1}');
+    assert.equal(updated.payloadRecord.id, id);
+    assert.equal(new TextDecoder().decode(await bytesOf((await store.get({}, sibling))!.payloadRecord.payload.content)), '{"shipment":1}');
     await store.create({}, data("folder.json/manual.md", "# Markdown", "text/markdown"));
-    assert.equal((await store.get({}, "folder.json/manual.md"))!.data.payload.contentType, "text/markdown");
+    assert.equal((await store.get({}, "folder.json/manual.md"))!.payloadRecord.payload.contentType, "text/markdown");
     await assert.rejects(store.create({}, data("folder.json/not-a-json.bin", "bytes", "application/json")), /must match/);
     assert.deepEqual((await store.list({})).items.map(({ id: path }) => path), [id, sibling, "folder.json/manual.md"].sort());
     assert.equal(await reopened.delete({}, id), true);
@@ -220,7 +220,7 @@ test("relative reads, writes and enumeration never traverse symlink directories"
   });
 });
 
-test("filesystem DataStore rejects all version conditions instead of silently claiming CAS", async () => {
+test("filesystem PayloadStore rejects all version conditions instead of silently claiming CAS", async () => {
   await withStore(async (store, directory) => {
     await store.create({}, data("item.bin", "original"));
     for (const expectedRevision of ["1", "0", '00000001:"etag:part"']) {
@@ -249,7 +249,7 @@ test("model isolation uses explicitly configured directories, not hidden model n
     assert.equal(await readFile(join(firstDirectory, "item.json"), "utf8"), '{"order":1}');
     assert.equal(await readFile(join(secondDirectory, "item.json"), "utf8"), '{"product":1}');
     const sameDirectory = await factory.createStore({}, "alias", "another-model.json", new Config({ directory: firstDirectory }));
-    assert.equal((await sameDirectory.get({}, "item.json"))!.data.model, "another-model.json");
+    assert.equal((await sameDirectory.get({}, "item.json"))!.payloadRecord.model, "another-model.json");
     await assert.rejects(first.create({}, data("wrong.bin")), /model does not match/);
     await assert.rejects(first.update({}, data("item.json", "{}", "application/json")), /model does not match/);
     assert.deepEqual((await readdir(directory)).sort(), ["orders", "products"]);
@@ -261,7 +261,7 @@ test("default suffixes recover contentType and enforce exact MIME agreement with
     const pairs = [["a.JSON", "application/json"], ["b.markdown", "text/markdown"], ["c.JPEG", "image/jpeg"], ["d.yaml", "application/yaml"], ["e.svg", "image/svg+xml"]];
     for (const [id, contentType] of pairs) {
       await store.create({}, data(id, "bytes", contentType));
-      assert.equal((await store.get({}, id))!.data.payload.contentType, contentType);
+      assert.equal((await store.get({}, id))!.payloadRecord.payload.contentType, contentType);
     }
     for (const contentType of ["image/png", "Application/Json", "application/json; charset=utf-8", ""]) {
       await assert.rejects(store.create({}, data("wrong.json", "{}", contentType)), /must match the filename mapping/);
@@ -292,7 +292,7 @@ test("custom MIME mapping overrides suffixes, supports longest compound match an
     const store = await pending;
     for (const [id, contentType] of [["order.jsondata", "application/json"], ["item.ORDER.JSON", "application/vnd.acme.order+json"], ["archive.tar.gz", "application/x-tar"], ["compressed.gz", "application/gzip"]]) {
       await store.create({}, data(id, "original", contentType));
-      assert.equal((await store.get({}, id))!.data.payload.contentType, contentType);
+      assert.equal((await store.get({}, id))!.payloadRecord.payload.contentType, contentType);
     }
     await assert.rejects(store.get({}, "old.json"), /No contentType configured/);
     await assert.rejects(store.get({}, "new.mutated"), /No contentType configured/);
@@ -311,7 +311,7 @@ test("empty suffix arrays disable defaults and allow explicitly reassigning an e
       }
     }));
     await store.create({}, data("order.json", "{}", "application/vnd.acme.order+json"));
-    assert.equal((await store.get({}, "order.json"))!.data.payload.contentType, "application/vnd.acme.order+json");
+    assert.equal((await store.get({}, "order.json"))!.payloadRecord.payload.contentType, "application/vnd.acme.order+json");
     await assert.rejects(store.create({}, data("generic.json", "{}", "application/json")), /must match/);
     await assert.rejects(store.get({}, "note.txt"), /No contentType configured/);
   });

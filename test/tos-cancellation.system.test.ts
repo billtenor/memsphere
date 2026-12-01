@@ -68,8 +68,8 @@ for (const phase of ['cli-head', 'cli-put', 'direct-puts'] as const) {
         });
       } else service.beforeCommit = (_, context) => pause(context);
       if (store) {
-        assert.equal(store.store.kind, 'ValueStore');
-        if (store.store.kind !== 'ValueStore') throw Error('Expected ValueStore');
+        assert.equal(store.store.kind, 'EntityStore');
+        if (store.store.kind !== 'EntityStore') throw Error('Expected EntityStore');
         for (const name of ['A', 'B']) writes.push(store.store.update({ signal }, 'item', { name, count: 2 }, { expectedRevision: first.revision }));
       } else writes.push(run(['update', 'item', '--store', 'values', '--value', '{"name":"after","count":2}', '--expected-revision', first.revision]));
       const settled = Promise.allSettled(writes);

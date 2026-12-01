@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { encodeHeader, decodeHeader } from "../src/data/extensions/tos-datastore/header.js";
-import { assertEtag } from "../src/data/extensions/tos-datastore/revision.js";
+import { encodeHeader, decodeHeader } from "../src/data/extensions/tos-payloadstore/header.js";
+import { assertEtag } from "../src/data/extensions/tos-payloadstore/revision.js";
 import { encryptTosCredential, decryptTosCredential } from "../src/tos-credential-codec.js";
 
 test("single opaque ETag preserves quoted colons/commas and rejects conditional expressions", () => {
@@ -33,7 +33,7 @@ test("credential vault encrypts values, authenticates the id and detects tamperi
 });
 
 test("TOS keys enforce the UTF-8 limit and retain literal Unicode and percent signs", async () => {
-  const { objectKey } = await import("../src/data/extensions/tos-datastore/keys.js");
+  const { objectKey } = await import("../src/data/extensions/tos-payloadstore/keys.js");
   const asciiPrefix = ("a".repeat(249) + "/").repeat(4);
   assert.equal(objectKey(asciiPrefix, "a".repeat(24)).length, 1024);
   assert.throws(() => objectKey(asciiPrefix, "a".repeat(25)));
@@ -45,7 +45,7 @@ test("TOS keys enforce the UTF-8 limit and retain literal Unicode and percent si
 });
 
 test("TOS cursors bind identity and reject malformed envelopes without interpreting backend tokens", async () => {
-  const { cursorScope, encodeCursor, decodeCursor } = await import("../src/data/extensions/tos-datastore/keys.js");
+  const { cursorScope, encodeCursor, decodeCursor } = await import("../src/data/extensions/tos-payloadstore/keys.js");
   const scope = cursorScope(["one", "bucket", "prefix/"]), foreign = cursorScope(["two", "bucket", "prefix/"]);
   const token = '页+/%=:"token"';
   assert.equal(decodeCursor(scope, encodeCursor(scope, token)), token);
@@ -55,7 +55,7 @@ test("TOS cursors bind identity and reject malformed envelopes without interpret
 
 test("TOS config validates native region endpoints, namespace and credential references", async () => {
   const { Config } = await import("../src/data/api/config.js");
-  const { parseTosConfig } = await import("../src/data/extensions/tos-datastore/config.js");
+  const { parseTosConfig } = await import("../src/data/extensions/tos-payloadstore/config.js");
   const base = { region:"cn-beijing", endpoint:"tos-cn-beijing.volces.com", bucket:"test-bucket", prefix:"records/", mode:"raw", credentials:{source:"settings",id:"main"} };
   for (const mode of ["raw","revision"]) for (const endpoint of ["tos-cn-beijing.volces.com","tos-cn-beijing.ivolces.com"]) assert.equal(parseTosConfig(new Config({...base,mode,endpoint})).mode,mode);
   for (const credentials of [{source:"env",accessKeyIdEnv:"AK",accessKeySecretEnv:"SK"},{source:"env",accessKeyIdEnv:"AK",accessKeySecretEnv:"SK",stsTokenEnv:"STS"}]) assert.equal(parseTosConfig(new Config({...base,credentials})).credentials.source,"env");

@@ -10,15 +10,15 @@ import type { DeleteOptions, ListOptions, ListResult, Revision, StoreId, UpdateO
  * 不支持的结构或值须明确报错。
  * 存在性、版本条件检查与对应写入或删除须原子执行，不支持时明确报错。
  */
-export interface ValueStore {
-  readonly kind: "ValueStore";
+export interface EntityStore {
+  readonly kind: "EntityStore";
   /** 业务指定的 Store 身份；一个模型可以对应多个不同 ID 的 Store。 */
   readonly id: StoreId;
   /** 此 Store 唯一绑定的模型。 */
   readonly model: ModelRef;
 
   /** 按 ID 读取记录，不存在时返回 undefined。 */
-  get(context: Context, id: DataId): Promise<StoredValue | undefined>;
+  get(context: Context, id: DataId): Promise<StoredEntity | undefined>;
   /** 按 ID 检查记录是否存在，不能用作写入原子条件检查的替代。 */
   has(context: Context, id: DataId): Promise<boolean>;
   /** 创建记录，ID 已存在时报错，不覆盖已有记录。 */
@@ -26,16 +26,16 @@ export interface ValueStore {
     context: Context,
     id: DataId,
     value: unknown
-  ): Promise<StoredValue>;
+  ): Promise<StoredEntity>;
   /** 整条替换已有值实例，不合并字段；ID 不存在时报错，指定版本须匹配。 */
   update(
     context: Context,
     id: DataId,
     value: unknown,
     options?: UpdateOptions
-  ): Promise<StoredValue>;
+  ): Promise<StoredEntity>;
   /** 原子创建或整条替换；缺少此能力时不得用 has/create/update 拼接替代。 */
-  upsert?(context: Context, id: DataId, value: unknown): Promise<StoredValue>;
+  upsert?(context: Context, id: DataId, value: unknown): Promise<StoredEntity>;
   /** 无版本条件时缺失返回 false；有条件时缺失或版本不匹配均报冲突。 */
   delete(
     context: Context,
@@ -50,7 +50,7 @@ export interface ValueStore {
 }
 
 /** 所属模型由 store.model 提供；可选的管理信息由 Store 提供。 */
-export type StoredValue = {
+export type StoredEntity = {
   /** 数据的身份。 */
   id: DataId;
   /** 模型的值实例，可交给对应 Runtime 的 reflect() 使用。 */
@@ -67,8 +67,8 @@ export type StoredValue = {
   updatedBy?: string | null;
 };
 
-/** 根据 StoreId、模型 Runtime 和实现专属配置创建 ValueStore。 */
-export interface ValueStoreFactory {
+/** 根据 StoreId、模型 Runtime 和实现专属配置创建 EntityStore。 */
+export interface EntityStoreFactory {
   /** 存储实现的稳定标识，例如 acme/order-database。 */
   readonly id: string;
 
@@ -78,5 +78,5 @@ export interface ValueStoreFactory {
     id: StoreId,
     runtime: ModelRuntime,
     config: Config
-  ): Promise<ValueStore>;
+  ): Promise<EntityStore>;
 }

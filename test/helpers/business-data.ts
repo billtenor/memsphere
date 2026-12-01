@@ -52,8 +52,8 @@ export function businessFixture(t: FixtureContext, schemas: Record<string, unkno
         }
       }
     };
-    const createStore = async (id = "records", model = "record.json", kind: "value" | "data" = "value", config: Record<string, unknown> = { directory: `data/${id}` }, dryRun = false) => {
-      return owner.acquire(() => createBusinessStore(context, root, id, { model, kind, factory: kind === "value" ? "memsphere/filesystem-json" : "memsphere/filesystem", config }, dryRun));
+    const createStore = async (id = "records", model = "record.json", kind: "entity" | "payload" = "entity", config: Record<string, unknown> = { directory: `data/${id}` }, dryRun = false) => {
+      return owner.acquire(() => createBusinessStore(context, root, id, { model, kind, factory: kind === "entity" ? "memsphere/filesystem-json" : "memsphere/filesystem", config }, dryRun));
     };
     await registerModels();
     if (prepare) await prepare({ directory: resolved, root, home, cwd }, owner.acquire);

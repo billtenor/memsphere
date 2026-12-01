@@ -4,7 +4,7 @@ import test from "node:test";
 
 import { type Model, type ModelRuntime, type ModelRuntimeRegistry } from "../src/data/index.js";
 
-import { JsonSchemaModelRuntimeFactory, JSON_SCHEMA_DRAFT_07, filesystemDataStoreExtension, filesystemJsonValueStoreExtension, jsonSchemaExtension, jsonSerializerExtension, rawExtension } from "../src/data/extensions/index.js";
+import { JsonSchemaModelRuntimeFactory, JSON_SCHEMA_DRAFT_07, filesystemPayloadStoreExtension, filesystemJsonEntityStoreExtension, jsonSchemaExtension, jsonSerializerExtension, rawExtension } from "../src/data/extensions/index.js";
 
 import { bytesContent } from "../src/data/extensions/shared/payload.js";
 
@@ -33,7 +33,7 @@ async function orderRuntime() {
     }
   };
   const model: Model = {
-    data: {
+    payloadRecord: {
       id: "order-model.json", model: JSON_SCHEMA_DRAFT_07,
       payload: { contentType: "application/json", content: bytesContent(new TextEncoder().encode(JSON.stringify(definition))) }
     },
@@ -45,10 +45,10 @@ async function orderRuntime() {
 }
 
 test("built-ins expose five independently selectable single-capability extensions", () => {
-  const extensions = [filesystemDataStoreExtension, filesystemJsonValueStoreExtension, jsonSchemaExtension, jsonSerializerExtension, rawExtension];
+  const extensions = [filesystemPayloadStoreExtension, filesystemJsonEntityStoreExtension, jsonSchemaExtension, jsonSerializerExtension, rawExtension];
   assert.equal(new Set(extensions.map(extension => extension.id)).size, 5);
   for (const extension of extensions) {
-    const capabilities = [extension.dataStoreFactories, extension.valueStoreFactories, extension.modelRuntimeFactories, extension.payloadSerializers];
+    const capabilities = [extension.payloadStoreFactories, extension.entityStoreFactories, extension.modelRuntimeFactories, extension.payloadSerializers];
     assert.equal(capabilities.filter(Boolean).length, 1);
     assert.equal(capabilities.reduce((count, value) => count + (value?.length ?? 0), 0), 1);
   }

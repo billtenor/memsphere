@@ -11,7 +11,7 @@ import {
   type ModelArtifactWriteOptions, type ModelArtifactCandidateTarget, type ModelArtifactTarget, type ModelArtifactReceipt
 } from "../project/model-artifact.js";
 import { canonicalPath } from "../project/model-storage-paths.js";
-import { deleteRunContent, requireRunContent, runDataStore, saveRunContent } from "../project/run-data.js";
+import { deleteRunContent, requireRunContent, runPayloadStore, saveRunContent } from "../project/run-data.js";
 import {
   artifactReviewDispositionValues,
   artifactReviewSeverityValues,
@@ -1145,7 +1145,7 @@ export async function startRun(input: {
 
 async function writeRunMemorySnapshot(runsRoot: string, runId: string, sourceRoot: string): Promise<string[]> {
   const created: string[] = [];
-  const store = await runDataStore(runsRoot, "memory");
+  const store = await runPayloadStore(runsRoot, "memory");
   const walk = async (directory: string, prefix: string): Promise<void> => {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
       // Git's empty-directory placeholder is not Run Memory content.
@@ -3395,7 +3395,7 @@ export async function ensureCurrentSchemaDraft(runsRoot: string, run: RunState):
   const progress = schemaFrameProgress(run, context.schemaFrame);
   if (progress.completed === 0) return run;
   const draft = run.schemaDrafts?.[context.parentStep.id];
-  const missing = !draft || !await (await runDataStore(runsRoot, "artifact")).has({}, draft.path);
+  const missing = !draft || !await (await runPayloadStore(runsRoot, "artifact")).has({}, draft.path);
   if (!missing) return run;
 
   await refreshSchemaDraft(

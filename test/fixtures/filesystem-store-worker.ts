@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { Config } from "../../src/data/api/config.js";
-import { FilesystemJsonValueStoreFactory } from "../../src/data/extensions/filesystem-json-valuestore/index.js";
+import { FilesystemJsonEntityStoreFactory } from "../../src/data/extensions/filesystem-json-entitystore/index.js";
 import { createPlainRuntime } from "../../src/data/extensions/shared/reflection.js";
 import { withNativeFileLock } from "../../src/file-lock.js";
 
@@ -53,7 +53,7 @@ for (const method of ["link", "rename", "unlink"] as const) {
 }
 
 const runtime = createPlainRuntime({ id: "test/record.json", root: { kind: "object", fields: [], field: () => undefined } });
-const store = request.operation === "lock" ? undefined : await new FilesystemJsonValueStoreFactory().openExisting({}, "test/records", runtime, new Config({ directory }));
+const store = request.operation === "lock" ? undefined : await new FilesystemJsonEntityStoreFactory().openExisting({}, "test/records", runtime, new Config({ directory }));
 process.on("message", async (message) => {
   if (message === "continue") { release(); return; }
   if (message !== "start") return;

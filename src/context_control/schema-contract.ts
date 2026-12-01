@@ -95,7 +95,7 @@ export async function freezeSchemaContract(spec: GraphArtifactSpec, memories: No
   return { compiledVersion: 1, definition, sources: resolved.source, nodeSources };
 }
 export function schemaRuntime(definition: string) {
-  return new SchemaModelRuntime({ data: { id: "memsphere/graph-artifact.json", model: MEMSPHERE_SCHEMA_MODEL, payload: { contentType: "application/yaml", content: bytesContent(new Uint8Array()) } }, definition });
+  return new SchemaModelRuntime({ payloadRecord: { id: "memsphere/graph-artifact.json", model: MEMSPHERE_SCHEMA_MODEL, payload: { contentType: "application/yaml", content: bytesContent(new Uint8Array()) } }, definition });
 }
 export function resolvedArtifact(run: Run, actionId: string, spec: GraphArtifactSpec): ResolvedArtifactSpec {
   if (spec.model.definedBy !== MEMSPHERE_SCHEMA_MODEL) {

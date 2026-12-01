@@ -4,11 +4,11 @@ import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import { Config } from "../src/data/api/config.js";
-import { TosJsonValueStoreFactory } from "../src/data/extensions/tos-json-valuestore/index.js";
+import { TosJsonEntityStoreFactory } from "../src/data/extensions/tos-json-entitystore/index.js";
 import { createPlainRuntime } from "../src/data/extensions/shared/reflection.js";
-import { createTosClient } from "../src/data/extensions/tos-datastore/client.js";
-import { validateCredentials } from "../src/data/extensions/tos-datastore/config.js";
-import { readBounded } from "../src/data/extensions/tos-datastore/response.js";
+import { createTosClient } from "../src/data/extensions/tos-payloadstore/client.js";
+import { validateCredentials } from "../src/data/extensions/tos-payloadstore/config.js";
+import { readBounded } from "../src/data/extensions/tos-payloadstore/response.js";
 import type { ModelRuntime } from "../src/data/api/model-runtime.js";
 
 const file = process.env.MEMSPHERE_TOS_TEST_CREDENTIALS_FILE;
@@ -42,12 +42,12 @@ async function cloud(t: TestContext, runtime: ModelRuntime) {
   });
   markerEtag = (await client.put({ signal: t.signal }, marker, Readable.from([Buffer.from(owner)]), { create: true, contentType: 'text/plain', meta: { owner } })).etag;
   claimed = true;
-  const store = await new TosJsonValueStoreFactory(async () => credentials).createStore({ signal: t.signal }, 'cloud-values', runtime, new Config(config));
+  const store = await new TosJsonEntityStoreFactory(async () => credentials).createStore({ signal: t.signal }, 'cloud-values', runtime, new Config(config));
   t.diagnostic(`Reserved cloud prefix: ${prefix}`);
   return { store, client, prefix, context: { signal: t.signal } };
 }
 
-test('official SDK ValueStore cloud JSON, mirror, conditional writes and hidden tombstone recreation', { skip: !file, timeout: 180000 }, async t => {
+test('official SDK EntityStore cloud JSON, mirror, conditional writes and hidden tombstone recreation', { skip: !file, timeout: 180000 }, async t => {
   const runtime = createPlainRuntime({ id: 'cloud-value.json', root: { kind: 'object', fields: [], field: () => undefined, additionalProperties: { kind: 'scalar', scalar: 'string' } } });
   const { store, client, prefix, context } = await cloud(t, runtime);
   const first = await store.create(context, 'item', { name: 'first' });

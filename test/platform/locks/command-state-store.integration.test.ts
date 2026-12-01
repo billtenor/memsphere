@@ -59,7 +59,7 @@ test("independent session processes do not acquire the former Home session lock"
   await assert.rejects(stat(join(f.home, ".runtime", "settings.lock")), { code: "ENOENT" });
 });
 
-test("same-session concurrent creation is idempotent through ValueStore and preserves reads", { timeout: 20000 }, async t => {
+test("same-session concurrent creation is idempotent through EntityStore and preserves reads", { timeout: 20000 }, async t => {
   const f = await sessionProcesses(t);
   const states = await Promise.all(Array.from({ length: 4 }, () => f.run("same-session")));
   assert.ok(states.every(s => s.id === "codex-same-session" && s.groupId === "run-a"));

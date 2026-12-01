@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 import type { Context } from "../../src/data/api/context.js";
-import type { ObjectHeaders, TosObjectClient } from "../../src/data/extensions/tos-datastore/client.js";
-import { TosRequestError } from "../../src/data/extensions/tos-datastore/response.js";
+import type { ObjectHeaders, TosObjectClient } from "../../src/data/extensions/tos-payloadstore/client.js";
+import { TosRequestError } from "../../src/data/extensions/tos-payloadstore/response.js";
 
 type StoredObject = { bytes: Buffer; headers: ObjectHeaders };
 /** Commits compare conditions against the current object, after body consumption. */

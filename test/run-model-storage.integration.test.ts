@@ -8,7 +8,7 @@ import { readConfigAt } from "../src/config.js";
 import { archiveRun, restoreRun } from "../src/archive/store.js";
 import { currentMemorySyntax } from "../src/memory/syntax.js";
 import { startRun, reportRun } from "../src/run/store.js";
-import { prepareRunData, readRunContent, runDataModels, runDataStore, runDataStoreIds } from "../src/project/run-data.js";
+import { prepareRunData, readRunContent, runDataModels, runPayloadStore, runPayloadStoreIds } from "../src/project/run-data.js";
 import { installBundledSystemModels } from "../src/project/system-models.js";
 import { createModelRegistrationStore, readModelRegistrations, modelDefinitionHash, type ProjectModelInput } from "../src/project/model-registration.js";
 
@@ -65,14 +65,14 @@ test("Changing Project model storage replaces both current and archive assembly 
     const roots = { runsRoot: join(root, "runs"), archiveRoot: join(root, "archives") };
     const first = prepareRunData({ ...roots, project: a.project });
     assert.equal(prepareRunData({ ...roots, project: structuredClone(a.project) }), first);
-    const firstArchived = await runDataStore(join(roots.archiveRoot, "runs"), "artifact");
+    const firstArchived = await runPayloadStore(join(roots.archiveRoot, "runs"), "artifact");
     const second = prepareRunData({ ...roots, project: b.project });
     assert.notEqual(second, first);
     assert.deepEqual((await first.getModel({}, runDataModels.artifact)).definition, { description: "first definition" });
     assert.deepEqual((await second.getModel({}, runDataModels.artifact)).definition, { description: "second definition" });
     assert.equal(prepareRunData(roots), second);
-    assert.notEqual(await runDataStore(join(roots.archiveRoot, "runs"), "artifact"), firstArchived);
-    assert.equal(await runDataStore(join(roots.archiveRoot, "runs"), "artifact"), await second.getStore({}, `${runDataStoreIds.artifact}/archive`));
+    assert.notEqual(await runPayloadStore(join(roots.archiveRoot, "runs"), "artifact"), firstArchived);
+    assert.equal(await runPayloadStore(join(roots.archiveRoot, "runs"), "artifact"), await second.getStore({}, `${runPayloadStoreIds.artifact}/archive`));
     const otherRoot = join(root, "other");
     const other = await install(otherRoot, "a", "other Project");
     const third = prepareRunData({ runsRoot: join(otherRoot, "runs"), archiveRoot: join(otherRoot, "archives"), project: other.project });
@@ -130,11 +130,11 @@ test("Damaged persisted raw definitions fail model access while Run content Stor
     const manager = prepareRunData({ ...roots, project });
     await assert.rejects(manager.getRuntime({}, runDataModels.artifact), { code: "MODEL_DEFINITION_HASH_MISMATCH" });
     await assert.rejects(manager.getModel({}, runDataModels.artifact), { code: "MODEL_DEFINITION_HASH_MISMATCH" });
-    const store = await runDataStore(roots.runsRoot, "artifact");
+    const store = await runPayloadStore(roots.runsRoot, "artifact");
     const { bytesContent, readAll } = await import("../src/data/extensions/shared/payload.js");
     const bytes = Buffer.from([0, 255, 195, 10, 13, 127]);
     await store.create({}, { id: "content.bin", model: runDataModels.artifact, payload: { contentType: "application/octet-stream", content: bytesContent(bytes) } });
     const stored = await store.get({}, "content.bin");
-    assert.deepEqual(Buffer.from(await readAll({}, stored!.data.payload.content)), bytes);
+    assert.deepEqual(Buffer.from(await readAll({}, stored!.payloadRecord.payload.content)), bytes);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

@@ -4,7 +4,7 @@ import type { DataId, ModelRef } from "../../api/data.js";
 import type { DataExtension } from "../../api/extension.js";
 import type { ModelRuntime } from "../../api/model-runtime.js";
 import type { DeleteOptions, ListOptions, ListResult, StoreId, UpdateOptions } from "../../api/store.js";
-import type { StoredValue, ValueStore, ValueStoreFactory } from "../../api/value-store.js";
+import type { StoredEntity, EntityStore, EntityStoreFactory } from "../../api/entity-store.js";
 import { assertJsonDescriptor, assertJsonValue, JsonPayloadSerializer } from "../json-serializer/index.js";
 import { assertPlainValue } from "../shared/reflection.js";
 import {
@@ -16,7 +16,7 @@ import { readDeletedRevision, retainDeletedRevision, validateFilesystemJsonStore
 export { FILESYSTEM_JSON_METADATA_DIRECTORY } from "../shared/filesystem.js";
 export { validateFilesystemJsonStoreMetadata } from "./revision-state.js";
 
-type JsonRecord = Omit<StoredValue, "revision"> & { revision: number; createdAt: number; updatedAt: number };
+type JsonRecord = Omit<StoredEntity, "revision"> & { revision: number; createdAt: number; updatedAt: number };
 
 /**
  * Each record is readable, formatted JSON at `${directory}/${id}.json`:
@@ -29,28 +29,28 @@ type JsonRecord = Omit<StoredValue, "revision"> & { revision: number; createdAt:
  * does not reuse its revision. External editors are outside this guarantee.
  * Configuration contains only the required directory. openExisting is pure.
  */
-export class FilesystemJsonValueStoreFactory implements ValueStoreFactory {
+export class FilesystemJsonEntityStoreFactory implements EntityStoreFactory {
   readonly id = "memsphere/filesystem-json";
 
-  async createStore(context: Context, id: StoreId, runtime: ModelRuntime, config: Config): Promise<ValueStore> {
+  async createStore(context: Context, id: StoreId, runtime: ModelRuntime, config: Config): Promise<EntityStore> {
     return this.open(context, id, runtime, config, prepareDirectory);
   }
 
-  async openExisting(context: Context, id: StoreId, runtime: ModelRuntime, config: Config): Promise<ValueStore> {
+  async openExisting(context: Context, id: StoreId, runtime: ModelRuntime, config: Config): Promise<EntityStore> {
     return this.open(context, id, runtime, config, openExistingDirectory);
   }
 
-  private async open(context: Context, id: StoreId, runtime: ModelRuntime, config: Config, open: typeof prepareDirectory): Promise<ValueStore> {
+  private async open(context: Context, id: StoreId, runtime: ModelRuntime, config: Config, open: typeof prepareDirectory): Promise<EntityStore> {
     context.signal?.throwIfAborted();
     if (typeof id !== "string" || id.trim().length === 0) throw new TypeError("Store ID must be a non-empty string");
-    const snapshot = parseFilesystemJsonValueStoreConfig(config);
+    const snapshot = parseFilesystemJsonEntityStoreConfig(config);
     const directory = await open(context, new Config(snapshot));
-    return new FilesystemJsonValueStore(id, runtime, directory);
+    return new FilesystemJsonEntityStore(id, runtime, directory);
   }
 }
 
-class FilesystemJsonValueStore implements ValueStore {
-  readonly kind = "ValueStore" as const;
+class FilesystemJsonEntityStore implements EntityStore {
+  readonly kind = "EntityStore" as const;
   readonly model: ModelRef;
   private readonly serializer = new JsonPayloadSerializer();
 
@@ -58,7 +58,7 @@ class FilesystemJsonValueStore implements ValueStore {
     this.model = runtime.descriptor.id;
   }
 
-  async get(context: Context, id: DataId): Promise<StoredValue | undefined> {
+  async get(context: Context, id: DataId): Promise<StoredEntity | undefined> {
     const filename = recordFilename(id);
     const record = await this.read(context, id, filename);
     return record && storedValue(record);
@@ -68,7 +68,7 @@ class FilesystemJsonValueStore implements ValueStore {
     return (await this.find(context, recordFilename(id))) !== undefined;
   }
 
-  async create(context: Context, id: DataId, value: unknown): Promise<StoredValue> {
+  async create(context: Context, id: DataId, value: unknown): Promise<StoredEntity> {
     const filename = recordFilename(id);
     const snapshot = await this.prepare(context, value);
     return withRecordLock(context, this.directory, filename, async () => {
@@ -82,7 +82,7 @@ class FilesystemJsonValueStore implements ValueStore {
     });
   }
 
-  async upsert(context: Context, id: DataId, value: unknown): Promise<StoredValue> {
+  async upsert(context: Context, id: DataId, value: unknown): Promise<StoredEntity> {
     const filename = recordFilename(id);
     const snapshot = await this.prepare(context, value);
     return withRecordLock(context, this.directory, filename, async () => {
@@ -98,7 +98,7 @@ class FilesystemJsonValueStore implements ValueStore {
     });
   }
 
-  async update(context: Context, id: DataId, value: unknown, options?: UpdateOptions): Promise<StoredValue> {
+  async update(context: Context, id: DataId, value: unknown, options?: UpdateOptions): Promise<StoredEntity> {
     const expectedRevision = captureRevision(options);
     const filename = recordFilename(id);
     const snapshot = await this.prepare(context, value);
@@ -230,11 +230,11 @@ function checkRevision(id: string, record: JsonRecord | undefined, expected: num
   }
 }
 
-export function parseFilesystemJsonValueStoreConfig(config: Config): { directory: string } {
+export function parseFilesystemJsonEntityStoreConfig(config: Config): { directory: string } {
   const json = config.json;
   if (typeof json !== "object" || json === null || Array.isArray(json)) throw new TypeError("config must be a JSON object");
   for (const key of Object.keys(json)) {
-    if (key !== "directory") throw new TypeError(`Unknown filesystem JSON ValueStore configuration: ${key}`);
+    if (key !== "directory") throw new TypeError(`Unknown filesystem JSON EntityStore configuration: ${key}`);
   }
   const directory = json.directory;
   requireString(directory, "config.directory");
@@ -274,13 +274,13 @@ export function assertRecord(value: unknown, id: string): asserts value is JsonR
   }
 }
 
-export const filesystemJsonValueStoreExtension: DataExtension = {
-  id: "memsphere/filesystem-json-valuestore",
+export const filesystemJsonEntityStoreExtension: DataExtension = {
+  id: "memsphere/filesystem-json-entitystore",
   version: "0.1.0",
-  valueStoreFactories: [new FilesystemJsonValueStoreFactory()]
+  entityStoreFactories: [new FilesystemJsonEntityStoreFactory()]
 };
 
 /** Persisted counters remain numeric; the public token never is. */
-function storedValue(record: JsonRecord): StoredValue {
+function storedValue(record: JsonRecord): StoredEntity {
   return { ...record, revision: String(record.revision) };
 }

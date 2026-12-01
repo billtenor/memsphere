@@ -1,10 +1,10 @@
 import { MIMEType } from "node:util";
-import type { DataStoreFactory } from "../api/data-store.js";
+import type { PayloadStoreFactory } from "../api/payload-store.js";
 import type { DataExtension } from "../api/extension.js";
 import type { DataExtensionRegistry } from "../api/extension-registry.js";
 import type { ModelRuntimeFactory, ModelRuntimeFactoryTarget } from "../api/model-runtime.js";
 import type { PayloadSerializer } from "../api/serializer.js";
-import type { ValueStoreFactory } from "../api/value-store.js";
+import type { EntityStoreFactory } from "../api/entity-store.js";
 
 /**
  * A process-level capability catalog, independent of any Project or data space.
@@ -22,8 +22,8 @@ export class DefaultDataExtensionRegistry implements DataExtensionRegistry {
   private readonly serializers = new Map<string, PayloadSerializer>();
   private readonly modelFactories = new Map<string, ModelRuntimeFactory>();
   private readonly metaModelFactories = new Map<string, ModelRuntimeFactory>();
-  private readonly dataStoreFactories = new Map<string, DataStoreFactory>();
-  private readonly valueStoreFactories = new Map<string, ValueStoreFactory>();
+  private readonly payloadStoreFactories = new Map<string, PayloadStoreFactory>();
+  private readonly entityStoreFactories = new Map<string, EntityStoreFactory>();
 
   constructor(extensions: readonly DataExtension[] = []) {
     if (!Array.isArray(extensions)) throw new TypeError("Extensions must be an array");
@@ -41,8 +41,8 @@ export class DefaultDataExtensionRegistry implements DataExtensionRegistry {
 
     const payloadSerializers = snapshotArray(extension.payloadSerializers, "payloadSerializers");
     const modelRuntimeFactories = snapshotArray(extension.modelRuntimeFactories, "modelRuntimeFactories");
-    const dataStoreFactories = snapshotArray(extension.dataStoreFactories, "dataStoreFactories");
-    const valueStoreFactories = snapshotArray(extension.valueStoreFactories, "valueStoreFactories");
+    const payloadStoreFactories = snapshotArray(extension.payloadStoreFactories, "payloadStoreFactories");
+    const entityStoreFactories = snapshotArray(extension.entityStoreFactories, "entityStoreFactories");
 
     // Stage every validated key before publishing any of this extension.
     const serializers = new Map<string, PayloadSerializer>();
@@ -73,20 +73,20 @@ export class DefaultDataExtensionRegistry implements DataExtensionRegistry {
       }
     }
 
-    const dataFactories = new Map<string, DataStoreFactory>();
-    for (const factory of dataStoreFactories ?? []) {
+    const dataFactories = new Map<string, PayloadStoreFactory>();
+    for (const factory of payloadStoreFactories ?? []) {
       assertObject(factory, `Extension ${id} data store factory`);
       const factoryId = requireString(factory.id, "Data store factory ID");
       requireMethod(factory.createStore, `Data store factory ${factoryId}.createStore`);
-      stage(dataFactories, this.dataStoreFactories, factoryId, factory, `Data store factory ID ${factoryId}`);
+      stage(dataFactories, this.payloadStoreFactories, factoryId, factory, `Data store factory ID ${factoryId}`);
     }
 
-    const valueFactories = new Map<string, ValueStoreFactory>();
-    for (const factory of valueStoreFactories ?? []) {
+    const valueFactories = new Map<string, EntityStoreFactory>();
+    for (const factory of entityStoreFactories ?? []) {
       assertObject(factory, `Extension ${id} value store factory`);
       const factoryId = requireString(factory.id, "Value store factory ID");
       requireMethod(factory.createStore, `Value store factory ${factoryId}.createStore`);
-      stage(valueFactories, this.valueStoreFactories, factoryId, factory, `Value store factory ID ${factoryId}`);
+      stage(valueFactories, this.entityStoreFactories, factoryId, factory, `Value store factory ID ${factoryId}`);
     }
 
     const snapshot: DataExtension = Object.freeze({
@@ -94,15 +94,15 @@ export class DefaultDataExtensionRegistry implements DataExtensionRegistry {
       version,
       ...(payloadSerializers === undefined ? {} : { payloadSerializers }),
       ...(modelRuntimeFactories === undefined ? {} : { modelRuntimeFactories }),
-      ...(dataStoreFactories === undefined ? {} : { dataStoreFactories }),
-      ...(valueStoreFactories === undefined ? {} : { valueStoreFactories })
+      ...(payloadStoreFactories === undefined ? {} : { payloadStoreFactories }),
+      ...(entityStoreFactories === undefined ? {} : { entityStoreFactories })
     });
     this.extensions.set(id, snapshot);
     publish(this.serializers, serializers);
     publish(this.modelFactories, modelFactories);
     publish(this.metaModelFactories, metaModelFactories);
-    publish(this.dataStoreFactories, dataFactories);
-    publish(this.valueStoreFactories, valueFactories);
+    publish(this.payloadStoreFactories, dataFactories);
+    publish(this.entityStoreFactories, valueFactories);
   }
 
   get(id: string): DataExtension | undefined {
@@ -124,12 +124,12 @@ export class DefaultDataExtensionRegistry implements DataExtensionRegistry {
       : this.metaModelFactories.get(key.metaModel);
   }
 
-  getDataStoreFactory(id: string): DataStoreFactory | undefined {
-    return this.dataStoreFactories.get(id);
+  getPayloadStoreFactory(id: string): PayloadStoreFactory | undefined {
+    return this.payloadStoreFactories.get(id);
   }
 
-  getValueStoreFactory(id: string): ValueStoreFactory | undefined {
-    return this.valueStoreFactories.get(id);
+  getEntityStoreFactory(id: string): EntityStoreFactory | undefined {
+    return this.entityStoreFactories.get(id);
   }
 }
 

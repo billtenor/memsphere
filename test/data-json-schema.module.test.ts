@@ -14,7 +14,7 @@ import type { ArrayValue, ObjectDescriptor, ObjectValue, ScalarValue } from "../
 
 function model(definition: unknown, id = "tests/example.json"): Model {
   return {
-    data: { id, model: JSON_SCHEMA_DRAFT_07, payload: { contentType: "application/json", content: { stream: () => new ReadableStream() } } },
+    payloadRecord: { id, model: JSON_SCHEMA_DRAFT_07, payload: { contentType: "application/json", content: { stream: () => new ReadableStream() } } },
     definition
   };
 }
@@ -342,8 +342,8 @@ test("JSON Schema rejects unsupported and malformed schemas without pretending t
 test("JSON Schema factory rejects wrong meta-model and honours pre-aborted contexts", async () => {
   const factory = new JsonSchemaModelRuntimeFactory();
   const wrong = model({ type: "string" });
-  wrong.data.model = "other-standard";
-  await assert.rejects(factory.createRuntime({}, wrong, registry()), /requires model.data.model/);
+  wrong.payloadRecord.model = "other-standard";
+  await assert.rejects(factory.createRuntime({}, wrong, registry()), /requires model.payloadRecord.model/);
   const controller = new AbortController();
   const reason = new Error("cancelled before compilation");
   controller.abort(reason);

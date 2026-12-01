@@ -359,7 +359,7 @@ export async function deleteFile(context: Context, directory: string, name: stri
 }
 
 /**
- * The filesystem JSON ValueStore's per-record lock. Case aliases lock together,
+ * The filesystem JSON EntityStore's per-record lock. Case aliases lock together,
  * including across processes and Store instances. Only mutators call this;
  * reads do not create the metadata directory or a coordination file.
  */

@@ -1,12 +1,12 @@
 import { resolve } from "node:path";
 import { appDataComposition, appProjectFromRoot } from "../app/composition.js";
-import { filesystemJsonValueStoreExtension } from "../data/extensions/index.js";
+import { filesystemJsonEntityStoreExtension } from "../data/extensions/index.js";
 import { assertModelPath, discoverModelIds } from "./model-storage-paths.js";
 import { readModelRegistrations, createModelRegistrationStore, modelDefinitionHash, IMPORTED_MODEL_DEFINITIONS_STORE, type ModelRegistration, type ModelOrigin, type ProjectModelInput } from "./model-registration.js";
 import type { Context } from "../data/api/context.js";
-import type { Data } from "../data/api/data.js";
-import type { DataStore } from "../data/api/data-store.js";
-import { filesystemDataStoreExtension, jsonSchemaExtension, jsonSchemaMetaModelExtension, jsonSerializerExtension, rawExtension, JSON_SCHEMA_DRAFT_07 } from "../data/extensions/index.js";
+import type { PayloadRecord } from "../data/api/data.js";
+import type { PayloadStore } from "../data/api/payload-store.js";
+import { filesystemPayloadStoreExtension, jsonSchemaExtension, jsonSchemaMetaModelExtension, jsonSerializerExtension, rawExtension, JSON_SCHEMA_DRAFT_07 } from "../data/extensions/index.js";
 import { bytesContent, readAll } from "../data/extensions/shared/payload.js";
 import { DefaultDataManager, type ModelBinding } from "../data/management/data-manager.js";
 import { DefaultDataExtensionRegistry } from "../data/management/extension-registry.js";
@@ -32,7 +32,7 @@ export type ProjectModelSummary = {
   origin?: ModelOrigin;
 };
 const extensions = new DefaultDataExtensionRegistry([
-  filesystemDataStoreExtension, jsonSerializerExtension, jsonSchemaExtension, jsonSchemaMetaModelExtension, rawExtension
+  filesystemPayloadStoreExtension, jsonSerializerExtension, jsonSchemaExtension, jsonSchemaMetaModelExtension, rawExtension
 ]);
 /** A fresh host per explicit operation; no stale directory or model cache crosses refreshes. */
 export async function createProjectModelHost(context: Context, input: ProjectModelInput) {
@@ -42,7 +42,7 @@ export async function createProjectModelHost(context: Context, input: ProjectMod
   const registrationState = await readModelRegistrations(context, input);
   const paths = registrationState.paths;
   const directory = paths.modelsDirectory;
-  const dataStores = new Map<string, DataStore>([
+  const dataStores = new Map<string, PayloadStore>([
     [MODEL_DEFINITIONS_STORE, modelDefinitionStore(MODEL_DEFINITIONS_STORE, JSON_SCHEMA_DRAFT_07, directory)],
     [IMPORTED_MODEL_DEFINITIONS_STORE, modelDefinitionStore(IMPORTED_MODEL_DEFINITIONS_STORE, JSON_SCHEMA_DRAFT_07, resolve(paths.registrationDirectory, "imported-definitions"))],
     [SYSTEM_JSON_SCHEMA_MODELS_STORE, modelDefinitionStore(SYSTEM_JSON_SCHEMA_MODELS_STORE, JSON_SCHEMA_DRAFT_07, resolve(paths.registrationDirectory, "system/definitions/json-schema/draft-07"), true)],
@@ -80,12 +80,12 @@ export async function createProjectModelHost(context: Context, input: ProjectMod
   const allStoredIds = [...new Set([...ids, ...registrations.keys()])];
   const known = new Set(allStoredIds);
   const meta: ModelBinding = { model: {
-      data: { id: JSON_SCHEMA_DRAFT_07, model: JSON_SCHEMA_DRAFT_07,
+      payloadRecord: { id: JSON_SCHEMA_DRAFT_07, model: JSON_SCHEMA_DRAFT_07,
         payload: { contentType: "application/json", content: bytesContent(Buffer.from('{"type":"object"}')) } },
       definition: { type: "object" }
     } };
   const snapshots = new Map<string, Promise<{
-    data: Data;
+    payloadRecord: PayloadRecord;
     source: string;
   }>>();
   const snapshot = (id: string) => {
@@ -98,7 +98,7 @@ export async function createProjectModelHost(context: Context, input: ProjectMod
         const registered = registrations.get(id);
         if (registered?.origin === "app") {
           const model = appComposition.models.get(id)!;
-          return { source: model.source, data: { id, model: model.metaModel, payload: { contentType: "application/json", content: bytesContent(Buffer.from(model.source)) } } };
+          return { source: model.source, payloadRecord: { id, model: model.metaModel, payload: { contentType: "application/json", content: bytesContent(Buffer.from(model.source)) } } };
         }
         const storeId = registered?.registration.store_id ?? MODEL_DEFINITIONS_STORE;
         const sourceStore = dataStores.get(storeId!);
@@ -110,19 +110,19 @@ export async function createProjectModelHost(context: Context, input: ProjectMod
         const stored = await sourceStore.get(context, id);
         if (!stored || stored.deleted)
           throw Object.assign(new Error(`Model not found: ${id}`), { code: "MODEL_NOT_FOUND" });
-        const bytes = await readAll(context, stored.data.payload.content);
+        const bytes = await readAll(context, stored.payloadRecord.payload.content);
         const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
         await assertSnapshot();
-        return { source, data: { ...stored.data, payload: { contentType: "application/json", content: bytesContent(bytes) } } };
+        return { source, payloadRecord: { ...stored.payloadRecord, payload: { contentType: "application/json", content: bytesContent(bytes) } } };
       })();
       snapshots.set(id, pending);
     }
     return pending;
   };
   const preparedManager = new DefaultDataManager({
-    extensions: new DefaultDataExtensionRegistry([...extensions.list(), filesystemJsonValueStoreExtension, ...appComposition.extensions]),
+    extensions: new DefaultDataExtensionRegistry([...extensions.list(), filesystemJsonEntityStoreExtension, ...appComposition.extensions]),
     models: [meta, ...allStoredIds.filter(id => id !== JSON_SCHEMA_DRAFT_07).map(ref => ({
-      ref, loadData: async () => (await checked(ref)).model.data
+      ref, loadPayloadRecord: async () => (await checked(ref)).model.payloadRecord
     }))],
     stores: appComposition.stores
   });
@@ -168,7 +168,7 @@ export async function createProjectModelHost(context: Context, input: ProjectMod
             code: "MODEL_DEFINITION_INVALID", details: { modelRef: id, path: "#" }
           });
         }
-        return checkModelDefinition(context, { modelRef: id, metaModel: saved.data.model, source: saved.source, definition }, check);
+        return checkModelDefinition(context, { modelRef: id, metaModel: saved.payloadRecord.model, source: saved.source, definition }, check);
       })();
       checks.set(key, pending);
     }
@@ -218,7 +218,7 @@ export async function createProjectModelHost(context: Context, input: ProjectMod
     const managed: { origin: ModelOrigin; registration: ModelRegistration } = registrations.get(id)
       ?? { origin: "project", registration: { modelRef: id, storage: "store", store_id: MODEL_DEFINITIONS_STORE } };
     await assertSnapshot();
-    return { id, registration: managed.registration, origin: managed.origin, metaModel: model.data.model, builtin: isBuiltin, definition: model.definition, source,
+    return { id, registration: managed.registration, origin: managed.origin, metaModel: model.payloadRecord.model, builtin: isBuiltin, definition: model.definition, source,
       ...(typeof value.title === "string" ? { title: value.title } : {}),
       ...(typeof value.description === "string" ? { description: value.description } : {}) };
   };
@@ -232,7 +232,7 @@ export async function createProjectModelHost(context: Context, input: ProjectMod
       assertId(id);
       const saved = await snapshot(id);
       await assertSnapshot();
-      return { source: saved.source, metaModel: saved.data.model };
+      return { source: saved.source, metaModel: saved.payloadRecord.model };
     },
     /** Inventory lookup without compiling unrelated definitions. */
     async has(id: string): Promise<boolean> {

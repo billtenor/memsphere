@@ -4,6 +4,8 @@ import { openBusinessStore, serviceError } from "./business-stores.js";
 import { createProjectModelHost } from "./models.js";
 import { validateFilename } from "../data/extensions/shared/filesystem.js";
 import { JSON_SCHEMA_DRAFT_07 } from "../data/extensions/index.js";
+import type { BusinessStoreBinding } from "./model.js";
+import { legacyFingerprintKind } from "../compat/store-naming/encodings.js";
 
 export const modelArtifactTargetSchema = z.object({
   storeId: z.string(), modelRef: z.string(), fingerprint: z.string()
@@ -51,22 +53,31 @@ function canonical(value: unknown): string {
 }
 export async function inspectModelArtifactTarget(root: string, storeId: string, expectedModel?: string, operation: "upsert" | "create" = "upsert") {
   const opened = await openBusinessStore({}, root, storeId);
-  if (operation === "upsert" && (opened.store.kind !== "ValueStore" || !opened.store.upsert))
-    throw serviceError("UNSUPPORTED_CAPABILITY", "Model Artifacts require a ValueStore with atomic upsert");
-  if (operation === "create" && opened.store.kind !== "DataStore")
-    throw serviceError("UNSUPPORTED_CAPABILITY", "Artifact create requires a DataStore");
+  if (operation === "upsert" && (opened.store.kind !== "EntityStore" || !opened.store.upsert))
+    throw serviceError("UNSUPPORTED_CAPABILITY", "Model Artifacts require a EntityStore with atomic upsert");
+  if (operation === "create" && opened.store.kind !== "PayloadStore")
+    throw serviceError("UNSUPPORTED_CAPABILITY", "Artifact create requires a PayloadStore");
   if (expectedModel && opened.binding.model !== expectedModel)
     throw serviceError("STORE_MODEL_MISMATCH", `Store ${storeId} does not use ${expectedModel}`);
   const host = await createProjectModelHost({}, { root, ...opened.project });
   const model = await host.definition(opened.binding.model);
   const metaDefinition = model.metaModel === JSON_SCHEMA_DRAFT_07 ? (await host.manager.getModel({}, JSON_SCHEMA_DRAFT_07)).definition : (await host.definition(model.metaModel)).definition;
-  const config: Record<string, unknown> = { ...opened.binding.config, directory: opened.directory };
-  if (opened.binding.factory === "memsphere/tos-json") { delete config.dataTimeoutMs; delete config.controlTimeoutMs; }
-  const fingerprint = createHash("sha256").update(canonical({
-    binding: { ...opened.binding, config },
-    metaModel: model.metaModel, definition: model.definition, metaDefinition
-  })).digest("hex");
+  const fingerprint = modelArtifactFingerprint({ binding: opened.binding, directory: opened.directory,
+    metaModel: model.metaModel, definition: model.definition, metaDefinition });
   return { opened, target: { storeId, modelRef: opened.binding.model, fingerprint } };
+}
+/**
+ * Run 冻结的业务 Store 指纹。binding kind 以基线编码参与哈希（见 compat/store-naming/encodings），
+ * 使改名前后对同一绑定得到逐字节相同的指纹，已冻结的 Run 可以继续。
+ */
+export function modelArtifactFingerprint(input: { binding: BusinessStoreBinding; directory: string | undefined;
+  metaModel: string; definition: unknown; metaDefinition: unknown }): string {
+  const config: Record<string, unknown> = { ...input.binding.config, directory: input.directory };
+  if (input.binding.factory === "memsphere/tos-json") { delete config.dataTimeoutMs; delete config.controlTimeoutMs; }
+  return createHash("sha256").update(canonical({
+    binding: { ...input.binding, kind: legacyFingerprintKind(input.binding.kind), config },
+    metaModel: input.metaModel, definition: input.definition, metaDefinition: input.metaDefinition
+  })).digest("hex");
 }
 export async function freezeModelArtifactTargets(root: string, declarations: Array<{ store: string; model?: string }>) {
   const targets: Record<string, ModelArtifactTarget> = {};
@@ -87,7 +98,7 @@ export async function processModelArtifact(root: string, target: ModelArtifactTa
   const dataId = commit.dataId ?? `${commit.runId}--${commit.stepExecutionId}`;
   validateModelArtifactDataId(dataId);
   const store = current.opened.store;
-  if (store.kind !== "ValueStore" || !store.upsert) throw serviceError("UNSUPPORTED_CAPABILITY", "Store has no atomic upsert");
+  if (store.kind !== "EntityStore" || !store.upsert) throw serviceError("UNSUPPORTED_CAPABILITY", "Store has no atomic upsert");
   const result = await store.upsert({}, dataId, value);
   return { ...target, stepExecutionId: commit.stepExecutionId, dataId, digest: commit.digest,
     committedAt: new Date().toISOString(), ...(result.revision === undefined ? {} : { revision: result.revision }) };

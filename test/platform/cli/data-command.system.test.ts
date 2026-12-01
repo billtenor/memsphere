@@ -103,7 +103,7 @@ test("CLI reports parsing, input, missing/conflict and capability failures as on
   failure(await cli(t, fixture, ["data", "read", "missing", "--store", "records", "--output", "json"]), "NOT_FOUND");
   await writeData({}, fixture.root, "records", "item", "create", { kind: "value", value: { name: "valid", count: 0 } });
   failure(await cli(t, fixture, ["data", "delete", "item", "--store", "records", "--expected-revision", "2", "--output", "json"]), "REVISION_CONFLICT");
-  await fixture.createStore("files", "record.json", "data");
+  await fixture.createStore("files", "record.json", "payload");
   failure(await cli(t, fixture, ["data", "update", "item.json", "--store", "files", "--expected-revision", "1", "--value-file", "-", "--output", "json"], undefined, true), "UNSUPPORTED_CAPABILITY");
 });
 
@@ -145,7 +145,7 @@ syncBuiltinESMExports();
 
 test("CLI Store configuration paths are relative to selected Project and remove permits explicit re-registration", { timeout: 30_000 }, async (t) => {
   const fixture = await businessFixture(t);
-  const args = ["data", "store", "create", "records", "--model", "record.json", "--kind", "value", "--factory", "memsphere/filesystem-json", "--config-file", "-", "--output", "json"];
+  const args = ["data", "store", "create", "records", "--model", "record.json", "--kind", "entity", "--factory", "memsphere/filesystem-json", "--config-file", "-", "--output", "json"];
   const configured = success(await cli(t, fixture, args, '{"directory":"data/records"}'));
   assert.equal(configured.storeId, "records");
   assert.equal(Object.hasOwn(configured, "directory"), false);
@@ -198,7 +198,7 @@ test("CLI list/read/validate and dry-run produce no Project filesystem writes", 
 });
 
 test("CLI opaque Payload export writes exact bytes and keeps raw stdout free of receipts", { timeout: 30_000 }, async (t) => {
-  const fixture = await businessFixture(t); await fixture.createStore("files", "record.json", "data");
+  const fixture = await businessFixture(t); await fixture.createStore("files", "record.json", "payload");
   const bytes = Buffer.from([0, 255, 128, 10, 65]);
   success(await cli(t, fixture, ["data", "create", "item.bin", "--store", "files", "--payload-file", "-", "--content-type", "application/octet-stream", "--output", "json"], bytes));
   const out = await cli(t, fixture, ["data", "export", "item.bin", "--store", "files", "--as", "payload", "--out", "-"]);
@@ -235,7 +235,7 @@ test("closing stdout after a write returns a read-only receipt on stderr", { tim
 
 test("a raw export exits cleanly when the consumer closes after the first bytes", { timeout: 30_000 }, async t => {
   const fixture = await businessFixture(t);
-  await fixture.createStore("files", "record.json", "data");
+  await fixture.createStore("files", "record.json", "payload");
   const bytes = Buffer.alloc(4 * 1024 * 1024, 0xa5);
   success(await cli(t, fixture, ["data", "create", "large.bin", "--store", "files", "--payload-file", "-",
     "--content-type", "application/octet-stream", "--output", "json"], bytes));
@@ -292,7 +292,7 @@ test("two CLI edits that capture the same revision commit exactly one complete p
 test("Store read reports raw Runtime Payload capability without claiming JSON value decoding", { timeout: 15_000 }, async (t) => {
   const fixture = await businessFixture(t);
   await initializeProjectModelRegistrations({}, { root: fixture.root });
-  await fixture.createStore("raw-files", "memsphere/run/artifact.json", "data");
+  await fixture.createStore("raw-files", "memsphere/run/artifact.json", "payload");
   const result = success(await cli(t, fixture, ["data", "store", "read", "raw-files", "--output", "json"]));
   assert.equal(result.status, "available");
   assert.equal(result.capabilities.payload, true); assert.equal(result.capabilities.value, false);
@@ -300,11 +300,11 @@ test("Store read reports raw Runtime Payload capability without claiming JSON va
   assert.deepEqual(result.contentTypeExtensions["application/json"], [".json"]);
 });
 
-test("Store discovery does not advertise an incompatible existing raw ValueStore as available", { timeout: 15_000 }, async (t) => {
+test("Store discovery does not advertise an incompatible existing raw EntityStore as available", { timeout: 15_000 }, async (t) => {
   const fixture = await businessFixture(t);
   await initializeProjectModelRegistrations({}, { root: fixture.root });
   const configFile = join(fixture.root, "config.json"); const project = JSON.parse(await fs.readFile(configFile, "utf8"));
-  project.dataStores = { "raw-values": { model: "memsphere/run/artifact.json", kind: "value", factory: "memsphere/filesystem-json", config: { directory: "data/raw-values" } } };
+  project.dataStores = { "raw-values": { model: "memsphere/run/artifact.json", kind: "entity", factory: "memsphere/filesystem-json", config: { directory: "data/raw-values" } } };
   await fs.writeFile(configFile, JSON.stringify(project));
   const before = await snapshotTree(fixture.root);
   const read = success(await cli(t, fixture, ["data", "store", "read", "raw-values", "--output", "json"]));
@@ -322,7 +322,7 @@ test("Store discovery keeps missing and Runtime-unsupported models unavailable w
   const fixture = await businessFixture(t, { "advanced.json": { anyOf: [{ type: "string" }, { type: "number" }] } });
   const configFile = join(fixture.root, "config.json"); const project = JSON.parse(await fs.readFile(configFile, "utf8"));
   project.dataStores = Object.fromEntries(["missing", "advanced"].map(id => [id, {
-    model: `${id}.json`, kind: "value", factory: "memsphere/filesystem-json", config: { directory: `data/${id}` }
+    model: `${id}.json`, kind: "entity", factory: "memsphere/filesystem-json", config: { directory: `data/${id}` }
   }]));
   await fs.writeFile(configFile, JSON.stringify(project));
   const before = await snapshotTree(fixture.root);
@@ -361,7 +361,7 @@ test("data upsert CLI creates then replaces a whole value and dry-run leaves dat
   assert.deepEqual((await readData({}, fixture.root, "records", "item")).value, { name: "second", count: 2 });
   success(await cli(t, fixture, [...args, "--value", '{"name":"dry","count":3}', "--dry-run"]));
   assert.equal((await readData({}, fixture.root, "records", "item")).revision, "2");
-  await fixture.createStore("files", "record.json", "data");
+  await fixture.createStore("files", "record.json", "payload");
   failure(await cli(t, fixture, ["data", "upsert", "item.json", "--store", "files", "--value", '{"name":"x","count":0}', "--output", "json"]), "UNSUPPORTED_CAPABILITY");
 });
 
@@ -392,7 +392,7 @@ for (const mode of ["abort", "fixture-cleanup"] as const) {
 test("TOS update policy errors are reported before consuming stdin or resolving cloud credentials", { timeout: 15_000 }, async t => {
   const fixture = await businessFixture(t);
   const path = join(fixture.root, "config.json"), project = JSON.parse(await fs.readFile(path, "utf8"));
-  project.dataStores = Object.fromEntries(["raw", "revision"].map(mode => [mode, { kind: "data", factory: "memsphere/tos", model: "record.json", config: { mode, region: "cn-beijing", endpoint: "tos-cn-beijing.volces.com", bucket: "test-bucket", prefix: `${mode}/`, credentials: { source: "env", accessKeyIdEnv: "MEMSPHERE_MISSING_PROBE_AK", accessKeySecretEnv: "MEMSPHERE_MISSING_PROBE_SK" } } }]));
+  project.dataStores = Object.fromEntries(["raw", "revision"].map(mode => [mode, { kind: "payload", factory: "memsphere/tos", model: "record.json", config: { mode, region: "cn-beijing", endpoint: "tos-cn-beijing.volces.com", bucket: "test-bucket", prefix: `${mode}/`, credentials: { source: "env", accessKeyIdEnv: "MEMSPHERE_MISSING_PROBE_AK", accessKeySecretEnv: "MEMSPHERE_MISSING_PROBE_SK" } } }]));
   await fs.writeFile(path, JSON.stringify(project));
   failure(await cli(t, fixture, ["data", "update", "item", "--store", "revision", "--value-file", "-", "--output", "json"], undefined, true), "INVALID_ARGUMENT");
   failure(await cli(t, fixture, ["data", "update", "item", "--store", "revision", "--expected-revision", "*", "--value-file", "-", "--output", "json"], undefined, true), "INVALID_ARGUMENT");

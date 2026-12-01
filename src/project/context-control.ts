@@ -62,14 +62,14 @@ async function openContextControlSnapshot(root: string, legacyUpgrade: boolean):
   const stores = {} as Stores;
   for (const entity of ENTITIES) {
     const opened = openedStores.get(storeId(entity))!;
-    if (opened.store.kind !== "ValueStore" || opened.binding.model !== modelId(entity)) throw failure("STORE_INCOMPATIBLE", `Wrong context control Store: ${storeId(entity)}`);
+    if (opened.store.kind !== "EntityStore" || opened.binding.model !== modelId(entity)) throw failure("STORE_INCOMPATIBLE", `Wrong context control Store: ${storeId(entity)}`);
     stores[entity] = opened.store;
   }
   const contentReader: ContentReader = async (ref, context) => {
     const opened = await openBusinessStore(context, root, ref.storeId);
     const row = await opened.store.get(context, ref.dataId);
     if (!row || ("deleted" in row && row.deleted)) throw failure("NOT_FOUND", `Referenced content not found: ${ref.storeId}/${ref.dataId}`);
-    if ("data" in row) return { bytes: await readAll(context, row.data.payload.content), contentType: row.data.payload.contentType };
+    if ("payloadRecord" in row) return { bytes: await readAll(context, row.payloadRecord.payload.content), contentType: row.payloadRecord.payload.contentType };
     const content = await new JsonPayloadSerializer().serialize(context, opened.runtime.descriptor, row.value);
     return { bytes: await readAll(context, content), contentType: "application/json" };
   };
@@ -96,12 +96,12 @@ export async function initializeContextControl(root: string) {
     const current = await readBusinessProject(root);
     const binding = current.dataStores?.[storeId(asset.entity)];
     if (!binding) {
-      try { await createBusinessStore({}, root, storeId(asset.entity), { kind: "value", model: asset.id, factory: "memsphere/filesystem-json", config: { directory: `data/context_control/${asset.entity}s` } }); }
+      try { await createBusinessStore({}, root, storeId(asset.entity), { kind: "entity", model: asset.id, factory: "memsphere/filesystem-json", config: { directory: `data/context_control/${asset.entity}s` } }); }
       catch (error) { if ((error as { code?: string }).code !== "ALREADY_EXISTS") throw error; }
     }
     // A concurrent initializer may have won. Always check the actual installed binding.
     const opened = await openBusinessStore({}, root, storeId(asset.entity));
-    if (opened.store.kind !== "ValueStore" || opened.binding.model !== asset.id) throw failure("STORE_INCOMPATIBLE", `Wrong Store binding: ${storeId(asset.entity)}`);
+    if (opened.store.kind !== "EntityStore" || opened.binding.model !== asset.id) throw failure("STORE_INCOMPATIBLE", `Wrong Store binding: ${storeId(asset.entity)}`);
     const installed = await (await createProjectModelHost({}, { root, ...await readBusinessProject(root) })).definition(asset.id);
     if (!isDeepStrictEqual(installed.definition, asset.definition)) throw failure("MODEL_INCOMPATIBLE", `Wrong model definition: ${asset.id}`);
   }

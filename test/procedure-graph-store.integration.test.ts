@@ -24,11 +24,11 @@ function procedure(operation: "upsert" | "create"): GraphProcedureMemory {
   };
 }
 
-async function fixture(t: TestContext, kind: "value" | "data" = "value") {
+async function fixture(t: TestContext, kind: "entity" | "payload" = "entity") {
   const f = await initializedContextFixture(t, { "record.json": { type: "object", required: ["name"], properties: { name: { type: "string" } } } });
   await f.createStore("records", "record.json", kind);
   const service = (await openContextControl(f.root))!;
-  const graph = procedure(kind === "value" ? "upsert" : "create");
+  const graph = procedure(kind === "entity" ? "upsert" : "create");
   const { run, steps } = await service.withGraph(g => g.start({ name: "Store test", procedure: graph }));
   const id = steps[0].id;
   await service.withGraph(g => g.enter(run.id, id));
@@ -37,8 +37,8 @@ async function fixture(t: TestContext, kind: "value" | "data" = "value") {
 }
 
 test("graph data create preserves original bytes and media type, with no synthetic revision", async t => {
-  const { service, runId, id, store } = await fixture(t, "data");
-  assert.equal(store.kind, "DataStore");
+  const { service, runId, id, store } = await fixture(t, "payload");
+  assert.equal(store.kind, "PayloadStore");
   const text = '{\n  "name": "report"\n}\n';
   await assert.rejects(service.withGraph(g => g.report(runId, id, { text, writeOptions: { data_id: "wrong.txt" } })), /MIME/);
   assert.deepEqual((await store.list({}, {})).items, []);
@@ -47,15 +47,15 @@ test("graph data create preserves original bytes and media type, with no synthet
   assert.match(name, /\.json$/);
   const row = await store.get({}, name);
   assert(row && !row.deleted);
-  assert.equal(row.data.payload.contentType, "application/json");
-  assert.equal(Buffer.from(await readAll({}, row.data.payload.content)).toString("utf8"), text);
+  assert.equal(row.payloadRecord.payload.contentType, "application/json");
+  assert.equal(Buffer.from(await readAll({}, row.payloadRecord.payload.content)).toString("utf8"), text);
   assert.equal(done.step.businessReceipt?.revision, undefined);
   assert.equal(done.step.businessReceipt?.artifactId, done.artifact.id);
 });
 
 test("invalid Graph Store bindings fail at startup", async t => {
   const f = await initializedContextFixture(t, { "record.json": { type: "object" } });
-  await f.createStore("files", "record.json", "data");
+  await f.createStore("files", "record.json", "payload");
   await f.createStore("values");
   const service = (await openContextControl(f.root))!;
   for (const [store_id, operation, code] of [
@@ -76,13 +76,13 @@ test("invalid Graph Store bindings fail at startup", async t => {
 
 test("file Store rejects unmapped record IDs before freezing, then accepts its configured extension", async t => {
   const f = await initializedContextFixture(t, { "record.json": { type: "object" } });
-  await f.createStore("records", "record.json", "data", {
+  await f.createStore("records", "record.json", "payload", {
     directory: "data/records",
     contentTypeExtensions: { "application/json": [".record"] }
   });
   const service = (await openContextControl(f.root))!;
   const { store } = await openBusinessStore({}, f.root, "records");
-  assert.equal(store.kind, "DataStore");
+  assert.equal(store.kind, "PayloadStore");
   await service.withGraph(async g => {
     const { run, steps: [step] } = await g.start({ name: "Custom extension", procedure: procedure("create") });
     await g.enter(run.id, step.id);
@@ -102,13 +102,13 @@ test("file Store rejects unmapped record IDs before freezing, then accepts its c
     assert.equal(result.artifact.business!.destination.dataId, data_id);
     const row = await store.get({}, data_id);
     assert(row && !row.deleted);
-    assert.equal(row.data.payload.contentType, "application/json");
+    assert.equal(row.payloadRecord.payload.contentType, "application/json");
   });
 });
 
 for (const boundary of ["before-receipt", "after-receipt"] as const) test(`ordinary recovery never replays business upsert ${boundary}`, async t => {
   const { f, service, runId, id, store } = await fixture(t);
-  assert.equal(store.kind, "ValueStore");
+  assert.equal(store.kind, "EntityStore");
   const save = service.stores.step.update.bind(service.stores.step);
   service.stores.step.update = async (...args) => {
     const step = args[2] as Step;
@@ -155,7 +155,7 @@ test("review revision freezes business ID and only a passed candidate writes", a
   }));
   const id = steps[0].id;
   const { store } = await openBusinessStore({}, f.root, "records");
-  assert.equal(store.kind, "ValueStore");
+  assert.equal(store.kind, "EntityStore");
   await service.withGraph(async g => {
     await g.enter(run.id, id);
     const first = await g.report(run.id, id, { text: '{"name":"draft"}', writeOptions: { data_id: "fixed" } });
@@ -173,7 +173,7 @@ test("review revision freezes business ID and only a passed candidate writes", a
   });
 });
 
-test("graph uses the same Store capability for TOS ValueStore and TOS DataStore", async t => {
+test("graph uses the same Store capability for TOS EntityStore and TOS PayloadStore", async t => {
   const { useTosService } = await import("./support/tos-sdk-service.js");
   const { createBusinessStore } = await import("../src/project/business-stores.js");
   const transport = useTosService(t);
@@ -193,13 +193,13 @@ test("graph uses the same Store capability for TOS ValueStore and TOS DataStore"
       credentials: { source: "env", accessKeyIdEnv: "GRAPH_ARTIFACT_TEST_AK", accessKeySecretEnv: "GRAPH_ARTIFACT_TEST_SK" }
     };
     await createBusinessStore({}, f.root, "records", operation === "upsert"
-      ? { model: "record.json", kind: "value", factory: "memsphere/tos-json", config: common }
-      : { model: "record.json", kind: "data", factory: "memsphere/tos", config: { ...common, mode: mode === "revision-timeout" ? "revision" : mode } });
+      ? { model: "record.json", kind: "entity", factory: "memsphere/tos-json", config: common }
+      : { model: "record.json", kind: "payload", factory: "memsphere/tos", config: { ...common, mode: mode === "revision-timeout" ? "revision" : mode } });
     const service = (await openContextControl(f.root))!;
     const { run, steps } = await service.withGraph(g => g.start({ name: "Cloud target", procedure: procedure(operation) }));
     const put = transport.put.bind(transport);
     let requests = 0;
-    const { TosRequestError } = await import("../src/data/extensions/tos-datastore/response.js");
+    const { TosRequestError } = await import("../src/data/extensions/tos-payloadstore/response.js");
     transport.put = async (...args) => {
       requests++;
       if (operation === "upsert" && requests === 1) throw new TosRequestError("PreconditionFailed", 412);
@@ -240,8 +240,8 @@ test("graph uses the same Store capability for TOS ValueStore and TOS DataStore"
 });
 
 test("create recovery never attributes another writer's identical record to the candidate", async t => {
-  const { service, runId, id, store } = await fixture(t, "data");
-  assert.equal(store.kind, "DataStore");
+  const { service, runId, id, store } = await fixture(t, "payload");
+  assert.equal(store.kind, "PayloadStore");
   const { bytesContent } = await import("../src/data/extensions/shared/payload.js");
   const text = '{"name":"same content"}';
   await store.create({}, { id: "same.json", model: "record.json", payload: { contentType: "application/json", content: bytesContent(Buffer.from(text)) } });
@@ -255,7 +255,7 @@ test("create recovery never attributes another writer's identical record to the 
   const after = await store.get({}, "same.json");
   assert(after && !after.deleted && before && !before.deleted);
   assert.equal(after.revision, before.revision);
-  assert.equal(Buffer.from(await readAll({}, after.data.payload.content)).toString(), text);
+  assert.equal(Buffer.from(await readAll({}, after.payloadRecord.payload.content)).toString(), text);
 });
 
 test("Schema draft stays in the Run and finalized value writes through the same candidate", async t => {
@@ -265,7 +265,7 @@ test("Schema draft stays in the Run and finalized value writes through the same 
   const graph = procedure("upsert");
   graph.actions[0].artifact!.model = { definedBy: "memsphere/schema.json", definition: "!schema\nsyntax: memsphere-20261118-stable\ntype: object\nfields: [name]\n" };
   const { store } = await openBusinessStore({}, f.root, "records");
-  assert.equal(store.kind, "ValueStore");
+  assert.equal(store.kind, "EntityStore");
   await service.withGraph(async g => {
     const { run, steps } = await g.start({ name: "Schema write", procedure: graph });
     const id = steps[0].id;
@@ -282,7 +282,7 @@ test("Schema draft stays in the Run and finalized value writes through the same 
   });
 });
 
-test("explicit JSON null is an existing ValueStore record, not a missing record", async t => {
+test("explicit JSON null is an existing EntityStore record, not a missing record", async t => {
   const f = await initializedContextFixture(t, { "record.json": { type: "null" } });
   await f.createStore();
   const service = (await openContextControl(f.root))!;
@@ -291,7 +291,7 @@ test("explicit JSON null is an existing ValueStore record, not a missing record"
   graph.actions[0].artifact!.model = { ...model, definition: '{"type":"null"}' };
   const { run, steps } = await service.withGraph(g => g.start({ name: "Null record", procedure: graph }));
   const { store } = await openBusinessStore({}, f.root, "records");
-  assert.equal(store.kind, "ValueStore");
+  assert.equal(store.kind, "EntityStore");
   assert.equal(await store.get({}, "nullable"), undefined);
   await service.withGraph(async g => {
     await g.enter(run.id, steps[0].id);
@@ -342,7 +342,7 @@ items:
 ` };
   const service = (await openContextControl(f.root))!;
   const { store } = await openBusinessStore({}, f.root, "records");
-  assert.equal(store.kind, "ValueStore");
+  assert.equal(store.kind, "EntityStore");
   await service.withGraph(async g => {
     const wrongGraph = structuredClone(graph);
     wrongGraph.actions[0].artifact!.store!.store_id = "wrong";
@@ -370,10 +370,10 @@ test("a referenced input becomes a fixed Artifact even after the source is delet
   const { f, service, runId, id, store } = await fixture(t);
   const { createHash } = await import("node:crypto");
   const { bytesContent } = await import("../src/data/extensions/shared/payload.js");
-  await f.createStore("source", "record.json", "data");
+  await f.createStore("source", "record.json", "payload");
   const source = (await openBusinessStore({}, f.root, "source")).store;
-  assert.equal(source.kind, "DataStore");
-  assert.equal(store.kind, "ValueStore");
+  assert.equal(source.kind, "PayloadStore");
+  assert.equal(store.kind, "EntityStore");
   const text = '{ "name": "original" }\n';
   await source.create({}, { id: "source.json", model: "record.json", payload: { contentType: "application/json", content: bytesContent(Buffer.from(text)) } });
   const artifactId = await service.withGraph(async g => {
@@ -413,11 +413,11 @@ test("Store model drift after startup does not produce an Artifact or write busi
 });
 
 for (const [type, body, expected] of [["number", "42", 42], ["boolean", "false", false]] as const) {
-  test(`plain Schema ${type} starts and writes a typed ValueStore record`, async t => {
+  test(`plain Schema ${type} starts and writes a typed EntityStore record`, async t => {
     const f = await initializedContextFixture(t, { "record.json": { type } });
     await f.createStore();
     const { store } = await openBusinessStore({}, f.root, "records");
-    assert.equal(store.kind, "ValueStore");
+    assert.equal(store.kind, "EntityStore");
     const graph = procedure("upsert");
     const artifact = graph.actions[0].artifact!;
     artifact.model = { definedBy: "memsphere/schema.json", definition: `!schema\nsyntax: memsphere-20261118-stable\ntype: ${type}\nformat: plain\n` };
@@ -435,7 +435,7 @@ test("a loop and its rewind replacement each use a distinct default Store record
   const f = await initializedContextFixture(t, { "record.json": { type: "object" } });
   await f.createStore();
   const { store } = await openBusinessStore({}, f.root, "records");
-  assert.equal(store.kind, "ValueStore");
+  assert.equal(store.kind, "EntityStore");
   const graph = procedure("upsert");
   const write = graph.actions[0];
   graph.actions = [write];
@@ -463,7 +463,7 @@ test("a loop and its rewind replacement each use a distinct default Store record
 
 test("an in-flight Graph write holds the Run lock until its receipt is persisted", { timeout: 15000 }, async t => {
   const { f, service, runId, id, store } = await fixture(t);
-  assert.equal(store.kind, "ValueStore");
+  assert.equal(store.kind, "EntityStore");
   const reached = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const canceled = Promise.withResolvers<never>();
@@ -521,12 +521,12 @@ test("an in-flight Graph write holds the Run lock until its receipt is persisted
   assert.equal(completed.snapshot.steps.filter(step => step.source?.actionId === "next").length, 1);
 });
 
-test("finalized Schema writes its original JSON bytes to a file DataStore", async t => {
+test("finalized Schema writes its original JSON bytes to a file PayloadStore", async t => {
   const f = await initializedContextFixture(t, { "record.json": { type: "object", required: ["name"], properties: { name: { type: "string" } } } });
-  await f.createStore("records", "record.json", "data");
+  await f.createStore("records", "record.json", "payload");
   const service = (await openContextControl(f.root))!;
   const { store } = await openBusinessStore({}, f.root, "records");
-  assert.equal(store.kind, "DataStore");
+  assert.equal(store.kind, "PayloadStore");
   const graph = procedure("create");
   graph.actions[0].artifact!.model = { definedBy: "memsphere/schema.json", definition: "!schema\nsyntax: memsphere-20261118-stable\ntype: object\nfields: [name]\n" };
   await service.withGraph(async g => {
@@ -540,8 +540,8 @@ test("finalized Schema writes its original JSON bytes to a file DataStore", asyn
     const result = await g.report(run.id, step.id, { text, writeOptions: { data_id: dataId } });
     const stored = await store.get({}, dataId);
     assert(stored && !stored.deleted);
-    assert.equal(stored.data.payload.contentType, "application/json");
-    assert.equal(Buffer.from(await readAll({}, stored.data.payload.content)).toString(), text);
+    assert.equal(stored.payloadRecord.payload.contentType, "application/json");
+    assert.equal(Buffer.from(await readAll({}, stored.payloadRecord.payload.content)).toString(), text);
     assert.equal(Buffer.from((await g.readArtifact(run.id, result.artifact.id)).bytes).toString(), text);
     assert.equal(result.step.businessReceipt?.artifactId, writing.draft!.id);
   });

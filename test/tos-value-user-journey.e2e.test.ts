@@ -14,7 +14,7 @@ import { ownedSetup } from "./support/owned-setup.js";
 
 // Journey scope: real View/CLI/config/Store, external TOS service substituted.
 // Official SDK HTTP serialization has separate integration coverage.
-test('View binds ValueStore, independent CLI manages values, CAS conflict fails and View unbind retains cloud data', { timeout: 30000 }, async t => {
+test('View binds EntityStore, independent CLI manages values, CAS conflict fails and View unbind retains cloud data', { timeout: 30000 }, async t => {
   const f = await businessFixture(t), service = useTosService(t), prior = { ...process.env };
   const env = { ...prior, MEMSPHERE_HOME: f.home, UI_TOS_AK: 'fake-ak', UI_TOS_SK: 'fake-sk' };
   let server: ReturnType<typeof createViewServer> | undefined;
@@ -62,7 +62,7 @@ test('View binds ValueStore, independent CLI manages values, CAS conflict fails 
     const save = async () => { await page.getByRole('button', { name: '保存', exact: true }).click(); await page.getByRole('button', { name: '确认保存', exact: true }).click(); await page.getByText('配置已保存并生效。', { exact: true }).waitFor(); };
     pendingJourney = (async () => {
       setup.check(); await page.goto(`${origin}/projects/test-project/settings/stores`); await page.getByRole('button', { name: '新增 TOS Store', exact: true }).click();
-      await select('tosDraft.kind', 'ValueStore'); assert.equal(await page.locator('[data-select-field="tosDraft.mode"]').count(), 0);
+      await select('tosDraft.kind', 'EntityStore'); assert.equal(await page.locator('[data-select-field="tosDraft.mode"]').count(), 0);
       for (const [key, value] of Object.entries({ id: 'values', model: 'record.json', bucket: 'test-bucket', prefix: 'journey/', dataTimeoutMs: '240000', controlTimeoutMs: '180000' })) await page.locator(`[data-field="tosDraft.${key}"]`).fill(value);
       await select('tosDraft.credentials.source', '环境变量');
       await page.locator('[data-field="tosDraft.credentials.accessKeyIdEnv"]').fill('UI_TOS_AK'); await page.locator('[data-field="tosDraft.credentials.accessKeySecretEnv"]').fill('UI_TOS_SK');
@@ -79,8 +79,8 @@ test('View binds ValueStore, independent CLI manages values, CAS conflict fails 
       assert.deepEqual((await run(['read', 'item', '--store', 'values'])).value, { name: 'second', count: 2 });
       setup.check();
       const a = (await openBusinessStore({ signal: t.signal }, f.root, 'values')).store, b = (await openBusinessStore({ signal: t.signal }, f.root, 'values')).store;
-      assert.equal(a.kind, 'ValueStore'); assert.equal(b.kind, 'ValueStore');
-      if (a.kind !== 'ValueStore' || b.kind !== 'ValueStore') throw Error('Wrong Store kind');
+      assert.equal(a.kind, 'EntityStore'); assert.equal(b.kind, 'EntityStore');
+      if (a.kind !== 'EntityStore' || b.kind !== 'EntityStore') throw Error('Wrong Store kind');
       setup.check();
       let release!: () => void, ready!: () => void, arrived = 0; const gate = new Promise<void>(r => release = r), both = new Promise<void>(r => ready = r);
       const raceController = new AbortController();

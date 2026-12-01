@@ -20,7 +20,7 @@ export async function appSettingsFixture(t: import("node:test").TestContext, cus
     const context = { primary: project, home: f.home } as ProjectContext;
     const root = join(f.directory, "app");
     await mkdir(root);
-    const manifest: any = { schemaVersion: 1, id: "example.app", name: "Example", version: "1.0.0", description: "Example", configuration: "schema.json", projectStores: [{ key: "records", model: "record.json", kind: "ValueStore", configKey: "store" }] };
+    const manifest: any = { schemaVersion: 1, id: "example.app", name: "Example", version: "1.0.0", description: "Example", configuration: "schema.json", projectStores: [{ key: "records", model: "record.json", kind: "EntityStore", configKey: "store" }] };
     await writeFile(join(root, "schema.json"), JSON.stringify({ type: "object", properties: { name: { type: "string" }, store: { type: "string", ...storeSchema }, count: { type: "integer", minimum: 1 }, choice: { enum: [false, true, 1, 2] }, prefs: { type: "object" } }, required: ["name", "store"] }));
     if (custom) {
         await mkdir(join(root, "settings"));

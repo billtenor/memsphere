@@ -33,7 +33,7 @@ async function orderRuntime() {
     }
   };
   const model: Model = {
-    data: {
+    payloadRecord: {
       id: "order-model.json", model: JSON_SCHEMA_DRAFT_07,
       payload: { contentType: "application/json", content: bytesContent(new TextEncoder().encode(JSON.stringify(definition))) }
     },

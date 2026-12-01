@@ -217,9 +217,9 @@ test("model, data Store and record lists paginate through the registered CLI com
     for (const item of modelLast.items) assert.ok(modelText.stdout.includes(item.id));
     assert.deepEqual(result(await f.run(["model", "list", "--query", "no-match", "--output=json"])).items, []);
     for (const id of ["zed", "alpha", "middle"]) await createBusinessStore({}, f.project, id, {
-      model: "alpha.json", kind: "value", factory: "memsphere/filesystem-json", config: { directory: `business/${id}` }
+      model: "alpha.json", kind: "entity", factory: "memsphere/filesystem-json", config: { directory: `business/${id}` }
     });
-    const stores = ["data", "store", "list", "--model", "alpha.json", "--kind", "value", "--output=json"];
+    const stores = ["data", "store", "list", "--model", "alpha.json", "--kind", "entity", "--output=json"];
     const storeFirst = result(await f.run([...stores, "--limit", "1"]));
     const storeLast = result(await f.run([...stores, "--cursor", storeFirst.nextCursor, "--limit", "1000"]));
     assert.deepEqual([...storeFirst.items, ...storeLast.items].map((item: { storeId: string }) => item.storeId), ["alpha", "middle", "zed"]);
@@ -233,7 +233,7 @@ test("model, data Store and record lists paginate through the registered CLI com
     assert.equal(Object.hasOwn(recordLast, "nextCursor"), false);
     for (const args of [
       ["model", "list", "--origin", "system", "--cursor", modelFirst.nextCursor],
-      ["data", "store", "list", "--model", "zed.json", "--kind", "value", "--cursor", storeFirst.nextCursor],
+      ["data", "store", "list", "--model", "zed.json", "--kind", "entity", "--cursor", storeFirst.nextCursor],
       ["data", "list", "--store", "middle", "--cursor", recordFirst.nextCursor]
     ]) {
       const failed = await f.run([...args, "--output=json"]);
@@ -251,7 +251,7 @@ test("Store creation reports invalid configuration as JSON field diagnostics wit
     await mutateModel({}, f.project, "create", "alpha.json", { source: '{"type":"object"}' });
     const storeConfig = join(f.root, "store.json");
     await writeFile(storeConfig, json({ directory: 42 }));
-    const invalidConfig = await f.run(["data", "store", "create", "invalid", "--model", "alpha.json", "--kind", "value", "--factory", "memsphere/filesystem-json", "--config-file", storeConfig, "--output=json"]);
+    const invalidConfig = await f.run(["data", "store", "create", "invalid", "--model", "alpha.json", "--kind", "entity", "--factory", "memsphere/filesystem-json", "--config-file", storeConfig, "--output=json"]);
     assert.ifError(invalidConfig.error);
     assert.equal(invalidConfig.status, 1);
     assert.equal(invalidConfig.stdout, "");

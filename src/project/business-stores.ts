@@ -1,5 +1,5 @@
-import { TosDataStoreFactory, inspectPhysicalRecords, parseTosConfig } from "../data/extensions/tos-datastore/index.js";
-import { TosJsonValueStoreFactory, parseTosJsonConfig } from "../data/extensions/tos-json-valuestore/index.js";
+import { TosPayloadStoreFactory, inspectPhysicalRecords, parseTosConfig } from "../data/extensions/tos-payloadstore/index.js";
+import { TosJsonEntityStoreFactory, parseTosJsonConfig } from "../data/extensions/tos-json-entitystore/index.js";
 import { resolveTosCredentials } from "../tos-credentials.js";
 import { validateTosRecord } from "./tos-record-validation.js";
 import { ConfigRevisionConflictError, configRevision } from "../config-management.js";
@@ -11,10 +11,10 @@ import { dirname, join, resolve } from "node:path";
 import { Config } from "../data/api/config.js";
 import type { Context } from "../data/api/context.js";
 import type { ModelRuntime } from "../data/api/model-runtime.js";
-import type { DataStore } from "../data/api/data-store.js";
-import type { ValueStore } from "../data/api/value-store.js";
-import { FilesystemJsonValueStoreFactory, parseFilesystemJsonValueStoreConfig, validateFilesystemJsonStoreMetadata, FILESYSTEM_JSON_METADATA_DIRECTORY } from "../data/extensions/filesystem-json-valuestore/index.js";
-import { FilesystemDataStoreFactory, parseFilesystemDataStoreConfig } from "../data/extensions/filesystem-datastore/index.js";
+import type { PayloadStore } from "../data/api/payload-store.js";
+import type { EntityStore } from "../data/api/entity-store.js";
+import { FilesystemJsonEntityStoreFactory, parseFilesystemJsonEntityStoreConfig, validateFilesystemJsonStoreMetadata, FILESYSTEM_JSON_METADATA_DIRECTORY } from "../data/extensions/filesystem-json-entitystore/index.js";
+import { FilesystemPayloadStoreFactory, parseFilesystemPayloadStoreConfig } from "../data/extensions/filesystem-payloadstore/index.js";
 import { assertJsonDescriptor } from "../data/extensions/json-serializer/index.js";
 import { listRelativeFilenames } from "../data/extensions/shared/filesystem.js";
 import { validateRelativeFilePath } from "../data/extensions/shared/filesystem.js";
@@ -61,8 +61,8 @@ export async function validateBusinessBindings(root: string, project: ProjectCon
         (other.prefix.startsWith(parsed.prefix) || parsed.prefix.startsWith(other.prefix)))) throw serviceError("STORE_PATH_CONFLICT", `TOS Store ${id} overlaps another prefix`);
       remote.push({ id, ...parsed }); continue;
     }
-    if (binding.kind === "data") parseFilesystemDataStoreConfig(config);
-    else parseFilesystemJsonValueStoreConfig(config);
+    if (binding.kind === "payload") parseFilesystemPayloadStoreConfig(config);
+    else parseFilesystemJsonEntityStoreConfig(config);
     const directory = await canonicalPath(resolve(root, binding.config.directory));
     if (protectedPaths.some(path => within(directory, path) || within(path, directory)))
       throw serviceError("STORE_PATH_CONFLICT", `Store ${id} overlaps system storage`, { storeId: id, directory });
@@ -120,29 +120,29 @@ export function openBusinessStores(context: Context, root: string, runtimes: Rea
 
 async function openBoundStore(context: Context, root: string, id: string, state: ReturnType<typeof selectBusinessBinding>, providedRuntime?: ModelRuntime) {
   const runtime = providedRuntime ?? await (await createProjectModelHost(context, { root, ...state.project })).runtime(state.binding.model);
-  if (state.binding.kind === "value") {
+  if (state.binding.kind === "entity") {
     try { assertJsonDescriptor(runtime.descriptor.root); }
-    catch (cause) { throw serviceError("STORE_INCOMPATIBLE", "filesystem JSON ValueStore requires a JSON-compatible model", { cause: String(cause) }); }
+    catch (cause) { throw serviceError("STORE_INCOMPATIBLE", "filesystem JSON EntityStore requires a JSON-compatible model", { cause: String(cause) }); }
   }
   if ((state.binding.factory === "memsphere/tos" || state.binding.factory === "memsphere/tos-json")) {
     const store = state.binding.factory === "memsphere/tos-json"
-      ? await new TosJsonValueStoreFactory(resolveTosCredentials).createStore(context, id, runtime, new Config(state.binding.config))
-      : await new TosDataStoreFactory(resolveTosCredentials).createStore(context, id, state.binding.model, new Config(state.binding.config));
+      ? await new TosJsonEntityStoreFactory(resolveTosCredentials).createStore(context, id, runtime, new Config(state.binding.config))
+      : await new TosPayloadStoreFactory(resolveTosCredentials).createStore(context, id, state.binding.model, new Config(state.binding.config));
     await assertModelOperationStamp(root, state.stamp);
     return { ...state, store, runtime };
   }
   const config = new Config({ ...state.binding.config, directory: state.directory! });
   await assertDirectoryProtocol(context, state.directory!, state.binding);
-  const factory = state.binding.kind === "value" ? new FilesystemJsonValueStoreFactory() : new FilesystemDataStoreFactory();
-  let store: ValueStore | DataStore;
-  if (factory instanceof FilesystemJsonValueStoreFactory) store = await factory.openExisting(context, id, runtime, config);
+  const factory = state.binding.kind === "entity" ? new FilesystemJsonEntityStoreFactory() : new FilesystemPayloadStoreFactory();
+  let store: EntityStore | PayloadStore;
+  if (factory instanceof FilesystemJsonEntityStoreFactory) store = await factory.openExisting(context, id, runtime, config);
   else store = await factory.openExisting(context, id, state.binding.model, config);
   await assertModelOperationStamp(root, state.stamp);
   return { ...state, store, runtime };
 }
 async function assertDirectoryProtocol(context: Context, directory: string, binding: BusinessStoreBinding) {
   if ((binding.factory === "memsphere/tos" || binding.factory === "memsphere/tos-json")) throw new TypeError("A remote Store has no local directory");
-  const extensions = binding.kind === "data" ? parseFilesystemDataStoreConfig(new Config(binding.config)).extensions : undefined;
+  const extensions = binding.kind === "payload" ? parseFilesystemPayloadStoreConfig(new Config(binding.config)).extensions : undefined;
   const visit = async (folder: string, prefix = ""): Promise<void> => {
     for (const file of await readdir(folder, { withFileTypes: true })) {
       context.signal?.throwIfAborted();
@@ -151,13 +151,13 @@ async function assertDirectoryProtocol(context: Context, directory: string, bind
       // atomicPublish creates these regular files before link/rename, including in subdirectories.
       // They may still belong to a live writer; validate their name/type, never delete them.
       if (file.isFile() && /^\.memsphere-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/.test(file.name)) continue;
-      if (binding.kind === "value" && !prefix && file.name === FILESYSTEM_JSON_METADATA_DIRECTORY && file.isDirectory()) {
+      if (binding.kind === "entity" && !prefix && file.name === FILESYSTEM_JSON_METADATA_DIRECTORY && file.isDirectory()) {
         await validateFilesystemJsonStoreMetadata(context, directory); continue;
       }
       if (file.name.toLowerCase().startsWith(".memsphere-")) throw serviceError("STORE_INCOMPATIBLE", `Unknown internal Store entry: ${name}`);
       if (file.isDirectory()) { validateRelativeFilePath(name); await visit(join(folder, file.name), name); continue; }
       if (!file.isFile()) throw serviceError("STORE_INCOMPATIBLE", `Unknown Store entry: ${name}`);
-      if (binding.kind === "value") {
+      if (binding.kind === "entity") {
         if (!file.name.endsWith(".json")) throw serviceError("STORE_INCOMPATIBLE", `Unknown Store entry: ${name}`);
         validateRelativeFilePath(name.slice(0, -5));
       } else {
@@ -174,11 +174,11 @@ async function validateExistingDirectory(context: Context, id: string, directory
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return; throw error; }
   await assertDirectoryProtocol(context, directory, binding);
   const config = new Config({ ...binding.config, directory });
-  const store = binding.kind === "value"
-    ? await new FilesystemJsonValueStoreFactory().openExisting(context, id, runtime, config)
-    : await new FilesystemDataStoreFactory().openExisting(context, id, binding.model, config);
-  if (binding.kind === "data") {
-    const { extensions } = parseFilesystemDataStoreConfig(config);
+  const store = binding.kind === "entity"
+    ? await new FilesystemJsonEntityStoreFactory().openExisting(context, id, runtime, config)
+    : await new FilesystemPayloadStoreFactory().openExisting(context, id, binding.model, config);
+  if (binding.kind === "payload") {
+    const { extensions } = parseFilesystemPayloadStoreConfig(config);
     for (const name of await listRelativeFilenames(context, directory)) {
       if (!extensions.some(([suffix]) => name.toLowerCase().endsWith(suffix))) throw serviceError("STORE_INCOMPATIBLE", `No MIME mapping for Store entry: ${name}`);
     }
@@ -189,10 +189,10 @@ async function validateExistingDirectory(context: Context, id: string, directory
     for (const item of page.items) {
       const record = await store.get(context, item.id);
       if (!record) throw serviceError("STORE_CHANGED", "Store changed during compatibility scan");
-      if ("data" in record) {
+      if ("payloadRecord" in record) {
         // Payload writes promise file/MIME compatibility, not structured model validation.
         // Existing opaque bytes retain the same contract when explicitly re-registering.
-        if (record.data.model !== binding.model) throw serviceError("STORE_INCOMPATIBLE", `Wrong model for Payload ${item.id}`);
+        if (record.payloadRecord.model !== binding.model) throw serviceError("STORE_INCOMPATIBLE", `Wrong model for Payload ${item.id}`);
       }
     }
     cursor = page.nextCursor;
@@ -201,10 +201,10 @@ async function validateExistingDirectory(context: Context, id: string, directory
 /** Explicit preflight only; ordinary settings validation must not scan cloud data. */
 export async function preflightBusinessBinding(context: Context, root: string, id: string, binding: BusinessStoreBinding, runtime: ModelRuntime, directory?: string, credentialsResolver = resolveTosCredentials): Promise<void> {
   if (binding.factory === "memsphere/tos-json") {
-    const store = await new TosJsonValueStoreFactory(credentialsResolver).createStore(context, id, runtime, new Config(binding.config));
+    const store = await new TosJsonEntityStoreFactory(credentialsResolver).createStore(context, id, runtime, new Config(binding.config));
     for await (const _record of store.inspectPhysicalRecords(context)) { context.signal?.throwIfAborted(); }
   } else if (binding.factory === "memsphere/tos") {
-    const store = await new TosDataStoreFactory(credentialsResolver).createStore(context, id, binding.model, new Config(binding.config));
+    const store = await new TosPayloadStoreFactory(credentialsResolver).createStore(context, id, binding.model, new Config(binding.config));
     for await (const record of inspectPhysicalRecords(context, store)) await validateTosRecord(context, record, runtime);
   } else {
     if (!directory) throw new TypeError("Local Store directory is missing");
@@ -221,9 +221,9 @@ export async function createBusinessStore(context: Context, root: string, id: st
   const next = { ...project, dataStores: { ...project.dataStores, [id]: { ...binding, registrationId:randomUUID() } } };
   const directories = await validateBusinessBindings(root, next), directory = directories.get(id);
   const host = await createProjectModelHost(context, { root, ...project }), runtime = await host.runtime(binding.model);
-  if (binding.kind === "value") {
+  if (binding.kind === "entity") {
     try { assertJsonDescriptor(runtime.descriptor.root); }
-    catch { throw serviceError("STORE_INCOMPATIBLE", "filesystem JSON ValueStore requires a JSON-compatible model"); }
+    catch { throw serviceError("STORE_INCOMPATIBLE", "filesystem JSON EntityStore requires a JSON-compatible model"); }
   }
   // Cloud I/O and compatibility reads occur before the short config CAS lock.
   await preflightBusinessBinding(context, root, id, binding, runtime, directory);

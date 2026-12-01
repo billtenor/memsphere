@@ -348,15 +348,15 @@ export class JsonSchemaModelRuntimeFactory implements ModelRuntimeFactory {
 
   async createRuntime(context: Context, model: Model, _registry: ModelRuntimeRegistry): Promise<ModelRuntime> {
     context.signal?.throwIfAborted();
-    if (model.data.model !== JSON_SCHEMA_DRAFT_07) {
-      throw new TypeError(`JSON Schema factory requires model.data.model to be ${JSON_SCHEMA_DRAFT_07}`);
+    if (model.payloadRecord.model !== JSON_SCHEMA_DRAFT_07) {
+      throw new TypeError(`JSON Schema factory requires model.payloadRecord.model to be ${JSON_SCHEMA_DRAFT_07}`);
     }
     const schema = snapshot(model.definition);
     if (!object(schema)) fail("#", "the root must be a typed schema object; boolean schemas are not supported");
     const compiler = new Compiler(context, schema);
     compiler.check(schema, "#");
-    const descriptor: Descriptor = Object.freeze({ id: model.data.id, root: compiler.type(schema) });
-    const key = JSON.stringify([model.data.id, schema]);
+    const descriptor: Descriptor = Object.freeze({ id: model.payloadRecord.id, root: compiler.type(schema) });
+    const key = JSON.stringify([model.payloadRecord.id, schema]);
     const cached = compiledSchemas.get(key);
     if (cached) {
       compiledSchemas.delete(key);

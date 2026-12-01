@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import type { Context } from "../../src/data/api/context.js";
-import type { TosObjectClient } from "../../src/data/extensions/tos-datastore/client.js";
+import type { TosObjectClient } from "../../src/data/extensions/tos-payloadstore/client.js";
 
 function gate() {
   let open!: () => void;

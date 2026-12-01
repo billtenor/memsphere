@@ -2,19 +2,19 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Readable } from "node:stream";
 import { Config } from "../src/data/api/config.js";
-import { TosJsonValueStoreFactory } from "../src/data/extensions/tos-json-valuestore/index.js";
-import { TosDataStoreFactory } from "../src/data/extensions/tos-datastore/index.js";
-import { bindTosClient } from "../src/data/extensions/tos-datastore/client.js";
+import { TosJsonEntityStoreFactory } from "../src/data/extensions/tos-json-entitystore/index.js";
+import { TosPayloadStoreFactory } from "../src/data/extensions/tos-payloadstore/index.js";
+import { bindTosClient } from "../src/data/extensions/tos-payloadstore/client.js";
 import { createPlainRuntime } from "../src/data/extensions/shared/reflection.js";
 import { fixture, gate } from "./support/tos-sdk-http.js";
 import { MemoryTosClient } from "./support/tos-object-client.js";
-import { TosRequestError } from "../src/data/extensions/tos-datastore/response.js";
+import { TosRequestError } from "../src/data/extensions/tos-payloadstore/response.js";
 
 const config = { region: "cn-beijing", endpoint: "tos-cn-beijing.volces.com", bucket: "probe-bucket", prefix: "values/", credentials: { source: "settings" as const, id: "test" } };
 const credentials = async () => ({ accessKeyId: "fake-ak", accessKeySecret: "fake-sk" });
 const runtime = createPlainRuntime({ id: "value.json", root: { kind: "object", fields: [], field: () => undefined, additionalProperties: { kind: "scalar", scalar: "string" } } });
 
-test("ValueStore Factory uses official SDK JSON metadata and exact conditional headers over HTTP", { timeout: 10000 }, async t => {
+test("EntityStore Factory uses official SDK JSON metadata and exact conditional headers over HTTP", { timeout: 10000 }, async t => {
   const objects = new MemoryTosClient(), wire: Array<{ method: string; ifMatch?: string }> = [];
   const f = await fixture(t, (request, response) => {
     void (async () => {
@@ -33,7 +33,7 @@ test("ValueStore Factory uses official SDK JSON metadata and exact conditional h
       } catch (e) { response.writeHead(e instanceof TosRequestError ? e.status! : 500, { 'content-type': 'application/json' }); response.end(JSON.stringify({ Code: e instanceof TosRequestError ? e.code : 'InternalError' })); }
     })().catch(() => response.destroy());
   });
-  const factory = new TosJsonValueStoreFactory(credentials, parsed => bindTosClient(f.sdk, parsed.bucket, parsed));
+  const factory = new TosJsonEntityStoreFactory(credentials, parsed => bindTosClient(f.sdk, parsed.bucket, parsed));
   const store = await factory.createStore({}, 'values', runtime, new Config(config));
   const first = await store.create({}, 'a', { name: 'x' });
   wire.length = 0; const next = await store.update({}, 'a', { name: 'x' }, { expectedRevision: first.revision });
@@ -52,8 +52,8 @@ for (const kind of ['value', 'data'] as const) test(`${kind} Factory controlTime
     pending = response; response.once('close', closed.resolve); started.resolve();
   });
   const parsed = new Config({ ...config, controlTimeoutMs: 180000, ...(kind === 'data' ? { mode: 'raw' } : {}) });
-  const factory = kind === 'value' ? new TosJsonValueStoreFactory(credentials, c => bindTosClient(f.sdk, c.bucket, c)) : new TosDataStoreFactory(credentials, c => bindTosClient(f.sdk, c.bucket, c));
-  const store = kind === 'value' ? await (factory as TosJsonValueStoreFactory).createStore({}, 'values', runtime, parsed) : await (factory as TosDataStoreFactory).createStore({}, 'values', 'value.json', parsed);
+  const factory = kind === 'value' ? new TosJsonEntityStoreFactory(credentials, c => bindTosClient(f.sdk, c.bucket, c)) : new TosPayloadStoreFactory(credentials, c => bindTosClient(f.sdk, c.bucket, c));
+  const store = kind === 'value' ? await (factory as TosJsonEntityStoreFactory).createStore({}, 'values', runtime, parsed) : await (factory as TosPayloadStoreFactory).createStore({}, 'values', 'value.json', parsed);
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const controller = f.controller(); let settled = false;
   const failure = assert.rejects(store.has({ signal: controller.signal }, 'a'), { code: 'TOS_DEADLINE' }).finally(() => { settled = true; });
@@ -64,14 +64,14 @@ for (const kind of ['value', 'data'] as const) test(`${kind} Factory controlTime
   t.mock.timers.tick(60000); await failure; await closed.promise; assert.ok(pending!.destroyed);
 });
 
-test('DataStore HEAD404 diagnostic GET starts its own data budget after a partially consumed control budget', { timeout: 10000 }, async t => {
+test('PayloadStore HEAD404 diagnostic GET starts its own data budget after a partially consumed control budget', { timeout: 10000 }, async t => {
   const headStarted = gate(), getStarted = gate(); let head: import('node:http').ServerResponse | undefined, get: import('node:http').ServerResponse | undefined;
   const f = await fixture(t, (request, response) => {
     if (request.url!.includes('versioning')) { response.end('{}'); return; }
     if (request.method === 'HEAD') { head = response; headStarted.resolve(); }
     else { get = response; getStarted.resolve(); }
   });
-  const factory = new TosDataStoreFactory(credentials, c => bindTosClient(f.sdk, c.bucket, c));
+  const factory = new TosPayloadStoreFactory(credentials, c => bindTosClient(f.sdk, c.bucket, c));
   const store = await factory.createStore({}, 'raw', 'value.json', new Config({ ...config, mode: 'raw', dataTimeoutMs: 200000, controlTimeoutMs: 100000 }));
   t.mock.timers.enable({ apis: ['setTimeout'] });
   let settled = false; const result = store.has({}, 'missing').finally(() => { settled = true; });
@@ -95,11 +95,11 @@ for (const kind of ['value', 'data'] as const) test(`${kind} Factory dataTimeout
   const context = { signal: f.controller().signal };
   const { bytesContent } = await import('../src/data/extensions/shared/payload.js');
   const store = kind === 'value'
-    ? await new TosJsonValueStoreFactory(credentials, c => bindTosClient(f.sdk, c.bucket, c)).createStore(context, 'values', runtime, parsed)
-    : await new TosDataStoreFactory(credentials, c => bindTosClient(f.sdk, c.bucket, c)).createStore(context, 'values', 'value.json', parsed);
+    ? await new TosJsonEntityStoreFactory(credentials, c => bindTosClient(f.sdk, c.bucket, c)).createStore(context, 'values', runtime, parsed)
+    : await new TosPayloadStoreFactory(credentials, c => bindTosClient(f.sdk, c.bucket, c)).createStore(context, 'values', 'value.json', parsed);
   t.mock.timers.enable({ apis: ['setTimeout'] });
   let settled = false;
-  const writing = store.kind === 'ValueStore' ? store.create(context, 'a', { name: 'small' })
+  const writing = store.kind === 'EntityStore' ? store.create(context, 'a', { name: 'small' })
     : store.create(context, { id: 'a', model: 'value.json', payload: { contentType: 'text/plain', content: bytesContent(Buffer.from('small')) } });
   const rejected = assert.rejects(writing, { code: 'TOS_DEADLINE' }).finally(() => settled = true);
   await started.promise; t.mock.timers.tick(120001); await Promise.resolve(); assert.equal(settled, false);

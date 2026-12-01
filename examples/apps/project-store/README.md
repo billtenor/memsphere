@@ -1,6 +1,6 @@
 # Project Store example
 
-This trusted App expects the current Project to register a ValueStore using model `example/expense.json`. Create that model and Store before installing; the Store may already contain records. The App does not create or own either asset. It includes a backend and a small terminal caller, with no View page.
+This trusted App expects the current Project to register a EntityStore using model `example/expense.json`. Create that model and Store before installing; the Store may already contain records. The App does not create or own either asset. It includes a backend and a small terminal caller, with no View page.
 
 For a Store ID `business/expenses`, save `{"expensesStore":"business/expenses"}` in a JSON file and run `memsphere app install <this-directory> --config <file>`, `memsphere app check org.example.project-store`, and `memsphere app enable org.example.project-store`. Use `memsphere app show org.example.project-store` to inspect its target. `app configure` replaces the complete configuration.
 

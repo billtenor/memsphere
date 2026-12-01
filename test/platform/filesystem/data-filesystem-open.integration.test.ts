@@ -4,15 +4,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { Config } from "../../../src/data/api/config.js";
-import { FilesystemDataStoreFactory } from "../../../src/data/extensions/filesystem-datastore/index.js";
-import { FilesystemJsonValueStoreFactory } from "../../../src/data/extensions/filesystem-json-valuestore/index.js";
+import { FilesystemPayloadStoreFactory } from "../../../src/data/extensions/filesystem-payloadstore/index.js";
+import { FilesystemJsonEntityStoreFactory } from "../../../src/data/extensions/filesystem-json-entitystore/index.js";
 import { createPlainRuntime } from "../../../src/data/extensions/shared/reflection.js";
 
 const runtime = createPlainRuntime({ id: "test/record.json", root: { kind: "object", fields: [], field: () => undefined } });
 for (const kind of ["data", "value"] as const) {
   const open = (directory: string) => kind === "data"
-    ? new FilesystemDataStoreFactory().openExisting({}, "test/store", runtime.descriptor.id, new Config({ directory }))
-    : new FilesystemJsonValueStoreFactory().openExisting({}, "test/store", runtime, new Config({ directory }));
+    ? new FilesystemPayloadStoreFactory().openExisting({}, "test/store", runtime.descriptor.id, new Config({ directory }))
+    : new FilesystemJsonEntityStoreFactory().openExisting({}, "test/store", runtime, new Config({ directory }));
 
   test(`${kind} openExisting and empty reads do not create directories or lock metadata`, async (t) => {
     const directory = await fs.mkdtemp(join(tmpdir(), "memsphere-pure-open-"));
@@ -47,8 +47,8 @@ for (const kind of ["data", "value"] as const) {
     for (const json of [null, [], { directory: " " }, { directory: join(directory, "child"), unknown: true }]) {
       const config = new Config(json as any);
       await assert.rejects(kind === "data"
-        ? new FilesystemDataStoreFactory().createStore({}, "test/store", runtime.descriptor.id, config)
-        : new FilesystemJsonValueStoreFactory().createStore({}, "test/store", runtime, config));
+        ? new FilesystemPayloadStoreFactory().createStore({}, "test/store", runtime.descriptor.id, config)
+        : new FilesystemJsonEntityStoreFactory().createStore({}, "test/store", runtime, config));
     }
     assert.deepEqual(await fs.readdir(directory), []);
   });

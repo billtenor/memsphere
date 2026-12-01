@@ -910,7 +910,7 @@ test("Store deletion is available while collapsed and only unbinds after confirm
     const {initializeProjectModelRegistrations}=await import("../src/project/model-registration.js");
     await initializeProjectModelRegistrations({}, {root:config.scopeRoot});
     const raw=JSON.parse(await readFile(config.configPath,"utf8"));
-    raw.dataStores={assets:{kind:"data",model:"memsphere/run/artifact.json",factory:"memsphere/tos",config:{bucket:"test-bucket",prefix:"assets/",region:"cn-beijing",endpoint:"tos-cn-beijing.volces.com",mode:"revision",credentials:{source:"settings",id:"test"}}}};
+    raw.dataStores={assets:{kind:"payload",model:"memsphere/run/artifact.json",factory:"memsphere/tos",config:{bucket:"test-bucket",prefix:"assets/",region:"cn-beijing",endpoint:"tos-cn-beijing.volces.com",mode:"revision",credentials:{source:"settings",id:"test"}}}};
     await writeFile(config.configPath,JSON.stringify(raw)+"\n");
     const before=await readFile(config.configPath,"utf8"), homeBefore=await readFile(join(config.homeRoot!,"config.json"),"utf8");
     const origin=new URL(page.url()).origin;

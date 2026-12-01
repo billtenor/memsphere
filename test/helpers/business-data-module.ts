@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
 import { createDataService } from "../../src/project/data-service.js";
 import { checkModelDefinition } from "../../src/project/model-validation.js";
-import { MemoryValueStore } from "../support/memory-value-store.js";
-import { MemoryDataStore } from "../support/memory-data-store.js";
+import { MemoryEntityStore } from "../support/memory-entity-store.js";
+import { MemoryPayloadStore } from "../support/memory-payload-store.js";
 
 /** Real service, model Runtime and serializer; Store and export IO stay in memory. */
-export async function businessDataModule(definition: unknown, kind: "value" | "data" = "value") {
+export async function businessDataModule(definition: unknown, kind: "entity" | "payload" = "entity") {
   const root = "module-project", modelRef = "record.json";
   const { runtime } = await checkModelDefinition({}, { modelRef, definition });
   assert.ok(runtime);
-  const stores = new Map(["records", "other"].map(id => [id, kind === "value"
-    ? new MemoryValueStore(id, modelRef, value => { runtime.reflect(value); })
-    : new MemoryDataStore(id, modelRef)]));
+  const stores = new Map(["records", "other"].map(id => [id, kind === "entity"
+    ? new MemoryEntityStore(id, modelRef, value => { runtime.reflect(value); })
+    : new MemoryPayloadStore(id, modelRef)]));
   const exported = new Map<string, Uint8Array>();
   let stamp = "original";
   const service = createDataService({
@@ -20,7 +20,7 @@ export async function businessDataModule(definition: unknown, kind: "value" | "d
       const store = stores.get(id);
       if (!store) throw Object.assign(new Error(`Missing Store ${id}`), { code: "STORE_NOT_FOUND" });
       return { store: store.fork(), runtime, directory: `memory/${id}`, stamp: "original",
-        binding: { kind, model: modelRef, factory: kind === "value" ? "memsphere/filesystem-json" : "memsphere/filesystem", config: { directory: `memory/${id}` } } };
+        binding: { kind, model: modelRef, factory: kind === "entity" ? "memsphere/filesystem-json" : "memsphere/filesystem", config: { directory: `memory/${id}` } } };
     },
     async assertStamp(project, expected) {
       assert.equal(project, root);
@@ -37,7 +37,7 @@ export async function businessDataModule(definition: unknown, kind: "value" | "d
   return { root, modelRef, service, exported,
     async seedValue(id: string, value: unknown) {
       const store = stores.get("records");
-      assert.ok(store instanceof MemoryValueStore, "seedValue requires a ValueStore fixture");
+      assert.ok(store instanceof MemoryEntityStore, "seedValue requires a EntityStore fixture");
       return store.create({}, id, value);
     },
     changeModel: () => { stamp = "changed"; } };

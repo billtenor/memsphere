@@ -1,26 +1,26 @@
 import { Config, type JsonObject, type JsonValue } from "../api/config.js";
 import type { Context } from "../api/context.js";
-import type { Data, ModelRef } from "../api/data.js";
+import type { PayloadRecord, ModelRef } from "../api/data.js";
 import type { DataManager } from "../api/data-manager.js";
-import type { DataStore } from "../api/data-store.js";
+import type { PayloadStore } from "../api/payload-store.js";
 import type { DataExtensionRegistry } from "../api/extension-registry.js";
 import type { Model } from "../api/model.js";
 import type { ModelRuntime, ModelRuntimeRegistry } from "../api/model-runtime.js";
 import type { StoreId, StoreRegistry } from "../api/store.js";
-import type { ValueStore } from "../api/value-store.js";
+import type { EntityStore } from "../api/entity-store.js";
 import { DefaultDataExtensionRegistry } from "./extension-registry.js";
 import { PreparationCache } from "./preparation.js";
 
 /**
  * 已解码的模型可直接提供，尤其适合内置元模型的启动定义。
- * loadData 只负责定位和读取原始 Data；元模型准备和反序列化由 Manager 完成。
+ * loadPayloadRecord 只负责定位和读取原始 PayloadRecord；元模型准备和反序列化由 Manager 完成。
  * dependencies 是创建此模型 Runtime 前需准备的其他模型，不包含定义内部的局部递归。
  */
 export type ModelBinding = (
-  | { readonly model: Model; readonly ref?: never; readonly loadData?: never }
+  | { readonly model: Model; readonly ref?: never; readonly loadPayloadRecord?: never }
   | {
       readonly ref: ModelRef;
-      readonly loadData: (context: Context) => Promise<Data | undefined>;
+      readonly loadPayloadRecord: (context: Context) => Promise<PayloadRecord | undefined>;
       readonly model?: never;
     }
 ) & { readonly dependencies?: readonly ModelRef[] };
@@ -29,7 +29,7 @@ export type ModelBinding = (
 export type StoreBinding = {
   readonly id: StoreId;
   readonly model: ModelRef;
-  readonly kind: "DataStore" | "ValueStore";
+  readonly kind: "PayloadStore" | "EntityStore";
   readonly factory: string;
   readonly config: Config;
 };
@@ -47,7 +47,7 @@ export type DataManagerOptions = {
 type RegisteredModel = {
   readonly ref: ModelRef;
   readonly definition?: Model;
-  readonly loadData?: (context: Context) => Promise<Data | undefined>;
+  readonly loadPayloadRecord?: (context: Context) => Promise<PayloadRecord | undefined>;
   readonly dependencies: readonly ModelRef[];
 };
 
@@ -79,7 +79,7 @@ export class DefaultDataManager implements DataManager {
       requireId(id, "Store ID");
       requireId(model, "Store model");
       requireId(factory, "Store factory");
-      if (kind !== "DataStore" && kind !== "ValueStore") throw new TypeError("Invalid Store kind");
+      if (kind !== "PayloadStore" && kind !== "EntityStore") throw new TypeError("Invalid Store kind");
       if (this.bindings.has(id)) throw new Error(`Duplicate Store binding: ${id}`);
       const config = new Config(copyJsonObject(sourceConfig.json));
       this.bindings.set(id, Object.freeze({ id, model, kind, factory, config }));
@@ -99,7 +99,7 @@ export class DefaultDataManager implements DataManager {
     return this.prepareRuntime(context, ref);
   }
 
-  async getStore(context: Context, id: StoreId): Promise<DataStore | ValueStore> {
+  async getStore(context: Context, id: StoreId): Promise<PayloadStore | EntityStore> {
     context.signal?.throwIfAborted();
     requireId(id, "Store ID");
     const key = `store:${id}`;
@@ -107,16 +107,16 @@ export class DefaultDataManager implements DataManager {
       const binding = this.bindings.get(id);
       if (!binding) throw new Error(`No Store binding for ID: ${id}`);
       const { model } = binding;
-      let store: DataStore | ValueStore;
+      let store: PayloadStore | EntityStore;
       // Give each attempt its own copy; a Factory cannot mutate the binding or a future retry.
       const config = new Config(copyJsonObject(binding.config.json));
-      if (binding.kind === "DataStore") {
-        const factory = this.extensions.getDataStoreFactory(binding.factory);
-        if (!factory) throw new Error(`DataStoreFactory is not registered: ${binding.factory}`);
+      if (binding.kind === "PayloadStore") {
+        const factory = this.extensions.getPayloadStoreFactory(binding.factory);
+        if (!factory) throw new Error(`PayloadStoreFactory is not registered: ${binding.factory}`);
         store = await factory.createStore(this.sharedContext, id, model, config);
       } else {
-        const factory = this.extensions.getValueStoreFactory(binding.factory);
-        if (!factory) throw new Error(`ValueStoreFactory is not registered: ${binding.factory}`);
+        const factory = this.extensions.getEntityStoreFactory(binding.factory);
+        if (!factory) throw new Error(`EntityStoreFactory is not registered: ${binding.factory}`);
         const runtime = await this.prepareRuntime(this.sharedContext, model, key);
         store = await factory.createStore(this.sharedContext, id, runtime, config);
       }
@@ -133,15 +133,15 @@ export class DefaultDataManager implements DataManager {
     return this.preparation.get(context, key, async () => {
       const binding = this.requireModel(ref);
       if (binding.definition) return binding.definition;
-      const loaded = await binding.loadData!(this.sharedContext);
+      const loaded = await binding.loadPayloadRecord!(this.sharedContext);
       if (loaded === undefined) throw new Error(`Model does not exist: ${ref}`);
-      const data = copyModelData(loaded, ref);
-      const serializer = this.extensions.getPayloadSerializer(data.payload.contentType);
-      if (!serializer) throw new Error(`PayloadSerializer is not registered: ${data.payload.contentType}`);
-      const metaRuntime = await this.prepareRuntime(this.sharedContext, data.model, key);
-      const definition = await serializer.deserialize(this.sharedContext, metaRuntime.descriptor, data.payload.content);
+      const payloadRecord = copyModelPayloadRecord(loaded, ref);
+      const serializer = this.extensions.getPayloadSerializer(payloadRecord.payload.contentType);
+      if (!serializer) throw new Error(`PayloadSerializer is not registered: ${payloadRecord.payload.contentType}`);
+      const metaRuntime = await this.prepareRuntime(this.sharedContext, payloadRecord.model, key);
+      const definition = await serializer.deserialize(this.sharedContext, metaRuntime.descriptor, payloadRecord.payload.content);
       metaRuntime.reflect(definition);
-      return Object.freeze({ data, definition });
+      return Object.freeze({ payloadRecord, definition });
     }, parent);
   }
 
@@ -152,8 +152,8 @@ export class DefaultDataManager implements DataManager {
     return this.preparation.get(context, key, async () => {
       const model = await this.prepareModel(this.sharedContext, ref, key);
       const factory = this.extensions.getModelRuntimeFactory({ model: ref })
-        ?? this.extensions.getModelRuntimeFactory({ metaModel: model.data.model });
-      if (!factory) throw new Error(`ModelRuntimeFactory is not registered for model ${ref} or meta-model ${model.data.model}`);
+        ?? this.extensions.getModelRuntimeFactory({ metaModel: model.payloadRecord.model });
+      if (!factory) throw new Error(`ModelRuntimeFactory is not registered for model ${ref} or meta-model ${model.payloadRecord.model}`);
       const binding = this.requireModel(ref);
       for (const dependency of binding.dependencies) {
         await this.prepareRuntime(this.sharedContext, dependency, key);
@@ -187,9 +187,9 @@ class RuntimeRegistry implements ModelRuntimeRegistry {
 }
 
 class InstanceStoreRegistry implements StoreRegistry {
-  private readonly values = new Map<StoreId, DataStore | ValueStore>();
-  get(id: StoreId): DataStore | ValueStore | undefined { return this.values.get(id); }
-  register(store: DataStore | ValueStore): void {
+  private readonly values = new Map<StoreId, PayloadStore | EntityStore>();
+  get(id: StoreId): PayloadStore | EntityStore | undefined { return this.values.get(id); }
+  register(store: PayloadStore | EntityStore): void {
     if (this.values.has(store.id)) throw new Error(`Store already registered: ${store.id}`);
     this.values.set(store.id, store);
   }
@@ -199,9 +199,9 @@ function requireId(value: unknown, name: string): asserts value is string {
   if (typeof value !== "string" || value.trim().length === 0) throw new TypeError(`${name} must be a non-empty string`);
 }
 
-function copyModelData(data: Data, ref: ModelRef): Data {
-  if (!data || data.id !== ref) throw new TypeError(`Model Data ID must match: ${ref}`);
-  const { model, payload } = data;
+function copyModelPayloadRecord(record: PayloadRecord, ref: ModelRef): PayloadRecord {
+  if (!record || record.id !== ref) throw new TypeError(`Model PayloadRecord ID must match: ${ref}`);
+  const { model, payload } = record;
   requireId(model, "Meta-model ID");
   if (!payload) throw new TypeError(`Invalid model Payload: ${ref}`);
   const { contentType, content } = payload;
@@ -214,28 +214,28 @@ function copyModelBinding(binding: ModelBinding): RegisteredModel {
   if (!binding || typeof binding !== "object" || Array.isArray(binding)) throw new TypeError("Invalid model binding");
   let ref: ModelRef;
   let definition: Model | undefined;
-  let loadData: RegisteredModel["loadData"];
+  let loadPayloadRecord: RegisteredModel["loadPayloadRecord"];
   if ("model" in binding) {
-    if ("ref" in binding || "loadData" in binding) throw new TypeError("Model binding must choose model or loadData, not both");
+    if ("ref" in binding || "loadPayloadRecord" in binding) throw new TypeError("Model binding must choose model or loadPayloadRecord, not both");
     const model = binding.model;
-    if (!model?.data || !("definition" in model)) throw new TypeError("Model binding requires a Model with data and definition");
-    ref = model.data.id;
+    if (!model?.payloadRecord || !("definition" in model)) throw new TypeError("Model binding requires a Model with payloadRecord and definition");
+    ref = model.payloadRecord.id;
     requireId(ref, "Model ID");
-    definition = Object.freeze({ data: copyModelData(model.data, ref), definition: model.definition });
+    definition = Object.freeze({ payloadRecord: copyModelPayloadRecord(model.payloadRecord, ref), definition: model.definition });
   } else {
     ref = binding.ref!;
     requireId(ref, "Model ID");
-    if (typeof binding.loadData !== "function") throw new TypeError(`Model binding requires loadData: ${ref}`);
-    loadData = binding.loadData.bind(binding);
+    if (typeof binding.loadPayloadRecord !== "function") throw new TypeError(`Model binding requires loadPayloadRecord: ${ref}`);
+    loadPayloadRecord = binding.loadPayloadRecord.bind(binding);
   }
   const dependencies = binding.dependencies ?? [];
   if (!Array.isArray(dependencies)) throw new TypeError(`Model dependencies must be an array: ${ref}`);
   for (const dependency of dependencies) requireId(dependency, "Dependency model ID");
   if (new Set(dependencies).size !== dependencies.length) throw new TypeError(`Duplicate model dependency: ${ref}`);
-  return Object.freeze({ ref, definition, loadData, dependencies: Object.freeze([...dependencies]) });
+  return Object.freeze({ ref, definition, loadPayloadRecord, dependencies: Object.freeze([...dependencies]) });
 }
 
-function assertStore(store: DataStore | ValueStore, binding: StoreBinding): void {
+function assertStore(store: PayloadStore | EntityStore, binding: StoreBinding): void {
   if (!store || store.id !== binding.id || store.model !== binding.model || store.kind !== binding.kind) {
     throw new TypeError(`Factory returned a Store with mismatched ID, model or kind: ${binding.id}`);
   }

@@ -20,9 +20,9 @@ export class SchemaModelRuntime implements ModelRuntime {
   readonly descriptor: Descriptor;
   readonly schema: ReturnType<typeof parseSchemaModel>;
   constructor(model: Model) {
-    if (model.data.model !== MEMSPHERE_SCHEMA_MODEL || typeof model.definition !== "string") throw new TypeError("Schema Runtime requires a YAML definition");
+    if (model.payloadRecord.model !== MEMSPHERE_SCHEMA_MODEL || typeof model.definition !== "string") throw new TypeError("Schema Runtime requires a YAML definition");
     this.schema = parseSchemaModel(model.definition);
-    this.descriptor = Object.freeze({ id: model.data.id, root: Object.freeze({ kind: "scalar", scalar: "bytes" }) });
+    this.descriptor = Object.freeze({ id: model.payloadRecord.id, root: Object.freeze({ kind: "scalar", scalar: "bytes" }) });
   }
   reflect(_value: unknown): Value {
     throw Object.assign(new TypeError("Memsphere Schema does not support reflection"), { code: "MODEL_REFLECTION_UNSUPPORTED" });

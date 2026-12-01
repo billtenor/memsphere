@@ -1704,14 +1704,14 @@
       "project?": "string"
     },
     "cli-data-store-list-1": {
-      "items": "[{errorCode?:string,factory:string,kind:\"data\"|\"value\",model:string,status:string,storeId:string}]",
+      "items": "[{errorCode?:string,factory:string,kind:\"entity\"|\"payload\",model:string,status:string,storeId:string}]",
       "project?": "string",
       "nextCursor?": "string"
     },
     "cli-data-store-read-1": {
       "storeId": "string",
       "model": "string",
-      "kind": "\"data\"|\"value\"",
+      "kind": "\"entity\"|\"payload\"",
       "factory": "string",
       "status": "string",
       "idRule": "string",
@@ -1724,7 +1724,7 @@
       "operation": "string",
       "storeId": "string",
       "model": "string",
-      "kind": "\"data\"|\"value\"",
+      "kind": "\"entity\"|\"payload\"",
       "factory": "string",
       "project?": "string",
       "pendingCleanup?": "boolean"
@@ -1734,7 +1734,7 @@
       "storeId": "string",
       "dryRun": "boolean",
       "model": "string",
-      "kind": "\"data\"|\"value\"",
+      "kind": "\"entity\"|\"payload\"",
       "factory": "string",
       "project?": "string",
       "pendingCleanup?": "boolean"

@@ -1,20 +1,20 @@
 import { randomUUID } from "node:crypto";
-import type { ValueStore, StoredValue } from "../../src/data/api/value-store.js";
+import type { EntityStore, StoredEntity } from "../../src/data/api/entity-store.js";
 import type { Context } from "../../src/data/api/context.js";
 import type { UpdateOptions, DeleteOptions, ListOptions } from "../../src/data/api/store.js";
 import { paginate } from "../../src/data/extensions/shared/filesystem.js";
 
-type State = { scope: string; rows: Map<string, StoredValue>; revisions: Map<string, number> };
+type State = { scope: string; rows: Map<string, StoredEntity>; revisions: Map<string, number> };
 const failure = (code: string, id: string) => Object.assign(new Error(`${code}: ${id}`), { code });
 
 /** Independent handles share records, never method overrides. No filesystem or native locks. */
-export class MemoryValueStore implements ValueStore {
-  readonly kind = "ValueStore" as const;
+export class MemoryEntityStore implements EntityStore {
+  readonly kind = "EntityStore" as const;
   constructor(readonly id: string, readonly model: string,
     private readonly validate: (value: unknown) => void = () => {},
     private readonly now: () => number = () => 0,
     private readonly state: State = { scope: randomUUID(), rows: new Map(), revisions: new Map() }) {}
-  fork() { return new MemoryValueStore(this.id, this.model, this.validate, this.now, this.state); }
+  fork() { return new MemoryEntityStore(this.id, this.model, this.validate, this.now, this.state); }
   async get(context: Context, id: string) { context.signal?.throwIfAborted(); const row = this.state.rows.get(id); return row && structuredClone(row); }
   async has(context: Context, id: string) { context.signal?.throwIfAborted(); return this.state.rows.has(id); }
   async list(context: Context, options?: ListOptions) {

@@ -17,10 +17,10 @@ import type {
   ScalarDescriptor,
   ScalarType,
   ScalarValue,
-  StoredValue,
+  StoredEntity,
   TypeDescriptor,
   Value,
-  ValueStore
+  EntityStore
 } from "../../src/data/index.js";
 
 const numberType: ScalarDescriptor = { kind: "scalar", scalar: "number" };
@@ -247,11 +247,11 @@ const rootValues: readonly Value[] = [
  */
 async function updateOrderItems(
   context: Context,
-  store: ValueStore,
+  store: EntityStore,
   runtime: ModelRuntime,
   id: DataId,
   quantity: number
-): Promise<StoredValue> {
+): Promise<StoredEntity> {
   if (store.model !== runtime.descriptor.id) throw new Error("Model mismatch");
   const stored = await store.get(context, id);
   if (!stored) throw new Error("Order not found");

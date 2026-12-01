@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { z } from "zod";
-import { validateCredentials, type TosCredentials } from "./data/extensions/tos-datastore/config.js";
+import { validateCredentials, type TosCredentials } from "./data/extensions/tos-payloadstore/config.js";
 
 export const tosCredentialVaultSchema = z.object({
   key: z.string().min(1),

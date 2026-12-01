@@ -429,7 +429,7 @@ test("graph Store retry closes the terminal Step's Continue binding and preserve
   const { openBusinessStore } = await import("../src/project/business-stores.js");
   const { bytesContent, readAll } = await import("../src/data/extensions/shared/payload.js");
   await mutateModel({}, f.root, "create", "cli-record.json", { source: '{"type":"object"}' });
-  await f.createStore("records", "cli-record.json", "data");
+  await f.createStore("records", "cli-record.json", "payload");
   await writeFile(f.procedure, serializeMemoryYaml({
     tag: "!procedure", syntax: "memsphere-20261118-stable", names: ["cli-retry"], defines: ["Retry records"], goals: [], mode: "graph",
     actions: [{
@@ -441,7 +441,7 @@ test("graph Store retry closes the terminal Step's Continue binding and preserve
     }]
   }));
   const { store } = await openBusinessStore({}, f.root, "records");
-  assert.equal(store.kind, "DataStore");
+  assert.equal(store.kind, "PayloadStore");
   const dataId = "retry.json";
   const previous = '{"name":"existing"}';
   await store.create({}, { id: dataId, model: "cli-record.json", payload: { contentType: "application/json", content: bytesContent(Buffer.from(previous)) } });
@@ -475,7 +475,7 @@ test("graph Store retry closes the terminal Step's Continue binding and preserve
   await assert.rejects(f.call("run", "step", "store", "retry", "--run", runId, "--step", step.id), /SESSION_CONTEXT_CONFLICT/);
   const existing = await store.get({}, dataId);
   assert(existing && !existing.deleted);
-  assert.equal(Buffer.from(await readAll({}, existing.data.payload.content)).toString(), previous);
+  assert.equal(Buffer.from(await readAll({}, existing.payloadRecord.payload.content)).toString(), previous);
   assert.deepEqual((await f.inspect(runId)).steps, failed.steps);
   const otherStep = (await f.call("run", "show", "--run", other.runId)).steps[0].id;
   await assert.rejects(f.call("run", "step", "store", "retry", "--run", other.runId, "--step", otherStep), /INVALID_STATE|NOT_FOUND/);
@@ -487,7 +487,7 @@ test("graph Store retry closes the terminal Step's Continue binding and preserve
   assert.equal((await requireCommandState("codex-graph-session", f.home)).value.status, "closed");
   const saved = await store.get({}, dataId);
   assert(saved && !saved.deleted);
-  assert.equal(Buffer.from(await readAll({}, saved.data.payload.content)).toString(), body);
+  assert.equal(Buffer.from(await readAll({}, saved.payloadRecord.payload.content)).toString(), body);
   await assert.rejects(f.call("run", "step", "store", "retry", "--run", runId, "--step", step.id), /INVALID_STATE|NOT_FOUND/);
 });
 
@@ -497,7 +497,7 @@ test("Graph report and Continue accept nested file Store IDs and reject traversa
   const { openBusinessStore } = await import("../src/project/business-stores.js");
   const { readAll } = await import("../src/data/extensions/shared/payload.js");
   await mutateModel({}, f.root, "create", "cli-record.json", { source: '{"type":"object"}' });
-  await f.createStore("records", "cli-record.json", "data");
+  await f.createStore("records", "cli-record.json", "payload");
   await writeFile(f.procedure, serializeMemoryYaml({
     tag: "!procedure", syntax: "memsphere-20261118-stable", names: ["cli-files"], defines: ["Save files"], goals: [], mode: "graph",
     actions: [{
@@ -509,7 +509,7 @@ test("Graph report and Continue accept nested file Store IDs and reject traversa
     }]
   }));
   const { store } = await openBusinessStore({}, f.root, "records");
-  assert.equal(store.kind, "DataStore");
+  assert.equal(store.kind, "PayloadStore");
   for (const entry of ["native", "continue"] as const) {
     const { runId } = await f.call("run", "start", "--file", f.procedure, "--name", entry);
     const before = await f.inspect(runId);
@@ -530,7 +530,7 @@ test("Graph report and Continue accept nested file Store IDs and reject traversa
     assert.equal(after.artifacts[0].business.destination.dataId, dataId);
     const row = await store.get({}, dataId);
     assert(row && !row.deleted);
-    assert.equal(row.data.payload.contentType, "application/json");
-    assert.equal(Buffer.from(await readAll({}, row.data.payload.content)).toString(), body);
+    assert.equal(row.payloadRecord.payload.contentType, "application/json");
+    assert.equal(Buffer.from(await readAll({}, row.payloadRecord.payload.content)).toString(), body);
   }
 });

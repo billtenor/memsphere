@@ -101,7 +101,7 @@ export function readReservedModelCatalog(sourceRoot = bundledReservedModelsRoot(
       sources.set(entry.source, loaded);
     }
     if (entry.metaModel === JSON_SCHEMA_DRAFT_07) validateJsonSchemaDefinition(loaded.definition);
-    else new RawModelRuntime({ data: { id: registration.modelRef, model: RAW_MODEL, payload: { contentType: "application/json", content: bytesContent(Buffer.from(loaded.source)) } }, definition: loaded.definition });
+    else new RawModelRuntime({ payloadRecord: { id: registration.modelRef, model: RAW_MODEL, payload: { contentType: "application/json", content: bytesContent(Buffer.from(loaded.source)) } }, definition: loaded.definition });
     return { sourcePath: join(root, entry.source), source: loaded.source, definition: structuredClone(loaded.definition), metaModel: entry.metaModel, registration: { ...structuredClone(registration), definition_sha256: modelDefinitionHash(loaded.source) } };
   };
   const systemModels = manifest.system_models.map(entry => readEntry(entry, "system"));

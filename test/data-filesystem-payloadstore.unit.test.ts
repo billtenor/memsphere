@@ -1,23 +1,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Config, type JsonObject } from "../src/data/api/config.js";
-import { FilesystemDataStoreFactory, filesystemDataStoreExtension } from "../src/data/extensions/filesystem-datastore/index.js";
+import { FilesystemPayloadStoreFactory, filesystemPayloadStoreExtension } from "../src/data/extensions/filesystem-payloadstore/index.js";
 
 
 const MODEL = "example/file-v1.json";
 
 const STORE = "example/files";
 
-const factory = new FilesystemDataStoreFactory();
+const factory = new FilesystemPayloadStoreFactory();
 
 
-test("filesystem extension supplies one independent DataStore factory", () => {
-  assert.equal(filesystemDataStoreExtension.id, "memsphere/filesystem-datastore");
-  assert.equal(filesystemDataStoreExtension.version, "0.1.0");
-  assert.equal(filesystemDataStoreExtension.dataStoreFactories?.length, 1);
-  assert.equal(filesystemDataStoreExtension.dataStoreFactories?.[0].id, "memsphere/filesystem");
+test("filesystem extension supplies one independent PayloadStore factory", () => {
+  assert.equal(filesystemPayloadStoreExtension.id, "memsphere/filesystem-payloadstore");
+  assert.equal(filesystemPayloadStoreExtension.version, "0.1.0");
+  assert.equal(filesystemPayloadStoreExtension.payloadStoreFactories?.length, 1);
+  assert.equal(filesystemPayloadStoreExtension.payloadStoreFactories?.[0].id, "memsphere/filesystem");
   assert.equal(factory.id, "memsphere/filesystem");
-  assert.equal("payloadSerializers" in filesystemDataStoreExtension, false);
+  assert.equal("payloadSerializers" in filesystemPayloadStoreExtension, false);
 });
 
 

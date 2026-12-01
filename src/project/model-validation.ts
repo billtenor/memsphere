@@ -36,7 +36,7 @@ export async function checkModelDefinition(context: Context, candidate: ModelCan
     if (candidate.scope !== "graph") invalid("MODEL_RUNTIME_UNSUPPORTED", candidate.modelRef, "Memsphere Schema is currently supported only by graph Artifacts");
     const source = candidate.source;
     if (typeof source !== "string") invalid("MODEL_DEFINITION_INVALID", candidate.modelRef, "Schema definition must be YAML text");
-    const model: Model = { data: { id: candidate.modelRef, model: metaModel, payload: { contentType: "application/yaml", content: bytesContent(Buffer.from(source)) } }, definition: source };
+    const model: Model = { payloadRecord: { id: candidate.modelRef, model: metaModel, payload: { contentType: "application/yaml", content: bytesContent(Buffer.from(source)) } }, definition: source };
     try {
       const runtime = new SchemaModelRuntime(model);
       return check === "definition" ? { model } : { model, runtime };
@@ -50,7 +50,7 @@ export async function checkModelDefinition(context: Context, candidate: ModelCan
     // Validate the bytes that will be persisted when a source is supplied.
     definition = candidate.source === undefined ? structuredClone(candidate.definition) : JSON.parse(source.replace(/^\uFEFF/, ""));
   } catch (error) { invalid("MODEL_DEFINITION_INVALID", candidate.modelRef, error); }
-  const model: Model = { data: { id: candidate.modelRef, model: metaModel,
+  const model: Model = { payloadRecord: { id: candidate.modelRef, model: metaModel,
     payload: { contentType: "application/json", content: bytesContent(Buffer.from(source)) } }, definition };
   let runtime: ModelRuntime | undefined;
   try {

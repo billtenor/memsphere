@@ -18,10 +18,10 @@
 {"id":"cli-model-delete-2","options":{"dryRun":true},"value":{"operation":"model.delete","modelRef":"note.json","dryRun":true},"omitted":["operation"]}
 {"id":"cli-model-validate-1","value":{"operation":"model.validate","modelRef":"note.json","valid":true,"checks":{"definition":"passed","runtime":"passed"}},"omitted":["operation"]}
 {"id":"cli-model-validate-2","options":{"checkData":true},"value":{"operation":"model.validate","modelRef":"note.json","valid":true,"checks":{"definition":"passed","runtime":"passed"},"data":[{"storeId":"notes","checked":1}]},"omitted":["operation"]}
-{"id":"cli-data-store-list-1","value":{"items":[{"storeId":"notes","model":"model-1","kind":"value","factory":"factory-1","status":"running"}]}}
-{"id":"cli-data-store-read-1","value":{"storeId":"notes","model":"model-1","kind":"value","factory":"factory-1","status":"running","idRule":"idRule-1","capabilities":{"value":true,"payload":true,"conditionalWrite":true,"update":true,"upsert":true,"edit":true}}}
-{"id":"cli-data-store-create-1","value":{"operation":"data.store.create","storeId":"notes","model":"model-1","kind":"value","factory":"factory-1"},"omitted":["operation"]}
-{"id":"cli-data-store-create-2","options":{"dryRun":true},"value":{"operation":"data.store.create","storeId":"notes","dryRun":true,"model":"model-1","kind":"value","factory":"factory-1"},"omitted":["operation"]}
+{"id":"cli-data-store-list-1","value":{"items":[{"storeId":"notes","model":"model-1","kind":"entity","factory":"factory-1","status":"running"}]}}
+{"id":"cli-data-store-read-1","value":{"storeId":"notes","model":"model-1","kind":"entity","factory":"factory-1","status":"running","idRule":"idRule-1","capabilities":{"value":true,"payload":true,"conditionalWrite":true,"update":true,"upsert":true,"edit":true}}}
+{"id":"cli-data-store-create-1","value":{"operation":"data.store.create","storeId":"notes","model":"model-1","kind":"entity","factory":"factory-1"},"omitted":["operation"]}
+{"id":"cli-data-store-create-2","options":{"dryRun":true},"value":{"operation":"data.store.create","storeId":"notes","dryRun":true,"model":"model-1","kind":"entity","factory":"factory-1"},"omitted":["operation"]}
 {"id":"cli-data-store-remove-1","value":{"operation":"data.store.remove","storeId":"notes","dataRetained":true},"omitted":["operation"]}
 {"id":"cli-data-store-remove-2","options":{"dryRun":true},"value":{"operation":"data.store.remove","storeId":"notes","dryRun":true,"dataRetained":true},"omitted":["operation"]}
 {"id":"cli-data-list-1","value":{"storeId":"notes","items":[{"id":"item-1"}]}}

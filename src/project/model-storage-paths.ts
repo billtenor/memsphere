@@ -83,7 +83,7 @@ export async function discoverModelIds(context: Context, directory: string, excl
 export async function assertModelPath(directory: string, id: string, excluded: string[]) {
   validateRelativeFilePath(id);
   const path = resolve(directory, id);
-  // Existing filesystem DataStore also rejects symlinks; this guards canonical excluded aliases.
+  // Existing filesystem PayloadStore also rejects symlinks; this guards canonical excluded aliases.
   const canonical = await canonicalPath(path);
   if (!within(canonical, directory) || excluded.some(root => within(canonical, root)))
     throw new TypeError(`Excluded model path: ${id}`);

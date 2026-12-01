@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { TosDataStore } from "../src/data/extensions/tos-datastore/store.js";
-import { bindTosClient } from "../src/data/extensions/tos-datastore/client.js";
-import { encodeHeader } from "../src/data/extensions/tos-datastore/header.js";
+import { TosPayloadStore } from "../src/data/extensions/tos-payloadstore/store.js";
+import { bindTosClient } from "../src/data/extensions/tos-payloadstore/client.js";
+import { encodeHeader } from "../src/data/extensions/tos-payloadstore/header.js";
 import { readAll, bytesContent } from "../src/data/extensions/shared/payload.js";
-import { TosRequestError } from "../src/data/extensions/tos-datastore/response.js";
+import { TosRequestError } from "../src/data/extensions/tos-payloadstore/response.js";
 import { fixture, gate, responseChunk } from "./support/tos-sdk-http.js";
 
 const settings = { timeout: 10_000 };
 const config = (mode: "raw" | "revision") => ({ mode, region:"cn-beijing",endpoint:"tos-cn-beijing.volces.com",bucket:"probe-bucket",prefix:"test/",credentials:{source:"settings" as const,id:"fixture"} });
 const identity = (mode: "raw" | "revision") => ({etag:'"snapshot"',"content-type":mode === "raw" ? "text/plain" : "application/octet-stream","x-tos-meta-memsphere-storage-version":`${mode}-v1`,"x-tos-meta-memsphere-model":Buffer.from("file.json").toString("base64url"),"x-tos-meta-memsphere-content-type":"text/plain"});
-const invoke = (store: TosDataStore, operation: "get" | "has" | "delete", context = {}) => store[operation](context,"item");
+const invoke = (store: TosPayloadStore, operation: "get" | "has" | "delete", context = {}) => store[operation](context,"item");
 
 for (const operation of ["get","has","delete"] as const) for (const failure of ["NoSuchKey","NoSuchBucket","AccessDenied","ServerError","malformed","oversized","head-denied"] as const) {
   test(`SDK raw ${operation}: ${failure} is classified without an unsafe DELETE`,settings,async t => {
@@ -23,7 +23,7 @@ for (const operation of ["get","has","delete"] as const) for (const failure of [
       response.writeHead(status,{"content-type":"application/json"});
       response.end(failure === "malformed" ? "not json" : failure === "oversized" ? "x".repeat(65537) : JSON.stringify({Code:failure}));
     });
-    const store = new TosDataStore("store","file.json",config("raw"),bindTosClient(f.sdk,"probe-bucket"));
+    const store = new TosPayloadStore("store","file.json",config("raw"),bindTosClient(f.sdk,"probe-bucket"));
     if (failure === "NoSuchKey") assert.equal(await invoke(store,operation),operation === "get" ? undefined : false);
     else await assert.rejects(invoke(store,operation),{code:failure === "malformed" ? "HTTP_404" : failure === "oversized" ? "RESPONSE_TOO_LARGE" : failure === "head-denied" ? "HTTP_403" : failure});
     await Promise.all(closed);
@@ -40,7 +40,7 @@ for (const operation of ["get","has","delete"] as const) for (const disappears o
       if(request.method === "GET") {response.once("close",diagnosticClosed.resolve);response.writeHead(200,{...identity("raw"),"content-length":"1000000"});response.write(Buffer.alloc(1024));return;}
       assert.equal(request.method,"DELETE");response.writeHead(204);response.end();
     });
-    const store=new TosDataStore("store","file.json",config("raw"),bindTosClient(f.sdk,"probe-bucket"));
+    const store=new TosPayloadStore("store","file.json",config("raw"),bindTosClient(f.sdk,"probe-bucket"));
     if(disappears) await assert.rejects(invoke(store,operation),{code:"STORE_CHANGED"});else assert.ok(await invoke(store,operation));
     await diagnosticClosed.promise;
     assert.deepEqual(methods,["HEAD","GET","HEAD",...(!disappears && operation === "delete" ? ["DELETE"] : [])]);
@@ -58,7 +58,7 @@ for (const operation of ["get","has","delete"] as const) for (const cancellation
     const controller=f.controller();
     if(cancellation === "deadline") t.mock.timers.enable({apis:["setTimeout"]});
     try {
-      const store=new TosDataStore("store","file.json",config("raw"),bindTosClient(f.sdk,"probe-bucket"));
+      const store=new TosPayloadStore("store","file.json",config("raw"),bindTosClient(f.sdk,"probe-bucket"));
       const rejected=assert.rejects(invoke(store,operation,{signal:controller.signal}),{code:cancellation === "signal" ? "ABORTED" : "TOS_DEADLINE"});
       await Promise.all([first.promise,consumed]);if(cancellation === "signal") controller.abort();else t.mock.timers.tick(120001);
       await rejected;await closed.promise;assert.deepEqual(methods,["HEAD","GET"]);
@@ -88,8 +88,8 @@ for(const defect of ["ignored-range","bad-range","missing-etag","missing-model",
       response.writeHead(defect === "payload-status" ? 200 : 206,headers);
       response.write(defect === "payload-short" ? "abc" : defect === "payload-long" ? "abcde" : "abcd");response.end();
     });
-    const store=new TosDataStore("store","file.json",config("revision"),bindTosClient(f.sdk,"probe-bucket"));
-    await assert.rejects(async()=>{const out=await store.get({},"item");assert.ok(out && !out.deleted);await readAll({},out.data.payload.content);});
+    const store=new TosPayloadStore("store","file.json",config("revision"),bindTosClient(f.sdk,"probe-bucket"));
+    await assert.rejects(async()=>{const out=await store.get({},"item");assert.ok(out && !out.deleted);await readAll({},out.payloadRecord.payload.content);});
     await Promise.all(closed);assert.ok(methods.every(method=>method === "GET"));
     assert.equal(methods.length,defect.startsWith("payload-") ? 2 : 1);
   });
@@ -104,7 +104,7 @@ for (const mode of ["raw","revision"] as const) for (const operation of ["get","
       if(request.method === "HEAD"){response.writeHead(404);response.end();return;}
       response.writeHead(status,{"content-type":"application/json","x-tos-request-id":"contradictory"});response.end(JSON.stringify({Code:"NoSuchKey"}));
     });
-    const store=new TosDataStore("store","file.json",config(mode),bindTosClient(f.sdk,"probe-bucket"));
+    const store=new TosPayloadStore("store","file.json",config(mode),bindTosClient(f.sdk,"probe-bucket"));
     await assert.rejects(operation === "list" ? store.list({}) : invoke(store,operation),{code:"NoSuchKey",status,requestId:"contradictory"});
     assert.ok(methods.every(method=>method === "GET" || method === "HEAD"));
   });
@@ -115,7 +115,7 @@ for(const operation of ["create","update","delete"] as const) for(const status o
     const f=await fixture(t,(request,response)=>{
       methods.push(request.method!);request.resume();request.once("end",()=>{response.writeHead(status,{"content-type":"application/json","x-tos-request-id":"write-error"});response.end(JSON.stringify({Code:"NoSuchKey"}));});
     });
-    const store=new TosDataStore("store","file.json",config("revision"),bindTosClient(f.sdk,"probe-bucket"));
+    const store=new TosPayloadStore("store","file.json",config("revision"),bindTosClient(f.sdk,"probe-bucket"));
     const data={id:"item",model:"file.json",payload:{contentType:"text/plain",content:bytesContent(Buffer.from("body"))}};
     const options={expectedRevision:'"original"'};
     const operationResult=operation === "create" ? store.create({},data) : operation === "update" ? store.update({},data,options) : store.delete({},"item",options);
@@ -150,11 +150,11 @@ for(const phase of ["raw-payload","revision-snapshot","revision-payload"] as con
     const peerGate=f.gate(),controller=f.controller();
     if(cancellation === "deadline")t.mock.timers.enable({apis:["setTimeout"]});
     try{
-      const store=new TosDataStore("store","file.json",config(mode),bindTosClient(f.sdk,"probe-bucket"));
-      const operation=(async()=>{const record=await store.get({signal:controller.signal},"item");assert.ok(record&&!record.deleted);return readAll({signal:controller.signal},record.data.payload.content);})();
+      const store=new TosPayloadStore("store","file.json",config(mode),bindTosClient(f.sdk,"probe-bucket"));
+      const operation=(async()=>{const record=await store.get({signal:controller.signal},"item");assert.ok(record&&!record.deleted);return readAll({signal:controller.signal},record.payloadRecord.payload.content);})();
       const rejected=assert.rejects(operation,{code:cancellation === "deadline" ? "TOS_DEADLINE" : "ABORTED"});
       const peer=await f.sdk.operate({},[200],()=>f.sdk.getObjectV2({bucket:"probe-bucket",key:"peer"}),{responseStream:value=>value.data.content as import("node:stream").Readable,timeoutMs:240_000});
-      const peerBody=import("../src/data/extensions/tos-datastore/response.js").then(({readBounded})=>readBounded(f.track(peer.data.content as import("node:stream").Readable),10));
+      const peerBody=import("../src/data/extensions/tos-payloadstore/response.js").then(({readBounded})=>readBounded(f.track(peer.data.content as import("node:stream").Readable),10));
       await Promise.all([consumed,peerStarted.promise]);
       if(cancellation === "deadline")t.mock.timers.tick(120_000);else controller.abort(new TosRequestError("ABORTED"));
       await rejected;await closed.promise;
@@ -188,8 +188,8 @@ for (const failure of ["bad-header", "access-denied"] as const) {
       void peerGate.promise.then(()=>response.end(header.subarray(5)));
     });
     const failGate=f.gate(),peerGate=f.gate(),parent=f.controller(),peerController=f.controller();
-    const store=new TosDataStore("store","file.json",config("revision"),bindTosClient(f.sdk,"probe-bucket"));
-    const other=new TosDataStore("peer","file.json",{...config("revision"),prefix:"peer/"},bindTosClient(f.sdk,"probe-bucket"));
+    const store=new TosPayloadStore("store","file.json",config("revision"),bindTosClient(f.sdk,"probe-bucket"));
+    const other=new TosPayloadStore("peer","file.json",{...config("revision"),prefix:"peer/"},bindTosClient(f.sdk,"probe-bucket"));
     const list=store.list({signal:parent.signal}),rejected=assert.rejects(list,{code:failure==="bad-header"?"STORE_INCOMPATIBLE":"AccessDenied"});
     const peer=other.list({signal:peerController.signal});void peer.catch(()=>undefined);
     try{

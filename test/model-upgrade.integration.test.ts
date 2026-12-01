@@ -122,7 +122,7 @@ test("upgrade synchronizes supported legacy registration IDs and config bindings
   await writeFile(path, JSON.stringify(envelope));
   const configPath = join(root, "config.json");
   const value = { store: { type: "managed", published_revision: "initial", branch: "master" }, dataStores: {
-    history: { model: model.registration.modelRef.slice(0, -5), kind: "data", factory: "memsphere/filesystem", config: { directory: "business/history" } }
+    history: { model: model.registration.modelRef.slice(0, -5), kind: "payload", factory: "memsphere/filesystem", config: { directory: "business/history" } }
   } };
   await writeFile(configPath, JSON.stringify(value));
   await upgrade(root, { config: { path: configPath, value } });
@@ -143,7 +143,7 @@ test("bound incompatible business records reject upgrade without overwriting can
   await writeFile(system, '{"description":"old"}');
   const configPath = join(root, "config.json");
   const value = { store: { type: "managed", published_revision: "initial", branch: "master" }, dataStores: { orders: {
-    model: "order.json", kind: "value", factory: "memsphere/filesystem-json", config: { directory: "business/orders" }
+    model: "order.json", kind: "entity", factory: "memsphere/filesystem-json", config: { directory: "business/orders" }
   } } };
   await writeFile(configPath, JSON.stringify(value));
   const record = join(root, "business/orders/order.json");
@@ -196,7 +196,7 @@ test("upgrade validates a planned ordinary registration used by an existing Stor
   await writeFile(user, source);
   const configPath = join(root, "config.json");
   const value = { store: { type: "managed", published_revision: "initial", branch: "master" }, dataStores: { orders: {
-    model: "order.json", kind: "value", factory: "memsphere/filesystem-json", config: { directory: "business/orders" }
+    model: "order.json", kind: "entity", factory: "memsphere/filesystem-json", config: { directory: "business/orders" }
   } } };
   await writeFile(configPath, JSON.stringify(value));
   const record = join(root, "business/orders/order.json");

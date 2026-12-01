@@ -114,7 +114,7 @@ test("pending model publication rejects ordinary access until the explicit upgra
   const production = (async () => { const s = (await openContextControl(f.root))!; order.push("report"); return s.report(f.running.id, { name: "concurrent", content: textContent("C") }); })();
   const direct = withContextControlAccess(f.root, async () => {
     order.push("data"); const { store } = await openBusinessStore({}, f.root, "context_control/runs");
-    if (store.kind !== "ValueStore") throw Error("wrong Store");
+    if (store.kind !== "EntityStore") throw Error("wrong Store");
     const row = (await store.get({}, f.abandoned.id))!;
     return store.update({}, f.abandoned.id, { ...(row.value as object), name: "updated via data" }, { expectedRevision: row.revision! });
   });

@@ -1,24 +1,24 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { MemoryDataStore } from "./support/memory-data-store.js";
+import { MemoryPayloadStore } from "./support/memory-payload-store.js";
 import { bytesContent, readAll } from "../src/data/extensions/shared/payload.js";
 import { JsonPayloadSerializer } from "../src/data/extensions/json-serializer/index.js";
 import { checkModelDefinition } from "../src/project/model-validation.js";
-import { MemoryValueStore } from "./support/memory-value-store.js";
+import { MemoryEntityStore } from "./support/memory-entity-store.js";
 import { contextModuleFixture } from "./helpers/module-context.js";
 
 test("schema, serializer, raw Store and value Store compose without a filesystem", async () => {
   const { runtime } = await checkModelDefinition({}, { modelRef: "order.json", definition: { type: "object", properties: { quantity: { type: "integer", minimum: 1 } }, required: ["quantity"] } });
-  const serializer = new JsonPayloadSerializer(), raw = new MemoryDataStore("raw", "order.json");
+  const serializer = new JsonPayloadSerializer(), raw = new MemoryPayloadStore("raw", "order.json");
   await raw.create({}, { id: "order", model: "order.json", payload: { contentType: serializer.contentType, content: await serializer.serialize({}, runtime!.descriptor, { quantity: 2 }) } });
-  const values = new MemoryValueStore("values", "order.json", value => { runtime!.reflect(value); });
+  const values = new MemoryEntityStore("values", "order.json", value => { runtime!.reflect(value); });
   const record = (await raw.fork().get({}, "order"))!;
-  await values.create({}, "order", await serializer.deserialize({}, runtime!.descriptor, record.data.payload.content));
+  await values.create({}, "order", await serializer.deserialize({}, runtime!.descriptor, record.payloadRecord.payload.content));
   const saved = (await values.fork().get({}, "order"))!;
   assert.deepEqual(saved.value, { quantity: 2 });
   await assert.rejects(values.update({}, "order", { quantity: 0 }, { expectedRevision: saved.revision }));
   assert.deepEqual((await values.get({}, "order"))!.value, saved.value);
-  for (let i = 0; i < 2; i++) assert.deepEqual(JSON.parse(Buffer.from(await readAll({}, (await raw.get({}, "order"))!.data.payload.content)).toString()), { quantity: 2 });
+  for (let i = 0; i < 2; i++) assert.deepEqual(JSON.parse(Buffer.from(await readAll({}, (await raw.get({}, "order"))!.payloadRecord.payload.content)).toString()), { quantity: 2 });
   await assert.rejects(raw.create({}, { id: "wrong", model: "other.json", payload: { contentType: "text/plain", content: bytesContent(new Uint8Array()) } }));
 });
 

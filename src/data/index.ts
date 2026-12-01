@@ -4,7 +4,7 @@
  */
 export type { Context } from "./api/context.js";
 export { Config, type JsonObject, type JsonValue } from "./api/config.js";
-export type { Data, DataId, ModelRef } from "./api/data.js";
+export type { PayloadRecord, DataId, ModelRef } from "./api/data.js";
 export type { Payload, PayloadContent } from "./api/payload.js";
 export type { Model } from "./api/model.js";
 export type {
@@ -32,8 +32,8 @@ export type {
   ModelRuntimeRegistry
 } from "./api/model-runtime.js";
 export type { PayloadSerializer } from "./api/serializer.js";
-export type { AppendableDataStore, DataStore, DataStoreFactory, StoredData, DeletedStoredData, DataStoreReadResult } from "./api/data-store.js";
-export type { StoredValue, ValueStore, ValueStoreFactory } from "./api/value-store.js";
+export type { AppendablePayloadStore, PayloadStore, PayloadStoreFactory, StoredPayload, DeletedStoredPayload, PayloadStoreReadResult } from "./api/payload-store.js";
+export type { StoredEntity, EntityStore, EntityStoreFactory } from "./api/entity-store.js";
 export type {
   DeleteOptions,
   ListOptions,

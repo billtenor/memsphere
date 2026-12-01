@@ -4,7 +4,7 @@ import { dirname, join, sep } from "node:path";
 import { readRun, type RunState } from "../run/store.js";
 import { ensureRunWorkersExited } from "./worker-guard.js";
 import { runContentManifest, type RunContentRef } from "../run/content-manifest.js";
-import { prepareRunData, runDataStore } from "../project/run-data.js";
+import { prepareRunData, runPayloadStore } from "../project/run-data.js";
 import type { ProjectModelInput } from "../project/model-registration.js";
 import { consumeContent } from "../data/extensions/shared/payload.js";
 import type { PayloadContent } from "../data/api/payload.js";
@@ -112,23 +112,23 @@ async function transferRun(input: RunArchiveInput, direction: "archive" | "resto
   if (source) {
     const present: RunContentRef[] = [];
     for (const ref of manifest) {
-      const from = await runDataStore(sourceRoot, ref.kind);
+      const from = await runPayloadStore(sourceRoot, ref.kind);
       const stored = await from.get({}, ref.id);
       if (!stored || stored.deleted) {
         if (ref.required) throw new Error(`Run content not found: ${ref.id}`);
         continue;
       }
       present.push(ref);
-      const to = await runDataStore(targetRoot, ref.kind);
-      if (await to.has({}, ref.id)) await to.update({}, stored.data);
-      else await to.create({}, stored.data);
+      const to = await runPayloadStore(targetRoot, ref.kind);
+      if (await to.has({}, ref.id)) await to.update({}, stored.payloadRecord);
+      else await to.create({}, stored.payloadRecord);
     }
     for (const ref of present) {
-      const from = await (await runDataStore(sourceRoot, ref.kind)).get({}, ref.id);
-      const to = await (await runDataStore(targetRoot, ref.kind)).get({}, ref.id);
+      const from = await (await runPayloadStore(sourceRoot, ref.kind)).get({}, ref.id);
+      const to = await (await runPayloadStore(targetRoot, ref.kind)).get({}, ref.id);
       if (!from || !to || from.deleted || to.deleted) throw new Error(`Run content disappeared during transfer: ${ref.id}`);
-      if (from.data.payload.contentType !== to.data.payload.contentType
-        || await contentDigest(from.data.payload.content) !== await contentDigest(to.data.payload.content)) throw new Error(`Run content verification failed: ${ref.id}`);
+      if (from.payloadRecord.payload.contentType !== to.payloadRecord.payload.contentType
+        || await contentDigest(from.payloadRecord.payload.content) !== await contentDigest(to.payloadRecord.payload.content)) throw new Error(`Run content verification failed: ${ref.id}`);
     }
     let targetPath: string;
     if (direction === "archive") {
@@ -146,15 +146,15 @@ async function transferRun(input: RunArchiveInput, direction: "archive" | "resto
   }
   // After status commit, the target is authoritative. Never copy stale source remnants back.
   for (const ref of manifest) {
-    const stored = await (await runDataStore(targetRoot, ref.kind)).get({}, ref.id);
+    const stored = await (await runPayloadStore(targetRoot, ref.kind)).get({}, ref.id);
     if (!stored || stored.deleted) {
-      if (ref.required || await (await runDataStore(sourceRoot, ref.kind)).has({}, ref.id)) throw new Error(`Committed Run content is missing: ${ref.id}; source retained`);
+      if (ref.required || await (await runPayloadStore(sourceRoot, ref.kind)).has({}, ref.id)) throw new Error(`Committed Run content is missing: ${ref.id}; source retained`);
       continue;
     }
     // Consume once to detect an unreadable target before deleting its source.
-    await contentDigest(stored.data.payload.content);
+    await contentDigest(stored.payloadRecord.payload.content);
   }
-  for (const ref of manifest) await (await runDataStore(sourceRoot, ref.kind)).delete({}, ref.id);
+  for (const ref of manifest) await (await runPayloadStore(sourceRoot, ref.kind)).delete({}, ref.id);
   await rm(join(sourceRoot, input.id, ".archive.json"), { force: true });
   await removeEmptyRunDirectories(join(sourceRoot, input.id), join(sourceRoot, input.id, "memory"));
 }

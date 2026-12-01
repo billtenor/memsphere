@@ -22,7 +22,7 @@ const dataConflict = z.object({ id: optional, expectedRevision: optional, actual
 const model = z.object({ modelRef: optional, path: optional }).strict();
 const change = z.object({ changeId: id }).strict();
 const idList = z.array(id).max(10);
-const diagnostics = z.array(z.object({ code: id, path: z.array(id).optional() }).strict()).max(10);
+const diagnostics = z.array(z.object({ code: id, path: z.array(id).optional(), allowed: z.array(id).max(10).optional() }).strict()).max(10);
 const detailsByCode: Record<string, z.ZodTypeAny> = {
   ALREADY_EXISTS: run, STEP_SUPERSEDED: run, STEP_FINISHED: run,
   REVISION_CONFLICT: z.union([run, dataConflict]),

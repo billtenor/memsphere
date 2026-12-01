@@ -100,7 +100,7 @@ test("all system model writes including metadata and dry-run reject before creat
 
 test("empty direct Store bindings protect definitions and deletion while unchanged definitions and metadata remain editable", async t => {
   const f = await businessFixture(t);
-  await f.createStore("empty-values"); await f.createStore("empty-files", "record.json", "data");
+  await f.createStore("empty-values"); await f.createStore("empty-files", "record.json", "payload");
   const before = await snapshotTree(join(f.root, "models"));
   for (const operation of ["update", "delete"] as const) await assert.rejects(mutateModel({}, f.root, operation, "record.json", { source: '{"type":"string"}' }), error => {
     assert.equal((error as { code: string }).code, "MODEL_IN_USE");
@@ -129,7 +129,7 @@ test("unavailable definitions can be replaced or deleted but metadata-only chang
     await assert.rejects(fs.readFile(location(f.root, ref)), { code: "ENOENT" });
   }
   await mutateModel({}, f.root, "create", "bound.json", { source: '{"type":"string"}' });
-  await createBusinessStore({}, f.root, "bound", { model: "bound.json", kind: "value", factory: "memsphere/filesystem-json", config: { directory: "data/bound" } });
+  await createBusinessStore({}, f.root, "bound", { model: "bound.json", kind: "entity", factory: "memsphere/filesystem-json", config: { directory: "data/bound" } });
   await fs.writeFile(location(f.root, "bound.json"), "{broken");
   await assert.rejects(mutateModel({}, f.root, "delete", "bound.json"), assertCode("MODEL_IN_USE"));
   await assert.rejects(mutateModel({}, f.root, "update", "bound.json", { source }), assertCode("MODEL_IN_USE"));
@@ -152,7 +152,7 @@ test("definition-only diagnostics permit unsupported candidates and saved defini
 
 test("check-data validates both Store kinds against the candidate, identifies failures and does not save it", async t => {
   const f = await businessFixture(t);
-  await f.createStore(); await f.createStore("files", "record.json", "data");
+  await f.createStore(); await f.createStore("files", "record.json", "payload");
   await writeData({}, f.root, "records", "one", "create", { kind: "value", value: { name: "one", count: 1 } });
   await writeData({}, f.root, "files", "two.json", "create", { kind: "value", value: { name: "two", count: 2 } });
   const before = await snapshotTree(f.root);

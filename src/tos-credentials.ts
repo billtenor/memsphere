@@ -3,7 +3,7 @@ import { withConfigFileLock } from "./config-file-lock.js";
 import { readGlobalConfigDocument, ConfigRevisionConflictError } from "./config-management.js";
 import { atomicWriteJson } from "./persistence.js";
 import { encryptTosCredential, decryptTosCredential } from "./tos-credential-codec.js";
-import { resolveEnvironmentCredentials, type TosCredentials, type TosCredentialReference } from "./data/extensions/tos-datastore/config.js";
+import { resolveEnvironmentCredentials, type TosCredentials, type TosCredentialReference } from "./data/extensions/tos-payloadstore/config.js";
 
 export async function resolveTosCredentials(reference: TosCredentialReference): Promise<TosCredentials> {
   if (reference.source === "env") return resolveEnvironmentCredentials(reference);

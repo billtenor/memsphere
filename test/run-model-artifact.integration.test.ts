@@ -15,7 +15,7 @@ import { renderPrompt } from "../src/prompts/index.js";
 import { objectSchema, publishFixtureDefinition } from "./helpers/business-data.js";
 import { initializedModelFixture } from "./helpers/initialized-context.js";
 import { readData, listData, upsertData } from "../src/project/data-service.js";
-import { FilesystemJsonValueStoreFactory } from "../src/data/extensions/filesystem-json-valuestore/index.js";
+import { FilesystemJsonEntityStoreFactory } from "../src/data/extensions/filesystem-json-entitystore/index.js";
 import { abandonRun, startRun, enterSchema, reportRun, readRun, currentStep, currentArtifactReview, submitArtifactReviewHumanAssignmentForRunner, submitArtifactReviewRunnerVote } from "../src/run/store.js";
 import { parseControlPlaneConfig } from "../src/control-plane/index.js";
 import { reviewConfiguration } from "./helpers/review.js";
@@ -135,8 +135,8 @@ test("review revisions retain full snapshots but never write business data until
 
 test("business upsert failure does not advance the Run and retry reuses identity", async t => {
   const f = await fixture(t); const start = await f.start();
-  const original = FilesystemJsonValueStoreFactory.prototype.openExisting;
-  const mocked = t.mock.method(FilesystemJsonValueStoreFactory.prototype, "openExisting", async function (...args: Parameters<typeof original>) {
+  const original = FilesystemJsonEntityStoreFactory.prototype.openExisting;
+  const mocked = t.mock.method(FilesystemJsonEntityStoreFactory.prototype, "openExisting", async function (...args: Parameters<typeof original>) {
     const store = await original.apply(this, args); store.upsert = async () => { throw new Error("Injected write failure"); }; return store;
   });
   await assert.rejects(f.report(start.id, undefined, undefined, "failed-write"), /Injected write failure/);
@@ -151,9 +151,9 @@ test("business upsert failure does not advance the Run and retry reuses identity
 
 test("business write followed by Run-save failure is safely redone at the same data ID", async t => {
   const f = await fixture(t); const run = await f.start(); const statePath = join(f.runsRoot, run.id, `${run.id}.json`);
-  const original = FilesystemJsonValueStoreFactory.prototype.openExisting;
+  const original = FilesystemJsonEntityStoreFactory.prototype.openExisting;
   let backup: Buffer | undefined;
-  const mocked = t.mock.method(FilesystemJsonValueStoreFactory.prototype, "openExisting", async function (...args: Parameters<typeof original>) {
+  const mocked = t.mock.method(FilesystemJsonEntityStoreFactory.prototype, "openExisting", async function (...args: Parameters<typeof original>) {
     const store = await original.apply(this, args); const upsert = store.upsert!.bind(store);
     store.upsert = async (...input) => {
       const result = await upsert(...input); backup = await fs.readFile(statePath);
@@ -207,9 +207,9 @@ test("business data survives Run abandonment, archive, restoration and deletion 
   assert.deepEqual(data.value, { name: "original", count: 1 }); assert.equal(data.revision, receipt.revision);
 });
 
-test("start rejects unsupported DataStore and an explicit model mismatch without business writes", async t => {
+test("start rejects unsupported PayloadStore and an explicit model mismatch without business writes", async t => {
   const f = await fixture(t);
-  await f.createStore("files", "record.json", "data");
+  await f.createStore("files", "record.json", "payload");
   await f.save("model-flow", action().replace('store: records', 'store: files'));
   await assert.rejects(f.start(), { code: "UNSUPPORTED_CAPABILITY" });
   await f.save("model-flow", action().replace('store: records', 'store: records\n      model: other.json'));
@@ -407,7 +407,7 @@ test("legacy persisted numeric business receipt reads as a string without rewrit
   assert.equal(await fs.readFile(path, "utf8"), before);
 });
 
-test("model Artifact writes TOS ValueStore through atomic upsert and preserves its historical snapshot", async t => {
+test("model Artifact writes TOS EntityStore through atomic upsert and preserves its historical snapshot", async t => {
   const { useTosService } = await import("./support/tos-sdk-service.js");
   const service = useTosService(t), f = await fixture(t);
   const previous = { ak: process.env.ARTIFACT_TOS_AK, sk: process.env.ARTIFACT_TOS_SK };
@@ -417,7 +417,7 @@ test("model Artifact writes TOS ValueStore through atomic upsert and preserves i
     if (previous.sk === undefined) delete process.env.ARTIFACT_TOS_SK; else process.env.ARTIFACT_TOS_SK = previous.sk;
   });
   const path = join(f.root, "config.json"), project = JSON.parse(await fs.readFile(path, "utf8"));
-  project.dataStores.records = { kind: "value", model: "record.json", factory: "memsphere/tos-json", config: { region: "cn-beijing", endpoint: "tos-cn-beijing.volces.com", bucket: "test-bucket", prefix: "artifact/", credentials: { source: "env", accessKeyIdEnv: "ARTIFACT_TOS_AK", accessKeySecretEnv: "ARTIFACT_TOS_SK" } } };
+  project.dataStores.records = { kind: "entity", model: "record.json", factory: "memsphere/tos-json", config: { region: "cn-beijing", endpoint: "tos-cn-beijing.volces.com", bucket: "test-bucket", prefix: "artifact/", credentials: { source: "env", accessKeyIdEnv: "ARTIFACT_TOS_AK", accessKeySecretEnv: "ARTIFACT_TOS_SK" } } };
   await fs.writeFile(path, JSON.stringify(project));
   const run = await f.start();
   project.dataStores.records.config.controlTimeoutMs = 180000; await fs.writeFile(path, JSON.stringify(project));

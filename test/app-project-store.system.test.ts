@@ -69,7 +69,7 @@ async function valueFixture(t: import("node:test").TestContext) {
     hold: {kind:'write', execute: async (ctx,input) => {const store=await ctx.getStore('expenses',{expectedBinding:input.token});process.send({event:'locked'});await new Promise(resolve=>process.once('message',resolve));await store.upsert({},'one',{name:'child',count:7});}}
   }};`);
   const operations = { read:"read",write:"write",update:"read",remove:"read",create:"read",caught:"write",unhandled:"write",unhandledchain:"write",unhandledfinally:"write",caughtchain:"write",asyncrethrow:"write",asyncreject:"write",asyncrecover:"write",branchfinally:"write",branchthen:"write",branchrethrow:"write",branchhandled:"write",native:"write",nativebarrier:"write",reenter:"write",throwundefined:"read",fire:"write",firethrow:"write",cancel:"write",leak:"read",hold:"write" };
-  const manifest = appManifestSchema.parse({ schemaVersion:1,id:"example.app",name:"Example",version:"1.0.0",description:"Example",projectStores:[{key:"expenses",model:"record.json",kind:"ValueStore",configKey:"store"}],backend:{entry:"backend.mjs",operations} });
+  const manifest = appManifestSchema.parse({ schemaVersion:1,id:"example.app",name:"Example",version:"1.0.0",description:"Example",projectStores:[{key:"expenses",model:"record.json",kind:"EntityStore",configKey:"store"}],backend:{entry:"backend.mjs",operations} });
   await writeFile(join(root,"app.json"),JSON.stringify(manifest));
   const project = {name:"test-project",paths:projectPaths(fixture.root),memoryRoot:join(fixture.root,"memory"),config:await readBusinessProject(fixture.root)} as AppProject;
   const context = {primary:project,home:fixture.home} as ProjectContext;
@@ -99,7 +99,7 @@ async function launchWorker(t:import("node:test").TestContext,root:string,mode:s
   return queued;
 }
 
-test("shared ValueStore reads existing records and writes are visible to Project data", {timeout:30000}, async t=>{
+test("shared EntityStore reads existing records and writes are visible to Project data", {timeout:30000}, async t=>{
   const f=await valueFixture(t);const current=await f.read();assert.deepEqual(current.row?.value,{name:"old",count:1});
   await f.invoke("write",{token:current.binding.token,value:{name:"updated",count:2}});
   assert.deepEqual((await f.readData({},f.fixture.root,"first","one")).value,{name:"updated",count:2});
@@ -154,10 +154,10 @@ test("a binding token cannot be used in another Project",{timeout:30000},async t
 
 test("a read and its binding token remain consistent across a rebinding attempt",{timeout:30000},async t=>{
   const f=await valueFixture(t);const {withSharedStoreLock}=await import("../src/project/shared-store-lock.js");
-  const {FilesystemJsonValueStoreFactory}=await import("../src/data/extensions/filesystem-json-valuestore/index.js");
+  const {FilesystemJsonEntityStoreFactory}=await import("../src/data/extensions/filesystem-json-entitystore/index.js");
   let release!:()=>void,reached!:()=>void;const barrier=new Promise<void>(resolve=>{release=resolve});const entered=new Promise<void>(resolve=>{reached=resolve});const owned=ownOperations([f.fixture],()=>release());
-  const original=FilesystemJsonValueStoreFactory.prototype.openExisting;
-  t.mock.method(FilesystemJsonValueStoreFactory.prototype,"openExisting",async function(...args:Parameters<typeof original>){const store=await original.apply(this,args);const get=store.get.bind(store);store.get=async(...a)=>{reached();await barrier;return get(...a)};return store;});
+  const original=FilesystemJsonEntityStoreFactory.prototype.openExisting;
+  t.mock.method(FilesystemJsonEntityStoreFactory.prototype,"openExisting",async function(...args:Parameters<typeof original>){const store=await original.apply(this,args);const get=store.get.bind(store);store.get=async(...a)=>{reached();await barrier;return get(...a)};return store;});
   const reading=owned.track(f.read());await waitForTestState(entered,"Store read entry",t.signal);
   let switched=false;
   const switching=owned.track(f.configureApp(f.context,"example.app",{store:"second"}).then(()=>{switched=true;}));
@@ -333,10 +333,10 @@ test("overlapping App scopes remain independent when one closes before the other
 
 test("an unhandled Promise branch drains the failing write before reconfiguration",{timeout:30000},async t=>{
   const f=await valueFixture(t);const token=(await f.read()).binding.token;
-  const {FilesystemJsonValueStoreFactory}=await import("../src/data/extensions/filesystem-json-valuestore/index.js");
+  const {FilesystemJsonEntityStoreFactory}=await import("../src/data/extensions/filesystem-json-entitystore/index.js");
   let release!:()=>void,started!:()=>void;const barrier=new Promise<void>(resolve=>{release=resolve});const entered=new Promise<void>(resolve=>{started=resolve});const owned=ownOperations([f.fixture],()=>release());
-  const original=FilesystemJsonValueStoreFactory.prototype.openExisting;
-  t.mock.method(FilesystemJsonValueStoreFactory.prototype,"openExisting",async function(...args:Parameters<typeof original>){
+  const original=FilesystemJsonEntityStoreFactory.prototype.openExisting;
+  t.mock.method(FilesystemJsonEntityStoreFactory.prototype,"openExisting",async function(...args:Parameters<typeof original>){
     const store=await original.apply(this,args);const create=store.create.bind(store);
     store.create=async(...a)=>{started();await barrier;return create(...a);};return store;
   });
@@ -384,12 +384,12 @@ test("an invalid rebind preserves the previous target", {timeout:30000}, async t
 
 for(const mode of ["fire","firethrow","cancel"] as const) test(`in-flight Store writes retain the lock when backend ${mode} completes`,{timeout:30000},async t=>{
   const f=await valueFixture(t);const {withSharedStoreLock}=await import("../src/project/shared-store-lock.js");
-  const {FilesystemJsonValueStoreFactory}=await import("../src/data/extensions/filesystem-json-valuestore/index.js");
+  const {FilesystemJsonEntityStoreFactory}=await import("../src/data/extensions/filesystem-json-entitystore/index.js");
   const token=(await f.read()).binding.token;let release!:()=>void,reached!:()=>void;
   const barrier=new Promise<void>(resolve=>{release=resolve});const entered=new Promise<void>(resolve=>{reached=resolve});
   const controller=new AbortController();const owned=ownOperations([f.fixture],()=>{release();controller.abort();});
-  const original=FilesystemJsonValueStoreFactory.prototype.openExisting;
-  t.mock.method(FilesystemJsonValueStoreFactory.prototype,"openExisting",async function(...args:Parameters<typeof original>){const store=await original.apply(this,args);const upsert=store.upsert!.bind(store);store.upsert=async(...a)=>{reached();await barrier;return upsert(...a)};return store;});
+  const original=FilesystemJsonEntityStoreFactory.prototype.openExisting;
+  t.mock.method(FilesystemJsonEntityStoreFactory.prototype,"openExisting",async function(...args:Parameters<typeof original>){const store=await original.apply(this,args);const upsert=store.upsert!.bind(store);store.upsert=async(...a)=>{reached();await barrier;return upsert(...a)};return store;});
   const pending=owned.track(f.invoke(mode,{token,value:{name:"pending",count:4}},controller.signal));const outcome=pending.then(()=>undefined,error=>error);
   await waitForTestState(entered,"Store write entry",t.signal);if(mode==="cancel")controller.abort();
   await assert.rejects(withSharedStoreLock(f.fixture.root,async()=>{},AbortSignal.timeout(300)),{name:"TimeoutError"});
@@ -464,20 +464,20 @@ async function dataFixture(t: import("node:test").TestContext) {
   type ProjectContext = import("../src/project/resolver.js").ProjectContext;
   const fixture = await businessFixture(t);
   for (const kind of ["concepts", "statements", "procedures", "schemas"]) await mkdir(join(fixture.root, "memory", kind), { recursive: true });
-  await fixture.createStore("files", "record.json", "data");
+  await fixture.createStore("files", "record.json", "payload");
   await writeData({}, fixture.root, "files", "one.json", "create", { kind: "value", value: { name: "first", count: 1 } });
   const root = join(fixture.directory, "data-app"); await mkdir(root);
-  const manifest = appManifestSchema.parse({ schemaVersion: 1, id: "example.data", name: "Example", version: "1.0.0", description: "Example", projectStores: [{ key: "files", model: "record.json", kind: "DataStore", configKey: "store" }], backend: { entry: "backend.mjs", operations: { read: "read", write: "write", broken: "write", appendfail: "write", streamunhandled:"read", streamcaught:"read", streamresponse:"read", streammode:"read", streamwrite:"read", streampartial:"read", streamcancel:"read" } } });
+  const manifest = appManifestSchema.parse({ schemaVersion: 1, id: "example.data", name: "Example", version: "1.0.0", description: "Example", projectStores: [{ key: "files", model: "record.json", kind: "PayloadStore", configKey: "store" }], backend: { entry: "backend.mjs", operations: { read: "read", write: "write", broken: "write", appendfail: "write", streamunhandled:"read", streamcaught:"read", streamresponse:"read", streammode:"read", streamwrite:"read", streampartial:"read", streamcancel:"read" } } });
   await writeFile(join(root, "app.json"), JSON.stringify(manifest));
   await writeFile(join(root, "backend.mjs"), `export default {operations:{
-    read:{kind:'read',execute:async ctx=>{const binding=await ctx.getProjectStoreBinding('files');const store=await ctx.getStore('files',{expectedBinding:binding.token});const item=await store.get({},'one.json');const text=await new Response(item.data.payload.content.stream()).text();return {token:binding.token,value:JSON.parse(text)};}},
-    streamunhandled:{kind:'read',execute:async ctx=>{const b=await ctx.getProjectStoreBinding('files');const s=await ctx.getStore('files',{expectedBinding:b.token});const item=await s.get({},'one.json');item.data.payload.content.stream();return 'started';}},
-    streamcaught:{kind:'read',execute:async ctx=>{const b=await ctx.getProjectStoreBinding('files');const s=await ctx.getStore('files',{expectedBinding:b.token});const item=await s.get({},'one.json');try {await item.data.payload.content.stream().getReader().read();} catch(e) {if(e.message!=='read failure')throw e;return 'recovered';}}},
-    streamresponse:{kind:'read',execute:async ctx=>{const b=await ctx.getProjectStoreBinding('files');const s=await ctx.getStore('files',{expectedBinding:b.token});const item=await s.get({},'one.json');try {await new Response(item.data.payload.content.stream()).text();} catch(e) {if(e.message!=='read failure')throw e;return 'recovered';}}},
-    streammode:{kind:'read',execute:async(ctx,input)=>{const b=await ctx.getProjectStoreBinding('files');const s=await ctx.getStore('files',{expectedBinding:b.token});const item=await s.get({},'one.json');let stream=item.data.payload.content.stream();try {if(input.mode==='tee')stream=stream.tee()[0];if(input.mode==='through')stream=stream.pipeThrough(new TransformStream());if(input.mode==='pipe')await stream.pipeTo(new WritableStream({write(){}}));else if(input.mode==='values')for await(const _ of stream.values()){}else for await(const _ of stream){}return 'complete';} catch(e){if(!input.recover)throw e;if(e.message!=='read failure')throw e;return 'recovered';}}},
+    read:{kind:'read',execute:async ctx=>{const binding=await ctx.getProjectStoreBinding('files');const store=await ctx.getStore('files',{expectedBinding:binding.token});const item=await store.get({},'one.json');const text=await new Response(item.payloadRecord.payload.content.stream()).text();return {token:binding.token,value:JSON.parse(text)};}},
+    streamunhandled:{kind:'read',execute:async ctx=>{const b=await ctx.getProjectStoreBinding('files');const s=await ctx.getStore('files',{expectedBinding:b.token});const item=await s.get({},'one.json');item.payloadRecord.payload.content.stream();return 'started';}},
+    streamcaught:{kind:'read',execute:async ctx=>{const b=await ctx.getProjectStoreBinding('files');const s=await ctx.getStore('files',{expectedBinding:b.token});const item=await s.get({},'one.json');try {await item.payloadRecord.payload.content.stream().getReader().read();} catch(e) {if(e.message!=='read failure')throw e;return 'recovered';}}},
+    streamresponse:{kind:'read',execute:async ctx=>{const b=await ctx.getProjectStoreBinding('files');const s=await ctx.getStore('files',{expectedBinding:b.token});const item=await s.get({},'one.json');try {await new Response(item.payloadRecord.payload.content.stream()).text();} catch(e) {if(e.message!=='read failure')throw e;return 'recovered';}}},
+    streammode:{kind:'read',execute:async(ctx,input)=>{const b=await ctx.getProjectStoreBinding('files');const s=await ctx.getStore('files',{expectedBinding:b.token});const item=await s.get({},'one.json');let stream=item.payloadRecord.payload.content.stream();try {if(input.mode==='tee')stream=stream.tee()[0];if(input.mode==='through')stream=stream.pipeThrough(new TransformStream());if(input.mode==='pipe')await stream.pipeTo(new WritableStream({write(){}}));else if(input.mode==='values')for await(const _ of stream.values()){}else for await(const _ of stream){}return 'complete';} catch(e){if(!input.recover)throw e;if(e.message!=='read failure')throw e;return 'recovered';}}},
     streamwrite:{kind:'read',execute:async(ctx,input)=>{const s=await ctx.getStore('files',{expectedBinding:input.token});if(input.method==='delete')return s.delete({},'one.json');const data={id:input.method==='create'?'new.json':'one.json',model:'record.json',payload:{contentType:'application/json',content:{stream:()=>{globalThis.__issue137Streams++;return new ReadableStream({start(c){c.enqueue(new TextEncoder().encode('{}'));c.close();}});}}}};return s[input.method]({},data);}},
-    streampartial:{kind:'read',execute:async(ctx,input)=>{const b=await ctx.getProjectStoreBinding('files');const s=await ctx.getStore('files',{expectedBinding:b.token});const item=await s.get({},'one.json');const reader=item.data.payload.content.stream().getReader();await reader.read();if(input.recover){try{await reader.read();}catch(e){if(e.message!=='later read failure')throw e;return 'recovered';}}return 'started';}},
-    streamcancel:{kind:'read',execute:async(ctx,input)=>{const b=await ctx.getProjectStoreBinding('files');const s=await ctx.getStore('files',{expectedBinding:b.token});const item=await s.get({},'one.json');const stream=item.data.payload.content.stream();if(input.prefetch)await new Promise(resolve=>setImmediate(resolve));try{await(input.reader?stream.getReader().cancel():stream.cancel());return 'cancelled';}catch(error){if(!input.recover)throw error;if(error.message!=='cancel failure')throw error;return 'recovered';}}},
+    streampartial:{kind:'read',execute:async(ctx,input)=>{const b=await ctx.getProjectStoreBinding('files');const s=await ctx.getStore('files',{expectedBinding:b.token});const item=await s.get({},'one.json');const reader=item.payloadRecord.payload.content.stream().getReader();await reader.read();if(input.recover){try{await reader.read();}catch(e){if(e.message!=='later read failure')throw e;return 'recovered';}}return 'started';}},
+    streamcancel:{kind:'read',execute:async(ctx,input)=>{const b=await ctx.getProjectStoreBinding('files');const s=await ctx.getStore('files',{expectedBinding:b.token});const item=await s.get({},'one.json');const stream=item.payloadRecord.payload.content.stream();if(input.prefetch)await new Promise(resolve=>setImmediate(resolve));try{await(input.reader?stream.getReader().cancel():stream.cancel());return 'cancelled';}catch(error){if(!input.recover)throw error;if(error.message!=='cancel failure')throw error;return 'recovered';}}},
     write:{kind:'write',execute:async(ctx,input)=>{const store=await ctx.getStore('files',{expectedBinding:input.token});const bytes=new TextEncoder().encode(JSON.stringify(input.value));await store.update({}, {id:'one.json',model:'record.json',payload:{contentType:'application/json',content:{stream:()=>new ReadableStream({start(c){c.enqueue(bytes);c.close();}})}}});}},
     broken:{kind:'write',execute:async(ctx,input)=>{const store=await ctx.getStore('files',{expectedBinding:input.token});await store.update({}, {id:'one.json',model:'record.json',payload:{contentType:'application/json',content:{stream:()=>new ReadableStream({pull(c){c.error(new Error('input failure'));}})}}});}},
     appendfail:{kind:'write',execute:async(ctx,input)=>{const store=await ctx.getStore('files',{expectedBinding:input.token});await store.append({}, {id:'one.json',model:'record.json',payload:{contentType:'application/json',content:{stream:()=>{globalThis.__issue137Streams++;let count=0;return new ReadableStream({pull(c){if(count++===0)c.enqueue(new TextEncoder().encode('x'));else c.error(new Error('append input failure'));}});}}}});}}
@@ -489,7 +489,7 @@ async function dataFixture(t: import("node:test").TestContext) {
   return { fixture, project, context, configureApp, invokeAppOperation, readData };
 }
 
-test("App reads and updates an existing Project DataStore",{timeout:30000},async t=>{
+test("App reads and updates an existing Project PayloadStore",{timeout:30000},async t=>{
   const {project,fixture,invokeAppOperation,readData}=await dataFixture(t);
   const loaded=await invokeAppOperation(project,"example.data","read",{}) as {token:string;value:unknown};
   assert.deepEqual(loaded.value,{name:"first",count:1});
@@ -500,56 +500,56 @@ test("App reads and updates an existing Project DataStore",{timeout:30000},async
   assert.deepEqual((await invokeAppOperation(project,"example.data","read",{}) as {value:unknown}).value,{name:"cli",count:3});
 });
 
-for (const operation of ["streamunhandled", "streamcaught", "streamresponse"] as const) test(`DataStore output stream ${operation} preserves failure observation`,{timeout:30000},async t=>{
+for (const operation of ["streamunhandled", "streamcaught", "streamresponse"] as const) test(`PayloadStore output stream ${operation} preserves failure observation`,{timeout:30000},async t=>{
   const {project,invokeAppOperation}=await dataFixture(t);
-  const {FilesystemDataStoreFactory}=await import("../src/data/extensions/filesystem-datastore/index.js");
-  const original=FilesystemDataStoreFactory.prototype.openExisting;
-  t.mock.method(FilesystemDataStoreFactory.prototype,"openExisting",async function(...args:Parameters<typeof original>){
+  const {FilesystemPayloadStoreFactory}=await import("../src/data/extensions/filesystem-payloadstore/index.js");
+  const original=FilesystemPayloadStoreFactory.prototype.openExisting;
+  t.mock.method(FilesystemPayloadStoreFactory.prototype,"openExisting",async function(...args:Parameters<typeof original>){
     const store=await original.apply(this,args);if(args[1]!=="files")return store;const get=store.get.bind(store);
-    store.get=async(...a)=>{const item=await get(...a);if(item)item.data.payload.content.stream=()=>new ReadableStream({pull(c){c.error(new Error("read failure"));}});return item;};
+    store.get=async(...a)=>{const item=await get(...a);if(item)item.payloadRecord.payload.content.stream=()=>new ReadableStream({pull(c){c.error(new Error("read failure"));}});return item;};
     return store;
   });
   if(operation==="streamunhandled") await assert.rejects(invokeAppOperation(project,"example.data",operation,{}),/read failure/);
   else assert.equal(await invokeAppOperation(project,"example.data",operation,{}),"recovered");
 });
 
-for(const mode of ["pipe","iterator","values","tee","through"] as const) test(`DataStore ${mode} consumption preserves success and error recovery`,{timeout:30000},async t=>{
+for(const mode of ["pipe","iterator","values","tee","through"] as const) test(`PayloadStore ${mode} consumption preserves success and error recovery`,{timeout:30000},async t=>{
   const {project,invokeAppOperation}=await dataFixture(t);
   assert.equal(await invokeAppOperation(project,"example.data","streammode",{mode,recover:false}),"complete");
-  const {FilesystemDataStoreFactory}=await import("../src/data/extensions/filesystem-datastore/index.js");
-  const original=FilesystemDataStoreFactory.prototype.openExisting;
-  t.mock.method(FilesystemDataStoreFactory.prototype,"openExisting",async function(...args:Parameters<typeof original>){
+  const {FilesystemPayloadStoreFactory}=await import("../src/data/extensions/filesystem-payloadstore/index.js");
+  const original=FilesystemPayloadStoreFactory.prototype.openExisting;
+  t.mock.method(FilesystemPayloadStoreFactory.prototype,"openExisting",async function(...args:Parameters<typeof original>){
     const store=await original.apply(this,args);if(args[1]!=="files")return store;const get=store.get.bind(store);
-    store.get=async(...a)=>{const item=await get(...a);if(item)item.data.payload.content.stream=()=>new ReadableStream({pull(c){c.error(new Error("read failure"));}});return item;};return store;
+    store.get=async(...a)=>{const item=await get(...a);if(item)item.payloadRecord.payload.content.stream=()=>new ReadableStream({pull(c){c.error(new Error("read failure"));}});return item;};return store;
   });
   assert.equal(await invokeAppOperation(project,"example.data","streammode",{mode,recover:true}),"recovered");
   await assert.rejects(invokeAppOperation(project,"example.data","streammode",{mode,recover:false}),/read failure/);
 });
 
-for(const recover of [false,true]) test(`a later DataStore stream failure is ${recover?"recovered when caught":"reported after a partial read"}`,{timeout:30000},async t=>{
+for(const recover of [false,true]) test(`a later PayloadStore stream failure is ${recover?"recovered when caught":"reported after a partial read"}`,{timeout:30000},async t=>{
   const {project,invokeAppOperation}=await dataFixture(t);
-  const {FilesystemDataStoreFactory}=await import("../src/data/extensions/filesystem-datastore/index.js");
-  const original=FilesystemDataStoreFactory.prototype.openExisting;
-  t.mock.method(FilesystemDataStoreFactory.prototype,"openExisting",async function(...args:Parameters<typeof original>){
+  const {FilesystemPayloadStoreFactory}=await import("../src/data/extensions/filesystem-payloadstore/index.js");
+  const original=FilesystemPayloadStoreFactory.prototype.openExisting;
+  t.mock.method(FilesystemPayloadStoreFactory.prototype,"openExisting",async function(...args:Parameters<typeof original>){
     const store=await original.apply(this,args);if(args[1]!=="files")return store;const get=store.get.bind(store);
-    store.get=async(...a)=>{const item=await get(...a);if(item)item.data.payload.content.stream=()=>{let count=0;return new ReadableStream({pull(c){if(count++===0)c.enqueue(new Uint8Array([1]));else c.error(new Error("later read failure"));}});};return item;};return store;
+    store.get=async(...a)=>{const item=await get(...a);if(item)item.payloadRecord.payload.content.stream=()=>{let count=0;return new ReadableStream({pull(c){if(count++===0)c.enqueue(new Uint8Array([1]));else c.error(new Error("later read failure"));}});};return item;};return store;
   });
   if(recover)assert.equal(await invokeAppOperation(project,"example.data","streampartial",{recover}),"recovered");
   else await assert.rejects(invokeAppOperation(project,"example.data","streampartial",{recover}),/later read failure/);
 });
 
 for (const reader of [false, true]) for (const outcome of ["success", "recover", "unhandled", "prefetch"]) {
-  test(`DataStore ${reader ? "reader.cancel" : "stream.cancel"} handles ${outcome} and releases its lock`, {timeout:30000}, async t => {
+  test(`PayloadStore ${reader ? "reader.cancel" : "stream.cancel"} handles ${outcome} and releases its lock`, {timeout:30000}, async t => {
     const f = await dataFixture(t);
-    const {FilesystemDataStoreFactory} = await import("../src/data/extensions/filesystem-datastore/index.js");
-    const original = FilesystemDataStoreFactory.prototype.openExisting;
-    t.mock.method(FilesystemDataStoreFactory.prototype, "openExisting", async function(...args:Parameters<typeof original>) {
+    const {FilesystemPayloadStoreFactory} = await import("../src/data/extensions/filesystem-payloadstore/index.js");
+    const original = FilesystemPayloadStoreFactory.prototype.openExisting;
+    t.mock.method(FilesystemPayloadStoreFactory.prototype, "openExisting", async function(...args:Parameters<typeof original>) {
       const store = await original.apply(this, args);
       if (args[1] !== "files") return store;
       const get = store.get.bind(store);
       store.get = async (...a) => {
         const item = await get(...a);
-        if (item) item.data.payload.content.stream = () => new ReadableStream({
+        if (item) item.payloadRecord.payload.content.stream = () => new ReadableStream({
           start(controller) {
             if (outcome === "prefetch") controller.error(new Error("cancel failure"));
             else controller.enqueue(new Uint8Array([1]));
@@ -569,12 +569,12 @@ for (const reader of [false, true]) for (const outcome of ["success", "recover",
 
 test("an unfinished output stream keeps reconfiguration waiting until it settles",{timeout:30000},async t=>{
   const {project,context,configureApp,invokeAppOperation,fixture}=await dataFixture(t);
-  const {FilesystemDataStoreFactory}=await import("../src/data/extensions/filesystem-datastore/index.js");
+  const {FilesystemPayloadStoreFactory}=await import("../src/data/extensions/filesystem-payloadstore/index.js");
   let release!:()=>void,started!:()=>void;const barrier=new Promise<void>(resolve=>{release=resolve});const entered=new Promise<void>(resolve=>{started=resolve});const owned=ownOperations([fixture],()=>release());
-  const original=FilesystemDataStoreFactory.prototype.openExisting;
-  t.mock.method(FilesystemDataStoreFactory.prototype,"openExisting",async function(...args:Parameters<typeof original>){
+  const original=FilesystemPayloadStoreFactory.prototype.openExisting;
+  t.mock.method(FilesystemPayloadStoreFactory.prototype,"openExisting",async function(...args:Parameters<typeof original>){
     const store=await original.apply(this,args);if(args[1]!=="files")return store;const get=store.get.bind(store);
-    store.get=async(...a)=>{const item=await get(...a);if(item)item.data.payload.content.stream=()=>new ReadableStream({async pull(c){started();await barrier;c.close();}});return item;};return store;
+    store.get=async(...a)=>{const item=await get(...a);if(item)item.payloadRecord.payload.content.stream=()=>new ReadableStream({async pull(c){started();await barrier;c.close();}});return item;};return store;
   });
   const running=owned.track(invokeAppOperation(project,"example.data","streamunhandled",{}));await waitForTestState(entered,"output stream entry",t.signal);
   let configured=false;const switching=owned.track(configureApp(context,"example.data",{store:"files"}).then(()=>{configured=true;}));
@@ -583,14 +583,14 @@ test("an unfinished output stream keeps reconfiguration waiting until it settles
   assert.equal(configured,false);release();assert.equal(await running,"started");await switching;assert.equal(configured,true);
 });
 
-test("a failing DataStore replacement stream preserves the original record",{timeout:30000},async t=>{
+test("a failing PayloadStore replacement stream preserves the original record",{timeout:30000},async t=>{
   const {project,fixture,invokeAppOperation,readData}=await dataFixture(t);
   const loaded=await invokeAppOperation(project,"example.data","read",{}) as {token:string};
   await assert.rejects(invokeAppOperation(project,"example.data","broken",{token:loaded.token}),/input failure/);
   assert.deepEqual((await readData({},fixture.root,"files","one.json")).value,{name:"first",count:1});
 });
 
-test("a stale DataStore token is rejected before consuming the input stream",{timeout:30000},async t=>{
+test("a stale PayloadStore token is rejected before consuming the input stream",{timeout:30000},async t=>{
   const {project,invokeAppOperation}=await dataFixture(t);
   (globalThis as Record<string,unknown>).__issue137Streams=0;
   try {
@@ -599,9 +599,9 @@ test("a stale DataStore token is rejected before consuming the input stream",{ti
   } finally {delete (globalThis as Record<string,unknown>).__issue137Streams;}
 });
 
-for(const method of ["create","update","append","delete"] as const) test(`DataStore ${method} rejects missing and stale tokens before effects`,{timeout:30000},async t=>{
+for(const method of ["create","update","append","delete"] as const) test(`PayloadStore ${method} rejects missing and stale tokens before effects`,{timeout:30000},async t=>{
   const {project,fixture,context,configureApp,invokeAppOperation,readData}=await dataFixture(t);
-  await fixture.createStore("other-files","record.json","data");
+  await fixture.createStore("other-files","record.json","payload");
   const token=(await invokeAppOperation(project,"example.data","read",{}) as {token:string}).token;
   (globalThis as Record<string,unknown>).__issue137Streams=0;
   try {

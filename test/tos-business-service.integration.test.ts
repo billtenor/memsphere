@@ -1,28 +1,28 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { Data } from "../src/data/api/data.js";
+import type { PayloadRecord } from "../src/data/api/data.js";
 import { bytesContent, readAll } from "../src/data/extensions/shared/payload.js";
-import { TosDataStore } from "../src/data/extensions/tos-datastore/store.js";
-import { encodeHeader } from "../src/data/extensions/tos-datastore/header.js";
-import { assertEtag } from "../src/data/extensions/tos-datastore/revision.js";
-import type { TosConfig } from "../src/data/extensions/tos-datastore/config.js";
+import { TosPayloadStore } from "../src/data/extensions/tos-payloadstore/store.js";
+import { encodeHeader } from "../src/data/extensions/tos-payloadstore/header.js";
+import { assertEtag } from "../src/data/extensions/tos-payloadstore/revision.js";
+import type { TosConfig } from "../src/data/extensions/tos-payloadstore/config.js";
 import { MemoryTosClient } from "./support/tos-object-client.js";
 
 const config = (mode: "raw" | "revision"): TosConfig => ({ mode, region: "cn-beijing", endpoint: "tos-cn-beijing.volces.com", bucket: "test-bucket", prefix: "records/",
   credentials: { source: "env", accessKeyIdEnv: "TEST_AK", accessKeySecretEnv: "TEST_SK" } });
 function fixture(mode: "raw" | "revision" = "revision") {
-  const client = new MemoryTosClient(), store = new TosDataStore("records", "file.json", config(mode), client);
+  const client = new MemoryTosClient(), store = new TosPayloadStore("records", "file.json", config(mode), client);
   return { client, store };
 }
-function data(id: string, content = "payload"): Data { return { id, model: "file.json", payload: { contentType: "text/plain", content: bytesContent(Buffer.from(content)) } }; }
-async function live(store: TosDataStore, id = "item") { const record = await store.get({}, id); assert.ok(record && !record.deleted); return record; }
+function data(id: string, content = "payload"): PayloadRecord { return { id, model: "file.json", payload: { contentType: "text/plain", content: bytesContent(Buffer.from(content)) } }; }
+async function live(store: TosPayloadStore, id = "item") { const record = await store.get({}, id); assert.ok(record && !record.deleted); return record; }
 
 test("business service retains TOS single-PUT writes, validates dry-run conditions and returns tombstone revisions", async () => {
   const { createDataService } = await import("../src/project/data-service.js");
   const { createPlainRuntime } = await import("../src/data/extensions/shared/reflection.js");
   const { store, client } = fixture();
   const runtime = createPlainRuntime({ id: "file.json", root: { kind: "scalar", scalar: "bytes" } });
-  const service = createDataService({ async openStore() { return { store, runtime, stamp: "fixed", binding: { kind: "data", factory: "memsphere/tos", model: "file.json", config: config("revision") } }; }, async assertStamp() {}, async modelRuntime() { return runtime; } });
+  const service = createDataService({ async openStore() { return { store, runtime, stamp: "fixed", binding: { kind: "payload", factory: "memsphere/tos", model: "file.json", config: config("revision") } }; }, async assertStamp() {}, async modelRuntime() { return runtime; } });
   const payload = { kind: "payload" as const, bytes: Buffer.from("first"), contentType: "text/plain" };
   await service.writeData({}, "project", "records", "item", "create", payload);
   assert.deepEqual(client.calls.map(call => call.method), ["PUT"]);
@@ -51,7 +51,7 @@ test("Project namespace validation treats public and internal endpoints as the s
   const { validateBusinessBindings } = await import("../src/project/business-stores.js");
   const { projectConfigSchema } = await import("../src/project/model.js");
   const { root } = await businessFixture(t);
-  const binding = (endpoint: string, prefix: string, bucket = "test-bucket") => ({ kind:"data",model:"file.json",factory:"memsphere/tos",config:{...config("revision"),endpoint,prefix,bucket} });
+  const binding = (endpoint: string, prefix: string, bucket = "test-bucket") => ({ kind:"payload",model:"file.json",factory:"memsphere/tos",config:{...config("revision"),endpoint,prefix,bucket} });
   const project = (second: ReturnType<typeof binding>) => projectConfigSchema.parse({store:{type:"managed",branch:"master",published_revision:"fixture"},dataStores:{first:binding("tos-cn-beijing.volces.com","records/"),second}});
   for (const prefix of ["records/","records/child/"]) await assert.rejects(validateBusinessBindings(root,project(binding("tos-cn-beijing.ivolces.com",prefix))),{code:"STORE_PATH_CONFLICT"});
   await validateBusinessBindings(root,project(binding("tos-cn-beijing.ivolces.com","independent/")));
@@ -62,11 +62,11 @@ for (const operation of ["read","validate","export-json"] as const) for (const f
   test(`TOS active JSON ${operation} retains its lazy ${failure} failure`,async()=>{
     const { createDataService }=await import("../src/project/data-service.js");
     const { createPlainRuntime }=await import("../src/data/extensions/shared/reflection.js");
-    const { TosRequestError }=await import("../src/data/extensions/tos-datastore/response.js");
+    const { TosRequestError }=await import("../src/data/extensions/tos-payloadstore/response.js");
     const {store,client}=fixture();const input=data("item",'"first"');input.payload.contentType="application/json";await store.create({},input);
     const runtime=createPlainRuntime({id:"file.json",root:{kind:"scalar",scalar:"string"}});
     let published=false;
-    const service=createDataService({async openStore(){return {store,runtime,stamp:"fixed",binding:{kind:"data",factory:"memsphere/tos",model:"file.json",config:config("revision")}};},async assertStamp(){},async exportBytes(){published=true;throw Error("Failure must precede JSON publication");}});
+    const service=createDataService({async openStore(){return {store,runtime,stamp:"fixed",binding:{kind:"payload",factory:"memsphere/tos",model:"file.json",config:config("revision")}};},async assertStamp(){},async exportBytes(){published=true;throw Error("Failure must precede JSON publication");}});
     const current=client.objects.get("records/item")!,read=client.read.bind(client),controller=new AbortController();let injected=false;
     const error=new TosRequestError(failure === "permission" ? "AccessDenied" : failure === "deadline" ? "TOS_DEADLINE" : "ABORTED",failure === "permission" ? 403 : undefined);
     client.read=async(context,key,options)=>{
@@ -93,7 +93,7 @@ for(const invalid of ["syntax","utf8","runtime"] as const){
     const {store}=fixture(),input=data("item",invalid === "syntax" ? "{" : invalid === "runtime" ? "42" : '"first"');input.payload.contentType="application/json";
     if(invalid === "utf8")input.payload.content=bytesContent(Uint8Array.of(255));await store.create({},input);
     const runtime=createPlainRuntime({id:"file.json",root:{kind:"scalar",scalar:"string"}});
-    const service=createDataService({async openStore(){return{store,runtime,stamp:"fixed",binding:{kind:"data",factory:"memsphere/tos",model:"file.json",config:config("revision")}};},async assertStamp(){}});
+    const service=createDataService({async openStore(){return{store,runtime,stamp:"fixed",binding:{kind:"payload",factory:"memsphere/tos",model:"file.json",config:config("revision")}};},async assertStamp(){}});
     await assert.rejects(service.readData({},"project","records","item"),{code:"UNSUPPORTED_CAPABILITY"});
   });
 }

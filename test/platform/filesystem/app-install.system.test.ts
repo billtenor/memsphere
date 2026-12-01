@@ -145,8 +145,8 @@ test("Real View API and independently launched CLI share records, revisions and 
   assert.equal(list.records[0].revision, record.revision);
   const models = await createProjectModelHost({}, { root: context.primary.paths.root });
   const store = await models.manager.getStore({}, "apps/org.memsphere.expense/ledger");
-  assert.equal(store.kind, "ValueStore");
-  if (store.kind !== "ValueStore") throw new Error("Expected expense ValueStore");
+  assert.equal(store.kind, "EntityStore");
+  if (store.kind !== "EntityStore") throw new Error("Expected expense EntityStore");
   const updated = await store.update({}, record.id, { description: "Updated expense", amount: 30, status: "draft" }, { expectedRevision: record.revision });
   assert.notEqual(updated.revision, record.revision);
   await assert.rejects(invoke("submit", { id: record.id, revision: record.revision }), /revision conflict/);
@@ -245,10 +245,10 @@ async function sharedHttpFixture(owner: import("node:test").TestContext, action:
   const { createBusinessStore } = await import("../../../src/project/business-stores.js");
   const { writeData } = await import("../../../src/project/data-service.js");
   await mutateModel({}, context.primary.paths.root, "create", "expense.json", { source: JSON.stringify({ type: "object", properties: { amount: { type: "number" } }, required: ["amount"], additionalProperties: false }) });
-  await createBusinessStore({}, context.primary.paths.root, "expenses", { model: "expense.json", kind: "value", factory: "memsphere/filesystem-json", config: { directory: "data/expenses" } });
+  await createBusinessStore({}, context.primary.paths.root, "expenses", { model: "expense.json", kind: "entity", factory: "memsphere/filesystem-json", config: { directory: "data/expenses" } });
   await writeData({}, context.primary.paths.root, "expenses", "first", "create", { kind: "value", value: { amount: 3 } });
   const manifest = JSON.parse(await readFile(join(app, "app.json"), "utf8"));
-  manifest.projectStores = [{ key: "expenses", model: "expense.json", kind: "ValueStore", configKey: "store" }];
+  manifest.projectStores = [{ key: "expenses", model: "expense.json", kind: "EntityStore", configKey: "store" }];
   manifest.backend = { entry: "backend.mjs", operations: { read: "read", write: "write", wait: "read" } };
   await writeFile(join(app, "app.json"), JSON.stringify(manifest));
   await writeFile(join(app, "backend.mjs"), `export default {operations:{
@@ -276,7 +276,7 @@ async function sharedHttpFixture(owner: import("node:test").TestContext, action:
 
 test("unbound Project Store allows install but prevents check, enable and invoke",{timeout:30000},async t=>fixture(async(_root,context,app)=>{
   const manifest=JSON.parse(await readFile(join(app,"app.json"),"utf8"));
-  manifest.projectStores=[{key:"expenses",model:"expense.json",kind:"ValueStore",configKey:"store"}];
+  manifest.projectStores=[{key:"expenses",model:"expense.json",kind:"EntityStore",configKey:"store"}];
   manifest.backend={entry:"backend.mjs",operations:{read:"read"}};
   await writeFile(join(app,"app.json"),JSON.stringify(manifest));
   await writeFile(join(app,"backend.mjs"),"export default {operations:{read:{kind:'read',execute:async()=>true}}};");
@@ -303,7 +303,7 @@ for (const operation of ["save", "remove"] as const) {
     const {createRecordEditor, createHttpInvoker} = await import(new URL("../../../examples/apps/project-store/record-editor.mjs", import.meta.url).href);
     await mutateModel({}, context.primary.paths.root, "create", "example/expense.json", {source:JSON.stringify({type:"object",properties:{amount:{type:"number"}},required:["amount"],additionalProperties:false})});
     for (const [id, amount] of [["expenses-a",3],["expenses-b",99]] as const) {
-      await createBusinessStore({}, context.primary.paths.root, id, {model:"example/expense.json",kind:"value",factory:"memsphere/filesystem-json",config:{directory:`data/${id}`}});
+      await createBusinessStore({}, context.primary.paths.root, id, {model:"example/expense.json",kind:"entity",factory:"memsphere/filesystem-json",config:{directory:`data/${id}`}});
       await writeData({}, context.primary.paths.root, id, "first", "create", {kind:"value",value:{amount}});
     }
     await installApp(context, projectStoreExample, {expensesStore:"expenses-a"});
@@ -416,7 +416,7 @@ async function verifySharedDisconnect(t: import("node:test").TestContext, state:
   options:{omitLog?:boolean;cleanup?:(state:HttpCleanup)=>void}={}) {
   const {root,context,origin,invoke,server,scope}=state;
   const current=await invoke("read",{}),http=await import("node:http");
-  const {FilesystemJsonValueStoreFactory}=await import("../../../src/data/extensions/filesystem-json-valuestore/index.js");
+  const {FilesystemJsonEntityStoreFactory}=await import("../../../src/data/extensions/filesystem-json-entitystore/index.js");
   const {withSharedStoreLock}=await import("../../../src/project/shared-store-lock.js");
   let releaseWrite!:()=>void,writeStarted!:()=>void,started!:()=>void,aborted!:()=>void,releaseBackend!:()=>void;
   let logged!:(value:Record<string,unknown>)=>void,emitted!:()=>void;
@@ -424,8 +424,8 @@ async function verifySharedDisconnect(t: import("node:test").TestContext, state:
   const start=new Promise<void>(resolve=>{started=resolve}),abort=new Promise<void>(resolve=>{aborted=resolve});
   const cleanup=new Promise<void>(resolve=>{releaseBackend=resolve});
   const log=new Promise<Record<string,unknown>>(resolve=>{logged=resolve}),logEmitted=new Promise<void>(resolve=>{emitted=resolve});
-  const original=FilesystemJsonValueStoreFactory.prototype.openExisting;
-  t.mock.method(FilesystemJsonValueStoreFactory.prototype,"openExisting",async function(...args:Parameters<typeof original>){const store=await original.apply(this,args);store.update=async()=>{writeStarted();await writeBarrier;throw Object.assign(new Error("sensitive input must not be logged"),{code:"EIO"})};return store;});
+  const original=FilesystemJsonEntityStoreFactory.prototype.openExisting;
+  t.mock.method(FilesystemJsonEntityStoreFactory.prototype,"openExisting",async function(...args:Parameters<typeof original>){const store=await original.apply(this,args);store.update=async()=>{writeStarted();await writeBarrier;throw Object.assign(new Error("sensitive input must not be logged"),{code:"EIO"})};return store;});
   t.mock.method(console,"error",(message?:unknown)=>{try{const record=JSON.parse(String(message));if(record.event==="app_operation_disconnected"){emitted();if(!options.omitLog)logged(record);}}catch{/* Ignore unrelated diagnostics. */}});
   let didAbort=false;
   Object.assign(globalThis,{__issue137SharedStarted:started,__issue137SharedAborted:()=>{didAbort=true;aborted();},__issue137SharedCleanup:cleanup});
@@ -525,8 +525,8 @@ require(${JSON.stringify(tool)});`);
   await setAppEnabled(first, "org.memsphere.expense", true);
   const models = await createProjectModelHost({}, { root: first.primary.paths.root });
   const ledger = await models.manager.getStore({}, "apps/org.memsphere.expense/ledger");
-  assert.equal(ledger.kind, "ValueStore");
-  if (ledger.kind !== "ValueStore") throw new Error("Expected expense ledger");
+  assert.equal(ledger.kind, "EntityStore");
+  if (ledger.kind !== "EntityStore") throw new Error("Expected expense ledger");
   for (let index = 0; index < 100; index++) {
     await ledger.create({}, "page-" + index, { description: "Page fixture", amount: 1, status: "draft" });
   }

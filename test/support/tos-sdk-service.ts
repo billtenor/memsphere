@@ -2,7 +2,7 @@ import type { TestContext } from "node:test";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Context } from "../../src/data/api/context.js";
 import { cliInvocationSignal } from "../helpers/cli-module.js";
-import { ContextTosSdk } from "../../src/data/extensions/tos-datastore/context-sdk.js";
+import { ContextTosSdk } from "../../src/data/extensions/tos-payloadstore/context-sdk.js";
 import { MemoryTosClient } from "./tos-object-client.js";
 
 /** External TOS service substitute for public-entry system tests. Factory,

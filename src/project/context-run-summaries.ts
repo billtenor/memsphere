@@ -1,7 +1,7 @@
 import { lstat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import type { ValueStore } from "../data/api/value-store.js";
+import type { EntityStore } from "../data/api/entity-store.js";
 import { failure } from "../context_control/service.js";
 import { ENTITIES, modelId, readContextControlModels, storeId } from "../context_control/model-assets.js";
 import type { Run } from "../context_control/types.js";
@@ -14,7 +14,7 @@ import { createProjectModelHost } from "./models.js";
 export function createContextRunReader(projectRoot: string, options: { isolateCorruptRecords?: boolean } = {}): () => Promise<Array<Run & { unavailable?: boolean; error?: string }>> {
   const root = resolve(projectRoot);
   let fingerprint: string | undefined;
-  let store: ValueStore | undefined;
+  let store: EntityStore | undefined;
   let directory="";
   const records=new Map<string,{stamp:string;run:Run}>();
   const stamp=async(id:string)=>{const s=await lstat(join(directory,`${id}.json`),{bigint:true});return s.isFile()&&!s.isSymbolicLink()?`${s.dev}:${s.ino}:${s.mtimeNs}:${s.ctimeNs}:${s.size}`:"";};
@@ -34,7 +34,7 @@ export function createContextRunReader(projectRoot: string, options: { isolateCo
           throw failure("MODEL_INCOMPATIBLE", `Context control models need an explicit upgrade: memsphere project models initialize (${asset.id})`);
         }
         const opened = await openBusinessStore({}, root, storeId("run"));
-        if (opened.store.kind !== "ValueStore" || opened.binding.model !== modelId("run") || !opened.directory) {
+        if (opened.store.kind !== "EntityStore" || opened.binding.model !== modelId("run") || !opened.directory) {
           throw failure("STORE_INCOMPATIBLE", `Wrong context control Store: ${storeId("run")}`);
         }
         store = opened.store;directory=opened.directory;

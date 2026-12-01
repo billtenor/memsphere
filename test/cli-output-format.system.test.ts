@@ -122,7 +122,7 @@ for (const domain of ["model", "data", "store"] as const) {
     const plans = {
       model: { args: ["model", "update", "planned.json", "--name", "true", "--description", "line: # note\nnext", "--dry-run"], input: undefined },
       data: { args: ["data", "create", "planned", "--store", "records", "--value-file", "-", "--dry-run"], input: JSON.stringify(value) },
-      store: { args: ["data", "store", "create", "planned", "--model", "record.json", "--kind", "value", "--factory", "memsphere/filesystem-json", "--config-file", "-", "--dry-run"], input: '{"directory":"data/planned"}' }
+      store: { args: ["data", "store", "create", "planned", "--model", "record.json", "--kind", "entity", "--factory", "memsphere/filesystem-json", "--config-file", "-", "--dry-run"], input: '{"directory":"data/planned"}' }
     };
     const before = await snapshotTree(f.root);
     const result = cli(f, plans[domain].args, domain === "data" ? undefined : "text", plans[domain].input);

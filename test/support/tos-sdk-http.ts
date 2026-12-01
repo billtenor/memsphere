@@ -3,7 +3,7 @@ import http from "node:http";
 import type { Socket } from "node:net";
 import type { TestContext } from "node:test";
 import { Readable } from "node:stream";
-import { ContextTosSdk } from "../../src/data/extensions/tos-datastore/context-sdk.js";
+import { ContextTosSdk } from "../../src/data/extensions/tos-payloadstore/context-sdk.js";
 
 export function gate() {
   let resolve!: () => void;

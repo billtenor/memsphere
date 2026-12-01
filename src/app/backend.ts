@@ -7,7 +7,7 @@ import { createProjectModelHost } from "../project/models.js";
 import { withSharedStoreLock } from "../project/shared-store-lock.js";
 import { projectStoreBinding } from "./project-stores.js";
 import type { Context } from "../data/api/context.js";
-import type { StoredData } from "../data/api/data-store.js";
+import type { StoredPayload } from "../data/api/payload-store.js";
 import { readBusinessProject } from "../project/business-stores.js";
 import { AppPromiseScope } from "./promise-scope.js";
 
@@ -58,10 +58,10 @@ async function invoke(project: AppProject, id: string, operation: string, input:
     return task;
   };
   const observable = <T>(task: Promise<T>, observed: () => void): Promise<T> => track(task, undefined, observed);
-  const wrapDataStream = (record: StoredData | undefined): StoredData | undefined => {
+  const wrapDataStream = (record: StoredPayload | undefined): StoredPayload | undefined => {
     if (!record) return record;
-    const content = record.data.payload.content;
-    return { ...record, data: { ...record.data, payload: { ...record.data.payload, content: {
+    const content = record.payloadRecord.payload.content;
+    return { ...record, payloadRecord: { ...record.payloadRecord, payload: { ...record.payloadRecord.payload, content: {
       stream() {
         if (closing) throw new AppError("APP_OPERATION_CLOSED", "Operation is closed");
         const reader = content.stream().getReader();
@@ -158,7 +158,7 @@ async function invoke(project: AppProject, id: string, operation: string, input:
               const signals = [controller.signal, context?.signal].filter((item): item is AbortSignal => Boolean(item));
               args[0] = { ...context, signal: signals.length > 1 ? AbortSignal.any(signals) : signals[0] };
               return track(Promise.resolve().then(() => value.apply(target, args)).then(result =>
-                target.kind === "DataStore" && property === "get" ? wrapDataStream(result as StoredData | undefined) : result));
+                target.kind === "PayloadStore" && property === "get" ? wrapDataStream(result as StoredPayload | undefined) : result));
             };
           } });
         }

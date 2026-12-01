@@ -162,14 +162,14 @@ test("business model conflicts reject export before publishing bytes", async () 
 });
 
 test("raw business Store decodes JSON through the opaque payload adapter", async () => {
-  const { service: s, root } = await businessDataModule(objectSchema, "data");
+  const { service: s, root } = await businessDataModule(objectSchema, "payload");
   const input = { kind: "value" as const, value: { name: "raw", count: 1 } };
   await s.writeData({}, root, "records", "item.json", "create", input);
   assert.deepEqual((await s.readData({}, root, "records", "item.json")).value, input.value);
 });
 
 for (const operation of ["update", "edit"] as const) test(`raw business Store rejects unsupported conditional ${operation}`, async () => {
-  const { service: s, root } = await businessDataModule(objectSchema, "data");
+  const { service: s, root } = await businessDataModule(objectSchema, "payload");
   const input = { kind: "value" as const, value: { name: "raw", count: 1 } };
   await assert.rejects(operation === "update"
     ? s.writeData({}, root, "records", "item.json", "update", input, { expectedRevision: "1" })

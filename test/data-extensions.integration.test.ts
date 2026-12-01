@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { Config, type Model, type ModelRuntime, type ModelRuntimeRegistry } from "../src/data/index.js";
-import { FilesystemDataStoreFactory, FilesystemJsonValueStoreFactory, JsonPayloadSerializer, JsonSchemaModelRuntimeFactory, JSON_SCHEMA_DRAFT_07 } from "../src/data/extensions/index.js";
+import { FilesystemPayloadStoreFactory, FilesystemJsonEntityStoreFactory, JsonPayloadSerializer, JsonSchemaModelRuntimeFactory, JSON_SCHEMA_DRAFT_07 } from "../src/data/extensions/index.js";
 import { bytesContent } from "../src/data/extensions/shared/payload.js";
 
 const definition = {
@@ -33,7 +33,7 @@ async function orderRuntime() {
     }
   };
   const model: Model = {
-    data: {
+    payloadRecord: {
       id: "order-model.json", model: JSON_SCHEMA_DRAFT_07,
       payload: { contentType: "application/json", content: bytesContent(new TextEncoder().encode(JSON.stringify(definition))) }
     },
@@ -55,22 +55,22 @@ test("schema reflection composes with readable raw files and independent JSON va
     const rawPath = join(rawDirectory, "a", "b", "c", "order-001.json");
     const runtime = await orderRuntime();
     const serializer = new JsonPayloadSerializer();
-    const dataStore = await new FilesystemDataStoreFactory().createStore({}, "order-files", runtime.descriptor.id, rawConfig);
+    const payloadStore = await new FilesystemPayloadStoreFactory().createStore({}, "order-files", runtime.descriptor.id, rawConfig);
     const original = { orderNo: "O-001", lines: [{ quantity: 2 }] };
     const content = await serializer.serialize({}, runtime.descriptor, original);
-    const written = await dataStore.create({}, {
+    const written = await payloadStore.create({}, {
       id: rawId, model: runtime.descriptor.id, payload: { contentType: serializer.contentType, content }
     });
     assert.deepEqual(JSON.parse(await readFile(rawPath, "utf8")), original);
     assert.equal(written, undefined);
-    const rawReopened = await new FilesystemDataStoreFactory().createStore({}, "order-files", runtime.descriptor.id, rawConfig);
+    const rawReopened = await new FilesystemPayloadStoreFactory().createStore({}, "order-files", runtime.descriptor.id, rawConfig);
     const rawRecord = await rawReopened.get({}, rawId);
-    assert.equal(rawRecord?.data.id, rawId);
+    assert.equal(rawRecord?.payloadRecord.id, rawId);
     assert.equal(rawRecord?.revision, undefined);
-    const decoded = await serializer.deserialize({}, runtime.descriptor, rawRecord!.data.payload.content);
-    const valueStore = await new FilesystemJsonValueStoreFactory().createStore({}, "order-values", runtime, valueConfig);
-    const created = await valueStore.create({}, "order-001", decoded);
-    const reopened = await new FilesystemJsonValueStoreFactory().createStore({}, "order-values", await orderRuntime(), valueConfig);
+    const decoded = await serializer.deserialize({}, runtime.descriptor, rawRecord!.payloadRecord.payload.content);
+    const entityStore = await new FilesystemJsonEntityStoreFactory().createStore({}, "order-values", runtime, valueConfig);
+    const created = await entityStore.create({}, "order-001", decoded);
+    const reopened = await new FilesystemJsonEntityStoreFactory().createStore({}, "order-values", await orderRuntime(), valueConfig);
     const stored = await reopened.get({}, "order-001");
     assert.deepEqual(stored?.value, original);
     assert.equal(stored?.revision, "1");
@@ -99,7 +99,7 @@ test("schema reflection composes with readable raw files and independent JSON va
     assert.equal(envelope.revision, 2);
     assert.equal(envelope.createdAt, created.createdAt);
     assert.equal(Object.hasOwn(envelope, "model"), false);
-    assert.deepEqual((await valueStore.get({}, "order-001"))?.value, expected);
+    assert.deepEqual((await entityStore.get({}, "order-001"))?.value, expected);
     assert.deepEqual(JSON.parse(await readFile(rawPath, "utf8")), original);
     await assert.rejects(reopened.update({}, stored!.id, original, { expectedRevision: stored!.revision }), /revision|conflict/i);
     await assert.rejects(reopened.create({}, "bad-order", { orderNo: "bad", lines: [] }), /minItems|fewer than 1/);

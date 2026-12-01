@@ -1,6 +1,6 @@
 import { Config } from "./data/api/config.js";
-import { parseTosConnectionConfig } from "./data/extensions/tos-datastore/config.js";
-import { parseTosConfig } from "./data/extensions/tos-datastore/config.js";
+import { parseTosConnectionConfig } from "./data/extensions/tos-payloadstore/config.js";
+import { parseTosConfig } from "./data/extensions/tos-payloadstore/config.js";
 import { withConfigFileLock } from "./config-file-lock.js";
 import { withSharedStoreLock } from "./project/shared-store-lock.js";
 import { isDeepStrictEqual } from "node:util";
@@ -326,12 +326,12 @@ export async function writeProjectConfigDraft(input: {
     const host = await createProjectModelHost({}, { root: baseline.scopeRoot, ...candidate });
     for (const [id, binding] of added) {
       const runtime = await host.runtime(binding.model);
-      if (binding.kind === "value") {
+      if (binding.kind === "entity") {
         const { assertJsonDescriptor } = await import("./data/extensions/json-serializer/index.js");
         assertJsonDescriptor(runtime.descriptor.root);
       }
       await preflightBusinessBinding({}, baseline.scopeRoot, id, binding, runtime, directories.get(id), async ref => {
-        if (ref.source === "env") { const { resolveEnvironmentCredentials } = await import("./data/extensions/tos-datastore/config.js"); return resolveEnvironmentCredentials(ref); }
+        if (ref.source === "env") { const { resolveEnvironmentCredentials } = await import("./data/extensions/tos-payloadstore/config.js"); return resolveEnvironmentCredentials(ref); }
         const { decryptTosCredential } = await import("./tos-credential-codec.js");
         return decryptTosCredential(ref.id, globalBaseline.raw.tosCredentials);
       });
@@ -372,8 +372,10 @@ export async function writeProjectConfigDraft(input: {
       await atomicWriteJson(latest.configPath, candidate);
     } catch (error) {
       // A rename may have committed even when subsequent durability work failed.
+      // Compare the bytes atomicWriteJson would have published: parsed documents normalize legacy
+      // Store kinds, so an untouched legacy file could otherwise look like the committed candidate.
       const saved = await readProjectConfigDocument(latest.configPath, latest.resolved);
-      if (JSON.stringify(saved.raw) === JSON.stringify(candidate)) return saved;
+      if (saved.source === `${JSON.stringify(candidate, null, 2)}\n`) return saved;
       for (const path of created) { try { await rmdir(path); } catch { /* Never remove a nonempty or replaced directory. */ } }
       throw error;
     }

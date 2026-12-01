@@ -55,7 +55,7 @@ export const publicModelValidateDataItem: z.ZodTypeAny = object({
 export const publicDataStoreListEntryItem: z.ZodTypeAny = object({
   storeId: text,
   model: text,
-  kind: oneOf("value", "data"),
+  kind: oneOf("entity", "payload"),
   factory: text,
   status: text,
   errorCode: text.optional()

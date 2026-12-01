@@ -1,7 +1,7 @@
-import type { DataStoreFactory } from "./data-store.js";
+import type { PayloadStoreFactory } from "./payload-store.js";
 import type { ModelRuntimeFactory } from "./model-runtime.js";
 import type { PayloadSerializer } from "./serializer.js";
-import type { ValueStoreFactory } from "./value-store.js";
+import type { EntityStoreFactory } from "./entity-store.js";
 
 /**
  * 扩展提供的能力清单；由 Memsphere 检查冲突、组织创建和管理实例。
@@ -15,6 +15,6 @@ export interface DataExtension {
 
   readonly payloadSerializers?: readonly PayloadSerializer[];
   readonly modelRuntimeFactories?: readonly ModelRuntimeFactory[];
-  readonly dataStoreFactories?: readonly DataStoreFactory[];
-  readonly valueStoreFactories?: readonly ValueStoreFactory[];
+  readonly payloadStoreFactories?: readonly PayloadStoreFactory[];
+  readonly entityStoreFactories?: readonly EntityStoreFactory[];
 }

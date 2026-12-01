@@ -4,6 +4,7 @@ import { AppError } from "./contracts.js";
 import type { AppInstallation, AppProject } from "./state.js";
 import { getBusinessBinding, openBusinessStore } from "../project/business-stores.js";
 import { ENTITIES, storeId } from "../context_control/model-assets.js";
+import { legacyManifestKind } from "../compat/store-naming/encodings.js";
 
 export interface ProjectStoreBindingAdapters {
   getBinding: (root: string, id: string) => Promise<Pick<Awaited<ReturnType<typeof getBusinessBinding>>, "binding">>;
@@ -20,10 +21,12 @@ export function createProjectStoreBindingResolver(adapters: ProjectStoreBindingA
     if (typeof id !== "string" || !id.trim()) throw new AppError("APP_STORE_UNBOUND", `Missing Project Store binding: ${key}`);
     if (ENTITIES.some(entity => storeId(entity) === id)) throw new AppError("APP_STORE_FORBIDDEN", `System Store cannot be bound: ${id}`);
     const target = await adapters.getBinding(project.paths.root, id);
-    if (target.binding.model !== declaration.model || (target.binding.kind === "value" ? "ValueStore" : "DataStore") !== declaration.kind)
+    if (target.binding.model !== declaration.model || (target.binding.kind === "entity" ? "EntityStore" : "PayloadStore") !== declaration.kind)
       throw new AppError("APP_STORE_MISMATCH", `Incompatible Project Store: ${key} -> ${id}`);
     const opened = await adapters.openStore({ signal }, project.paths.root, id);
-    const token = createHash("sha256").update(JSON.stringify([await adapters.realpath(project.paths.root), await adapters.realpath(project.memoryRoot), app.manifest.id, key, app.projectStoreGenerations?.[key] ?? "legacy", id, target.binding.registrationId ?? "legacy", declaration.model, declaration.kind])).digest("hex");
+    const token = projectStoreBindingToken({ root: await adapters.realpath(project.paths.root), memoryRoot: await adapters.realpath(project.memoryRoot),
+      appId: app.manifest.id, key, generation: app.projectStoreGenerations?.[key] ?? "legacy", storeId: id,
+      registrationId: target.binding.registrationId ?? "legacy", model: declaration.model, kind: declaration.kind });
     return { storeId: id, token, store: opened.store };
   };
 }
@@ -46,4 +49,14 @@ export function updateProjectStoreGenerations(app: AppInstallation, priorConfig:
     if (!next[declaration.key] || priorConfig[declaration.configKey] !== app.config[declaration.configKey]) next[declaration.key] = randomUUID();
   }
   app.projectStoreGenerations = next;
+}
+
+/**
+ * App Project Store 绑定 token。manifest kind 以基线编码参与哈希（见 compat/store-naming/encodings），
+ * 单纯改名不改变 token，升级前取得的 token 仍然有效。
+ */
+export function projectStoreBindingToken(input: { root: string; memoryRoot: string; appId: string; key: string; generation: string;
+  storeId: string; registrationId: string; model: string; kind: "EntityStore" | "PayloadStore" }): string {
+  return createHash("sha256").update(JSON.stringify([input.root, input.memoryRoot, input.appId, input.key, input.generation,
+    input.storeId, input.registrationId, input.model, legacyManifestKind(input.kind)])).digest("hex");
 }

@@ -125,7 +125,7 @@ export async function mutateModel(context: Context, root: string, operation: "cr
       && registration.package_name && record.registration.package_name && registration.package_name !== record.registration.package_name)
       throw serviceError("MODEL_PACKAGE_NAME_CONFLICT", `Inconsistent package name: ${registration.package}`);
     const record = state.records.find(record => record.registration.modelRef === ref);
-    // A stable ID makes concurrent first registration contend on one ValueStore
+    // A stable ID makes concurrent first registration contend on one EntityStore
     // record. Existing registrations retain their original identity.
     const key = createHash("sha256").update(ref).digest("hex").slice(0, 32);
     const recordId = record?.id ?? `${key.slice(0, 8)}-${key.slice(8, 12)}-${key.slice(12, 16)}-${key.slice(16, 20)}-${key.slice(20)}`;
@@ -194,19 +194,19 @@ async function validateModelOnce(context: Context, root: string, ref: string, op
       const { store } = await openBusinessStore(context, root, storeId, { runtime: checked.runtime! });
       const result = { storeId, checked: 0, failures: [] as Array<{ id: string; message: string }> };
       if (project.dataStores?.[storeId]?.factory === "memsphere/tos-json") {
-        const { TosJsonValueStore } = await import("../data/extensions/tos-json-valuestore/index.js");
-        if (!(store instanceof TosJsonValueStore)) throw serviceError("STORE_INCOMPATIBLE", "Expected TOS ValueStore");
+        const { TosJsonEntityStore } = await import("../data/extensions/tos-json-entitystore/index.js");
+        if (!(store instanceof TosJsonEntityStore)) throw serviceError("STORE_INCOMPATIBLE", "Expected TOS EntityStore");
         for await (const _record of store.inspectPhysicalRecords(context)) result.checked++;
         data.push(result); continue;
       }
       if (project.dataStores?.[storeId]?.factory === "memsphere/tos") {
-        const { inspectPhysicalRecords } = await import("../data/extensions/tos-datastore/index.js");
+        const { inspectPhysicalRecords } = await import("../data/extensions/tos-payloadstore/index.js");
         const { validateTosRecord } = await import("./tos-record-validation.js");
-        if (store.kind !== "DataStore") throw serviceError("STORE_INCOMPATIBLE", "TOS requires a DataStore");
+        if (store.kind !== "PayloadStore") throw serviceError("STORE_INCOMPATIBLE", "TOS requires a PayloadStore");
         for await (const record of inspectPhysicalRecords(context, store)) {
           result.checked++;
           try { await validateTosRecord(context, record, checked.runtime!); }
-          catch (error) { context.signal?.throwIfAborted(); result.failures.push({ id: record.deleted ? record.id : record.data.id, message: error instanceof Error ? error.message : "TOS validation failed" }); }
+          catch (error) { context.signal?.throwIfAborted(); result.failures.push({ id: record.deleted ? record.id : record.payloadRecord.id, message: error instanceof Error ? error.message : "TOS validation failed" }); }
         }
         data.push(result); continue;
       }
@@ -218,8 +218,8 @@ async function validateModelOnce(context: Context, root: string, ref: string, op
           try {
             const record = await store.get(context, item.id);
             if (!record || ("deleted" in record && record.deleted)) throw new Error("Record disappeared while checking data");
-            if ("data" in record && record.data.payload.contentType !== "application/json") throw new TypeError("Structured data checks require application/json Payloads");
-            const value = "data" in record ? await new JsonPayloadSerializer().deserialize(context, checked.runtime!.descriptor, record.data.payload.content) : record.value;
+            if ("payloadRecord" in record && record.payloadRecord.payload.contentType !== "application/json") throw new TypeError("Structured data checks require application/json Payloads");
+            const value = "payloadRecord" in record ? await new JsonPayloadSerializer().deserialize(context, checked.runtime!.descriptor, record.payloadRecord.payload.content) : record.value;
             checked.runtime!.reflect(value);
           } catch (error) { result.failures.push({ id: item.id, message: error instanceof Error ? error.message : String(error) }); }
         }

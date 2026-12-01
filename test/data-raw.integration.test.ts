@@ -9,14 +9,14 @@ import type { Model } from "../src/data/api/model.js";
 import type { ModelRuntimeRegistry } from "../src/data/api/model-runtime.js";
 
 import { RAW_MODEL, RawModelRuntimeFactory, rawExtension } from "../src/data/extensions/raw/index.js";
-import { filesystemDataStoreExtension } from "../src/data/extensions/filesystem-datastore/index.js";
+import { filesystemPayloadStoreExtension } from "../src/data/extensions/filesystem-payloadstore/index.js";
 import { bytesContent, readAll } from "../src/data/extensions/shared/payload.js";
 import { DefaultDataManager } from "../src/data/management/data-manager.js";
 import { DefaultDataExtensionRegistry } from "../src/data/management/extension-registry.js";
 
 function model(definition: unknown = {}, id = "tests/artifact.json", metaModel = RAW_MODEL): Model {
   return {
-    data: {
+    payloadRecord: {
       id, model: metaModel,
       payload: {
         contentType: "application/json",
@@ -40,16 +40,16 @@ test("raw models share a Runtime standard while retaining separate Stores and ex
   const directory = await mkdtemp(join(tmpdir(), "memsphere-raw-models-"));
   try {
     const manager = new DefaultDataManager({
-      extensions: new DefaultDataExtensionRegistry([rawExtension, filesystemDataStoreExtension]),
+      extensions: new DefaultDataExtensionRegistry([rawExtension, filesystemPayloadStoreExtension]),
       models: [{ model: model({}, "Artifact") }, { model: model({}, "Log") }],
       stores: ["Artifact", "Log"].map(id => ({
-        id: `${id}-store`, model: id, kind: "DataStore" as const, factory: "memsphere/filesystem",
+        id: `${id}-store`, model: id, kind: "PayloadStore" as const, factory: "memsphere/filesystem",
         config: new Config({ directory: join(directory, id) })
       }))
     });
     const artifactStore = await manager.getStore({}, "Artifact-store");
     const logStore = await manager.getStore({}, "Log-store");
-    if (artifactStore.kind !== "DataStore" || logStore.kind !== "DataStore") throw new Error("Expected raw Stores");
+    if (artifactStore.kind !== "PayloadStore" || logStore.kind !== "PayloadStore") throw new Error("Expected raw Stores");
     const id = "same.txt";
     for (const [store, text] of [[artifactStore, "artifact"], [logStore, "log"]] as const) {
       await store.create({}, {
@@ -58,10 +58,10 @@ test("raw models share a Runtime standard while retaining separate Stores and ex
       });
     }
     const stored = await artifactStore.get({}, id);
-    assert.equal(stored?.data.model, "Artifact");
-    assert.equal((await logStore.get({}, id))?.data.model, "Log");
+    assert.equal(stored?.payloadRecord.model, "Artifact");
+    assert.equal((await logStore.get({}, id))?.payloadRecord.model, "Log");
     const artifact = await manager.getRuntime({}, "Artifact");
-    const value = artifact.reflect(await readAll({}, stored!.data.payload.content));
+    const value = artifact.reflect(await readAll({}, stored!.payloadRecord.payload.content));
     if (value.kind !== "scalar") throw new Error("Expected raw bytes scalar");
     const replacement = new TextEncoder().encode("changed artifact");
     value.set(replacement);

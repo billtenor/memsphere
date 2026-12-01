@@ -7,7 +7,7 @@ import { JsonPayloadSerializer } from "../src/data/extensions/json-serializer/in
 import { readAll } from "../src/data/extensions/shared/payload.js";
 
 async function runtime() {
-  return new JsonSchemaMetaModelRuntimeFactory().createRuntime({}, { data: { id: JSON_SCHEMA_DRAFT_07, model: JSON_SCHEMA_DRAFT_07,
+  return new JsonSchemaMetaModelRuntimeFactory().createRuntime({}, { payloadRecord: { id: JSON_SCHEMA_DRAFT_07, model: JSON_SCHEMA_DRAFT_07,
     payload: { contentType: "application/json", content: bytesContent(Buffer.from("{}")) } }, definition: {} },
     { get() { throw new Error("Bootstrap must not recursively resolve another model"); }, register() {} });
 }
@@ -47,6 +47,6 @@ test("metamodel Factory explicitly targets the definition standard and respects 
   const factory = new JsonSchemaMetaModelRuntimeFactory();
   assert.deepEqual(factory.target, { model: JSON_SCHEMA_DRAFT_07 });
   const controller = new AbortController(); controller.abort();
-  await assert.rejects(factory.createRuntime({ signal: controller.signal }, { data: { id: "wrong", model: "wrong",
+  await assert.rejects(factory.createRuntime({ signal: controller.signal }, { payloadRecord: { id: "wrong", model: "wrong",
     payload: { contentType: "application/json", content: bytesContent(new Uint8Array()) } }, definition: {} }, { get() { return undefined; }, register() {} }), { name: "AbortError" });
 });

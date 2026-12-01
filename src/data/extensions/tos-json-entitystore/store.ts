@@ -3,15 +3,15 @@ import { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
 import type { Context } from "../../api/context.js";
 import type { ModelRuntime } from "../../api/model-runtime.js";
-import type { ValueStore, StoredValue } from "../../api/value-store.js";
+import type { EntityStore, StoredEntity } from "../../api/entity-store.js";
 import type { DeleteOptions, UpdateOptions, ListOptions, ListResult } from "../../api/store.js";
 import { assertJsonDescriptor } from "../json-serializer/index.js";
 import { snapshotJsonValue, encodeJsonChunks, parseJsonChunks, jsonCheckpoint, JsonStreamError } from "../json-serializer/streaming.js";
-import type { TosConnectionConfig } from "../tos-datastore/config.js";
-import type { ObjectHeaders, TosObjectClient } from "../tos-datastore/client.js";
-import { TosRequestError, writeOutcome } from "../tos-datastore/response.js";
-import { assertEtag } from "../tos-datastore/revision.js";
-import { cursorScope, objectKey, encodeCursor, decodeCursor } from "../tos-datastore/keys.js";
+import type { TosConnectionConfig } from "../tos-payloadstore/config.js";
+import type { ObjectHeaders, TosObjectClient } from "../tos-payloadstore/client.js";
+import { TosRequestError, writeOutcome } from "../tos-payloadstore/response.js";
+import { assertEtag } from "../tos-payloadstore/revision.js";
+import { cursorScope, objectKey, encodeCursor, decodeCursor } from "../tos-payloadstore/keys.js";
 
 export const MAX_VALUE_OBJECT_BYTES = 4 * 1024 ** 3;
 function fail(code: string, message: string): never { throw Object.assign(new Error(message), { code }); }
@@ -21,8 +21,8 @@ type RecordBody = { storageVersion: 1; id: string; model: string; mutationId: st
   value?: unknown; createdAt?: number; updatedAt?: number; createdBy?: string };
 
 /** JSON values and their HEAD mirror are committed in one conditional PUT. */
-export class TosJsonValueStore implements ValueStore {
-  readonly kind = "ValueStore" as const;
+export class TosJsonEntityStore implements EntityStore {
+  readonly kind = "EntityStore" as const;
   readonly model: string;
   private readonly scope: string;
   constructor(readonly id: string, private readonly runtime: ModelRuntime, private readonly config: TosConnectionConfig,
@@ -37,9 +37,9 @@ export class TosJsonValueStore implements ValueStore {
   }
   private key(id: string): string { objectKey(this.config.prefix, id); return objectKey(this.config.prefix, id + ".json"); }
   private idFromKey(key: string): string {
-    if (!key.startsWith(this.config.prefix) || !key.endsWith(".json")) fail("STORE_INCOMPATIBLE", "Unexpected key in ValueStore prefix");
+    if (!key.startsWith(this.config.prefix) || !key.endsWith(".json")) fail("STORE_INCOMPATIBLE", "Unexpected key in EntityStore prefix");
     const id = key.slice(this.config.prefix.length, -5);
-    if (this.key(id) !== key) fail("STORE_INCOMPATIBLE", "Invalid ValueStore key");
+    if (this.key(id) !== key) fail("STORE_INCOMPATIBLE", "Invalid EntityStore key");
     return id;
   }
   private metadata(headers: ObjectHeaders): Metadata {
@@ -47,11 +47,11 @@ export class TosJsonValueStore implements ValueStore {
     const lengthText = headers["content-length"];
     if (!lengthText || !/^\d+$/.test(lengthText) || !Number.isSafeInteger(Number(lengthText))) fail("INVALID_RESPONSE", "Invalid TOS object length");
     const length = Number(lengthText);
-    if (length > MAX_VALUE_OBJECT_BYTES) throw new JsonStreamError("VALUE_TOO_LARGE", "ValueStore object exceeds 4 GiB");
+    if (length > MAX_VALUE_OBJECT_BYTES) throw new JsonStreamError("VALUE_TOO_LARGE", "EntityStore object exceeds 4 GiB");
     const meta = (key: string) => headers[`x-tos-meta-memsphere-${key}`];
     if (headers["content-type"] !== "application/json" || meta("storage-version") !== "1" ||
         meta("model") !== Buffer.from(this.model).toString("base64url") || !["true", "false"].includes(meta("is_delete") ?? "")) {
-      fail("STORE_INCOMPATIBLE", "Invalid TOS ValueStore metadata/model");
+      fail("STORE_INCOMPATIBLE", "Invalid TOS EntityStore metadata/model");
     }
     const result: Metadata = { etag: headers.etag!, length, is_delete: meta("is_delete") === "true" };
     if (result.is_delete) {
@@ -93,7 +93,7 @@ export class TosJsonValueStore implements ValueStore {
     const abort = () => response.stream.destroy(new TosRequestError("ABORTED"));
     context.signal?.addEventListener("abort", abort, { once: true });
     try {
-      if (response.status !== 200 || response.headers["content-range"] || response.headers["content-encoding"]) fail("INVALID_RESPONSE", "Invalid ValueStore response");
+      if (response.status !== 200 || response.headers["content-range"] || response.headers["content-encoding"]) fail("INVALID_RESPONSE", "Invalid EntityStore response");
       const metadata = this.metadata(response.headers);
       let count = 0;
       const source = (async function* () { for await (const chunk of response.stream) { count += chunk.byteLength; yield chunk as Uint8Array; } })();
@@ -112,12 +112,12 @@ export class TosJsonValueStore implements ValueStore {
       return { body, metadata };
     } finally { context.signal?.removeEventListener("abort", abort); response.stream.destroy(); }
   }
-  async get(context: Context, id: string): Promise<StoredValue | undefined> {
+  async get(context: Context, id: string): Promise<StoredEntity | undefined> {
     const record = await this.readRecord(context, id);
     return record && !record.body.is_delete ? this.publicValue(record.body, record.metadata.etag) : undefined;
   }
   async has(context: Context, id: string): Promise<boolean> { const metadata = await this.head(context, id); return !!metadata && !metadata.is_delete; }
-  private publicValue(body: RecordBody, revision: string): StoredValue {
+  private publicValue(body: RecordBody, revision: string): StoredEntity {
     return { id: body.id, value: body.value, revision, createdAt: body.createdAt, updatedAt: body.updatedAt,
       ...(body.createdBy === undefined ? {} : { createdBy: body.createdBy }) };
   }
@@ -126,7 +126,7 @@ export class TosJsonValueStore implements ValueStore {
     try { assertEtag(options.expectedRevision); } catch { fail("INVALID_ARGUMENT", "Expected a single Store revision"); }
     return options.expectedRevision;
   }
-  private async write(context: Context, id: string, value: unknown, operation: "create" | "update" | "upsert" | "delete", options?: UpdateOptions): Promise<StoredValue | boolean> {
+  private async write(context: Context, id: string, value: unknown, operation: "create" | "update" | "upsert" | "delete", options?: UpdateOptions): Promise<StoredEntity | boolean> {
     context.signal?.throwIfAborted(); this.key(id);
     const expected = this.expected(options);
     // Capture synchronously before HEAD or any other asynchronous work.
@@ -164,9 +164,9 @@ export class TosJsonValueStore implements ValueStore {
       throw writeOutcome(error);
     } finally { stream.destroy(); await settled; }
   }
-  create(context: Context, id: string, value: unknown): Promise<StoredValue> { return this.write(context, id, value, "create") as Promise<StoredValue>; }
-  update(context: Context, id: string, value: unknown, options?: UpdateOptions): Promise<StoredValue> { return this.write(context, id, value, "update", options) as Promise<StoredValue>; }
-  upsert(context: Context, id: string, value: unknown): Promise<StoredValue> { return this.write(context, id, value, "upsert") as Promise<StoredValue>; }
+  create(context: Context, id: string, value: unknown): Promise<StoredEntity> { return this.write(context, id, value, "create") as Promise<StoredEntity>; }
+  update(context: Context, id: string, value: unknown, options?: UpdateOptions): Promise<StoredEntity> { return this.write(context, id, value, "update", options) as Promise<StoredEntity>; }
+  upsert(context: Context, id: string, value: unknown): Promise<StoredEntity> { return this.write(context, id, value, "upsert") as Promise<StoredEntity>; }
   delete(context: Context, id: string, options?: DeleteOptions): Promise<boolean> { return this.write(context, id, undefined, "delete", options) as Promise<boolean>; }
   async list(context: Context, options: ListOptions = {}): Promise<ListResult> {
     const limit = options.limit ?? 100;

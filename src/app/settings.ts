@@ -16,7 +16,7 @@ export async function appStoreChoices(project: AppProject, app: AppInstallation)
     return Promise.all(app.manifest.projectStores.map(async (requirement) => {
         const candidates: string[] = [];
         for (const [id, binding] of Object.entries(config.dataStores ?? {})) {
-            if (binding.model !== requirement.model || binding.kind !== (requirement.kind === "ValueStore" ? "value" : "data"))
+            if (binding.model !== requirement.model || binding.kind !== (requirement.kind === "EntityStore" ? "entity" : "payload"))
                 continue;
             const candidate = structuredClone(app);
             candidate.config[requirement.configKey] = id;

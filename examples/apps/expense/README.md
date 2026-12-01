@@ -1,6 +1,6 @@
 # Expense App / 费用记录
 
-This App provides a View and an independent `expense` CLI over the same filesystem ValueStore and business rules. It is an integration example, not an accounting or reimbursement system.
+This App provides a View and an independent `expense` CLI over the same filesystem EntityStore and business rules. It is an integration example, not an accounting or reimbursement system.
 
 费用记录 App 用同一业务实现和账本提供 View 与独立 CLI 入口，支持录入、查询和提交。它是整合示例，不包含报销审批或财务核算。
 

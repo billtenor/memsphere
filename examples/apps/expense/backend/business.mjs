@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 export async function expenses(store, operation, input = {}) {
-  if (store.kind !== "ValueStore") throw new Error("Expense ledger requires a ValueStore");
+  if (store.kind !== "EntityStore") throw new Error("Expense ledger requires a EntityStore");
   if (operation === "list") {
     const page = await store.list({}, { limit: 100, ...(input.cursor ? { cursor: input.cursor } : {}) });
     return { records: await Promise.all(page.items.map(item => store.get({}, item.id))), nextCursor: page.nextCursor };
