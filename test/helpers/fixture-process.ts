@@ -19,11 +19,12 @@ export function sameProcess(expected: ProcessIdentity, current: ProcessIdentity 
 
 /** Windows has no lightweight creation identity: a fixture is "the same process"
  * while its PID answers a signal probe. An access-denied probe cannot prove exit. */
-const windowsLiveIdentity = (pid: number): ProcessIdentity | undefined => {
-  try { process.kill(pid, 0); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === "ESRCH") return undefined; }
-  return { pid, group: pid, started: "windows-live" };
-};
+export function processAnswersSignal(pid: number): boolean {
+  try { process.kill(pid, 0); return true; }
+  catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
+}
+const windowsLiveIdentity = (pid: number): ProcessIdentity | undefined =>
+  processAnswersSignal(pid) ? { pid, group: pid, started: "windows-live" } : undefined;
 
 async function identities(pids: number[]): Promise<Map<number, ProcessIdentity>> {
   const result = await Promise.all(pids.map(async pid =>

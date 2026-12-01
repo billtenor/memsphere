@@ -8,10 +8,11 @@ import { readRun, waitForArtifactReview } from "../../../src/context_control/rev
 import { captureProcessIdentity, stopRewindWorker, tracksProcessIdentity } from "../../../src/context_control/review-process.js";
 import { textContent } from "../../../src/context_control/types.js";
 import { delegatedReviewConfig, explorationFixture, explorationTestCli } from "../../helpers/exploration.js";
-import { bounded, sameProcess, untilFixture } from "../../helpers/fixture-process.js";
+import { bounded, processAnswersSignal, sameProcess, untilFixture } from "../../helpers/fixture-process.js";
 
 // POSIX records kernel identities and Provider members. Windows records only the
-// PID; there a Worker has finished once it removed its Attempt directory.
+// PID; there a Worker has finished once it removed its Attempt directory and its
+// process exited (a live Worker still holds the Project directory open).
 const tracked = tracksProcessIdentity();
 
 test("exploration dispatch recovers the queued Attempt and owns a fresh native Worker on retry", { timeout: 60000 }, async t => {
@@ -39,15 +40,21 @@ test("exploration dispatch recovers the queued Attempt and owns a fresh native W
     await Promise.allSettled(requests);
     for (const attempt of await attempts()) {
       const identity = attempt.workerIdentity;
-      if (!identity || !sameProcess(identity, await captureProcessIdentity(identity.pid))) continue;
+      if (!identity) {
+        // Windows: the Worker stops itself; wait before the Project directory is removed.
+        const pid = attempt.workerPid;
+        if (pid) await untilFixture(async () => !processAnswersSignal(pid), "Windows exploration Worker exit before cleanup");
+        continue;
+      }
+      if (!sameProcess(identity, await captureProcessIdentity(identity.pid))) continue;
       await stopRewindWorker({ reviewId, attemptId: attempt.id, pid: identity.pid, identity, members: attempt.workerMembers });
       await untilFixture(async () => !sameProcess(identity, await captureProcessIdentity(identity.pid)), "owned exploration Worker exit");
     }
   });
-  const untilWorkerFinished = (identity: Parameters<typeof sameProcess>[0] | undefined, description: string) => untilFixture(async () => {
+  const untilWorkerFinished = (identity: Parameters<typeof sameProcess>[0] | undefined, workerPid: number | undefined, description: string) => untilFixture(async () => {
     t.signal.throwIfAborted();
     if (identity) return !sameProcess(identity, await captureProcessIdentity(identity.pid));
-    return (await readdir(join(f.root, "tmp")).catch(() => [])).length === 0;
+    return (await readdir(join(f.root, "tmp")).catch(() => [])).length === 0 && !(workerPid && processAnswersSignal(workerPid));
   }, description);
   const previousHome = process.env.MEMSPHERE_HOME;
   process.env.MEMSPHERE_HOME = f.home;
@@ -91,7 +98,7 @@ test("exploration dispatch recovers the queued Attempt and owns a fresh native W
     }
     const firstSession = (await readFile(launches, "utf8")).trim();
     assert.match(firstSession, /^fake-[a-f0-9-]+$/, "Provider started exactly once");
-    await untilWorkerFinished(identity, "original exploration Worker exit");
+    await untilWorkerFinished(identity, attempt.workerPid, "original exploration Worker exit");
 
     // The production retry command must replace the exited Worker. This
     // Provider performs the real ACP handshake without per-node CLI launches.
@@ -121,7 +128,7 @@ test("exploration dispatch recovers the queued Attempt and owns a fresh native W
     assert.equal(sessions[0], firstSession);
     assert.equal(sessions[1], retried.session?.id);
     assert.notEqual(sessions[1], firstSession);
-    await untilWorkerFinished(retriedWorker, "retried exploration Worker exit");
+    await untilWorkerFinished(retriedWorker, retried.workerPid, "retried exploration Worker exit");
     assert.deepEqual(await readdir(join(f.root, "tmp")), []);
   } finally {
     if (previousHome === undefined) delete process.env.MEMSPHERE_HOME;
