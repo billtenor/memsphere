@@ -33,7 +33,7 @@ test("Run View filters by purpose and search through shareable URLs and links a 
   assert.match(await row(replay.id).innerText(), /答题重放/);
 
   // Navigation switches the group and keeps it in the URL.
-  await diagnose(() => page.getByRole("link", { name: /用途 · 未分类/ }).click());
+  await diagnose(() => page.getByText("用途 · 未分类", { exact: true }).click());
   await diagnose(() => row(old.id).waitFor({ state: "visible" }));
   assert.equal(new URL(page.url()).searchParams.get("purpose"), "uncategorized");
   assert.equal(await row(replay.id).count(), 0);
