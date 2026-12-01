@@ -21,6 +21,7 @@ export const testSuites = {
   system: { title: "System tests", categories: [] },
   e2e: { title: "End-to-end tests", categories: [] },
   integration: { title: "Integration tests", categories: [] },
+  "integration-portable": { title: "Integration · Portable", categories: [] },
   "integration-model-ui": { title: "Integration · Models & Settings UI", categories: ["model-ui"] },
   "integration-review-ui": { title: "Integration · Content, Reviews & Shell UI", categories: ["review-ui"] },
   "integration-browser": { title: "Integration · Browser UI", categories: ["model-ui", "review-ui"] },
@@ -121,6 +122,7 @@ export function selectTests(files, sources, suite = "all") {
     if (suite === "e2e") return isE2ETest(file);
     if (suite === "integration") return isIntegrationTest(file);
     if (suite === "platform") return isIntegrationTest(file) && isPlatformTest(file, sources[file]);
+    if (suite === "integration-portable") return isIntegrationTest(file) && !isPlatformTest(file, sources[file]);
     if (suite.startsWith("platform-")) return isIntegrationTest(file) && platformGroup(file, sources[file]) === suite.slice(9);
     if (suite.startsWith("integration-")) return isIntegrationTest(file) && !isPlatformTest(file, sources[file]) && testSuites[suite].categories.includes(testCategory(file, sources[file]));
     return testSuites[suite].categories.includes(testCategory(file, sources[file]));

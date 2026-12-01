@@ -14,7 +14,7 @@ import { ownedSetup } from "./support/owned-setup.js";
 
 // Journey scope: real View/CLI/config/Store, external TOS service substituted.
 // Official SDK HTTP serialization has separate integration coverage.
-test('View binds ValueStore, independent CLI manages values, CAS conflict fails and View unbind retains cloud data', { timeout: 30000 }, async t => {
+test('View binds ValueStore, independent CLI manages values, CAS conflict fails and View unbind retains cloud data', { timeout: 60000 }, async t => {
   const f = await businessFixture(t), service = useTosService(t), prior = { ...process.env };
   const env = { ...prior, MEMSPHERE_HOME: f.home, UI_TOS_AK: 'fake-ak', UI_TOS_SK: 'fake-sk' };
   let server: ReturnType<typeof createViewServer> | undefined;
@@ -55,6 +55,13 @@ test('View binds ValueStore, independent CLI manages values, CAS conflict fails 
     }));
     const origin = `http://127.0.0.1:${(ownedServer.address() as import('node:net').AddressInfo).port}`;
     const page = await setup.acquire(() => ownedBrowser.newPage({ viewport: { width: 1200, height: 900 } }));
+    setup.check();
+    // The first navigation of a cold, in-process View server loads and evaluates
+    // its modules. Bound that warm-up once; every journey action below keeps the
+    // 5s budget, which is not meant to absorb cold start on a loaded runner.
+    await page.goto(`${origin}/projects/test-project/settings/stores`, { timeout: 20000 });
+    await page.getByRole('button', { name: '新增 TOS Store', exact: true }).waitFor({ timeout: 20000 });
+    await page.waitForLoadState('networkidle', { timeout: 20000 });
     setup.check(); page.setDefaultTimeout(5000);
     const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
     const run = async (args: string[]) => { setup.check(); const work = invokeCliModule(['--project', 'test-project', 'data', ...args, '--output', 'json'], f.cwd, env, 'memsphere', t.signal); pendingCli = work; const result = await work; setup.check(); return JSON.parse(result.stdout); };

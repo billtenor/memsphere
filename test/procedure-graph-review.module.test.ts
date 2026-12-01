@@ -140,3 +140,27 @@ test("graph worker enrollment and rewind use supplied lifecycle observations wit
   assert.deepEqual(workers.stopped[0].identity, identity);
   assert.equal((await f.service.findRun(f.result.snapshot.run.id))!.frames![0].graphFrame.pendingRewind, undefined);
 });
+
+test("on an untracked platform the worker records no process evidence and rewind does not wait for it", async t => {
+  const f = await fixture(t, true), { workers } = f;
+  workers.platform = "win32";
+  const captured: number[] = [];
+  workers.captureGroup = async group => { captured.push(group); return []; };
+  workers.stop = async () => { throw new Error("an untracked platform must not wait for process evidence"); };
+  const claimed = (await reviews.claimArtifactReviewAgentAssignment({ ...f.input, workerPid: workers.pid }))!;
+  const runId = f.result.snapshot.run.id;
+  // The Provider snapshot is a no-op: no identity exists to compare against.
+  await f.service.withGraph(g => g.recordReviewProcesses(runId, f.result.step.id, f.input.roundId, "reviewer", claimed.attempt.id, workers.pid, workers.pid + 1));
+  let attempt = (await f.service.snapshot(runId)).reviews.find(review => review.reviewer.actorId === "reviewer")!.attempts!.at(-1)!;
+  assert.equal(attempt.workerPid, workers.pid);
+  assert.equal(attempt.workerIdentity, undefined);
+  assert.equal(attempt.workerMembers, undefined);
+
+  await f.service.withGraph(g => g.rewind(runId, f.result.step.id, "replace"));
+  const after = await f.service.snapshot(runId);
+  assert.equal(after.run.frames![0].graphFrame.pendingRewind, undefined, "rewind completes without process evidence");
+  assert.deepEqual(captured, [], "no process group is observed");
+  attempt = after.reviews.find(review => review.reviewer.actorId === "reviewer")!.attempts!.at(-1)!;
+  assert.equal(attempt.completion?.kind, "cancelled", "the stale attempt is cancelled in the Store");
+  await assert.rejects(reviews.assertArtifactReviewAgentAttemptRunning({ ...f.input, attemptId: claimed.attempt.id }), { code: "REVIEW_CONFLICT" });
+});

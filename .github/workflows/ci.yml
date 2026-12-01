@@ -144,7 +144,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.integration_matrix) }}
     env:
-      CI_TEST_RESULTS: ci-results/${{ matrix.os }}-${{ matrix.suite }}.json
+      CI_TEST_RESULTS: ci-results/${{ matrix.os }}-${{ matrix.suite }}-${{ matrix.shardIndex }}.json
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -158,12 +158,12 @@ jobs:
       - name: Install Playwright Chromium
         if: matrix.browser
         run: npx playwright install chromium
-      - run: npm run test:ci -- --suite=${{ matrix.suite }}
+      - run: npm run test:ci -- --suite=${{ matrix.suite }} --shard=${{ matrix.shardIndex }}/${{ matrix.shardCount }}
       - name: Preserve test timings
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: timings-${{ matrix.os }}-${{ matrix.suite }}
+          name: timings-${{ matrix.os }}-${{ matrix.suite }}-${{ matrix.shardIndex }}
           path: ci-results
           if-no-files-found: error
 

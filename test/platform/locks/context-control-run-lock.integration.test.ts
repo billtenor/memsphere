@@ -360,9 +360,13 @@ test("report preserves Artifact and Step CAS conflicts and recovers a durable su
   }
 });
 
-test("independent exploration record writes complete while the same Run lock is held", { timeout: 5000 }, async t => {
+test("independent exploration record writes complete while the same Run lock is held", { timeout: 15_000 }, async t => {
   const { root } = preparedFixture(t);
   const service = preparedFixture(t).service;
+  // The 1 s production budget is a latency bound, not the contract under test: a slow
+  // Windows runner can exceed it without any lock wait. A write blocked on the held
+  // Run lock never finishes, so it still fails here, at the budget or the test timeout.
+  service.readAccountingBudgetMs = 10_000;
   const run = await service.start("records");
   const submitted = await service.report(run.id, { name: "source", content: textContent("body") });
   const drafts = await Promise.all([service.createArtifact(run.id, { name: "a" }), service.createArtifact(run.id, { name: "b" })]);
