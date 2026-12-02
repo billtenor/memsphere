@@ -1,11 +1,10 @@
-// @integration-platform: native — real CLI process interoperates with the View API and published Memory.
 import assert from "node:assert/strict";
 import {execFile} from "node:child_process";
 import {promisify} from "node:util";
 import {readFile,writeFile} from "node:fs/promises";
 import {join,resolve} from "node:path";
 import test from "node:test";
-import {appSettingsServer} from "../../helpers/app-settings.js";
+import {appSettingsServer} from "./helpers/app-settings.js";
 const execute=promisify(execFile);
 
 test("CLI show reads View-saved revisions and Store bindings; CLI configure updates the same App",async t=>{

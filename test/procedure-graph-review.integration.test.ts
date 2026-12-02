@@ -1,4 +1,3 @@
-// @integration-platform: native — verifies real filesystem, process or build-adapter behavior.
 import { currentReviewNode } from "../src/review-nodes.js";
 
 import assert from "node:assert/strict";

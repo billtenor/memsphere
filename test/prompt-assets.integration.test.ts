@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { renderPrompt, validatePromptAssets } from "../../../src/prompts/renderer.js";
+import { renderPrompt, validatePromptAssets } from "../src/prompts/renderer.js";
 
 test("filesystem prompt adapter loads all bundled templates and locale partials", () => {
   validatePromptAssets();

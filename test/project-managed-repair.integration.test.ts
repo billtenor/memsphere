@@ -1,19 +1,19 @@
 
-import { managedProjectFixture } from "../../helpers/project.js";
+import { managedProjectFixture } from "./helpers/project.js";
 import assert from "node:assert/strict";
 import { access, chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import test from "node:test";
-import { projectMountCommand, prepareManagedSystemMemoryChange, projectRepairCommand } from "../../../src/commands/project.js";
-import { runGit } from "../../../src/git.js";
-import { readProjectRegistry } from "../../../src/project/registry.js";
+import { projectMountCommand, prepareManagedSystemMemoryChange, projectRepairCommand } from "../src/commands/project.js";
+import { runGit } from "../src/git.js";
+import { readProjectRegistry } from "../src/project/registry.js";
 
-import { currentMemorySyntax } from "../../../src/memory/syntax.js";
-import { withCurrentMemorySyntax } from "../../helpers/memory.js";
+import { currentMemorySyntax } from "../src/memory/syntax.js";
+import { withCurrentMemorySyntax } from "./helpers/memory.js";
 
-import { bundledSystemMemoryRoot, readReservedMemoryManifest } from "../../../src/reserved/store.js";
-import { editMemories, memoryChangeSetSchema, publishMemoryChange, validateMemoryChange, type MemoryChangeSet } from "../../../src/memory/changeset.js";
+import { bundledSystemMemoryRoot, readReservedMemoryManifest } from "../src/reserved/store.js";
+import { editMemories, memoryChangeSetSchema, publishMemoryChange, validateMemoryChange, type MemoryChangeSet } from "../src/memory/changeset.js";
 
 async function readOnlyNewChange(
   projectRoot: string,

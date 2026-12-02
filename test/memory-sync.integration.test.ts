@@ -5,14 +5,14 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { withMemoryWriteAccess } from "../../../src/memory/write-access.js";
-import { memorySyncPublishCommand } from "../../../src/commands/memory.js";
-import { projectCloneCommand } from "../../../src/commands/project.js";
-import { editMemories, publishMemoryChange, syncMemory, validateMemoryChange } from "../../../src/memory/changeset.js";
-import { gitOutput, runGit } from "../../../src/git.js";
-import { withFileLock } from "../../../src/persistence.js";
-import { readProjectRegistry } from "../../../src/project/registry.js";
-import { withCurrentMemorySyntax } from "../../helpers/memory.js";
+import { withMemoryWriteAccess } from "../src/memory/write-access.js";
+import { memorySyncPublishCommand } from "../src/commands/memory.js";
+import { projectCloneCommand } from "../src/commands/project.js";
+import { editMemories, publishMemoryChange, syncMemory, validateMemoryChange } from "../src/memory/changeset.js";
+import { gitOutput, runGit } from "../src/git.js";
+import { withFileLock } from "../src/persistence.js";
+import { readProjectRegistry } from "../src/project/registry.js";
+import { withCurrentMemorySyntax } from "./helpers/memory.js";
 
 test("Memory sync creates merge commits and isolates conflicts in a Sync ChangeSet", async () => {
   const fixture = await mkdtemp(join(tmpdir(), "memsphere-sync-"));
@@ -96,7 +96,7 @@ test("Memory sync creates merge commits and isolates conflicts in a Sync ChangeS
     await withMemoryWriteAccess(memoryRoot, async () => {
       await assert.rejects(syncMemory(), { code: "MEMORY_PUBLISH_BUSY" });
     });
-    const entry = fileURLToPath(new URL("../../../dist/cli.js", import.meta.url));
+    const entry = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
     const preload = join(fixture, "fail-stdout.mjs");
     await writeFile(preload, 'process.stdout.write = (_chunk, callback) => { setImmediate(() => callback(new Error("closed"))); return false; };');
     function call(args: string[], failOutput = false) {

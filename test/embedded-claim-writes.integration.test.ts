@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { claimMemoryChange, readMemoryChange } from "../../../src/memory/changeset.js";
-import { EmbeddedClaimWriteError } from "../../../src/memory/embedded-claim.js";
-import { concept, fixture, claimFixture } from "../../helpers/embedded-continuation.js";
+import { claimMemoryChange, readMemoryChange } from "../src/memory/changeset.js";
+import { EmbeddedClaimWriteError } from "../src/memory/embedded-claim.js";
+import { concept, fixture, claimFixture } from "./helpers/embedded-continuation.js";
 
 test("claim preflights every file and refuses conflicts before writing the first target", async () => fixture(async f => claimFixture(f, async (id, root) => {
   await writeFile(join(root, "memory/concepts/second.yaml"), concept("User", "second"));

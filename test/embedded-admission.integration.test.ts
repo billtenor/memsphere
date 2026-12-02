@@ -4,9 +4,9 @@ import { join } from "node:path";
 import test from "node:test";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { runGit } from "../../../src/git.js";
-import { readMemoryChange, validateMemoryChange, withMemoryChangeDetailSnapshot } from "../../../src/memory/changeset.js";
-import { concept, fixture } from "../../helpers/embedded-continuation.js";
+import { runGit } from "../src/git.js";
+import { readMemoryChange, validateMemoryChange, withMemoryChangeDetailSnapshot } from "../src/memory/changeset.js";
+import { concept, fixture } from "./helpers/embedded-continuation.js";
 
 for (const mutation of ["head", "master", "branch", "body", "untracked", "attributes"] as const) {
   test(`prepared candidate refuses changed ${mutation} without publishing mixed evidence`, async () => fixture(async f => {
@@ -66,7 +66,7 @@ test("process exit before publication leaves the old checkpoint and the next pro
   const metadata = join(f.changes, first.changeId, "change.json"), before = await readFile(metadata, "utf8");
   await writeFile(join(f.memory, "concepts/example.yaml"), concept("Next"));
   const worker = join(f.home, "before-publication.mts");
-  await writeFile(worker, `import {validateMemoryChange} from ${JSON.stringify(new URL("../../../src/memory/changeset.ts", import.meta.url).href)};
+  await writeFile(worker, `import {validateMemoryChange} from ${JSON.stringify(new URL("../src/memory/changeset.ts", import.meta.url).href)};
     await validateMemoryChange(${JSON.stringify(first.changeId)},{onPrepared:async()=>{process.exit(23)}});`);
   await assert.rejects(promisify(execFile)(process.execPath, ["--import", import.meta.resolve("tsx"), worker], { cwd: f.linked, env: process.env }), { code: 23 });
   assert.equal(await readFile(metadata, "utf8"), before);

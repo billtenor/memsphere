@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { assertReportExecutionCapability, reportExecutionProbeRelativePath } from "../../../src/report-execution.js";
+import { assertReportExecutionCapability, reportExecutionProbeRelativePath } from "../src/report-execution.js";
 
 test("Report execution capability reuses one stable probe file", async () => {
   const root = await mkdtemp(join(tmpdir(), "memsphere-report-probe-"));

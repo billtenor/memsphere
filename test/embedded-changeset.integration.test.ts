@@ -6,14 +6,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { projectCreateCommand } from "../../../src/commands/project.js";
+import { projectCreateCommand } from "../src/commands/project.js";
 
-import { runGit } from "../../../src/git.js";
+import { runGit } from "../src/git.js";
 
 
-import { validateMemoryChange, withMemoryChangePreview } from "../../../src/memory/changeset.js";
-import { readProjectRegistry } from "../../../src/project/registry.js";
-import { currentMemorySyntax } from "../../../src/memory/syntax.js";
+import { validateMemoryChange, withMemoryChangePreview } from "../src/memory/changeset.js";
+import { readProjectRegistry } from "../src/project/registry.js";
+import { currentMemorySyntax } from "../src/memory/syntax.js";
 
 test("Embedded validation supports a Memory root equal to the Git worktree root", async () => {
   const fixture = await mkdtemp(join(tmpdir(), "memsphere-embedded-root-change-"));

@@ -13,7 +13,7 @@ PR 和手动运行的缺省选择为 default；显式选择 full 或向 master �
 | `*.system.test.ts` | 不运行 | Linux、macOS、Windows |
 | `*.e2e.test.ts` | 不运行 | 有实际用例时在 Linux、macOS、Windows 运行 |
 
-理论模型包含 unit、module、integration、system、e2e 五层；当前建设前四层，e2e 尚无独立套件，也不新增占位作业。已建设的四层使用独立 CI job。OS 契约位于 `test/platform/`、`test/ci/platform/`，或在文件头声明 `// @integration-platform: native`。声明依据是被测契约，不能只因 fixture 使用文件或进程就扩大平台覆盖。测试文件按职责组织（进程、跨进程锁、文件系统、Git/worktree、Memory 发布、升级、Context/Review、产物归档和模型存储）；CI 作业按执行策略（平台、profile、时限）分组：macOS 的 OS 契约集成作为一组分 2 片、普通集成（仅 full）作为一组；Linux 的全部集成作为一组分 14 片；Windows 在测量分片均衡前仍每个职责一个作业（见 `ci-plan.mjs` 的 `shardedIntegration`）。每个文件在适用平台仅执行一次。
+理论模型包含 unit、module、integration、system、e2e 五层；当前建设前四层，e2e 尚无独立套件，也不新增占位作业。已建设的四层使用独立 CI job。OS 契约只由位置声明：集成文件位于 `test/platform/` 或 `test/ci/platform/` 下才在三个系统运行，没有其他声明方式。放进这些目录的依据是被测契约本身存在操作系统差异（路径、链接、权限、锁、进程、文件替换语义等），不能只因 fixture 使用文件、Git 或进程就扩大平台覆盖；混合文件按用例拆分。测试文件按职责组织（进程、跨进程锁、文件系统、Git/worktree、Memory 发布、回溯和 CLI 会话）；CI 作业按执行策略（平台、profile、时限）分组：macOS 的 OS 契约集成作为一组（1 片）、普通集成（仅 full）作为一组；Linux 的全部集成作为一组分 14 片；Windows 在测量分片均衡前仍每个职责一个作业（见 `ci-plan.mjs` 的 `shardedIntegration`）。每个文件在适用平台仅执行一次。
 
 系统层包含产品 API、浏览器、真实命令树和完整后台服务功能验证；即使文件位于 platform 目录，也不会进入集成矩阵。Windows 打包 CLI/Shell 冒烟同属系统层，单独运行并测量。这些作业仅在 full 执行。单台 runner 的 CPU 数固定，系统层按平台拆成多个分片作业（Linux 3、macOS 2、Windows 4，见 `ci-plan.mjs` 的 `systemShards`）：对排序后的选集轮转分配，每个文件在每个平台恰好执行一次，各分片文件数最多相差一个，不依据耗时表；只有含浏览器用例的分片安装 Chromium。分片数依据各平台相对成本和账号并发上限（macOS 名额最少）设定。系统层不与集成职责分组合并；full 也自动发现实际的端到端文件，每个平台为该层单独生成作业，当前没有用例时不生成。完整 full 汇总必须确认全部已建设层级及 Windows 打包作业成功。
 

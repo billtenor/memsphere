@@ -1,11 +1,10 @@
-// @integration-platform: native — verifies real filesystem, process or build-adapter behavior.
 import assert from "node:assert/strict";
 import test from "node:test";
 
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { discoverTestFiles } from "../../scripts/ci/test-plan.mjs";
+import { discoverTestFiles } from "../../../../scripts/ci/test-plan.mjs";
 
 test("test discovery retains root tests and recursively includes CI subdirectories", async t => {
   const directory = await mkdtemp(join(tmpdir(), "memsphere-test-discovery-"));

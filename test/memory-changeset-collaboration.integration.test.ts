@@ -1,14 +1,14 @@
-import { invokeCliModule } from "../../helpers/cli-module.js";
-import { managedProjectFixture } from "../../helpers/project.js";
+import { invokeCliModule } from "./helpers/cli-module.js";
+import { managedProjectFixture } from "./helpers/project.js";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { projectCreateCommand } from "../../../src/commands/project.js";
-import { runGit } from "../../../src/git.js";
-import { currentMemorySyntax } from "../../../src/memory/syntax.js";
-import { abandonMemoryChange, addMemoryChangeScope, archiveMemoryChange, claimMemoryChange, createMemoryChangeComment, createViewMemoryChange, deleteMemoryChangeComment, editMemories, finishMemoryChange, publishMemoryChange, readMemoryChange, updateMemoryChangeComment, withMemoryChangeDetailSnapshot } from "../../../src/memory/changeset.js";
+import { projectCreateCommand } from "../src/commands/project.js";
+import { runGit } from "../src/git.js";
+import { currentMemorySyntax } from "../src/memory/syntax.js";
+import { abandonMemoryChange, addMemoryChangeScope, archiveMemoryChange, claimMemoryChange, createMemoryChangeComment, createViewMemoryChange, deleteMemoryChangeComment, editMemories, finishMemoryChange, publishMemoryChange, readMemoryChange, updateMemoryChangeComment, withMemoryChangeDetailSnapshot } from "../src/memory/changeset.js";
 
 test("View ChangeSet records attribution and drives flat Comment claim lifecycle", async () => {
   const fixture = await mkdtemp(join(tmpdir(), "memsphere-view-change-"));

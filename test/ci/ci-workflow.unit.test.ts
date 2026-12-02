@@ -84,12 +84,13 @@ test('module jobs run the full second layer on every OS, and full evidence requi
 test('default excludes system and end-to-end tests while full runs every file once per OS', () => {
   assert.throws(()=>createCiPlan('default',[...files,'unclassified.test.ts'],{...sources,'unclassified.test.ts':''}),/explicit layer suffix/);
   const systemFiles=['browser.system.test.ts','platform/process/cli.system.test.ts'];
-  const rootNative='model-storage.integration.test.ts';
-  const discovered=[...files,...systemFiles.slice(1),rootNative];
-  const texts={...sources,'platform/process/cli.system.test.ts':'', [rootNative]:'// @integration-platform: native'};
+  // OS contracts are declared only by location; a header comment outside platform/ has no effect.
+  const rootHeader='model-storage.integration.test.ts';
+  const discovered=[...files,...systemFiles.slice(1),rootHeader];
+  const texts={...sources,'platform/process/cli.system.test.ts':'', [rootHeader]:'// @integration-platform: native'};
   for(const profile of ['default','full'])for(const os of systems){
     const assigned=createCiPlan(profile,discovered,texts).include.filter(row=>row.os===os).flatMap(row=>rowTests(discovered,texts,row));
-    assert(assigned.includes(rootNative));
+    assert.equal(assigned.includes(rootHeader),profile==='full'||os==='ubuntu-24.04',`${profile} ${os}: portable integration placement`);
     for(const file of [...systemFiles,'journey.e2e.test.ts'])assert.equal(assigned.filter(f=>f===file).length,profile==='full'?1:0);
   }
   assert.deepEqual(selectTests(discovered,texts,'system').sort(),systemFiles.sort());
@@ -210,7 +211,7 @@ test('macOS and Linux integration run as policy groups in shards while Windows k
     const contract = mac.filter(row => row.suite === 'platform');
     assert.equal(contract.length, shardedIntegration['macos-latest'].platform, `${profile}: OS-contract shards`);
     assert.deepEqual(contract.flatMap(row => rowTests(discovered, texts, row)).sort(), [...native].sort(), `${profile}: each OS contract runs once on macOS`);
-    for (const row of contract) { assert.equal(row.timeoutMinutes, 5, 'OS contracts also run in default and keep its deadline'); assert.match(row.title, /^Platform integration \d\/\d$/); }
+    for (const row of contract) { assert.equal(row.timeoutMinutes, 5, 'OS contracts also run in default and keep its deadline'); assert.match(row.title, /^Platform integration( \d\/\d)?$/); }
     const portableRows = mac.filter(row => row.suite === 'integration-portable');
     if (profile === 'default') assert.equal(portableRows.length, 0, 'portable integration stays Linux-only in default');
     else {

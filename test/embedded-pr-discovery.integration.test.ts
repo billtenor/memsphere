@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { runGit } from "../../../src/git.js";
-import { validateMemoryChange } from "../../../src/memory/changeset.js";
-import { createGhTransport, discoverPullRequests } from "../../../src/memory/embedded-context.js";
-import { EmbeddedChangeAmbiguityError } from "../../../src/memory/embedded-bindings.js";
-import { concept, fixture, ghFixture } from "../../helpers/embedded-continuation.js";
+import { runGit } from "../src/git.js";
+import { validateMemoryChange } from "../src/memory/changeset.js";
+import { createGhTransport, discoverPullRequests } from "../src/memory/embedded-context.js";
+import { EmbeddedChangeAmbiguityError } from "../src/memory/embedded-bindings.js";
+import { concept, fixture, ghFixture } from "./helpers/embedded-continuation.js";
 
 test("real gh process discovers later-page PR and supplements the detached/branch record", async () => fixture(async f => {
   await writeFile(join(f.memory, "concepts/example.yaml"), concept("Change"));

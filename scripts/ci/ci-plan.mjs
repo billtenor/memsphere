@@ -12,7 +12,7 @@ export function ciProfile(event, input = "default") {
 
 const systems = ["ubuntu-24.04", "macos-latest", "windows-latest"];
 const portableSuites = ["integration-model-ui", "integration-review-ui", "integration-cli", "integration-memory-and-projects", "integration-runtime-core"];
-const nativeSuites = ["platform-process", "platform-locks", "platform-cli", "platform-rewind", "platform-filesystem", "platform-git", "platform-memory-publication", "platform-upgrade", "platform-context", "platform-artifacts", "platform-models"];
+const nativeSuites = ["platform-process", "platform-locks", "platform-cli", "platform-rewind", "platform-filesystem", "platform-git", "platform-memory-publication"];
 /**
  * One runner has a fixed CPU count, so the system layer is split across runners.
  * Counts follow each platform's relative cost and the account's concurrent-job
@@ -30,7 +30,7 @@ export const systemShards = { "ubuntu-24.04": 3, "macos-latest": 2, "windows-lat
  * Windows keeps its per-responsibility jobs until its shard balance is measured.
  */
 export const shardedIntegration = {
-  "macos-latest": { platform: 3, "integration-portable": 1 },
+  "macos-latest": { platform: 1, "integration-portable": 1 },
   "ubuntu-24.04": { integration: 14 }
 };
 const defaultIntegration = { "macos-latest": ["platform"], "ubuntu-24.04": ["integration"] };
@@ -68,7 +68,7 @@ export function createCiPlan(profile, files, sources) {
   for (const os of systems) {
     const runsPackagedTests = profile === "full" && os === "windows-latest";
     const expected = files.filter(file => isWindowsPackageSmokeTest(file) ? runsPackagedTests
-      : profile === "full" || (!isSystemTest(file) && !isE2ETest(file) && (os === "ubuntu-24.04" || isUnitTest(file) || isModuleTest(file) || isPlatformTest(file, sources[file])))).sort();
+      : profile === "full" || (!isSystemTest(file) && !isE2ETest(file) && (os === "ubuntu-24.04" || isUnitTest(file) || isModuleTest(file) || isPlatformTest(file)))).sort();
     const assigned = include.filter(row => row.os === os).flatMap(row => rowTests(files, sources, row));
     if (runsPackagedTests) assigned.push(...packagedTests);
     assigned.sort();

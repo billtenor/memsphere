@@ -1,10 +1,9 @@
-// @integration-platform: native — verifies real filesystem, process or build-adapter behavior.
 import assert from "node:assert/strict";
 import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { atomicReplaceDirectoryWithCommit } from "../src/persistence.js";
+import { atomicReplaceDirectoryWithCommit } from "../../../src/persistence.js";
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

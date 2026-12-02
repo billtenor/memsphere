@@ -3,14 +3,14 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { Config } from "../../../src/data/api/config.js";
-import type { ModelRuntime } from "../../../src/data/api/model-runtime.js";
-import type { ValueStore } from "../../../src/data/api/value-store.js";
-import { FILESYSTEM_JSON_METADATA_DIRECTORY, FilesystemJsonValueStoreFactory } from "../../../src/data/extensions/filesystem-json-valuestore/index.js";
-import { JSON_SCHEMA_DRAFT_07, JsonSchemaModelRuntimeFactory } from "../../../src/data/extensions/json-schema/index.js";
-import { bytesContent } from "../../../src/data/extensions/shared/payload.js";
-import { withRecordLock } from "../../../src/data/extensions/shared/filesystem.js";
-import { createPlainRuntime } from "../../../src/data/extensions/shared/reflection.js";
+import { Config } from "../src/data/api/config.js";
+import type { ModelRuntime } from "../src/data/api/model-runtime.js";
+import type { ValueStore } from "../src/data/api/value-store.js";
+import { FILESYSTEM_JSON_METADATA_DIRECTORY, FilesystemJsonValueStoreFactory } from "../src/data/extensions/filesystem-json-valuestore/index.js";
+import { JSON_SCHEMA_DRAFT_07, JsonSchemaModelRuntimeFactory } from "../src/data/extensions/json-schema/index.js";
+import { bytesContent } from "../src/data/extensions/shared/payload.js";
+import { withRecordLock } from "../src/data/extensions/shared/filesystem.js";
+import { createPlainRuntime } from "../src/data/extensions/shared/reflection.js";
 
 test("hierarchical ValueStore IDs preserve full paths, CAS and deleted revisions independently", async () => {
   await withStore(async (store, directory, runtime) => {

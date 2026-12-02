@@ -1,17 +1,17 @@
-import { managedProjectFixture } from "../../helpers/project.js";
+import { managedProjectFixture } from "./helpers/project.js";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { runStartCommand } from "../../../src/commands/run.js";
-import { createMemoryCommandCatalog } from "../../../src/commands/memory.js";
-import { projectCreateCommand } from "../../../src/commands/project.js";
-import { runGit } from "../../../src/git.js";
-import { abandonMemoryChange, editMemories, validateMemoryChange } from "../../../src/memory/changeset.js";
-import { currentMemorySyntax } from "../../../src/memory/syntax.js";
-import { readProjectRegistry } from "../../../src/project/registry.js";
-import { listRuns } from "../../../src/run/store.js";
+import { runStartCommand } from "../src/commands/run.js";
+import { createMemoryCommandCatalog } from "../src/commands/memory.js";
+import { projectCreateCommand } from "../src/commands/project.js";
+import { runGit } from "../src/git.js";
+import { abandonMemoryChange, editMemories, validateMemoryChange } from "../src/memory/changeset.js";
+import { currentMemorySyntax } from "../src/memory/syntax.js";
+import { readProjectRegistry } from "../src/project/registry.js";
+import { listRuns } from "../src/run/store.js";
 
 const procedure = (instruction: string) => `!procedure
 syntax: ${currentMemorySyntax}

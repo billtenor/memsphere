@@ -3,13 +3,13 @@ import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { updateProjectRegistry } from "../../../src/project/registry.js";
-import { resolveWorkspaceIdentity } from "../../../src/project/workspace.js";
-import { gitOutput, runGit } from "../../../src/git.js";
-import { resolveProjectContext } from "../../../src/project/resolver.js";
-import { currentMemorySyntax } from "../../../src/memory/syntax.js";
-import * as changes from "../../../src/memory/changeset.js";
-import { systemMemoryRemovalDigest } from "../../../src/reserved/store.js";
+import { updateProjectRegistry } from "../src/project/registry.js";
+import { resolveWorkspaceIdentity } from "../src/project/workspace.js";
+import { gitOutput, runGit } from "../src/git.js";
+import { resolveProjectContext } from "../src/project/resolver.js";
+import { currentMemorySyntax } from "../src/memory/syntax.js";
+import * as changes from "../src/memory/changeset.js";
+import { systemMemoryRemovalDigest } from "../src/reserved/store.js";
 
 const reference = "concepts/shared";
 const path = "concepts/shared.yaml";

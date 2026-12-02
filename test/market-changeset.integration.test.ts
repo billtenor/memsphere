@@ -1,15 +1,15 @@
-import { managedProjectFixture } from "../../helpers/project.js";
+import { managedProjectFixture } from "./helpers/project.js";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { projectCreateCommand } from "../../../src/commands/project.js";
-import { gitOutput, runGit } from "../../../src/git.js";
-import { planMemoryMarketImport } from "../../../src/market/store.js";
-import { claimMemoryChange, createMarketMemoryChange, finishMemoryChange, publishMemoryChange, readMemoryChange, validateMemoryChange, withMemoryChangeDetailSnapshot } from "../../../src/memory/changeset.js";
-import { memoryKinds } from "../../../src/memory/kinds.js";
-import { readProjectRegistry } from "../../../src/project/registry.js";
+import { projectCreateCommand } from "../src/commands/project.js";
+import { gitOutput, runGit } from "../src/git.js";
+import { planMemoryMarketImport } from "../src/market/store.js";
+import { claimMemoryChange, createMarketMemoryChange, finishMemoryChange, publishMemoryChange, readMemoryChange, validateMemoryChange, withMemoryChangeDetailSnapshot } from "../src/memory/changeset.js";
+import { memoryKinds } from "../src/memory/kinds.js";
+import { readProjectRegistry } from "../src/project/registry.js";
 
 type Environment = {
   cwd: string;

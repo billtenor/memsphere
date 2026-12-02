@@ -1,18 +1,18 @@
-import { withMemoryWriteAccess } from "../../../src/memory/write-access.js";
-import { withFileLock } from "../../../src/persistence.js";
-import { managedProjectFixture } from "../../helpers/project.js";
+import { withMemoryWriteAccess } from "../src/memory/write-access.js";
+import { withFileLock } from "../src/persistence.js";
+import { managedProjectFixture } from "./helpers/project.js";
 import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { gitOutput, runGit } from "../../../src/git.js";
-import { checkpointWorkspaceChanges, editMemories, failMemoryChange, listMemoryChanges, listMemoryChangesBestEffort, MemoryChangeIntegrityError, memoryChangeSetSchema, publishMemoryChange, readMemoryChange, recoverMemory, renameMemory, resumeMemoryChange, validateMemoryChange } from "../../../src/memory/changeset.js";
-import { readProjectRegistry } from "../../../src/project/registry.js";
-import { DefaultMemoryCatalog, MemoryFrozenError } from "../../../src/memory/catalog.js";
-import { ProjectMemoryProvider } from "../../../src/memory/project-provider.js";
-import { serializeMemoryYaml } from "../../../src/memory/serializer.js";
-import { readMemoryFile } from "../../../src/memory/store.js";
+import { gitOutput, runGit } from "../src/git.js";
+import { checkpointWorkspaceChanges, editMemories, failMemoryChange, listMemoryChanges, listMemoryChangesBestEffort, MemoryChangeIntegrityError, memoryChangeSetSchema, publishMemoryChange, readMemoryChange, recoverMemory, renameMemory, resumeMemoryChange, validateMemoryChange } from "../src/memory/changeset.js";
+import { readProjectRegistry } from "../src/project/registry.js";
+import { DefaultMemoryCatalog, MemoryFrozenError } from "../src/memory/catalog.js";
+import { ProjectMemoryProvider } from "../src/memory/project-provider.js";
+import { serializeMemoryYaml } from "../src/memory/serializer.js";
+import { readMemoryFile } from "../src/memory/store.js";
 
 test("Managed ChangeSet publishes atomically and enforces target CAS", async () => {
   const fixture = await mkdtemp(join(tmpdir(), "memsphere-changeset-"));

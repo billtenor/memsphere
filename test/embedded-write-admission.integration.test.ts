@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { claimMemoryChange, createMarketMemoryChange, publishMemoryChange, validateMemoryChange } from "../../../src/memory/changeset.js";
-import { concept, fixture, claimFixture } from "../../helpers/embedded-continuation.js";
+import { claimMemoryChange, createMarketMemoryChange, publishMemoryChange, validateMemoryChange } from "../src/memory/changeset.js";
+import { concept, fixture, claimFixture } from "./helpers/embedded-continuation.js";
 
 function writeBoundary() {
   let enter!: () => void, release!: () => void;

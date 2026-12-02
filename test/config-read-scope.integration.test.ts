@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { readConfig } from '../../../src/config.js';
-import { withConfigReadScope } from '../../../src/config-read-scope.js';
-import { runGit } from '../../../src/git.js';
-import { businessFixture } from '../../helpers/business-data.js';
+import { readConfig } from '../src/config.js';
+import { withConfigReadScope } from '../src/config-read-scope.js';
+import { runGit } from '../src/git.js';
+import { businessFixture } from './helpers/business-data.js';
 
 test('Embedded command configuration resolves real Git identity once and refreshes on the next command', async t => {
   const f = await businessFixture(t, {});

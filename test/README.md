@@ -21,4 +21,4 @@
 - `npm test` 和执行器默认的 `regression` 范围包含前三层，不运行系统测试。`--suite=all` 仅用于显式选择包括系统在内的全部文件。
 - CI 各层独立执行。default 的单元、模块及适用集成作业限时五分钟；full 运行相同作业时仍为五分钟。full 额外运行的 macOS/Windows 普通集成、三个平台的系统/端到端及独立 Windows 打包 Shell 作业限时三十分钟。default 不运行系统/端到端和打包作业；full 汇总要求全部适用层级成功。
 
-OS 契约集成在 `platform/` 中，或通过文件头 `// @integration-platform: native` 显式声明；业务职责决定作业分组。default/full 都在 Linux、macOS、Windows 各运行一次，平台专有用例保留 skip。普通集成 default 在 Linux、full 在三个系统运行。CI 校验每个应跑文件在各适用系统恰好分配一次，并拒绝缺少层级标记的新文件。
+OS 契约集成只放在 `platform/`（CI 执行器自身的放在 `ci/platform/`），没有文件头等其他声明方式；只有被测契约本身存在操作系统差异时才放进去，混合文件按用例拆分。子目录决定 Windows 作业分组。default/full 都在 Linux、macOS、Windows 各运行一次，平台专有用例保留 skip。普通集成 default 在 Linux、full 在三个系统运行。CI 校验每个应跑文件在各适用系统恰好分配一次，并拒绝缺少层级标记的新文件。

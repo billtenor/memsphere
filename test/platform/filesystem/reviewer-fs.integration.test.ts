@@ -1,11 +1,10 @@
-// @integration-platform: native — ACP filesystem adapter checks real file and symlink identity.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, mkdir, writeFile, readFile, symlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runAgentReviewAcpSession } from "../src/acp/client.js";
-import { authorizeClaudeTool } from "../src/acp/claude-reviewer.js";
+import { runAgentReviewAcpSession } from "../../../src/acp/client.js";
+import { authorizeClaudeTool } from "../../../src/acp/claude-reviewer.js";
 
 test("actual ACP fs/read_text_file rejects direct and symlink escapes", async t => {
  const root=await mkdtemp(join(tmpdir(),'memsphere-review-fs-'));t.after(()=>rm(root,{recursive:true,force:true}));
@@ -13,7 +12,7 @@ test("actual ACP fs/read_text_file rejects direct and symlink escapes", async t 
  const inside=join(workspace,'inside.txt'),outside=join(root,'outside.txt'),link=join(workspace,'link.txt');
  await writeFile(inside,'inside\nsecond line');await writeFile(outside,'OUTSIDE_SECRET');await symlink(outside,link);
  const provider=join(root,'provider.mjs'),results=join(root,'results.json');
- const sdk=new URL('../node_modules/@agentclientprotocol/sdk/dist/acp.js',import.meta.url).href;
+ const sdk=new URL('../../../node_modules/@agentclientprotocol/sdk/dist/acp.js',import.meta.url).href;
  await writeFile(provider,`import * as acp from ${JSON.stringify(sdk)};
  import {Readable,Writable} from 'node:stream';import fs from 'node:fs/promises';
  const app=acp.agent({name:'fs-contract'})
@@ -44,7 +43,7 @@ for (const phase of ['before-open','after-read'] as const) test(`actual ACP read
   if(phase==='after-read'){const read=h.readFile.bind(h);h.readFile=(async(...a:any[])=>{const value=await (read as any)(...a);await replace();return value;}) as typeof h.readFile;}
   return h;
  });syncBuiltinESMExports();t.after(()=>{t.mock.restoreAll();syncBuiltinESMExports();});
- const provider=join(root,'provider.mjs'),results=join(root,'result.json'),sdk=new URL('../node_modules/@agentclientprotocol/sdk/dist/acp.js',import.meta.url).href;
+ const provider=join(root,'provider.mjs'),results=join(root,'result.json'),sdk=new URL('../../../node_modules/@agentclientprotocol/sdk/dist/acp.js',import.meta.url).href;
  await writeFile(provider,`import * as acp from ${JSON.stringify(sdk)};import {Readable,Writable} from 'node:stream';import fs from 'node:fs/promises';
  const app=acp.agent({name:'race'}).onRequest(acp.methods.agent.initialize,()=>({protocolVersion:acp.PROTOCOL_VERSION,agentCapabilities:{},agentInfo:{name:'race',version:'1'}})).onRequest(acp.methods.agent.session.new,()=>({sessionId:'race'})).onRequest(acp.methods.agent.session.prompt,async({params,client})=>{let result;try{result={value:await client.request(acp.methods.client.fs.readTextFile,{sessionId:params.sessionId,path:${JSON.stringify(target)}})};}catch(e){result={error:e.message};}await fs.writeFile(${JSON.stringify(results)},JSON.stringify(result));return {stopReason:'end_turn'};});app.connect(acp.ndJsonStream(Writable.toWeb(process.stdout),Readable.toWeb(process.stdin)));`);
  await runAgentReviewAcpSession({launch:{provider:'test',command:process.execPath,args:[provider],cwd:workspace,env:{...process.env},startupTimeoutMs:10000,idleTimeoutMs:10000,maxRuntimeMs:null,promptVersion:'artifact-review-v3'},workspaceRoot:workspace,prompt:'Read',reminder:'Complete',isSubmitted:async()=>true,onSession:async()=>{}});
