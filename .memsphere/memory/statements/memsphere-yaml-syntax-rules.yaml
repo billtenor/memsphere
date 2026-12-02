@@ -1160,7 +1160,7 @@ sections:
       - 阻塞问题码：legacy_syntax 表示未声明 syntax，需先补 syntax 声明；invalid_flow_input 表示源文件结构或通用字段不合法，附源路径；empty_flow、empty_defines 表示 graph 必需内容缺失；call_unsupported 表示含 graph 不支持的 !call；contract_unmappable 表示产物契约无法用 graph 原生表达；conversion_defect 表示转换器缺陷，修改输入无效，此时不提供重跑动作。
       - 每个提示项附 message 说明含义与处理方法。发布失败的公开错误附失败阶段 stage（inspect、create、write、sync、close、link）与系统错误码 cause；本次临时文件未能删除时另附 temporaryPath；INPUT_UNREADABLE 附系统错误码 cause。回执在发布后无法输出（OUTPUT_RENDER_FAILED）时，savedId 指向的文件已完整写出，直接读取即可核验。
       - 提示码：structural_conversion_only、upstream_reference（逐个 Action 列出直接依赖，正文对非直接上游材料的引用需人工按 graph 方式定位）、condition_boolean_strict、json_number_strict、json_boolean_strict、final_removed、flow_command_reference、store_binding_unchecked、schema_reference_unchecked、review_scope_changed、graph_validation_skipped、already_graph、temporary_file_left。
-      - 所有 !ref（Procedure 与 Action 规则、Artifact schema、内联 Schema 内部）只接受 target，按真实 YAML 标签识别，不接受仿写的 {tag: !ref} mapping。转换器独立实现，不依赖 flow 的解析、校验或执行代码；转换器只检查转换所需的结构，原 flow 因版本规则拒绝但转换后 graph 合法的输入允许转换成功。
+      - 所有 !ref（Procedure 与 Action 规则、Artifact schema、内联 Schema 内部）只接受 target，按真实 YAML 标签识别，普通 mapping 里写一个 tag 字段不算引用。转换器独立实现，不依赖 flow 的解析、校验或执行代码；转换器只检查转换所需的结构，原 flow 因版本规则拒绝但转换后 graph 合法的输入允许转换成功。
   - !statement
     names: [graph 运行回溯]
     asserts:
