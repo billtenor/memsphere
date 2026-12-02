@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
@@ -90,22 +91,28 @@ test("a user StoreSet provides business Stores; typed parameters from every inpu
   fails(await cli(t, f, ["data", "store", "remove", "biz/notes", "--output", "json"]), "STORE_PROVIDED_BY_STORE_SET");
 });
 
-test("project upgrade reports records in the default directories and recovers through the returned --adopt-existing action", async t => {
-  const f = await migratedFixture(t);
-  const run = ok(await cli(t, f, ["run", "start", "--name", "kept", "--output", "json"]));
-  // A pre-StoreSet Project: Runs in the default directories, no configuration entries for them.
-  const config = JSON.parse(await readFile(join(f.root, "config.json"), "utf8"));
+test("project upgrade reports records in the default directories and recovers through the returned --adopt-existing action", { timeout: 60000 }, async t => {
+  // A Project created by the real CLI, so every upgrade stage runs as for users.
+  const f = await businessFixture(t, {});
+  const git = spawnSync("git", ["init", "-q", "-b", "master"], { cwd: f.cwd, encoding: "utf8" });
+  assert.equal(git.status, 0, git.stderr);
+  ok(await cli(t, f, ["project", "create", "up", "--output", "json"]));
+  const up = (args: string[]) => cli(t, f, ["--project", "up", ...args]);
+  const run = ok(await up(["run", "start", "--name", "kept", "--output", "json"]));
+  // Turn it into a pre-StoreSet Project: Runs in the default directories, no configuration entries for them.
+  const configPath = join(f.home, "projects", "up", "config.json");
+  const config = JSON.parse(await readFile(configPath, "utf8"));
   for (const key of ["storeSets", "activeStoreSets", "storeBindings", "lastBindingOperation", "contextControlLocationHistory", "storeSetsMigration"]) delete config[key];
-  await writeFile(join(f.root, "config.json"), JSON.stringify(config));
-  const blocked = await cli(t, f, ["project", "upgrade", "test-project", "--output", "json"]);
+  await writeFile(configPath, JSON.stringify(config));
+  const blocked = await up(["project", "upgrade", "up", "--output", "json"]);
   assert.equal(blocked.code, 1, blocked.stderr);
   const receipt = JSON.parse(blocked.stdout);
   assert.deepEqual(receipt.failure, { stage: "storeBindings", code: "CONTEXT_CONTROL_DEFAULT_NOT_EMPTY" });
   assert.deepEqual(receipt.storeBindings.adoptionRequired, { records: { "context_control/runs": 1 } });
   assert.deepEqual(receipt.nextAction.args.slice(-1), ["--adopt-existing"], "the next step adopts explicitly");
-  const text = await cli(t, f, ["project", "upgrade", "test-project"]);
+  const text = await up(["project", "upgrade", "up"]);
   assert.match(text.stdout, /adoptionRequired/); assert.match(text.stdout, /--adopt-existing/);
   const adopted = ok(await runAction(t, f, receipt.nextAction));
   assert.deepEqual(adopted.storeBindings, { status: "upgraded", case: "zero-binding" });
-  assert.equal(ok(await cli(t, f, ["run", "status", "--run", run.runId, "--output", "json"])).runId, run.runId);
+  assert.equal(ok(await up(["run", "status", "--run", run.runId, "--output", "json"])).runId, run.runId);
 });
