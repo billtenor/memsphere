@@ -13,8 +13,35 @@ import { dispatchArtifactReviewAgents } from "../src/acp/dispatcher.js";
 import { withCurrentMemorySyntax } from "./helpers/memory.js";
 import { reviewConfiguration } from "./helpers/review.js";
 import { runGit } from "../src/git.js";
-import { type AgentReviewProviderLaunch } from "../src/acp/provider.js";
+import { type AgentReviewProviderLaunch, getAgentReviewProvider, type AgentReviewProvider } from "../src/acp/provider.js";
 import { runAgentReviewAcpSession } from "../src/acp/client.js";
+import { runArtifactReviewAgentWorker } from "../src/acp/review-worker.js";
+import { agentActivityRawPath } from "../src/acp/activity.js";
+
+const fakeCli = join(testDirectory, "fixtures", "fake-review-cli.mjs");
+
+const fakeAgentReviewProvider: AgentReviewProvider = {
+  id: "traex",
+  buildLaunch({ actor, workspaceRoot, sessionEnv }) {
+    return {
+      provider: "fake-test-provider",
+      command: actor.agent.command,
+      args: [...actor.agent.args],
+      cwd: workspaceRoot,
+      env: launcherEnv({ MEMSPHERE_HOME: process.env.MEMSPHERE_HOME, ...sessionEnv }),
+      startupTimeoutMs: actor.agent.startupTimeoutMs,
+      idleTimeoutMs: actor.agent.idleTimeoutMs,
+      maxRuntimeMs: actor.agent.maxRuntimeMs,
+      promptVersion: "artifact-review-v1",
+      model: actor.agent.model
+    };
+  }
+};
+
+function resolveFakeProvider(provider: string | undefined): AgentReviewProvider {
+  assert.equal(provider, "traex");
+  return fakeAgentReviewProvider;
+}
 
 function fakeClientLaunch(
   mode: string,
@@ -509,4 +536,93 @@ test("ACP Client separates startup, idle, and maximum runtime timeouts", async (
     isSubmitted: async () => false,
     onSession: async () => undefined
   }), /agent_max_runtime_timeout: total runtime exceeded 100ms/);
+});
+
+test("ACP Agent Reviewer failure is visible and can be requeued explicitly", async () => {
+  await withAgentReviewFixture("no-submit", async ({ configPath, runsRoot, runId }) => {
+    const before = await readRun(runsRoot, runId);
+    const review = currentArtifactReview(before);
+    assert(review);
+    const round = review.rounds[0];
+    const assignment = round.assignments[0];
+
+    await runArtifactReviewAgentWorker({
+      config: configPath,
+      review: review.id,
+      round: round.id,
+      assignment: artifactReviewAssignmentId(assignment),
+      nodeExecutable: process.execPath,
+      cliEntrypoint: fakeCli,
+      providerResolver: resolveFakeProvider
+    });
+
+    const failedRun = await readRun(runsRoot, runId);
+    const failedReview = currentArtifactReview(failedRun);
+    assert(failedReview);
+    const failed = failedReview.rounds[0].assignments[0];
+    assert.equal(failed.status, "failed");
+    assert.equal(failed.attempts?.[0]?.failure?.code, "agent_submission_missing");
+    const rawRecords = (await readFile(agentActivityRawPath({
+      runsRoot,
+      runId,
+      reviewId: review.id,
+      roundId: round.id,
+      assignmentId: artifactReviewAssignmentId(assignment),
+      attemptId: failed.attempts?.[0]?.id ?? ""
+    }), "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { prompt?: { kind: string; text: string } });
+    assert.deepEqual(
+      rawRecords.filter((record) => record.prompt).map((record) => record.prompt?.kind),
+      ["initial", "reminder"]
+    );
+
+    const retried = await retryArtifactReviewAgentAssignment({
+      runsRoot,
+      reviewId: failedReview.id,
+      roundId: failedReview.currentRoundId,
+      actorId: artifactReviewAssignmentId(failed)
+    });
+    assert.equal(retried.assignment.status, "queued");
+    assert.equal(retried.assignment.attempts?.length, 2);
+    assert.equal(retried.attempt.status, "queued");
+  });
+});
+
+test("ACP Agent Reviewer preserves invalid Provider argument failures", async () => {
+  await withAgentReviewFixture("approve", async ({ configPath, runsRoot, runId }) => {
+    const before = await readRun(runsRoot, runId);
+    const review = currentArtifactReview(before);
+    assert(review);
+    const round = review.rounds[0];
+    const assignment = round.assignments[0];
+
+    await runArtifactReviewAgentWorker({
+      config: configPath,
+      review: review.id,
+      round: round.id,
+      assignment: artifactReviewAssignmentId(assignment),
+      nodeExecutable: process.execPath,
+      cliEntrypoint: fakeCli,
+      providerResolver: () => ({
+        id: "qwen",
+        buildLaunch(input) {
+          const actor = structuredClone(input.actor);
+          actor.agent.providerType = "qwen";
+          actor.agent.command = "qwen";
+          actor.agent.args = ["--acp"];
+          return getAgentReviewProvider("qwen").buildLaunch({ ...input, actor });
+        }
+      })
+    });
+
+    const failedReview = currentArtifactReview(await readRun(runsRoot, runId));
+    assert(failedReview);
+    const failed = failedReview.rounds[0].assignments[0];
+    assert.equal(failed.status, "failed");
+    assert.equal(failed.attempts?.[0]?.failure?.code, "agent_provider_arguments_invalid");
+    assert.equal(failed.attempts?.[0]?.failure?.category, "provider");
+    assert.match(failed.attempts?.[0]?.failure?.message ?? "", /does not allow managed argument '--acp'/);
+  });
 });
