@@ -546,3 +546,23 @@ test("finalized Schema writes its original JSON bytes to a file DataStore", asyn
     assert.equal(result.step.businessReceipt?.artifactId, writing.draft!.id);
   });
 });
+
+test("a Store provided by an active StoreSet receives graph artifact.store writes like a dataStores binding", async t => {
+  const f = await initializedContextFixture(t, { "record.json": { type: "object", required: ["name"], properties: { name: { type: "string" } } } });
+  const { executeStoreSet, previewStoreSet } = await import("../src/project/store-sets/activation.js");
+  const { createActivationDeps } = await import("../src/project/store-sets/runtime-deps.js");
+  const deps = createActivationDeps();
+  const definition = { template: { factory: "memsphere/filesystem-json", model: "record.json", config: { directory: "data/{{name}}" } }, members: { records: { name: "set-records" } } };
+  await executeStoreSet({}, f.root, { kind: "create", storeSetId: "biz", definition }, undefined, deps);
+  const request = { kind: "activate" as const, storeSetId: "biz" };
+  await executeStoreSet({}, f.root, request, (await previewStoreSet({}, f.root, request, deps)).preview.digest, deps);
+  const service = (await openContextControl(f.root))!;
+  const { run, steps } = await service.withGraph(g => g.start({ name: "StoreSet write", procedure: procedure("upsert") }));
+  await service.withGraph(async g => {
+    await g.enter(run.id, steps[0].id);
+    await g.report(run.id, steps[0].id, { text: '{"name":"from graph"}', writeOptions: { data_id: "one" } });
+  });
+  const opened = await openBusinessStore({}, f.root, "records");
+  assert.equal(opened.source, "storeSet:biz");
+  assert.deepEqual((await opened.store.get({}, "one"))?.value, { name: "from graph" });
+});
