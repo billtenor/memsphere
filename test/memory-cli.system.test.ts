@@ -121,7 +121,7 @@ test("memory change validate checks the effective Store without expanding a spar
     const createdProject = await runNativeCli(workspace, ["project", "create", "project", "--bind"], home);
     assert.equal(createdProject.code, 0, createdProject.stderr);
 
-    const repairHelp = await runNativeCli(workspace, ["project", "repair", "--help"], home);
+    const repairHelp = await runCli(workspace, ["project", "repair", "--help"], home);
     assert.equal(repairHelp.code, 0, repairHelp.stderr);
     assert.match(repairHelp.stdout, /System Memory/);
     assert.match(repairHelp.stdout, /tombstone/);
@@ -135,7 +135,7 @@ test("memory change validate checks the effective Store without expanding a spar
     assert.match(repaired.stdout, /^revision[:：] ?[0-9a-f]{40,64}$/m);
     assert.doesNotMatch(repaired.stdout, /ChangeSet:|Candidate Root:|Validate:|Publish:/);
 
-    const removedAlias = await runNativeCli(workspace, ["project", "reinitialize"], home);
+    const removedAlias = await runCli(workspace, ["project", "reinitialize"], home);
     assert.notEqual(removedAlias.code, 0);
     assert.match(removedAlias.stderr, /INVALID_ARGUMENT/);
 
@@ -166,10 +166,11 @@ test("memory change validate checks the effective Store without expanding a spar
     const changeRoot = join(home, "projects", "project", "changes", changeId);
     const recoveryRoot = join(changeRoot, "memory");
     const changeBeforeStoreValidation = await readFile(join(changeRoot, "change.json"), "utf8");
-    const changeHelp = await runNativeCli(workspace, ["memory", "change", "validate", "--help"], home);
+    const changeHelp = await runCli(workspace, ["memory", "change", "validate", "--help"], home);
     assert.equal(changeHelp.code, 0); assert.match(changeHelp.stdout, /--change <id>/); assert.doesNotMatch(changeHelp.stdout, /\[change-id\]/);
+    // Rejected selectors use the in-process command tree; the traversal case keeps the native exit path.
     for (const args of [[changeId], ["--change"], ["--change", ""], ["--change", "../outside"]]) {
-      const rejected = await runNativeCli(workspace, ["memory", "change", "validate", ...args], home);
+      const rejected = await (args[1] === "../outside" ? runNativeCli : runCli)(workspace, ["memory", "change", "validate", ...args], home);
       assert.equal(rejected.code, 1); assert.equal(await readFile(join(changeRoot, "change.json"), "utf8"), changeBeforeStoreValidation);
     }
     await assert.rejects(access(recoveryRoot), /ENOENT/);
@@ -192,7 +193,7 @@ test("memory change validate checks the effective Store without expanding a spar
     await access(recoveryRoot);
     assert.deepEqual(await readdir(candidateRoot), ["concepts"]);
 
-    const jsonResult = await runNativeCli(workspace, ["memory", "change", "validate", "--change", changeId, "--format", "json"], home);
+    const jsonResult = await runCli(workspace, ["memory", "change", "validate", "--change", changeId, "--format", "json"], home);
     assert.equal(jsonResult.code, 0, jsonResult.stderr);
     const validPayload = JSON.parse(jsonResult.stdout);
     assert.equal(validPayload.valid, true);
@@ -201,7 +202,7 @@ test("memory change validate checks the effective Store without expanding a spar
     assert.equal(Object.hasOwn(validPayload, "issueCount"), false);
 
     await writeFile(candidate, "!concept\nnames: [Broken\n");
-    const invalidResult = await runNativeCli(workspace, ["memory", "change", "validate", "--change", changeId, "--format", "json"], home);
+    const invalidResult = await runCli(workspace, ["memory", "change", "validate", "--change", changeId, "--format", "json"], home);
     assert.equal(invalidResult.code, 1);
     assert.equal(invalidResult.stderr, "");
     const invalidPayload = JSON.parse(invalidResult.stdout);
