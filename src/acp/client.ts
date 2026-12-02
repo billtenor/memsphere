@@ -67,10 +67,14 @@ export async function runAgentReviewAcpSession(input: {
   let beforeStopPromise: Promise<void> | undefined;
   let failureInFlight: unknown;
   const beforeStop = () => beforeStopPromise ??= input.onBeforeStop?.(process.pid) ?? Promise.resolve();
-  const signalTermination = () => {
-    if (process.exitCode !== null) return;
-    if (process.pid) void terminateProcessTree(process.pid, "SIGTERM").catch(() => process.kill("SIGTERM"));
-    else process.kill("SIGTERM");
+  const kill = (signal: NodeJS.Signals) => { try { process.kill(signal); } catch { /* already exited */ } };
+  // Resolves once the tree termination request has been carried out (on Windows,
+  // taskkill /T has finished), so callers can wait for it before settling.
+  const signalTermination = (): Promise<void> => {
+    if (process.exitCode !== null || process.signalCode !== null) return Promise.resolve();
+    const requested = process.pid
+      ? terminateProcessTree(process.pid, "SIGTERM").catch(() => kill("SIGTERM"))
+      : Promise.resolve().then(() => kill("SIGTERM"));
     if (!forceKillTimer) {
       forceKillTimer = setTimeout(() => {
         if (process.exitCode === null) {
@@ -79,6 +83,7 @@ export async function runAgentReviewAcpSession(input: {
         }
       }, 1_000);
     }
+    return requested;
   };
   // Capture descendant identities while the Provider is still attached. Voting
   // completion alone cannot prove its process tree has stopped.
@@ -250,7 +255,9 @@ export async function runAgentReviewAcpSession(input: {
       const message = primary instanceof Error ? primary.message : String(primary);
       throw new AggregateError([primary,cleanupError],`${message}\nReviewer lifecycle capture failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`,{cause:primary});
     } finally {
-      terminate();
+      // beforeStop has already run (or failed); wait for the tree termination
+      // itself, so a returning worker no longer races its Provider's exit.
+      await signalTermination();
       await drainAgentStderr(process.stderr);
       await settle();
       const detach = () => {

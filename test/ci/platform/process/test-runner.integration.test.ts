@@ -8,11 +8,14 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import type { BrowserServer } from "playwright";
-import { processTable, terminateTestProcesses } from "../../../../scripts/ci/test-processes.mjs";
+import { processTable, terminateTestProcesses, windowsProcessAlive } from "../../../../scripts/ci/test-processes.mjs";
 
 // BrowserServer.process() supplies the real browser PID through the controlled
 // fixture handshake. No sleep or guessed output interval establishes readiness.
 type Ready = { worker: number; wrapper: number; browser: NonNullable<ReturnType<BrowserServer["process"]>["pid"]>; stubborn?: number; home: string };
+// POSIX verifies the complete owned ancestry from OS snapshots. Windows has no
+// cheap process table: it verifies the processes each fixture reported itself.
+const windows = process.platform === "win32";
 for (const signal of [undefined, "SIGINT", "SIGTERM"] as const) {
   test(`test runner ${signal ? `cancellation (${signal}) reclaims tests and browsers` : "normal completion closes its processes"}`, { timeout: 60000 }, async t => {
     const directory = await mkdtemp(join(tmpdir(), "memsphere-runner-lifecycle-"));
@@ -40,10 +43,13 @@ for (const signal of [undefined, "SIGINT", "SIGTERM"] as const) {
           const roots = ready.flatMap(fixture => [fixture.wrapper, fixture.worker, fixture.browser, fixture.stubborn])
             .filter((pid): pid is number => pid !== undefined).map(pid => ({ pid }));
           if (runner?.pid) roots.push({ pid: runner.pid });
-          const live = new Map((await processTable({ signal: cleanupSignal })).map(row => [row.pid, row.started]));
-          const originals = new Map(observed?.map(row => [row.pid, row.started]));
-          await terminateTestProcesses(new Set(roots.filter(({ pid }) => !observed ||
-            (originals.has(pid) && live.get(pid) === originals.get(pid)))), "SIGTERM", { signal: cleanupSignal });
+          if (windows) await terminateTestProcesses(new Set(roots), "SIGTERM", { signal: cleanupSignal });
+          else {
+            const live = new Map((await processTable({ signal: cleanupSignal })).map(row => [row.pid, row.started]));
+            const originals = new Map(observed?.map(row => [row.pid, row.started]));
+            await terminateTestProcesses(new Set(roots.filter(({ pid }) => !observed ||
+              (originals.has(pid) && live.get(pid) === originals.get(pid)))), "SIGTERM", { signal: cleanupSignal });
+          }
         }
       } catch (error) {
         failure = error;
@@ -101,14 +107,15 @@ for (const signal of [undefined, "SIGINT", "SIGTERM"] as const) {
     stage = "fixture readiness";
     await Promise.race([allReady(), closed.then(() => { throw new Error(`Runner exited before fixture ready: ${output}`); })]);
     stage = "process snapshot";
-    const actual = await processTable({ signal: t.signal });
-    observed = actual;
+    const reported = ready.flatMap(fixture => [fixture.worker, fixture.wrapper, fixture.browser, fixture.stubborn]).filter((pid): pid is number => Boolean(pid));
+    const actual = windows ? reported.map(pid => ({ pid, parent: 0, started: "reported" })) : await processTable({ signal: t.signal });
+    observed = windows ? undefined : actual;
     // Synthetic ancestry belongs only to expectation calculation, never cleanup.
     const before = signal ? actual : [...actual,
       { pid: -1, parent: -2, started: "synthetic cycle" }, { pid: -2, parent: -1, started: "synthetic cycle" }];
     stage = "expected ancestry";
     const parents = new Map(before.map(row => [row.pid, row.parent]));
-    const expected = before.filter(row => {
+    const expected = windows ? actual : before.filter(row => {
       let pid = row.pid;
       const visited = new Set();
       while (pid && parents.has(pid) && pid !== runner!.pid && !visited.has(pid)) {
@@ -134,11 +141,21 @@ for (const signal of [undefined, "SIGINT", "SIGTERM"] as const) {
     assert.ok(!events.includes("/unexpected"), "cancellation must stop scheduling queued tests");
     if (!signal) assert.equal(events.filter(event => event === "/cleanup").length, count);
     stage = "exit snapshot";
-    const live = new Map((await processTable({ signal: t.signal })).filter(row => !row.zombie).map(row => [row.pid, row]));
-    // Windows can reuse a terminated process's PID before this second snapshot.
-    // Check the recorded process's birth identity, as the runner itself does.
-    for (const original of expected) assert.notEqual(live.get(original.pid)?.started, original.started,
-      `runner returned with descendant ${original.pid} still alive (started ${original.started})`);
+    if (windows) {
+      // Terminated Windows processes can stay addressable briefly while the OS
+      // releases them; bound that teardown instead of sampling it once.
+      const deadline = performance.now() + 5000;
+      let alive = expected.filter(row => windowsProcessAlive(row.pid));
+      while (alive.length && performance.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 50));
+        alive = alive.filter(row => windowsProcessAlive(row.pid));
+      }
+      assert.deepEqual(alive.map(row => row.pid), [], "runner returned with a reported fixture process still alive");
+    } else {
+      const live = new Map((await processTable({ signal: t.signal })).filter(row => !row.zombie).map(row => [row.pid, row]));
+      for (const original of expected) assert.notEqual(live.get(original.pid)?.started, original.started,
+        `runner returned with descendant ${original.pid} still alive (started ${original.started})`);
+    }
     for (const fixture of ready) {
       await assert.rejects(stat(fixture.home), { code: "ENOENT" });
     }

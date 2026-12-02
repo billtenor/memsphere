@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { parse } from 'yaml';
-import { ciProfile, createCiPlan, rowTests, systemShards } from '../../scripts/ci/ci-plan.mjs';
+import { ciProfile, createCiPlan, rowTests, shardedIntegration, systemShards } from '../../scripts/ci/ci-plan.mjs';
 import { parseShard, selectTests, selectWindowsPackageSmokeTests, shardTests } from '../../scripts/ci/test-plan.mjs';
 const workflow = parse(await readFile('.github/workflows/ci.yml', 'utf8'));
 const files = ['memory.unit.test.ts', 'nested/new.unit.test.ts', 'business.module.test.ts', 'future/business.module.test.ts', 'platform/process/future-native.integration.test.ts', 'platform/filesystem/future-paths.integration.test.ts', 'domain.integration.test.ts', 'browser.system.test.ts', 'journey.e2e.test.ts'];
@@ -46,7 +46,7 @@ test('unit and integration jobs are separate and retain their configured executi
   assert.equal(integration.strategy.matrix,'${{ fromJSON(needs.plan.outputs.integration_matrix) }}');
   assert(unit.steps.some(step=>step.run==='npm run test:ci -- --suite=unit'));
   assert(!unit.steps.some(step=>step.run?.includes('playwright install')));
-  assert(integration.steps.some(step=>step.run==='npm run test:ci -- --suite=${{ matrix.suite }}'));
+  assert(integration.steps.some(step=>step.run==='npm run test:ci -- --suite=${{ matrix.suite }} --shard=${{ matrix.shardIndex }}/${{ matrix.shardCount }}'));
   assert(integration.steps.some(step=>step.run==='npx playwright install chromium'&&step.if==='matrix.browser'));
   assert.deepEqual(workflow.jobs['full-result'].needs,['plan','unit-tests','module-tests','integration-tests','system-tests','windows-package-smoke']);
   assert.equal(workflow.jobs['full-result'].name,'Full cross-platform regression');
@@ -136,10 +136,13 @@ test('full retains five minutes for every default platform/suite and grants thir
   for(const row of defaults) assert.equal(row.timeoutMinutes,5);
   for(const row of full) assert.equal(row.timeoutMinutes,regular.has(`${row.os}/${row.suite}`)?5:30,`${row.os}/${row.suite}`);
   for(const os of systems){
-    const native=full.filter(row=>row.os===os&&row.suite.startsWith('platform-'));
-    assert(native.length>0);for(const row of native)assert.equal(row.timeoutMinutes,5);
-    const portable=full.filter(row=>row.os===os&&row.suite.startsWith('integration-'));
-    assert(portable.length>0);for(const row of portable)assert.equal(row.timeoutMinutes,os==='ubuntu-24.04'?5:30);
+    const integration=full.filter(row=>row.os===os&&row.layer==='integration');
+    assert(integration.length>0);
+    for(const row of integration){
+      // OS contracts run in default everywhere; Linux runs all integration in default.
+      const contract=row.suite==='platform'||row.suite.startsWith('platform-');
+      assert.equal(row.timeoutMinutes,os==='ubuntu-24.04'||contract?5:30,`${os}/${row.suite}`);
+    }
     for(const row of full.filter(row=>row.os===os&&['system','e2e'].includes(row.layer)))assert.equal(row.timeoutMinutes,30);
   }
 });
@@ -184,8 +187,8 @@ test('full splits the system layer into per-platform shards that keep exactly-on
   // A layer smaller than the shard count never produces empty shards.
   const single = createCiPlan('full', files, sources).include.filter(row => row.layer === 'system');
   for (const row of single) assert.equal(row.shardCount, 1);
-  // Non-system rows are never split.
-  for (const row of plan.include.filter(row => row.layer !== 'system')) assert.equal(row.shardCount, 1);
+  // Besides the system layer, only the macOS integration groups are split.
+  for (const row of plan.include.filter(row => row.layer !== 'system' && !shardedIntegration[row.os]?.[row.suite])) assert.equal(row.shardCount, 1);
 });
 
 test('system shard jobs keep distinct names, result files and timing artifacts', () => {
@@ -195,3 +198,41 @@ test('system shard jobs keep distinct names, result files and timing artifacts',
   const upload = job.steps.find(step => step.name === 'Preserve test timings');
   assert.equal(upload.with.name, 'timings-${{ matrix.os }}-${{ matrix.suite }}-${{ matrix.shardIndex }}');
 });
+
+test('macOS and Linux integration run as policy groups in shards while Windows keeps responsibility jobs', () => {
+  const native = ['process', 'locks', 'cli', 'rewind', 'filesystem', 'git', 'memory-publication'].map(group => `platform/${group}/contract.integration.test.ts`);
+  const portable = ['domain.integration.test.ts', 'other.integration.test.ts'];
+  const discovered = [...files.filter(file => !file.endsWith('.integration.test.ts')), ...native, ...portable];
+  const texts = Object.fromEntries(discovered.map(file => [file, sources[file] ?? '']));
+  for (const profile of ['default', 'full'] as const) {
+    const rows = createCiPlan(profile, discovered, texts).include.filter(row => row.layer === 'integration');
+    const mac = rows.filter(row => row.os === 'macos-latest');
+    const contract = mac.filter(row => row.suite === 'platform');
+    assert.equal(contract.length, shardedIntegration['macos-latest'].platform, `${profile}: OS-contract shards`);
+    assert.deepEqual(contract.flatMap(row => rowTests(discovered, texts, row)).sort(), [...native].sort(), `${profile}: each OS contract runs once on macOS`);
+    for (const row of contract) { assert.equal(row.timeoutMinutes, 5, 'OS contracts also run in default and keep its deadline'); assert.match(row.title, /^Platform integration \d\/\d$/); }
+    const portableRows = mac.filter(row => row.suite === 'integration-portable');
+    if (profile === 'default') assert.equal(portableRows.length, 0, 'portable integration stays Linux-only in default');
+    else {
+      assert.equal(portableRows.length, 1);
+      assert.deepEqual(rowTests(discovered, texts, portableRows[0]).sort(), [...portable].sort());
+      assert.equal(portableRows[0].timeoutMinutes, 30);
+    }
+    assert.ok(mac.every(row => row.suite === 'platform' || row.suite === 'integration-portable'), 'no per-responsibility macOS jobs remain');
+    // Linux runs every integration file in default and full under one deadline: one group.
+    const linux = rows.filter(row => row.os === 'ubuntu-24.04');
+    assert.ok(linux.every(row => row.suite === 'integration' && row.timeoutMinutes === 5));
+    assert.equal(linux.length, Math.min(shardedIntegration['ubuntu-24.04'].integration, native.length + portable.length));
+    assert.deepEqual(linux.flatMap(row => rowTests(discovered, texts, row)).sort(), [...native, ...portable].sort(), `${profile}: each integration file runs once on Linux`);
+    const windows = rows.filter(row => row.os === 'windows-latest');
+    assert.ok(windows.length > 0 && windows.every(row => row.shardCount === 1 && !['platform', 'integration-portable', 'integration'].includes(row.suite)), 'Windows keeps its responsibility jobs');
+  }
+});
+
+test('integration jobs keep distinct result files and timing artifacts per shard', () => {
+  const job = workflow.jobs['integration-tests'];
+  assert.equal(job.env.CI_TEST_RESULTS, 'ci-results/${{ matrix.os }}-${{ matrix.suite }}-${{ matrix.shardIndex }}.json');
+  const upload = job.steps.find((step: { name?: string }) => step.name === 'Preserve test timings');
+  assert.equal(upload.with.name, 'timings-${{ matrix.os }}-${{ matrix.suite }}-${{ matrix.shardIndex }}');
+});
+

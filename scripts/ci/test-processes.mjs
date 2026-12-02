@@ -15,14 +15,10 @@ async function processCommand(file, args, options = {}) {
   }
 }
 
-// Snapshot only on cancellation. Browsers create their own process groups, so
-// killing just the Node test wrapper or its group does not reclaim the tree.
+// POSIX snapshot, taken only on cancellation. Browsers create their own process
+// groups, so killing just the Node test wrapper or its group does not reclaim the tree.
 export async function processTable(options = {}) {
-  if (process.platform === "win32") {
-    const { stdout } = await processCommand("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
-      "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CreationDate | ConvertTo-Json -Compress"], options);
-    return [].concat(JSON.parse(stdout)).map(row => ({ pid: row.ProcessId, parent: row.ParentProcessId, started: JSON.stringify(row.CreationDate) }));
-  }
+  if (process.platform === "win32") throw new Error("processTable is POSIX-only; Windows reclaims owned trees with taskkill");
   const { stdout } = await processCommand("ps", ["-axo", "pid=,ppid=,pgid=,stat=,lstart="], options);
   return stdout.trim().split("\n").filter(Boolean).map(line => {
     const [pid, parent, group, state, ...started] = line.trim().split(/\s+/);
@@ -39,7 +35,42 @@ function ownedTree(table, roots) {
   }
 }
 
+/** A PID that answers a signal probe is still running; an access-denied probe cannot prove exit. */
+export function windowsProcessAlive(pid) {
+  try { process.kill(pid, 0); return true; }
+  catch (error) { return error.code !== "ESRCH"; }
+}
+
+/**
+ * Windows has no process groups or cheap process table. taskkill /T walks the
+ * live parent links from each owned root, so each root's whole tree (browser
+ * included) is terminated while the root is still running. Exit is then
+ * observed on the owned handles, or by probing the recorded root PIDs.
+ */
+async function terminateWindowsTrees(children, options) {
+  const owned = [...children].filter(child => child.pid);
+  let killFailure;
+  for (const child of owned) {
+    await processCommand("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], options).catch(error => {
+      // 128: the process already exited.
+      if (error.cause?.code !== 128) killFailure ??= error;
+    });
+  }
+  const exited = child => typeof child.once === "function"
+    ? child.exitCode !== null || child.signalCode !== null
+    : !windowsProcessAlive(child.pid);
+  const forcedDeadline = performance.now() + 10000;
+  let remaining;
+  do {
+    remaining = owned.filter(child => !exited(child));
+    if (!remaining.length) return;
+    await delay(50, undefined, options);
+  } while (performance.now() < forcedDeadline);
+  throw new Error(`Cancelled test processes did not exit: ${remaining.map(child => child.pid).join(", ")}`, { cause: killFailure });
+}
+
 export async function terminateTestProcesses(children, signal, options = {}) {
+  if (process.platform === "win32") return terminateWindowsTrees(children, options);
   const roots = [...children].map(child => child.pid).filter(Boolean);
   if (!roots.length) return;
   const tree = ownedTree(await processTable(options), roots);
@@ -55,22 +86,15 @@ export async function terminateTestProcesses(children, signal, options = {}) {
   };
   const identities = new Map(tree.map(row => [row.pid, row.started]));
   const survivors = async () => (await processTable(options)).filter(row => identities.get(row.pid) === row.started && owned.has(row.pid) && !row.zombie);
-  let killFailure;
-  if (process.platform === "win32") {
-    // Windows has no POSIX signals/process groups. Snapshot first so already
-    // orphaned children remain known even when taskkill removes their parent.
-    if (owned.size) await processCommand("taskkill.exe", [...[...owned].flatMap(pid => ["/PID", String(pid)]), "/T", "/F"], options).catch(error => { killFailure = error; });
-  } else {
-    send(signal);
-    const gracefulDeadline = performance.now() + 2000;
-    // Non-child descendants have no ChildProcess exit event in this process.
-    // Observe the OS table with a bounded cleanup grace period, never a test's
-    // execution deadline. Zombies are exited processes waiting for OS reaping.
-    while ((await survivors()).length && performance.now() < gracefulDeadline) await delay(50, undefined, options);
-    const remaining = await survivors();
-    if (!remaining.length) return;
-    send("SIGKILL", new Set(remaining.map(row => row.group).filter(group => groups.has(group))));
-  }
+  send(signal);
+  const gracefulDeadline = performance.now() + 2000;
+  // Non-child descendants have no ChildProcess exit event in this process.
+  // Observe the OS table with a bounded cleanup grace period, never a test's
+  // execution deadline. Zombies are exited processes waiting for OS reaping.
+  while ((await survivors()).length && performance.now() < gracefulDeadline) await delay(50, undefined, options);
+  const stubborn = await survivors();
+  if (!stubborn.length) return;
+  send("SIGKILL", new Set(stubborn.map(row => row.group).filter(group => groups.has(group))));
   const forcedDeadline = performance.now() + 5000;
   let remaining;
   do {
@@ -78,5 +102,5 @@ export async function terminateTestProcesses(children, signal, options = {}) {
     if (!remaining.length) return;
     await delay(50, undefined, options);
   } while (performance.now() < forcedDeadline);
-  throw new Error(`Cancelled test processes did not exit: ${remaining.map(row => row.pid).join(", ")}`, { cause: killFailure });
+  throw new Error(`Cancelled test processes did not exit: ${remaining.map(row => row.pid).join(", ")}`);
 }
