@@ -28,7 +28,8 @@ const upgradeResult = z.object({
     system: z.object({ status: z.enum(["installed", "upgraded", "unchanged"]), created: count, updated: count, retained: count }).strict().optional()
   }).strict(),
   storeBindings: z.object({ status: phase, case: z.enum(["legacy-default", "zero-binding"]).optional(),
-    blocked: z.object({ missing: z.array(z.string()).optional(), modelMismatch: z.array(z.string()).optional(), locationNotDefault: z.array(z.string()).optional() }).strict().optional() }).strict(),
+    blocked: z.object({ missing: z.array(z.string()).optional(), modelMismatch: z.array(z.string()).optional(), locationNotDefault: z.array(z.string()).optional() }).strict().optional(),
+    adoptionRequired: z.object({ records: z.record(z.string(), count) }).strict().optional() }).strict(),
   memory: z.object({
     status: phase, created: count.optional(), updated: count.optional(), deleted: count.optional(),
     changeSet: z.object({
@@ -145,7 +146,11 @@ export async function projectUpgradeCommand(name?: string, options: { output?: "
       result.storeBindings.status = "failed";
       const blocked = (error as { details?: { blocked?: StoreBindingsBlocked } }).details?.blocked;
       if (blocked) result.storeBindings.blocked = blocked;
-      if (result.project) result.nextAction = cliCommand(["--project", result.project, "project", "upgrade", result.project]);
+      // Records already sit in the default directories: check that they belong to this Project, then adopt them explicitly.
+      const records = (error as { code?: string; details?: { records?: Record<string, number> } }).code === "CONTEXT_CONTROL_DEFAULT_NOT_EMPTY"
+        ? (error as { details?: { records?: Record<string, number> } }).details?.records : undefined;
+      if (records) result.storeBindings.adoptionRequired = { records };
+      if (result.project) result.nextAction = cliCommand(["--project", result.project, "project", "upgrade", result.project, ...(records ? ["--adopt-existing"] : [])]);
     }
     if (stage === "memory" || stage === "validation") result.memory.status = "failed";
     if (stage === "validation") result.validation = "failed";

@@ -1980,7 +1980,7 @@
       "cliVersion": "string",
       "overall": "\"failed\"|\"not_run\"|\"unchanged\"|\"upgraded\"",
       "models": "{created?:int,retained?:int,status:\"failed\"|\"not_run\"|\"unchanged\"|\"upgraded\",system?:{created:int,retained:int,status:\"installed\"|\"unchanged\"|\"upgraded\",updated:int},updated?:int}",
-      "storeBindings": "{blocked?:{locationNotDefault?:[string],missing?:[string],modelMismatch?:[string]},case?:\"legacy-default\"|\"zero-binding\",status:\"failed\"|\"not_run\"|\"unchanged\"|\"upgraded\"}",
+      "storeBindings": "{adoptionRequired?:{records:map<int>},blocked?:{locationNotDefault?:[string],missing?:[string],modelMismatch?:[string]},case?:\"legacy-default\"|\"zero-binding\",status:\"failed\"|\"not_run\"|\"unchanged\"|\"upgraded\"}",
       "memory": "{branch?:string,changeSet?:{checkpointDigest?:string,id:string,intent:\"system_upgrade\",status:string,validation:\"not_run\"|\"passed\",view:string},created?:int,deleted?:int,integrationStatus?:\"pending\",revision?:string,status:\"failed\"|\"not_run\"|\"unchanged\"|\"upgraded\",updated?:int,worktree?:string}",
       "validation": "\"failed\"|\"not_run\"|\"passed\"",
       "project?": "string",

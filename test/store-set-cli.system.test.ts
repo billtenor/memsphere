@@ -89,3 +89,23 @@ test("a user StoreSet provides business Stores; typed parameters from every inpu
   assert.equal(stores.items.find((i: { storeId: string }) => i.storeId === "biz/notes").source, "storeSet:biz");
   fails(await cli(t, f, ["data", "store", "remove", "biz/notes", "--output", "json"]), "STORE_PROVIDED_BY_STORE_SET");
 });
+
+test("project upgrade reports records in the default directories and recovers through the returned --adopt-existing action", async t => {
+  const f = await migratedFixture(t);
+  const run = ok(await cli(t, f, ["run", "start", "--name", "kept", "--output", "json"]));
+  // A pre-StoreSet Project: Runs in the default directories, no configuration entries for them.
+  const config = JSON.parse(await readFile(join(f.root, "config.json"), "utf8"));
+  for (const key of ["storeSets", "activeStoreSets", "storeBindings", "lastBindingOperation", "contextControlLocationHistory", "storeSetsMigration"]) delete config[key];
+  await writeFile(join(f.root, "config.json"), JSON.stringify(config));
+  const blocked = await cli(t, f, ["project", "upgrade", "test-project", "--output", "json"]);
+  assert.equal(blocked.code, 1, blocked.stderr);
+  const receipt = JSON.parse(blocked.stdout);
+  assert.deepEqual(receipt.failure, { stage: "storeBindings", code: "CONTEXT_CONTROL_DEFAULT_NOT_EMPTY" });
+  assert.deepEqual(receipt.storeBindings.adoptionRequired, { records: { "context_control/runs": 1 } });
+  assert.deepEqual(receipt.nextAction.args.slice(-1), ["--adopt-existing"], "the next step adopts explicitly");
+  const text = await cli(t, f, ["project", "upgrade", "test-project"]);
+  assert.match(text.stdout, /adoptionRequired/); assert.match(text.stdout, /--adopt-existing/);
+  const adopted = ok(await runAction(t, f, receipt.nextAction));
+  assert.deepEqual(adopted.storeBindings, { status: "upgraded", case: "zero-binding" });
+  assert.equal(ok(await cli(t, f, ["run", "status", "--run", run.runId, "--output", "json"])).runId, run.runId);
+});

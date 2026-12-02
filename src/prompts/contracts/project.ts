@@ -1,4 +1,4 @@
-import { action, bool, integer, list, object, oneOf, text } from "./types.js";
+import { action, bool, integer, list, map, object, oneOf, text } from "./types.js";
 import { publicProjectListEntryItem, publicProjectModelsInitializeContextcontrol, publicProjectModelsInitializeSystem, publicProjectShowHealth, publicProjectUpgradeFailure, publicProjectUpgradeMemory, publicProjectUpgradeModels, projectedUpgradeModels, projectListItem } from "./fields.js";
 import { receipt } from "./types.js";
 
@@ -86,7 +86,8 @@ export const projectContracts = {
       overall: oneOf("upgraded", "unchanged", "failed", "not_run"),
       models: publicProjectUpgradeModels,
       storeBindings: object({ status: oneOf("upgraded", "unchanged", "failed", "not_run"), case: oneOf("legacy-default", "zero-binding").optional(),
-        blocked: object({ missing: list(text).optional(), modelMismatch: list(text).optional(), locationNotDefault: list(text).optional() }).optional() }),
+        blocked: object({ missing: list(text).optional(), modelMismatch: list(text).optional(), locationNotDefault: list(text).optional() }).optional(),
+        adoptionRequired: object({ records: map(integer) }).optional() }),
       memory: publicProjectUpgradeMemory,
       validation: oneOf("not_run", "passed", "failed"),
       project: text.optional(),
