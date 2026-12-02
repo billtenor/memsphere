@@ -52,8 +52,8 @@ export async function upgradeStoreBindings(root: string, options: { adoptExistin
     ].filter(Boolean).join(" "), { blocked });
   }
   // Read-only checks: no pending maintenance and records already in the current format.
-  if (await readModelOperationStamp(root) !== "absent")
-    throw serviceError("MODEL_OPERATION_PENDING", "A model maintenance operation must be recovered first; rerun memsphere project models initialize");
+  // Throws MODEL_OPERATION_PENDING only for an unfinished operation; a committed stamp from earlier model work is normal.
+  await readModelOperationStamp(root);
   const host = await createProjectModelHost({}, { root, ...project });
   for (const asset of readContextControlModels()) {
     if (!(await host.has(asset.id)) || !isDeepStrictEqual((await host.definition(asset.id)).definition, asset.definition))

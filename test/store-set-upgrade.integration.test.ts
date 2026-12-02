@@ -141,3 +141,12 @@ test("zero-binding Projects with data in the default directories adopt it explic
   assert.deepEqual(await upgradeStoreBindings(f.root, { adoptExisting: true }), { status: "upgraded", case: "zero-binding" });
   assert.equal((await (await openContextControl(f.root))!.inspect(run.id)).run.name, "kept by adoption");
 });
+
+test("an earlier completed model operation does not block the upgrade", async t => {
+  const f = await legacyProject(t, legacyEntry);
+  const { commitModelOperation, readModelOperationStamp, withModelMaintenance } = await import("../src/project/model-operation.js");
+  const extra = join(f.root, "models/json-schema/draft-07/extra.json");
+  await withModelMaintenance(f.root, () => commitModelOperation(f.root, "model.create", [{ path: extra, before: undefined, after: Buffer.from("{}") }]));
+  assert.notEqual(await readModelOperationStamp(f.root), "absent", "the Project carries a committed model operation stamp");
+  assert.deepEqual(await upgradeStoreBindings(f.root), { status: "upgraded", case: "legacy-default" });
+});
