@@ -98,7 +98,7 @@ const artifactFields = new Set(["tag", "name", "type", "format", "schema", "fina
 const ifFields = new Set(["tag", "condition", "then", "elseif", "else"]);
 const whileFields = new Set(["tag", "condition", "do"]);
 const callFields = new Set(["tag", "target"]);
-const refFields = new Set(["tag", "target"]);
+const refFields = new Set(["target"]);
 
 export function readFlowProcedureSource(sourceText: string): FlowSourceReadResult {
   const issues: FlowSourceIssue[] = [];
@@ -326,29 +326,41 @@ class SourceReader {
       return { kind: "named", path, reference: `schemas/${node.value}` };
     }
     if (isMap(node) && node.tag === "!ref") {
-      this.checkFields(node, refFields, path);
-      const target = scalarText(node.get("target", true));
-      if (!target) return this.invalid(`${path}.target`, "!ref requires a target");
-      return { kind: "named", path, reference: target };
+      const target = this.reference(node, path);
+      return target === undefined ? undefined : { kind: "named", path, reference: target };
     }
-    if (isMap(node) && node.tag === "!schema") return { kind: "inline", path, node, hasReferences: containsReference(node) };
+    if (isMap(node) && node.tag === "!schema") {
+      // References nested in an inline Schema follow the same boundary as every other !ref.
+      visit(node, { Map: (_key, value, ancestors) => { if (value.tag === "!ref") this.reference(value, `${path}${nodePath(node, ancestors, value)}`); } });
+      return { kind: "inline", path, node, hasReferences: containsReference(node) };
+    }
     return this.invalid(path, "schema must be a Schema name, !ref or inline !schema");
   }
 
+  /** A rule list read from the YAML nodes themselves: only a real !ref tag is a reference, never a look-alike mapping. */
   rules(node: unknown, path: string): FlowRulePart[] {
-    const value = toPlain(node);
-    if (!Array.isArray(value) || value.length === 0) {
+    if (!isSeq(node) || node.items.length === 0) {
       this.invalid(path, "Expected a non-empty list of rules");
       return [];
     }
-    return value.flatMap((item, index): FlowRulePart[] => {
-      if (typeof item === "string" && item.trim()) return [item];
-      if (item && typeof item === "object" && (item as { tag?: unknown }).tag === "!ref" && typeof (item as { target?: unknown }).target === "string") {
-        return [{ tag: "!ref", target: (item as { target: string }).target }];
+    return node.items.flatMap((item, index): FlowRulePart[] => {
+      const at = `${path}[${index + 1}]`;
+      if (isScalar(item) && typeof item.value === "string" && item.value.trim()) return [item.value];
+      if (isMap(item) && item.tag === "!ref") {
+        const target = this.reference(item, at);
+        return target === undefined ? [] : [{ tag: "!ref", target }];
       }
-      this.invalid(`${path}[${index + 1}]`, "A rule must be text or !ref");
+      this.invalid(at, "A rule must be text or !ref");
       return [];
     });
+  }
+
+  /** The single !ref boundary for rules, Artifact schemas and references inside inline Schemas: exactly a target. */
+  private reference(node: YAMLMap, path: string): string | undefined {
+    this.checkFields(node, refFields, path);
+    const target = scalarText(node.get("target", true));
+    if (!target) return this.invalid(`${path}.target`, "!ref requires a target");
+    return target;
   }
 
   checkFields(node: YAMLMap, allowed: Set<string>, path: string): void {
@@ -380,6 +392,21 @@ function rejectReuse(document: Document.Parsed, lines: LineCounter): FlowSourceI
     }
   });
   return issues;
+}
+
+/** Source path of a node nested in an inline Schema, in the same dotted/1-based form as the rest of the reader. */
+function nodePath(root: YAMLMap, ancestors: readonly unknown[], target: unknown): string {
+  const chain = [...ancestors.filter(node => isMap(node) || isSeq(node)), target];
+  let path = "";
+  for (let index = chain.indexOf(root); index >= 0 && index < chain.length - 1; index++) {
+    const parent = chain[index]; const child = chain[index + 1];
+    if (isSeq(parent)) path += `[${parent.items.indexOf(child as never) + 1}]`;
+    else if (isMap(parent)) {
+      const pair = parent.items.find(item => item.value === child);
+      if (pair && isScalar(pair.key)) path += `.${String(pair.key.value)}`;
+    }
+  }
+  return path;
 }
 
 function containsReference(node: YAMLMap): boolean {

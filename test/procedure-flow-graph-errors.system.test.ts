@@ -82,12 +82,33 @@ test("a temporary file that cannot be removed after a publish failure is named i
   assert.match(error.details.temporaryPath, /\.migrate-[0-9a-f-]{36}\.tmp$/);
 });
 
-test("every command named in the migration notices exists in the assembled CLI", { timeout: 120_000 }, async () => {
+test("every command and option named in the migration notices exists in the assembled CLI", { timeout: 120_000 }, async () => {
   const { createCliProgram } = await import("../src/cli-program.js");
+  const { conversionNoticeMessages } = await import("../src/migration/flow-graph-conversion.js");
   const program = createCliProgram();
-  const find = (path: string[]) => path.reduce<import("commander").Command | undefined>((command, name) => command?.commands.find(child => child.name() === name), program);
-  for (const path of [["run", "outputs", "list"], ["run", "outputs", "update"], ["run", "start"], ["migrate", "procedure-flow-graph"]]) {
-    assert.ok(find(path), path.join(" "));
+  type Command = import("commander").Command;
+  const named: string[] = [];
+  for (const [code, message] of Object.entries(conversionNoticeMessages)) {
+    // A command is "run" followed by subcommand words and then its --options; every word and option must resolve.
+    for (const [text] of message.matchAll(/\brun(?: [a-z][a-z-]*)+(?: --[a-z-]+(?: (?:<[^>]+>|'[^']*'|[a-z]+:<[^>]+>))?)*/g)) {
+      const words = text.split(" ");
+      let command: Command = program;
+      let index = 0;
+      for (; index < words.length && !words[index].startsWith("--"); index++) {
+        const child = command.commands.find(candidate => candidate.name() === words[index]);
+        if (!child) break;
+        command = child;
+      }
+      assert.ok(index > 1, `${code}: ${text}`);
+      for (const option of words.slice(index).filter(word => word.startsWith("--"))) {
+        assert.ok(command.options.some(candidate => candidate.long === option), `${code}: ${command.name()} has no ${option} (${text})`);
+      }
+      named.push(`${code}: ${words.slice(0, index).join(" ")}`);
+    }
   }
-  assert.ok(find(["run", "outputs", "update"])!.options.some(option => option.long === "--add"));
+  for (const expected of [
+    "flow_command_reference: run step enter", "flow_command_reference: run report", "upstream_reference: run report",
+    "final_removed: run outputs list", "final_removed: run outputs update", "store_binding_unchecked: run report",
+    "review_scope_changed: run start", "schema_reference_unchecked: run start"
+  ]) assert.ok(named.includes(expected), `${expected} in ${JSON.stringify(named)}`);
 });

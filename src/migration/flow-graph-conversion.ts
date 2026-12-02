@@ -1,4 +1,4 @@
-import { Document, YAMLMap, visit } from "yaml";
+import { Document, isMap, isScalar, isSeq, Scalar, YAMLMap, visit } from "yaml";
 import type { GraphAction, GraphArtifactSpec, GraphDependency, GraphProcedureNode, RulePart } from "../memory/ast.js";
 import { MEMSPHERE_SCHEMA_MODEL, parseSchemaModel } from "../memory/schema-model.js";
 import { graphMemorySyntax, graphStoreMemorySyntax } from "../memory/syntax.js";
@@ -47,15 +47,15 @@ export type ConversionNotice = { code: ConversionNoticeCode; message: string; pa
 /** The single source of each notice's meaning and handling, shared by the receipt and the documentation. */
 export const conversionNoticeMessages: Record<ConversionNoticeCode, string> = {
   structural_conversion_only: "ready only means the structure converted; review the notices below before using the graph Procedure.",
-  upstream_reference: "Each Action now sees only its direct dependencies; where its text relies on earlier material, read it through the graph causal chain or --depends-on, or add a dependency.",
+  upstream_reference: "Each Action now sees only its direct dependencies; where its text relies on earlier material, read it through the graph causal chain, attach it with run report --run <run> --step <step> --depends-on artifact:<id>, or add a dependency.",
   condition_boolean_strict: "Condition Artifacts now accept only the JSON literals true or false; text such as 是 or yes is rejected.",
   json_number_strict: "Number Artifacts are now JSON numbers: 42 or -3.5 work, while +42, 0x1F, 042 and -0 are rejected.",
   json_boolean_strict: "Boolean Artifacts outside conditions now accept only the JSON literals true or false; text such as 是 or yes is rejected.",
   final_removed: "graph has no final; before finishing the Run check run outputs list and add the Artifact with run outputs update --add <artifact> when it is a deliverable.",
-  flow_command_reference: "The text mentions flow-only commands or tags; rewrite it for graph Steps (run step enter/report with --step, continue).",
-  store_binding_unchecked: "The Store binding became upsert without checking the Project registration or model identity (graph checks only the root type); confirm the Store, and where a stable record ID matters report with --write-options '{\"data_id\":\"<record-id>\"}', because the default is now <runId>--<stepId>.",
-  schema_reference_unchecked: "Schema references are resolved and checked only when a Run starts; confirm the referenced Schema matches the declared type and format.",
-  review_scope_changed: "Review policy scopes change to <procedure>#actions[<Action ID>]; regenerate --review-config from the preflight shown by the first run start. Slot names are unchanged."
+  flow_command_reference: "The text mentions flow-only commands or tags; rewrite it for graph Steps: run step enter --run <run> --step <step> starts a Step and run report --run <run> --step <step> submits its Artifact.",
+  store_binding_unchecked: "The Store binding became upsert without checking the Project registration or model identity (graph checks only the root type); confirm the Store, and where a stable record ID matters report with run report --run <run> --step <step> --write-options '{\"data_id\":\"<record-id>\"}', because the default is now <runId>--<stepId>.",
+  schema_reference_unchecked: "Referenced Schemas are resolved only when run start freezes the Procedure. For a named Schema or an inline Schema whose fields, item, items or Repeat body reference another Schema, only the root type and format were checked here; field types, required fields and layouts are checked by run start, so start a Run to verify. Statement references in Schema rules were checked locally as text; their targets are resolved by run start.",
+  review_scope_changed: "Review policy scopes change to <procedure>#actions[<Action ID>]; regenerate the review config from the preflight shown by the first run start and pass it with run start --review-config <path>. Slot names are unchanged."
 };
 
 /** Where each generated Action came from, so graph validation failures can be attributed. */
@@ -263,23 +263,26 @@ class Converter {
     } catch (error) {
       return this.unmappable(schema.path, `Schema definition rejected while parsing: ${message(error)}`);
     }
-    if (schema.hasReferences) {
+    // Rule references (asserts/suggests) only add guidance text, so the local check reads them as their target text
+    // and still compiles the whole Schema. Structural references (fields, item, items, Repeat bodies) define shape
+    // that only the referenced Schema knows; then only the root is checked here and the rest at the Run freeze.
+    const local = ruleReferencesAsText(schema.node);
+    if (containsStructuralReference(local)) {
       const rootType = schemaRootType(schema.node);
       if (rootType !== source.type) return this.unmappable(schema.path, `Schema root type ${rootType} differs from declared ${source.type}`);
       const rootFormat = schema.node.get("format");
       const rootFormatName = typeof rootFormat === "string" ? rootFormat : rootFormat instanceof YAMLMap ? String(rootFormat.get("name") ?? "markdown") : undefined;
       if (rootFormatName !== undefined && rootFormatName !== source.format.name) return this.unmappable(schema.path, `Schema root format ${rootFormatName} conflicts with ${contentType}`);
-      // Everything that depends on the referenced Schemas - and anything a reference-free projection would
-      // misjudge - is left to the graph Run freeze, which resolves the references and compiles the full contract.
-      this.notice("schema_reference_unchecked", `${at}: inline Schema references are resolved when the Run starts`);
+      this.notice("schema_reference_unchecked", `${at}: inline Schema with Schema references; only the root type and format were checked`);
     } else {
       try {
-        const compiled = schemaRuntime(definition).contract(contentType);
+        const compiled = schemaRuntime(inlineSchemaDefinition(local, graphMemorySyntax, layout)).contract(contentType);
         createBuiltInArtifactValidatorRegistry().resolvePlan(compiled);
         if (compiled.type !== source.type) return this.unmappable(schema.path, `Schema root type ${compiled.type} differs from declared ${source.type}`);
       } catch (error) {
         return this.unmappable(schema.path, `Schema contract rejected while compiling: ${message(error)}`);
       }
+      if (local !== schema.node) this.notice("schema_reference_unchecked", `${at}: Statement references in the inline Schema rules`);
     }
     return { model: { definedBy: MEMSPHERE_SCHEMA_MODEL, definition }, contentType };
   }
@@ -336,6 +339,31 @@ function schemaRootType(node: YAMLMap): string {
 }
 
 /** Re-serialises the authored inline `!schema` with an explicit syntax, dropping harmless anchors. */
+const ruleKeys = new Set(["asserts", "suggests"]);
+
+/** A copy in which every !ref listed under asserts/suggests becomes its target text; the input is returned when there is none. */
+function ruleReferencesAsText(node: YAMLMap): YAMLMap {
+  let found = false;
+  const copy = node.clone() as YAMLMap;
+  visit(copy, {
+    Pair(_key, pair) {
+      if (!isScalar(pair.key) || !ruleKeys.has(String(pair.key.value)) || !isSeq(pair.value)) return;
+      pair.value.items = pair.value.items.map(item => {
+        if (!isMap(item) || item.tag !== "!ref") return item;
+        found = true;
+        return new Scalar(String(item.get("target")));
+      });
+    }
+  });
+  return found ? copy : node;
+}
+
+function containsStructuralReference(node: YAMLMap): boolean {
+  let found = false;
+  visit(node, { Map(_key, value) { if (value.tag === "!ref") { found = true; return visit.BREAK; } return undefined; } });
+  return found;
+}
+
 function schemaRootLayout(node: YAMLMap): string | undefined {
   const format = node.get("format");
   return format instanceof YAMLMap && format.has("layout") ? String(format.get("layout")) : undefined;

@@ -284,6 +284,55 @@ test("a !ref schema accepts only its target", () => {
   assert.deepEqual(read.issues.map(issue => `${issue.code} ${issue.path}`), ["invalid_flow_input flow[1].artifact.schema.extra"]);
 });
 
+test("every !ref - in Procedure rules, Action rules, Artifact schemas and inline Schemas - accepts exactly a target", () => {
+  const issues = (body: string) => {
+    const read = readFlowProcedureSource(`!procedure\nsyntax: memsphere-20261027-stable\nnames: [p]\ndefines: [P]\n${body}`);
+    return read.status === "flow" ? read.issues.map(issue => `${issue.code} ${issue.path}`) : [];
+  };
+  assert.deepEqual(issues("asserts: [!ref { target: statements/example, unknown: ignored }]\nflow:\n  - !action { action: A, artifact: !artifact { name: a } }\n"), ["invalid_flow_input asserts[1].unknown"]);
+  assert.deepEqual(issues("flow:\n  - !action { action: A, asserts: [!ref { target: statements/a, x: 1 }], suggests: [!ref { target: statements/b, y: 2 }], artifact: !artifact { name: a } }\n"),
+    ["invalid_flow_input flow[1].asserts[1].x", "invalid_flow_input flow[1].suggests[1].y"]);
+  assert.deepEqual(issues("flow:\n  - !action { action: A, artifact: !artifact { name: a, type: object, format: json, schema: !schema { type: object, fields: [!ref { target: schemas/part, extra: 1 }] } } }\n"),
+    ["invalid_flow_input flow[1].artifact.schema.fields[1].extra"]);
+  // Only a real YAML tag makes a reference; a mapping that merely spells one out is not a rule.
+  assert.deepEqual(issues("asserts: [{ tag: '!ref', target: statements/example }]\nflow:\n  - !action { action: A, artifact: !artifact { name: a } }\n"), ["invalid_flow_input asserts[1]"]);
+  const read = readFlowProcedureSource("!procedure\nsyntax: memsphere-20261027-stable\nnames: [p]\ndefines: [P]\nasserts: [!ref { target: statements/example }, keep it]\nflow:\n  - !action { action: A, artifact: !artifact { name: a } }\n");
+  assert.ok(read.status === "flow" && read.procedure);
+  assert.deepEqual(read.procedure.asserts, [{ tag: "!ref", target: "statements/example" }, "keep it"]);
+});
+
+test("a Statement reference in Schema rules does not hide a locally decidable Schema error", () => {
+  const schema = (extra: string) => contract(`
+      name: report
+      type: object
+      format: json
+      schema: !schema
+        type: object
+        ${extra}fields:
+          - !schema { name: score, type: impossible-type }`);
+  assert.deepEqual(schema(""), { issues: ["contract_unmappable flow[1].artifact.schema"] });
+  assert.deepEqual(schema("suggests: [!ref { target: statements/example-rules }]\n        "), { issues: ["contract_unmappable flow[1].artifact.schema"] });
+});
+
+test("only a structural Schema reference defers the inner checks to run start, and says so", () => {
+  const result = convert(`  - !action
+    action: Produce
+    artifact: !artifact
+      name: report
+      type: object
+      format: json
+      schema: !schema
+        type: object
+        fields:
+          - !ref { target: schemas/part }
+          - !schema { name: score, type: impossible-type }
+`);
+  assert.deepEqual(result.issues, []);
+  const notice = result.notices.find(item => item.code === "schema_reference_unchecked");
+  assert.deepEqual(notice?.paths, ["step_1 <- flow[1].artifact: inline Schema with Schema references; only the root type and format were checked"]);
+  assert.match(notice!.message, /field types, required fields and layouts are checked by run start/);
+});
+
 test("type and format must form a flow combination; scalars cannot declare a schema", () => {
   const issues = (artifact: string) => {
     const read = readFlowProcedureSource(`${header}  - !action { action: A, artifact: !artifact ${artifact} }\n`);
