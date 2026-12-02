@@ -5,8 +5,9 @@ import { PassThrough } from "node:stream";
 import { tmpdir } from "node:os";
 import test from "node:test";
 import { runAgentReviewAcpSession } from "../src/acp/client.js";
-import { claudeAcpVersion } from "../src/acp/catalog.js";
 import { spawnCommand, terminateProcessTree } from "../src/platform-process.js";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
 
 test("ACP attributes a launcher error after stdout EOF to the original spawn failure",{timeout:5000},async()=>{
  const provider=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough(),stderr:new PassThrough(),pid:undefined,exitCode:null as number|null,signalCode:null,kill:()=>true});
@@ -19,63 +20,6 @@ test("ACP attributes a launcher error after stdout EOF to the original spawn fai
   prompt:"review",reminder:"submit",workspaceRoot:tmpdir(),isSubmitted:async()=>false,onSession:async()=>assert.fail("failed launcher connected")
  },{spawn:()=>{queueMicrotask(()=>{provider.emit("spawn");provider.stdout.end();});return provider as unknown as ChildProcessWithoutNullStreams;}}),/agent_process_spawn: ENOENT controlled launcher failure/);
  assert.equal(lateErrorObserved,true);
-});
-
-test("Claude ACP checks the adapter and configures the default mode before prompting", { timeout: 30000 }, async () => {
-  const fixture = String.raw`
-const assert = require("node:assert/strict");
-const { createInterface } = require("node:readline");
-const fixtureMode = process.argv[1];
-let permissionMode = "auto";
-createInterface({ input: process.stdin }).on("line", line => {
-  const { id, method, params } = JSON.parse(line);
-  if (id === undefined) return;
-  let result, error;
-  if (method === "initialize") {
-    result = {
-      protocolVersion: 1, agentCapabilities: {}, agentInfo: {
-        name: "@agentclientprotocol/claude-agent-acp",
-        version: fixtureMode === "wrong-version" ? "9.9.9" : process.argv[2]
-      }
-    };
-  } else if (method === "session/new") {
-    assert.deepEqual(params.mcpServers, []);
-    const options = params._meta.claudeCode.options;
-    assert.equal(Object.hasOwn(options, "settingSources"), false);
-    assert.deepEqual(options.tools, ["Bash", "Read"]);
-    assert.equal(options.model, "fixture-claude-model");
-    assert.equal(options.allowDangerouslySkipPermissions, false);
-    result = { sessionId: "fixture", modes: {
-      currentModeId: permissionMode,
-      availableModes: fixtureMode === "missing-mode" ? [{ id: "auto", name: "Auto" }]
-        : [{ id: "auto", name: "Auto" }, { id: "default", name: "Default" }]
-    } };
-  } else if (method === "session/set_mode") {
-    assert.equal(params.sessionId, "fixture");
-    assert.equal(params.modeId, "default");
-    if (fixtureMode === "mode-rejected") error = { code: -32603, message: "Mode change rejected" };
-    else { permissionMode = "default"; result = {}; }
-  } else if (method === "session/prompt") {
-    assert.equal(fixtureMode, "ready");
-    assert.equal(permissionMode, "default");
-    result = { stopReason: "end_turn" };
-  }
-  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result, error }) + "\n");
-});
-`;
-  const run = (mode: string) => runAgentReviewAcpSession({
-    launch: {
-      provider: "claude", command: process.execPath, args: ["-e", fixture, mode, claudeAcpVersion], cwd: tmpdir(),
-      env: process.env, startupTimeoutMs: 5000, idleTimeoutMs: 5000, maxRuntimeMs: null,
-      promptVersion: "artifact-review-v1", model: "fixture-claude-model"
-    },
-    prompt: "review", reminder: "submit", workspaceRoot: tmpdir(),
-    isSubmitted: async () => true, onSession: async () => undefined
-  });
-  await assert.rejects(run("wrong-version"), /requires verified claude-agent-acp/);
-  await assert.rejects(run("missing-mode"), /default permission mode is unavailable/);
-  await assert.rejects(run("mode-rejected"));
-  assert.equal((await run("ready")).stopReason, "end_turn");
 });
 
 // Invalidation before spawn must never start a Provider.
@@ -135,4 +79,79 @@ process.stdin.on("data", function receive(chunk) {
   });
   await closed; // All OS/wrapper events must still belong to this test/session.
   assert.equal(captured,true);
+});
+
+test("Claude ACP accepts compatible adapter releases and requires default mode before prompting", { timeout: 30000 }, async t => {
+  const traceDir = await mkdtemp(join(tmpdir(), "memsphere-claude-acp-trace-"));
+  t.after(() => rm(traceDir, { recursive: true, force: true }));
+  const fixture = String.raw`
+const assert = require("node:assert/strict");
+const { appendFileSync } = require("node:fs");
+const { createInterface } = require("node:readline");
+const [fixtureMode, version, tracePath] = process.argv.slice(1);
+let permissionMode = "auto";
+createInterface({ input: process.stdin }).on("line", line => {
+  const { id, method, params } = JSON.parse(line);
+  if (id === undefined) return;
+  appendFileSync(tracePath, method + "\n");
+  let result, error;
+  if (method === "initialize") {
+    result = {
+      protocolVersion: fixtureMode === "wrong-protocol" ? 2 : 1, agentCapabilities: {}, agentInfo: {
+        name: fixtureMode === "wrong-adapter" ? "other-adapter" : "@agentclientprotocol/claude-agent-acp",
+        version
+      }
+    };
+  } else if (method === "session/new") {
+    assert.deepEqual(params.mcpServers, []);
+    const options = params._meta.claudeCode.options;
+    assert.equal(Object.hasOwn(options, "settingSources"), false);
+    assert.deepEqual(options.tools, ["Bash", "Read"]);
+    assert.equal(options.model, "fixture-claude-model");
+    assert.equal(options.allowDangerouslySkipPermissions, false);
+    result = { sessionId: "fixture", modes: {
+      currentModeId: permissionMode,
+      availableModes: fixtureMode === "missing-mode" ? [{ id: "auto", name: "Auto" }]
+        : [{ id: "auto", name: "Auto" }, { id: "default", name: "Default" }]
+    } };
+  } else if (method === "session/set_mode") {
+    assert.equal(params.sessionId, "fixture");
+    assert.equal(params.modeId, "default");
+    if (fixtureMode === "mode-rejected") error = { code: -32603, message: "Mode change rejected" };
+    else { permissionMode = "default"; result = {}; }
+  } else if (method === "session/prompt") {
+    assert.equal(permissionMode, "default");
+    result = { stopReason: "end_turn" };
+  }
+  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result, error }) + "\n");
+});
+`;
+  const tracePath = (mode: string, version: string) => join(traceDir, `${mode}-${version}`);
+  const readTrace = async (mode: string, version: string) =>
+    (await readFile(tracePath(mode, version), "utf8")).trimEnd().split("\n");
+  const run = (mode: string, version: string) => runAgentReviewAcpSession({
+    launch: {
+      provider: "claude", command: process.execPath, args: ["-e", fixture, mode, version, tracePath(mode, version)], cwd: tmpdir(),
+      env: process.env, startupTimeoutMs: 5000, idleTimeoutMs: 5000, maxRuntimeMs: null,
+      promptVersion: "artifact-review-v1", model: "fixture-claude-model"
+    },
+    prompt: "review", reminder: "submit", workspaceRoot: tmpdir(),
+    isSubmitted: async () => true, onSession: async () => undefined
+  });
+  const failures = [
+    { mode: "wrong-protocol", error: /acp_protocol_mismatch/, methods: ["initialize"] },
+    { mode: "wrong-adapter", error: /agent_provider_unsupported: Claude Reviewer requires the @agentclientprotocol\/claude-agent-acp adapter/, methods: ["initialize"] },
+    { mode: "missing-mode", error: /default permission mode is unavailable/, methods: ["initialize", "session/new"] },
+    { mode: "mode-rejected", error: /Mode change rejected/, methods: ["initialize", "session/new", "session/set_mode"] }
+  ];
+  for (const { mode, error, methods } of failures) {
+    await assert.rejects(run(mode, "0.113.0"), error);
+    assert.deepEqual(await readTrace(mode, "0.113.0"), methods);
+  }
+  for (const version of ["0.109.1", "0.113.0"]) {
+    const result = await run("ready", version);
+    assert.equal(result.stopReason, "end_turn");
+    assert.equal(result.agentVersion, version);
+    assert.deepEqual(await readTrace("ready", version), ["initialize", "session/new", "session/set_mode", "session/prompt"]);
+  }
 });
