@@ -146,6 +146,8 @@ export function readFlowProcedureSource(sourceText: string): FlowSourceReadResul
     issues.push({ code: "invalid_flow_input", path: "flow", detail: "flow must be a sequence" });
   } else steps = reader.steps(flow.items, "flow");
 
+  // The converter must not pick one of two conflicting identities for the author.
+  if (root.has("names") && root.has("name")) issues.push({ code: "invalid_flow_input", path: "name", detail: "Declare either name or names, not both" });
   const identity = root.has("names") ? { names: toPlain(root.get("names", true)) } : { name: toPlain(root.get("name", true)) };
   const procedure: FlowProcedureSource = {
     syntax: syntaxText,
@@ -364,6 +366,13 @@ class SourceReader {
   }
 
   checkFields(node: YAMLMap, allowed: Set<string>, path: string): void {
+    // A spelled-out tag field may only repeat the node's real YAML tag; a different one is a conflicting identity.
+    if (node.tag && allowed.has("tag") && node.has("tag")) {
+      const spelled = node.get("tag", true);
+      if (!isScalar(spelled) || spelled.value !== node.tag) {
+        this.invalid(path ? `${path}.tag` : "tag", `tag ${JSON.stringify(toPlain(spelled))} conflicts with the node's ${node.tag} tag`);
+      }
+    }
     for (const item of node.items) {
       const key = isScalar(item.key) ? item.key.value : undefined;
       if (typeof key !== "string" || !allowed.has(key)) {

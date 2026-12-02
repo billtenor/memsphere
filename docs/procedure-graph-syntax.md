@@ -489,7 +489,7 @@ START → prepare → check
 | 无 schema 的 markdown `outline` / `table` 布局 | 阻塞（`contract_unmappable`），先在 flow 中补 schema |
 | 无 schema 的 array | 阻塞（`contract_unmappable`），先补带 `item` 的 schema；绑定 Store 的 array 先去掉 store、补 schema 转换，再在 graph 文件中补回 `store` 并把 syntax 改为 `memsphere-20261118-stable` |
 | 条件 Artifact 带 schema | 阻塞（`contract_unmappable`），graph 条件只能是 JSON boolean |
-| 内联 / 命名 Schema | `memsphere/schema.json` 的 `definition` / `ref`，contentType 由原 format 决定；markdown layout 移到内联 Schema 根的 `format.layout`；规则中的 Statement `!ref` 在本地按文本完整编译；fields、item、items 或 Repeat body 引用其他 Schema 时只检查根 type 与 format，其余由 `run start` 冻结时检查 |
+| 内联 / 命名 Schema | `memsphere/schema.json` 的 `definition` / `ref`，contentType 由原 format 决定；markdown layout 移到内联 Schema 根的 `format.layout`；规则中的 Statement `!ref` 在本地按文本完整编译；fields、item、items 或 Repeat body 引用其他 Schema 时检查根 type、format 与每个本地 Schema 节点的类型，被引用 Schema 带来的部分由 `run start` 冻结时检查 |
 | `store` / `model` | `store: {store_id, operation: upsert}`；model 断言去掉并提示；默认记录 ID 变为 `<runId>--<stepId>` |
 | `final: true` | 删除并提示结束前用 `run outputs update --add` 补选 |
 

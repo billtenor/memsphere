@@ -328,8 +328,8 @@ test("reading a Statement reference as text is only for the local check: the out
   assert.doesNotMatch(definition, /- statements\/example-rules/);
 });
 
-test("only a structural Schema reference defers the inner checks to run start, and says so", () => {
-  const result = convert(`  - !action
+test("a structural Schema reference does not hide a locally written Schema node with an unsupported type", () => {
+  const schema = (fields: string) => convert(`  - !action
     action: Produce
     artifact: !artifact
       name: report
@@ -338,14 +338,32 @@ test("only a structural Schema reference defers the inner checks to run start, a
       schema: !schema
         type: object
         fields:
-          - !ref { target: schemas/part }
-          - !schema { name: score, type: impossible-type }
-`);
-  assert.deepEqual(result.issues, []);
-  const notice = result.notices.find(item => item.code === "schema_reference_unchecked");
-  assert.deepEqual(notice?.paths, ["step_1 <- flow[1].artifact: inline Schema with Schema references; only the root type and format were checked"]);
-  assert.match(notice!.message, /field types, required fields and layouts are checked by run start/);
+${fields}`);
+  const blocked = schema("          - !ref { target: schemas/part }\n          - !schema { name: score, type: impossible-type }\n          - !repeat { limit: { min: 1, max: 2 }, body: [!schema { name: row, type: also-wrong }] }\n");
+  assert.deepEqual(blocked.issues.map(issue => `${issue.code} ${issue.path}`), [
+    "contract_unmappable flow[1].artifact.schema.fields[2].type",
+    "contract_unmappable flow[1].artifact.schema.fields[3].body[1].type"
+  ]);
+  const ready = schema("          - !ref { target: schemas/part }\n          - !schema { name: score, type: number }\n");
+  assert.deepEqual(ready.issues, []);
+  const notice = ready.notices.find(item => item.code === "schema_reference_unchecked");
+  assert.deepEqual(notice?.paths, ["step_1 <- flow[1].artifact: inline Schema with Schema references; the root and local Schema node types were checked"]);
+  assert.match(notice!.message, /A named Schema \(schema: <name> or !ref\) is not checked here at all/);
+  assert.match(notice!.message, /what the referenced Schemas contribute, required fields and layouts are checked by run start/);
 });
+
+test("a source Procedure cannot carry two identities", () => {
+  const issues = (head: string, flow = "  - !action { action: A, artifact: !artifact { name: a } }\n") => {
+    const read = readFlowProcedureSource(`${head}syntax: memsphere-20261027-stable\ndefines: [P]\nflow:\n${flow}`);
+    return read.status === "flow" ? read.issues.map(issue => `${issue.code} ${issue.path}`) : [read.status];
+  };
+  assert.deepEqual(issues("!procedure\nnames: [primary]\nname: contradictory\n"), ["invalid_flow_input name"]);
+  assert.deepEqual(issues("!procedure\ntag: '!statement'\nnames: [p]\n"), ["invalid_flow_input tag"]);
+  assert.deepEqual(issues("!procedure\ntag: '!procedure'\nnames: [p]\n"), []);
+  assert.deepEqual(issues("!procedure\nnames: [p]\n", "  - !action { tag: '!if', action: A, artifact: !artifact { name: a, tag: '!schema' } }\n"),
+    ["invalid_flow_input flow[1].tag", "invalid_flow_input flow[1].artifact.tag"]);
+});
+
 
 test("type and format must form a flow combination; scalars cannot declare a schema", () => {
   const issues = (artifact: string) => {

@@ -197,3 +197,16 @@ test("the temporary file is created in the same directory the target's own path 
   assert.ok(seen?.startsWith(`${join(root, "lexical", "link")}/../.migrate-`), seen);
   assert.deepEqual(await entries(join(root, "lexical")), ["link"]);
 });
+
+test("a Windows drive-relative target is published in the drive's current directory, with its temporary file there too", { skip: process.platform !== "win32" && "drive-relative paths exist only on Windows" }, async t => {
+  const root = await directory(t);
+  const previous = process.cwd();
+  process.chdir(root);
+  t.after(() => process.chdir(previous));
+  const drive = root.slice(0, 2);
+  let seen: string | undefined;
+  await publishNewFile(`${drive}graph.yaml`, "x", { signal: t.signal, hooks: { beforeLink: path => { seen = path; } } });
+  assert.match(seen ?? "", /^[A-Za-z]:\.migrate-[0-9a-f-]{36}\.tmp$/);
+  assert.equal(await readFile(join(root, "graph.yaml"), "utf8"), "x");
+  assert.deepEqual(await entries(root), ["graph.yaml"]);
+});

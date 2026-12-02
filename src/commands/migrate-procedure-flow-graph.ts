@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { link, lstat, open, readFile, unlink } from "node:fs/promises";
-import { dirname, isAbsolute, sep } from "node:path";
+import path, { isAbsolute } from "node:path";
 import { validPublicCommand } from "../prompts/contracts/actions.js";
 import { cliCommand, commandFacts, savedResult } from "./output.js";
 import { convertFlowProcedureToGraph, type ProcedureFlowGraphNotice } from "../migration/procedure-flow-graph.js";
@@ -92,11 +92,19 @@ async function assertOutputAbsent(out: string): Promise<void> {
  *
  * Returns the temporary path when it could not be removed after a successful commit.
  */
+/**
+ * The temporary file's path: the target with only its final name replaced. The prefix stays exactly as written, so
+ * "..", symbolic links and Windows drive-relative forms such as C:graph.yaml resolve to the target's own directory.
+ * A fixed-length name keeps near-limit target names publishable.
+ */
+export function temporarySibling(out: string, name: string, paths: Pick<typeof path, "basename" | "sep"> = path): string {
+  const base = paths.basename(out);
+  return base && out.endsWith(base) ? `${out.slice(0, out.length - base.length)}${name}` : `${out}${paths.sep}${name}`;
+}
+
 export async function publishNewFile(out: string, content: string, options: PublishOptions = {}): Promise<string | undefined> {
   const hooks = options.hooks ?? {};
-  // Fixed length, independent of the target name, so near-limit file names still publish. The parent is taken
-  // verbatim (no normalisation of "..") so the kernel resolves it exactly like the target's own parent.
-  const temporaryPath = `${dirname(out)}${sep}.migrate-${randomUUID()}.tmp`;
+  const temporaryPath = temporarySibling(out, `.migrate-${randomUUID()}.tmp`);
   let created = false;
   try {
     const handle = await open(temporaryPath, "wx", 0o644).catch(error => { throw failure(error, "create", out); });
@@ -143,7 +151,7 @@ function failure(error: unknown, stage: PublishStage, out: string): ProcedureFlo
   const details = { stage, cause };
   if (stage === "link" && cause === "EEXIST") return new ProcedureFlowGraphError("OUTPUT_EXISTS", `${out} appeared while publishing; it was left untouched`, details, { cause: error });
   if (stage === "link" && (cause === "ENOTSUP" || cause === "EOPNOTSUPP" || cause === "ENOSYS")) {
-    return new ProcedureFlowGraphError("OUTPUT_PUBLISH_UNSUPPORTED", `The file system of ${dirname(out)} does not support hard links`, details, { cause: error });
+    return new ProcedureFlowGraphError("OUTPUT_PUBLISH_UNSUPPORTED", `The file system of ${path.dirname(out)} does not support hard links`, details, { cause: error });
   }
   return new ProcedureFlowGraphError("OUTPUT_PUBLISH_FAILED", `Cannot publish ${out} (${stage}: ${cause})`, details, { cause: error });
 }

@@ -1,5 +1,6 @@
 import { Document, isMap, isScalar, isSeq, Scalar, YAMLMap, visit } from "yaml";
-import type { GraphAction, GraphArtifactSpec, GraphDependency, GraphProcedureNode, RulePart } from "../memory/ast.js";
+import { builtInArtifactTypes, type GraphAction, type GraphArtifactSpec, type GraphDependency, type GraphProcedureNode, type RulePart, type SchemaField, type SchemaNode } from "../memory/ast.js";
+import { inferSchemaType } from "../memory/schema.js";
 import { MEMSPHERE_SCHEMA_MODEL, parseSchemaModel } from "../memory/schema-model.js";
 import { graphMemorySyntax, graphStoreMemorySyntax } from "../memory/syntax.js";
 import { schemaRuntime } from "../context_control/schema-contract.js";
@@ -54,7 +55,7 @@ export const conversionNoticeMessages: Record<ConversionNoticeCode, string> = {
   final_removed: "graph has no final; before finishing the Run check run outputs list and add the Artifact with run outputs update --add <artifact> when it is a deliverable.",
   flow_command_reference: "The text mentions flow-only commands or tags; rewrite it for graph Steps: run step enter --run <run> --step <step> starts a Step and run report --run <run> --step <step> submits its Artifact.",
   store_binding_unchecked: "The Store binding became upsert without checking the Project registration or model identity (graph checks only the root type); confirm the Store, and where a stable record ID matters report with run report --run <run> --step <step> --write-options '{\"data_id\":\"<record-id>\"}', because the default is now <runId>--<stepId>.",
-  schema_reference_unchecked: "Referenced Schemas are resolved only when run start freezes the Procedure. For a named Schema or an inline Schema whose fields, item, items or Repeat body reference another Schema, only the root type and format were checked here; field types, required fields and layouts are checked by run start, so start a Run to verify. Statement references in Schema rules were checked locally as text; their targets are resolved by run start.",
+  schema_reference_unchecked: "Referenced Schemas are not read during conversion; run start resolves them and checks the full contract, so start a Run to verify. A named Schema (schema: <name> or !ref) is not checked here at all: its root type and format must match the declared type and format. For an inline Schema whose fields, item, items or Repeat body reference another Schema, the root type and format and the type of every locally written Schema node were checked; what the referenced Schemas contribute, required fields and layouts are checked by run start. Statement references in Schema rules were compiled locally as text; their targets are resolved by run start.",
   review_scope_changed: "Review policy scopes change to <procedure>#actions[<Action ID>]; regenerate the review config from the preflight shown by the first run start and pass it with run start --review-config <path>. Slot names are unchanged."
 };
 
@@ -258,22 +259,28 @@ class Converter {
     const rootLayout = schemaRootLayout(schema.node);
     if (layout && rootLayout && rootLayout !== layout) return this.unmappable(schema.path, `Schema root layout ${rootLayout} conflicts with the Artifact layout ${layout}`);
     const definition = inlineSchemaDefinition(schema.node, graphMemorySyntax, layout);
+    let parsed: SchemaNode;
     try {
-      parseSchemaModel(definition);
+      parsed = parseSchemaModel(definition).node;
     } catch (error) {
       return this.unmappable(schema.path, `Schema definition rejected while parsing: ${message(error)}`);
     }
     // Rule references (asserts/suggests) only add guidance text, so the local check reads them as their target text
     // and still compiles the whole Schema. Structural references (fields, item, items, Repeat bodies) define shape
-    // that only the referenced Schema knows; then only the root is checked here and the rest at the Run freeze.
+    // that only the referenced Schema knows, so the whole contract cannot be compiled here; what is written locally
+    // is still checked: the root type and format and the type of every local Schema node.
     const local = ruleReferencesAsText(schema.node);
     if (containsStructuralReference(local)) {
-      const rootType = schemaRootType(schema.node);
+      const rootType = inferSchemaType(parsed);
       if (rootType !== source.type) return this.unmappable(schema.path, `Schema root type ${rootType} differs from declared ${source.type}`);
-      const rootFormat = schema.node.get("format");
-      const rootFormatName = typeof rootFormat === "string" ? rootFormat : rootFormat instanceof YAMLMap ? String(rootFormat.get("name") ?? "markdown") : undefined;
+      const rootFormatName = parsed.format?.name;
       if (rootFormatName !== undefined && rootFormatName !== source.format.name) return this.unmappable(schema.path, `Schema root format ${rootFormatName} conflicts with ${contentType}`);
-      this.notice("schema_reference_unchecked", `${at}: inline Schema with Schema references; only the root type and format were checked`);
+      const unsupported = unsupportedLocalTypes(parsed, schema.path);
+      if (unsupported.length) {
+        for (const [path, type] of unsupported) this.unmappable(path, `Schema type ${type} has no validator in graph; use one of ${builtInArtifactTypes.join(", ")}`);
+        return undefined;
+      }
+      this.notice("schema_reference_unchecked", `${at}: inline Schema with Schema references; the root and local Schema node types were checked`);
     } else {
       try {
         const compiled = schemaRuntime(inlineSchemaDefinition(local, graphMemorySyntax, layout)).contract(contentType);
@@ -332,10 +339,23 @@ function ruleTexts(rules: FlowRulePart[] | undefined): string[] {
   return (rules ?? []).filter((rule): rule is string => typeof rule === "string");
 }
 
-function schemaRootType(node: YAMLMap): string {
-  const type = node.get("type");
-  if (typeof type === "string") return type;
-  return node.has("fields") ? "object" : "string";
+/** Every locally written Schema node whose (inferred) type has no graph validator, with its source path. */
+function unsupportedLocalTypes(node: SchemaNode, path: string): Array<[string, string]> {
+  const found: Array<[string, string]> = [];
+  const visitNode = (current: SchemaNode, at: string): void => {
+    const type = inferSchemaType(current);
+    if (!(builtInArtifactTypes as readonly string[]).includes(type)) found.push([`${at}.type`, type]);
+    (current.fields ?? []).forEach((field, index) => visitField(field, `${at}.fields[${index + 1}]`));
+    if (current.item?.tag === "!schema") visitNode(current.item, `${at}.item`);
+    (current.items ?? []).forEach((item, index) => { if (item.tag === "!schema") visitNode(item, `${at}.items[${index + 1}]`); });
+  };
+  const visitField = (field: SchemaField, at: string): void => {
+    if (typeof field !== "object") return;
+    if (field.tag === "!schema") visitNode(field, at);
+    else if (field.tag === "!repeat") field.body.forEach((member, index) => visitField(member, `${at}.body[${index + 1}]`));
+  };
+  visitNode(node, path);
+  return found;
 }
 
 /** Re-serialises the authored inline `!schema` with an explicit syntax, dropping harmless anchors. */
