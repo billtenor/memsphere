@@ -163,7 +163,9 @@ export async function previewStoreSet(context: Context, root: string, request: S
   const runtime = await deps.runtimeImpact(context, root, project, changes.map(change => change.storeId));
   const request_ = normalizedRequest(request);
   const baselineRevision = configRevision(source);
-  const digest = sha256({ request: request_, baselineRevision, changes, deactivated: built.deactivated, newContextControlGroup: newContextControlGroup ?? null });
+  // Runtime impacts stay warnings, but a change in them (e.g. another running Run) makes the confirmation stale.
+  const runtimeFacts = Object.fromEntries((["runs", "apps", "procedures"] as const).map(key => [key, { status: runtime[key].status, ids: [...runtime[key].ids].sort() }]));
+  const digest = sha256({ request: request_, baselineRevision, changes, deactivated: built.deactivated, newContextControlGroup: newContextControlGroup ?? null, runtime: runtimeFacts });
   const preview: StoreSetPreview = {
     request: request_, baselineRevision, needsConfirmation: built.confirmable && changes.length > 0,
     noChange: built.noChange || (!changes.length && request.kind !== "create" && request.kind !== "update" && request.kind !== "remove"),

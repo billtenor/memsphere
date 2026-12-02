@@ -181,3 +181,20 @@ test("an active StoreSet may change TOS credentials in place but location edits 
     assert.equal(JSON.stringify(await p.read()), before, "a rejected edit writes nothing");
   } finally { await p.done(); }
 });
+
+test("a change in the running Runs after the preview makes its digest stale", async () => {
+  const p = await project({ storeSets: { a: ccSet("A") } });
+  try {
+    let runs: string[] = [];
+    const deps = fakeDeps({ runtimeImpact: async () => ({ runs: { status: "known", ids: runs }, apps: { status: "known", ids: [] }, procedures: { status: "known", ids: [] } }) });
+    const request = { kind: "activate" as const, storeSetId: "a" };
+    const first = (await previewStoreSet({}, p.root, request, deps)).preview;
+    runs = ["run-started-meanwhile"];
+    await assert.rejects(executeStoreSet({}, p.root, request, first.digest, deps), { code: "CONFIRMATION_STALE" });
+    assert.equal((await p.read()).activeStoreSets, undefined, "nothing was written");
+    const second = (await previewStoreSet({}, p.root, request, deps)).preview;
+    assert.deepEqual(second.runtime.runs.ids, ["run-started-meanwhile"], "the new preview shows the Run");
+    await executeStoreSet({}, p.root, request, second.digest, deps);
+    assert.deepEqual(Object.keys((await p.read()).activeStoreSets), ["a"]);
+  } finally { await p.done(); }
+});
