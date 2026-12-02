@@ -140,7 +140,7 @@ class SettingsApplication {
   #tosCredential: JsonObject = { id: "", accessKeyId: "", accessKeySecret: "", stsToken: "" };
   #storeSets: JsonObject | null = null;
   #storeSetsLoading = false;
-  #storeSetPanel: { id: string; kind: "activate" | "deactivate" | "create" | "update"; params: string; replace: string[]; adopt: boolean; definition: string; preview?: JsonObject; error?: string; busy?: boolean; rendered?: string } | null = null;
+  #storeSetPanel: { id: string; kind: "activate" | "deactivate" | "create" | "update"; params: string; replace: string[]; adopt: boolean; definition: string; preview?: JsonObject; error?: string; busy?: boolean; rendered?: string; groupRecords?: Record<string, JsonObject> } | null = null;
   #storeSetRenderTimer: ReturnType<typeof setTimeout> | undefined;
   #storeSetRenderSeq = 0;
   readonly #scopes: Record<ScopeName, ScopeState>;
@@ -461,8 +461,13 @@ class SettingsApplication {
     const panel = this.#storeSetPanel!;
     const preview = panel.preview;
     const active = items.filter(item => item.active && item.id !== panel.id).map(item => String(item.id));
+    const target = items.find(item => item.id === panel.id);
+    const missingByMember = ((target?.members ?? []) as JsonObject[]).filter(member => ((member.missing ?? []) as string[]).length);
+    const missingHtml = missingByMember.length
+      ? `<p class="settings-help">${escapeHtml(this.t("settings.storeSetMissingByMember", "各成员缺少的变量（同名参数只补给缺少它的成员，已赋值的成员保持原值）："))}</p><ul class="settings-change-list" data-storeset-missing>${missingByMember.map(member => `<li><span class="mono">${escapeHtml(String(member.storeId))}</span>: ${escapeHtml(((member.missing ?? []) as string[]).join(", "))}</li>`).join("")}</ul>`
+      : "";
     const fields = panel.kind === "activate"
-      ? `<div class="settings-field"><label for="storeset-params">${escapeHtml(this.t("settings.storeSetParams", "生效参数（JSON 对象，只填各成员缺少的变量）"))}</label><textarea id="storeset-params" class="settings-input mono" rows="4">${escapeHtml(panel.params)}</textarea></div>
+      ? `${missingHtml}<div class="settings-field"><label for="storeset-params">${escapeHtml(this.t("settings.storeSetParams", "生效参数（JSON 对象，只填各成员缺少的变量）"))}</label><textarea id="storeset-params" class="settings-input mono" rows="4">${escapeHtml(panel.params)}</textarea></div>
         ${active.length ? `<fieldset class="settings-store-group"><legend>${escapeHtml(this.t("settings.storeSetReplace", "一并停用（与本方案冲突时必选）"))}</legend>${active.map(id => `<label><input type="checkbox" data-storeset-replace="${escapeAttr(id)}"${panel.replace.includes(id) ? " checked" : ""}> ${escapeHtml(id)}</label>`).join("<br>")}</fieldset>` : ""}
         <label><input type="checkbox" id="storeset-adopt"${panel.adopt ? " checked" : ""}> ${escapeHtml(this.t("settings.storeSetAdopt", "接管全新位置组中已有的数据（确认这些位置属于同一套数据）"))}</label>`
       : panel.kind === "create" || panel.kind === "update"
@@ -474,12 +479,14 @@ class SettingsApplication {
       const entry = runtime[key] as JsonObject; const ids = (entry.ids ?? []) as string[];
       return `<li>${escapeHtml(this.t(`settings.storeSetImpact.${key}`, key))}: ${escapeHtml(entry.status === "known" ? (ids.length ? ids.join(", ") : this.t("settings.storeSetNone", "无")) : `${entry.status}${entry.reason ? ` (${entry.reason})` : ""}${ids.length ? ` ${ids.join(", ")}` : ""}`)}</li>`;
     }).join("") : "";
-    const previewHtml = preview ? `<h4>${escapeHtml(this.t("settings.storeSetPreview", "影响预览"))}</h4>${changes ? `<ul class="settings-change-list">${changes}</ul>` : `<p class="settings-help">${escapeHtml(this.t("settings.noChanges", "没有配置变化。"))}</p>`}${(preview.deactivated as string[] ?? []).length ? `<p class="settings-help">${escapeHtml(this.t("settings.storeSetWillDeactivate", "将一并停用：{ids}", { ids: (preview.deactivated as string[]).join(", ") }))}</p>` : ""}<h4>${escapeHtml(this.t("settings.storeSetWarnings", "运行时警告（不阻止执行）"))}</h4><ul class="settings-change-list">${warnings}</ul>` : "";
+    const groupRecords = ((preview?.newContextControlGroup as JsonObject | undefined)?.records ?? panel.groupRecords) as Record<string, JsonObject> | undefined;
+    const groupHtml = groupRecords ? `<h4>${escapeHtml(this.t("settings.storeSetNewGroup", "新位置组中已有的记录"))}</h4><ul class="settings-change-list" data-storeset-new-group>${Object.entries(groupRecords).map(([storeId, entry]) => `<li><span class="mono">${escapeHtml(storeId)}</span>: ${escapeHtml(entry.exact ? String(entry.count) : this.t("settings.storeSetAtLeast", "至少 {count}", { count: String(entry.count) }))}</li>`).join("")}</ul>` : "";
+    const previewHtml = preview ? `<h4>${escapeHtml(this.t("settings.storeSetPreview", "影响预览"))}</h4>${changes ? `<ul class="settings-change-list">${changes}</ul>` : `<p class="settings-help">${escapeHtml(this.t("settings.noChanges", "没有配置变化。"))}</p>`}${(preview.deactivated as string[] ?? []).length ? `<p class="settings-help">${escapeHtml(this.t("settings.storeSetWillDeactivate", "将一并停用：{ids}", { ids: (preview.deactivated as string[]).join(", ") }))}</p>` : ""}${preview ? groupHtml : ""}<h4>${escapeHtml(this.t("settings.storeSetWarnings", "运行时警告（不阻止执行）"))}</h4><ul class="settings-change-list">${warnings}</ul>` : "";
     // Editing an active StoreSet may change bindings, so it is previewed before it can be saved.
     const editsActive = panel.kind === "update" && items.some(item => item.id === panel.id && item.active);
     const needsConfirm = panel.kind === "activate" || panel.kind === "deactivate" || editsActive;
     const confirmDisabled = needsConfirm && !preview ? " disabled" : "";
-    return `<div class="settings-store-form" data-storeset-panel>${fields}${panel.error ? `<p class="settings-help" role="alert">${escapeHtml(panel.error)}</p>` : ""}${previewHtml}<div class="settings-actions"><button class="btn" data-action="storeset-cancel">${escapeHtml(this.t("common.cancel", "取消"))}</button>${panel.kind === "create" ? "" : `<button class="btn" data-action="storeset-preview"${panel.busy ? " disabled" : ""}>${escapeHtml(this.t("settings.storeSetPreviewButton", "预览"))}</button>`}<button class="btn primary" data-action="storeset-confirm"${confirmDisabled}${panel.busy ? " disabled" : ""}>${escapeHtml(this.t("settings.confirmSave", "确认保存"))}</button></div></div>`;
+    return `<div class="settings-store-form" data-storeset-panel>${fields}${panel.error ? `<p class="settings-help" role="alert">${escapeHtml(panel.error)}</p>` : ""}${!preview ? groupHtml : ""}${previewHtml}<div class="settings-actions"><button class="btn" data-action="storeset-cancel">${escapeHtml(this.t("common.cancel", "取消"))}</button>${panel.kind === "create" ? "" : `<button class="btn" data-action="storeset-preview"${panel.busy ? " disabled" : ""}>${escapeHtml(this.t("settings.storeSetPreviewButton", "预览"))}</button>`}<button class="btn primary" data-action="storeset-confirm"${confirmDisabled}${panel.busy ? " disabled" : ""}>${escapeHtml(this.t("settings.confirmSave", "确认保存"))}</button></div></div>`;
   }
 
   /** Render the definition being edited without saving it; only the result area is replaced so typing is not interrupted. */
@@ -573,7 +580,7 @@ class SettingsApplication {
     let request: JsonObject;
     try { request = this.storeSetRequest(); }
     catch (error) { panel.error = error instanceof Error ? error.message : String(error); this.render(); return; }
-    panel.busy = true; panel.error = undefined; this.render();
+    panel.busy = true; panel.error = undefined; panel.groupRecords = undefined; this.render();
     try {
       if (name === "storeset-preview") panel.preview = await this.storeSetCall("preview", { request });
       else if (name === "storeset-confirm") {
@@ -584,7 +591,13 @@ class SettingsApplication {
       }
     } catch (error) {
       const code = (error as { code?: string }).code;
-      if (code === "CONFIRMATION_STALE" && (error as { details?: JsonObject }).details?.preview) {
+      const details = (error as { details?: JsonObject }).details;
+      if (code === "CONTEXT_CONTROL_NEW_GROUP_NOT_EMPTY" && details?.records) {
+        // Show what is already there before the operator decides to adopt it.
+        panel.preview = undefined;
+        panel.groupRecords = details.records as Record<string, JsonObject>;
+        panel.error = this.t("settings.storeSetGroupNotEmpty", "新位置组中已有记录。确认这些位置属于同一套数据后，勾选“接管”并重新预览。");
+      } else if (code === "CONFIRMATION_STALE" && (error as { details?: JsonObject }).details?.preview) {
         panel.preview = (error as { details: JsonObject }).details.preview as JsonObject;
         panel.error = this.t("settings.storeSetStale", "配置已变化，已刷新预览，请重新确认。");
       } else panel.error = `${code ? `${code}: ` : ""}${error instanceof Error ? error.message : String(error)}${storeSetIssues((error as { details?: unknown }).details)}`;

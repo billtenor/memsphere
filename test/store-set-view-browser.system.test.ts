@@ -1,6 +1,8 @@
 // Real View service and browser over a migrated Project: StoreSet settings flows.
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
+import { copyFile, mkdir } from "node:fs/promises";
+import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import type { Page } from "playwright";
 import { browserScope, type TestBrowser } from "./helpers/browser.js";
@@ -11,6 +13,7 @@ import { createBusinessStore } from "../src/project/business-stores.js";
 import { executeStoreSet, previewStoreSet, type StoreSetRequest } from "../src/project/store-sets/activation.js";
 import { createActivationDeps } from "../src/project/store-sets/runtime-deps.js";
 import { readBusinessProject } from "../src/project/business-stores.js";
+import { openContextControl } from "../src/project/context-control.js";
 
 const set = (members: Record<string, string>, directory = "data/{{name}}") => ({
   template: { factory: "memsphere/filesystem-json", model: "record.json", config: { directory } },
@@ -23,7 +26,16 @@ async function withStoreSetPage(t: TestContext, check: (page: Page, root: string
   const apply = async (request: StoreSetRequest) => executeStoreSet({}, f.root, request, (await previewStoreSet({}, f.root, request, deps)).preview.digest, deps);
   await executeStoreSet({}, f.root, { kind: "create", storeSetId: "ab", definition: set({ "biz/a": "ab-a", "biz/b": "ab-b" }) }, undefined, deps);
   await executeStoreSet({}, f.root, { kind: "create", storeSetId: "aonly", definition: set({ "biz/a": "only-a" }) }, undefined, deps);
-  await executeStoreSet({}, f.root, { kind: "create", storeSetId: "param", definition: set({ "biz/p": "" }, "data/{{dir}}") }, undefined, deps);
+  const param = set({ "biz/p": "" }, "data/{{dir}}") as { members: Record<string, Record<string, string>> };
+  param.members["biz/q"] = { dir: "fixed" };
+  await executeStoreSet({}, f.root, { kind: "create", storeSetId: "param", definition: param }, undefined, deps);
+  // A context_control group whose runs location already holds a record.
+  const cc = { template: { factory: "memsphere/filesystem-json", model: "memsphere/context_control/{{entity}}.json", config: { directory: "data/cc2/{{name}}" } },
+    members: Object.fromEntries(["runs", "steps", "artifacts", "externals", "reviews"].map(n => [`context_control/${n}`, { entity: n.slice(0, -1), name: n }])) };
+  await executeStoreSet({}, f.root, { kind: "create", storeSetId: "cc2", definition: cc }, undefined, deps);
+  const seed = await (await openContextControl(f.root))!.start("seed");
+  await mkdir(join(f.root, "data/cc2/runs"), { recursive: true });
+  await copyFile(join(f.root, "data/context_control/runs", `${seed.id}.json`), join(f.root, "data/cc2/runs", `${seed.id}.json`));
   await apply({ kind: "activate", storeSetId: "ab" });
   const server = createViewServer(await readProjectConfig("test-project", f.home));
   await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
@@ -61,12 +73,14 @@ test("switching from a set providing A and B to one providing only A previews B 
 test("activation parameters typed in the dialog reach the preview and the saved activation", { timeout: 60000 }, async t => {
   await withStoreSetPage(t, async (page, root) => {
     await card(page, "param").getByRole("button", { name: "生效", exact: true }).click();
+    assert.equal(await page.locator("[data-storeset-missing]").innerText(), "biz/p: dir", "only the member lacking dir is listed");
     await page.locator("#storeset-params").fill(JSON.stringify({ dir: "typed" }));
     await page.locator('[data-action="storeset-preview"]').click();
     await panel(page).getByText("biz/p: — → fs:rel:data/typed").waitFor();
     await page.locator('[data-action="storeset-confirm"]').click();
     await card(page, "param").getByText("生效中").waitFor();
     assert.deepEqual((await readBusinessProject(root)).activeStoreSets?.param?.vars, { dir: "typed" });
+    assert.equal((await readBusinessProject(root)).storeSets?.param?.members["biz/q"]?.dir, "fixed", "assigned members keep their value");
   });
 });
 
@@ -103,5 +117,24 @@ test("a configuration change after the preview refreshes it and asks for confirm
     await page.locator('[data-action="storeset-confirm"]').click();
     await panel(page).waitFor({ state: "detached" });
     assert.deepEqual(await active(root), ["context_control-local"]);
+  });
+});
+
+test("a non-empty new context_control group shows its records before the operator adopts it", { timeout: 60000 }, async t => {
+  await withStoreSetPage(t, async (page, root) => {
+    await card(page, "cc2").getByRole("button", { name: "生效", exact: true }).click();
+    assert.equal(await page.locator('[data-storeset-replace="context_control-local"]').isChecked(), true);
+    await page.locator('[data-action="storeset-preview"]').click();
+    const records = page.locator("[data-storeset-new-group]");
+    await records.getByText("context_control/runs: 1").waitFor();
+    assert.equal(await page.locator('[data-action="storeset-confirm"]').isDisabled(), true, "nothing can be confirmed before adopting");
+    await page.locator("#storeset-adopt").check();
+    await page.locator('[data-action="storeset-preview"]').click();
+    await panel(page).getByText("影响预览").waitFor();
+    await records.getByText("context_control/runs: 1").waitFor();
+    assert.deepEqual(await active(root), ["ab", "context_control-local"], "previews write nothing");
+    await page.locator('[data-action="storeset-confirm"]').click();
+    await card(page, "cc2").getByText("生效中").waitFor();
+    assert.deepEqual(await active(root), ["ab", "cc2"]);
   });
 });
