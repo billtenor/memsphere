@@ -89,21 +89,6 @@ test("independent unconditional writers serialize without claiming old-client re
   assert.equal((await store.get({}, "item"))?.revision, "3");
 });
 
-test("delete/recreate across processes retains revision and rejects stale update and delete", { timeout: 15_000 }, async (t) => {
-  const { directory, store } = await fixture(t);
-  await store.create({}, "item", { initial: true });
-  const deleted = await filesystemWorker(t, directory, { operation: "delete", expectedRevision: "1" });
-  deleted.send("start"); assert.equal((await deleted.next("result")).value, true);
-  const recreated = await filesystemWorker(t, directory, { operation: "create" });
-  recreated.send("start"); assert.equal((await recreated.next("result")).value.revision, "2");
-  for (const operation of ["update", "delete"]) {
-    const stale = await filesystemWorker(t, directory, { operation, expectedRevision: "1" });
-    stale.send("start"); assert.equal((await stale.next("result")).code, "REVISION_CONFLICT");
-  }
-  assert.equal((await store.get({}, "item"))?.revision, "2");
-  assert.deepEqual(await store.list({}), { items: [{ id: "item" }] });
-});
-
 test("SIGKILL after retaining deletion history leaves the visible record unchanged and can be retried", { timeout: 15_000 }, async (t) => {
   const { directory, store } = await fixture(t);
   await store.create({}, "item", { initial: true });

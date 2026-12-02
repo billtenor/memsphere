@@ -13,7 +13,7 @@ test("the real test runner schedules all discovered tests assigned to the regula
   const packaged = selectWindowsPackageSmokeTests(discovered);
   assert(packaged.length > 0);
   assert.deepEqual([...files, ...packaged].sort(), discovered);
-  for (const file of ["ci-workflow.unit", "test-plan.integration", "test-plan.system", "full-health.integration", "full-health.system", "ci-change-guard.integration", "ci-change-guard.system"]) {
+  for (const file of ["ci-workflow.unit", "platform/filesystem/test-plan.integration", "test-plan.system", "full-health.integration", "full-health.system", "ci-change-guard.integration", "ci-change-guard.system"]) {
     assert(files.includes(`ci/${file}.test.ts`), `${file} must not disappear after splitting`);
   }
 });

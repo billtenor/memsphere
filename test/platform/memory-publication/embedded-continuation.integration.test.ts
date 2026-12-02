@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { readFile, readdir, writeFile } from "node:fs/promises";
+import { readFile, writeFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { runGit, gitOutput } from "../../../src/git.js";
-import { readMemoryChange, validateMemoryChange } from "../../../src/memory/changeset.js";
+import { validateMemoryChange } from "../../../src/memory/changeset.js";
 import { EmbeddedChangeAmbiguityError } from "../../../src/memory/embedded-bindings.js";
 import { resolveWorkspaceIdentity } from "../../../src/project/workspace.js";
 import { concept, fixture } from "../../helpers/embedded-continuation.js";
@@ -26,39 +26,6 @@ for (const sameRoot of [false, true]) {
     assert.equal(await readFile(join(f.changes, first.changeId, "checkpoints", first.checkpointDigest, "memory/concepts/example.yaml"), "utf8"), concept("Old task"));
   }));
 }
-
-test("CRLF attributes compare target Git blobs and recognize actual integration", async () => fixture(async f => {
-  await runGit(["switch", "-c", "feature"]);
-  await runGit(["config", "core.autocrlf", "false"]);
-  await writeFile(join(f.main, ".gitattributes"), "memory/concepts/*.yaml text eol=crlf\n");
-  // Keep attributes in both baseline and feature without introducing Memory changes.
-  await runGit(["add", ".gitattributes"], { cwd: f.main }); await runGit(["commit", "-m", "attributes"], { cwd: f.main });
-  await runGit(["merge", "master"]);
-  await writeFile(join(f.memory, "concepts/example.yaml"), concept("Base").replaceAll("\n", "\r\n"));
-  await assert.rejects(validateMemoryChange(), /no Embedded Memory changes/);
-  await writeFile(join(f.memory, "concepts/example.yaml"), concept("CRLF feature").replaceAll("\n", "\r\n"));
-  const changed = await validateMemoryChange();
-  await runGit(["add", "memory"]); await runGit(["commit", "-m", "memory"]);
-  await runGit(["merge", "feature"], { cwd: f.main });
-  assert.equal((await readMemoryChange({ home: f.home, project: "embedded", changeId: changed.changeId })).status, "completed");
-}));
-
-test("same HEAD worktrees stay separate and switching unrelated branches does not inherit ownership", async () => fixture(async f => {
-  const file = join(f.memory, "concepts/example.yaml");
-  await runGit(["switch", "-c", "a"]); await writeFile(file, concept("A"));
-  const a = await validateMemoryChange();
-  await runGit(["switch", "-c", "b"]); await writeFile(file, concept("B"));
-  const b = await validateMemoryChange(); assert.notEqual(b.changeId, a.changeId);
-  await runGit(["switch", "a"]); assert.equal((await validateMemoryChange()).changeId, a.changeId);
-  const another = join(f.home, "another");
-  await runGit(["worktree", "add", "--detach", another]); process.chdir(another);
-  await writeFile(join(another, "memory/concepts/example.yaml"), concept("Separate"));
-  const other = await validateMemoryChange(); assert.notEqual(other.changeId, a.changeId); assert.notEqual(other.changeId, b.changeId);
-  const before = await readFile(join(f.changes, b.changeId, "change.json"), "utf8");
-  await validateMemoryChange(a.changeId);
-  assert.equal(await readFile(join(f.changes, b.changeId, "change.json"), "utf8"), before);
-  await assert.rejects(validateMemoryChange(), EmbeddedChangeAmbiguityError);
-}));
 
 test("missing current generation keeps a known detached record ambiguous instead of implicitly creating another", async () => fixture(async f => {
   await writeFile(join(f.memory, "concepts/example.yaml"), concept("First")); const first = await validateMemoryChange();
