@@ -57,9 +57,11 @@ async function fixture(t: test.TestContext, multiple = false, prepared = true, p
   return { ...f, procedure, invoke, call, invokeInProcess, callInProcess, inspect };
 }
 
-for (const language of ["zh-CN", "en"] as const) test(`graph CLI module ${language} Step prompts provide executable fixed-material reads for direct and collected inputs`, { timeout: 90000 }, async t => {
+// Assertions cover only JSON read arguments and material bodies, which do not
+// depend on the configured language, so one default-language run suffices.
+test("graph CLI module Step prompts provide executable fixed-material reads for direct and collected inputs", { timeout: 90000 }, async t => {
   const f = await fixture(t);
-  await writeFile(join(f.home, "config.json"), JSON.stringify({ language, runner_agents: { codex: { identity_enabled: true, async_enabled: false } } }));
+  await writeFile(join(f.home, "config.json"), JSON.stringify({ runner_agents: { codex: { identity_enabled: true, async_enabled: false } } }));
   const artifact = { name: "Result", model: { definedBy: "raw.json", definition: "{}" }, payload: { contentType: "text/plain" } };
   const p: GraphProcedureMemory = { tag: "!procedure", syntax: "memsphere-20261027-stable", names: ["cli-materials"], defines: ["Read materials"], mode: "graph", actions: [
     { tag: "!action", id: "seed", description: "Prepare", dependencies: [{ tag: "!dependency", from: "START" }, { tag: "!dependency", from: "b", when: 'artifacts.b = "again"' }], artifact },
