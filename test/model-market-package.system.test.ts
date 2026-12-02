@@ -25,7 +25,7 @@ async function snapshot(root: string): Promise<Map<string, Buffer>> {
 }
 
 test("Packed distribution creates canonical persistent system models and rejects unsupported import and historical relocation", async () => {
-  const repository = resolve(import.meta.dirname, "../../..");
+  const repository = resolve(import.meta.dirname, "..");
   // npm pretest performs the clean build. Never recurse into npm test/build from a test.
   await readFile(join(repository, "dist/reserved/models.js"));
   const temporary = await mkdtemp(join(tmpdir(), "model-market-package-"));
