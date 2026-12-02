@@ -1,11 +1,11 @@
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, sep } from "node:path";
 import type * as acp from "@agentclientprotocol/sdk";
-import { claudeAcpVersion } from "./catalog.js";
+import { claudeAcpPackageName } from "./catalog.js";
 
-export function assertClaudeAdapter(agentInfo?: { name: string; version?: string } | null) {
-  if (agentInfo?.name !== "@agentclientprotocol/claude-agent-acp" || agentInfo.version !== claudeAcpVersion) {
-    throw new Error(`agent_provider_unsupported: Claude Reviewer requires verified claude-agent-acp ${claudeAcpVersion}`);
+export function assertClaudeAdapter(agentInfo?: { name: string } | null) {
+  if (agentInfo?.name !== claudeAcpPackageName) {
+    throw new Error(`agent_provider_unsupported: Claude Reviewer requires the ${claudeAcpPackageName} adapter`);
   }
 }
 
