@@ -18,6 +18,7 @@ import { runAgentReviewAcpSession } from "../src/acp/client.js";
 import { runArtifactReviewAgentWorker } from "../src/acp/review-worker.js";
 import { agentActivityRawPath } from "../src/acp/activity.js";
 
+const testDirectory = fileURLToPath(new URL("./", import.meta.url));
 const fakeCli = join(testDirectory, "fixtures", "fake-review-cli.mjs");
 
 const fakeAgentReviewProvider: AgentReviewProvider = {
@@ -58,7 +59,6 @@ function fakeClientLaunch(
   };
 }
 
-const testDirectory = fileURLToPath(new URL("./", import.meta.url));
 const fakeReviewer = join(testDirectory, "fixtures", "fake-acp-reviewer.mjs");
 
 /** Keep fake launchers independent of the ACP Session running this test suite. */
