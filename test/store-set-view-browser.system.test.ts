@@ -97,6 +97,9 @@ test("editing an active set renders the draft live, names invalid fields and req
     await rendered.getByText(/template: .*kind/).waitFor();
     await editor.fill(JSON.stringify(set({ "biz/a": "ab-a", "biz/b": "ab-b", "biz/c": "ab-c" })));
     await rendered.getByText("fs:rel:data/ab-c").waitFor();
+    const row = await rendered.locator('[data-storeset-rendered="biz/c"]').innerText();
+    assert.match(row, /memsphere\/filesystem-json · value · record\.json/, "model, kind and factory are shown");
+    assert.match(row, /"directory":"data\/ab-c"/, "the rendered configuration is shown");
     assert.equal(await page.locator('[data-action="storeset-confirm"]').isDisabled(), true, "an active set is saved only after a preview");
     await page.locator('[data-action="storeset-preview"]').click();
     await panel(page).getByText("biz/c: — → fs:rel:data/ab-c").waitFor();

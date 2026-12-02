@@ -3053,7 +3053,10 @@ async function handleStoreSetSettings(url: URL, request: IncomingMessage, respon
         sendJson(response, 200, { invalid: { code, error: error instanceof Error ? error.message : String(error), ...(details !== undefined ? { details } : {}) } });
         return;
       }
-      sendJson(response, 200, { members: await renderedMembers(definition, {} as never) });
+      // The editor shows the full rendered binding; TOS credentials are only references (names), never secrets.
+      const rendered = renderStoreSet(definition, {} as never).members;
+      const members = await renderedMembers(definition, {} as never);
+      sendJson(response, 200, { members: members.map(member => { const item = rendered[member.storeId]; return item?.ok ? { ...member, config: item.binding.config } : member; }) });
       return;
     }
     const storeSetRequest = body.request as Parameters<typeof previewStoreSet>[2];
