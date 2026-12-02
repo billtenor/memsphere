@@ -45,9 +45,9 @@ async function customPage(t: import("node:test").TestContext) {
     return {...fixture, page, errors};
 }
 
-// Product deadlines (View Package import/apply 10s, history restoration 5s) are
-// covered by their own timers; these UI tests control the page clock instead of
-// waiting for them. Each round gives the page a short real slice to register its
+// The product deadlines (View Package import/apply 10s, history restoration 5s)
+// are setTimeout calls inside the page, so these UI tests advance the page clock
+// instead of waiting for them in real time. Each round gives the page a short real slice to register its
 // timer, then jumps the fake clock; a late registration only falls back to the
 // original real-time bound, it never changes the asserted outcome.
 async function advanceClockUntilVisible(page:Page,locator:Locator,{stepMs=1000,rounds=30,timeout=18000}={}){

@@ -54,9 +54,11 @@ test('production CLI accepts collect control provenance, rejects an unrelated Ar
  const f=await fixture(t,[action('X'),b,action('stop'),{tag:'!action',id:'gather',description:'Gather',dependencies:[{tag:'!dependency',from:'stop'}],collect:['B']},action('summary','gather',true),action('U')]);
  const x=await f.produce('X','control source'),u=await f.produce('U','unrelated');await f.produce('B','member');const stop=await f.produce('stop','stop');
  const step=(await f.active('summary')).id;
- f.runner(['run','report','--run',f.runId,'--step',step,'--artifact','bad','--depends-on',`artifact:${u.artifactId}`,'--output','json'],false);
+ f.runner(['run','step','enter','--run',f.runId,'--step',step]);const before=(await f.service.snapshot(f.runId)).artifacts.length;
+ const denied=f.runner(['run','report','--run',f.runId,'--step',step,'--artifact','bad','--depends-on',`artifact:${u.artifactId}`,'--output','json'],false);
+ assert.match(denied.stderr,/PERMISSION_DENIED/,'the Step evidence check rejects the dependency');assert.equal((await f.service.snapshot(f.runId)).artifacts.length,before,'a rejected dependency leaves no Artifact');
  const file=join(f.cwd,'summary.json');await writeFile(file,JSON.stringify({content:{model:{definedBy:'raw.json',definition:'{}'},payload:{contentType:'text/plain',content:'summary'}},dependencies:[{kind:'artifact',id:x.artifactId},{kind:'artifact',id:stop.artifactId}]}));
- f.runner(['run','step','enter','--run',f.runId,'--step',step]);const report=JSON.parse(f.runner(['run','report','--run',f.runId,'--step',step,'--file',file,'--output','json']).stdout);assert.ok(report.dependencies.some((d:any)=>d.id===x.artifactId));
+ const report=JSON.parse(f.runner(['run','report','--run',f.runId,'--step',step,'--file',file,'--output','json']).stdout);assert.ok(report.dependencies.some((d:any)=>d.id===x.artifactId));
  const reviewer=await f.claim(step);reviewer.read('artifact',x.artifactId,'control.txt');reviewer.read('artifact',u.artifactId,'unrelated.txt',false);
 });
 
