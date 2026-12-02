@@ -1,7 +1,7 @@
 // Real View service and browser over a migrated Project: StoreSet settings flows.
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
-import { copyFile, mkdir } from "node:fs/promises";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import type { Page } from "playwright";
@@ -37,6 +37,7 @@ async function withStoreSetPage(t: TestContext, check: (page: Page, root: string
   await mkdir(join(f.root, "data/cc2/runs"), { recursive: true });
   await copyFile(join(f.root, "data/context_control/runs", `${seed.id}.json`), join(f.root, "data/cc2/runs", `${seed.id}.json`));
   await apply({ kind: "activate", storeSetId: "ab" });
+  await createBusinessStore({}, f.root, "side", { model: "record.json", kind: "value", factory: "memsphere/filesystem-json", config: { directory: "data/side" } });
   const server = createViewServer(await readProjectConfig("test-project", f.home));
   await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
   let browser: TestBrowser | undefined;
@@ -116,7 +117,7 @@ test("a configuration change after the preview refreshes it and asks for confirm
     await card(page, "ab").getByRole("button", { name: "停用", exact: true }).click();
     await page.locator('[data-action="storeset-preview"]').click();
     await panel(page).getByText("影响预览").waitFor();
-    await createBusinessStore({}, root, "side", { model: "record.json", kind: "value", factory: "memsphere/filesystem-json", config: { directory: "data/side" } });
+    await createBusinessStore({}, root, "side2", { model: "record.json", kind: "value", factory: "memsphere/filesystem-json", config: { directory: "data/side2" } });
     await page.locator('[data-action="storeset-confirm"]').click();
     await panel(page).getByText("配置已变化，已刷新预览，请重新确认。").waitFor();
     assert.deepEqual(await active(root), ["ab", "context_control-local"], "the stale confirmation wrote nothing");
@@ -151,5 +152,32 @@ test("StoreSet-provided Stores link to the set that provides them", { timeout: 6
     const row = page.locator('[data-provided-store="biz/a"]');
     await row.getByRole("button", { name: "ab", exact: true }).click();
     await page.waitForFunction(() => document.activeElement?.closest('[data-store-set="ab"]') !== null);
+  });
+});
+
+test("business Store edits on a StoreSet Project save after a revision conflict and keep the StoreSet ledger", { timeout: 60000 }, async t => {
+  await withStoreSetPage(t, async (page, root) => {
+    const configPath = join(root, "config.json");
+    page.once("dialog", dialog => dialog.accept());
+    await page.getByRole("button", { name: "删除 Store side", exact: true }).click();
+    await page.getByRole("button", { name: "保存", exact: true }).click();
+    await page.getByRole("button", { name: "确认保存", exact: true }).waitFor();
+    const external = await readFile(configPath, "utf8") + "\n\n";
+    await writeFile(configPath, external);
+    const response = page.waitForResponse(r => r.url().endsWith("/settings/project") && r.request().method() === "PUT");
+    await page.getByRole("button", { name: "确认保存", exact: true }).click();
+    assert.equal((await response).status(), 409);
+    await page.getByText("保存失败：配置文件已被其他进程修改，请重新读取。", { exact: true }).waitFor();
+    assert.equal(await readFile(configPath, "utf8"), external, "the external write is kept");
+    await page.getByRole("button", { name: "重新读取", exact: true }).click();
+    page.once("dialog", dialog => dialog.accept());
+    await page.getByRole("button", { name: "删除 Store side", exact: true }).click();
+    await page.getByRole("button", { name: "保存", exact: true }).click();
+    await page.getByRole("button", { name: "确认保存", exact: true }).click();
+    await page.getByRole("button", { name: "保存", exact: true }).waitFor();
+    const saved = await readBusinessProject(root);
+    assert.equal(saved.dataStores?.side, undefined);
+    assert.equal(saved.storeBindings?.side, undefined, "the ledger drops the removed Store");
+    assert.equal(saved.storeBindings?.["biz/a"]?.source, "storeSet:ab", "StoreSet bindings are kept");
   });
 });

@@ -927,7 +927,12 @@ async function handleRequest(
         const { validateModelStoragePaths } = await import("../project/model-storage-paths.js");
         await validateModelStoragePaths({ root: document.scopeRoot, modelsDirectory: validation.candidate.modelsDirectory, modelRegistration: validation.candidate.modelRegistration });
         const { validateBusinessBindings } = await import("../project/business-stores.js");
-        await validateBusinessBindings(document.scopeRoot, validation.candidate);
+        // Validate what saving would write: the binding ledger is rebuilt for the draft, as on PUT.
+        const { planBindingChange } = await import("../project/store-sets/ledger.js");
+        const { projectConfigSchema } = await import("../project/model.js");
+        const planned = await planBindingChange(document.scopeRoot, projectConfigSchema.parse(document.raw), validation.candidate,
+          { writer: "settings", validatePlacements: async (root, project) => { await validateBusinessBindings(root, project); } });
+        await validateBusinessBindings(document.scopeRoot, planned.config);
         const { prepareModelRegistrationMigration, DEFAULT_MODEL_REGISTRATION_CONFIG } = await import("../project/model-registration.js");
         await prepareModelRegistrationMigration({}, { root: document.scopeRoot, modelsDirectory: document.raw.modelsDirectory, modelRegistration: document.raw.modelRegistration }, validation.candidate.modelRegistration ?? DEFAULT_MODEL_REGISTRATION_CONFIG);
       } catch (error) {
