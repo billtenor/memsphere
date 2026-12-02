@@ -1,4 +1,3 @@
-// @integration-platform: native — uses the real project context, file Stores and native locks.
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { initializedContextFixture } from "./helpers/initialized-context.js";

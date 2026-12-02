@@ -1,6 +1,5 @@
-// @integration-platform: native
 import assert from "node:assert/strict";
-import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -11,8 +10,9 @@ import {
 } from "../src/commands/migrate-procedure-flow-graph.js";
 
 /**
- * The publish step relies on the operating system's exclusive create and non-replacing hard link, so it runs on
- * every platform. Faults are injected through the publish function's test hooks; production callers pass none.
+ * Publish failures and their cleanup, injected through the publish function's test hooks (production callers pass
+ * none). The real operating-system publish semantics - exclusive create, non-replacing hard links, links, case
+ * folding and drive-relative paths - live in test/platform/filesystem/procedure-flow-graph-publish.integration.test.ts.
  */
 
 async function directory(t: TestContext): Promise<string> {
@@ -43,22 +43,6 @@ async function rejectsWith(promise: Promise<unknown>, code: string): Promise<Pro
   }
   assert.fail(`expected ${code}`);
 }
-
-test("a new file is published complete and no temporary file remains", async t => {
-  const root = await directory(t);
-  const out = join(root, "graph.yaml");
-  assert.equal(await publishNewFile(out, "content\n", { signal: t.signal }), undefined);
-  assert.equal(await readFile(out, "utf8"), "content\n");
-  assert.deepEqual(await entries(root), ["graph.yaml"]);
-});
-
-test("a target created by someone else just before linking is left untouched", async t => {
-  const root = await directory(t);
-  const out = join(root, "graph.yaml");
-  await rejectsWith(publishNewFile(out, "ours\n", { signal: t.signal, hooks: { beforeLink: () => writeFile(out, "theirs\n") } }), "OUTPUT_EXISTS");
-  assert.equal(await readFile(out, "utf8"), "theirs\n");
-  assert.deepEqual(await entries(root), ["graph.yaml"]);
-});
 
 test("a missing parent directory fails at the create stage with ENOENT, before anything is created", async t => {
   const root = await directory(t);
@@ -133,41 +117,6 @@ test("cancellation before the link publishes nothing; it has no effect after the
   assert.deepEqual(await entries(root), ["graph.yaml"]);
 });
 
-test("a near-limit file name still publishes because the temporary name has a fixed length", async t => {
-  const root = await directory(t);
-  const out = join(root, `${"n".repeat(240)}.yaml`);
-  await publishNewFile(out, "x", { signal: t.signal });
-  assert.equal(await readFile(out, "utf8"), "x");
-});
-
-test("an existing case variant of the target is refused only where the directory folds case", async t => {
-  const root = await directory(t);
-  await writeFile(join(root, "GRAPH.yaml"), "existing\n");
-  const foldsCase = await lstat(join(root, "graph.yaml")).then(() => true, () => false);
-  const out = join(root, "graph.yaml");
-  if (foldsCase) await rejectsWith(publishNewFile(out, "x", { signal: t.signal }), "OUTPUT_EXISTS");
-  else await publishNewFile(out, "x", { signal: t.signal });
-  assert.equal(await readFile(join(root, "GRAPH.yaml"), "utf8"), "existing\n");
-});
-
-test("the command refuses an existing --out before converting, whatever the input", async t => {
-  const root = await directory(t);
-  const input = join(root, "flow.yaml");
-  await writeFile(input, flow);
-  await mkdir(join(root, "dir"));
-  await writeFile(join(root, "taken.yaml"), "existing\n");
-  const targets = [join(root, "taken.yaml"), join(root, "dir"), input];
-  if (process.platform !== "win32") {
-    await symlink(join(root, "nowhere"), join(root, "dangling.yaml"));
-    targets.push(join(root, "dangling.yaml"));
-  }
-  for (const out of targets) await rejectsWith(migrateProcedureFlowGraphCommand(input, { out }), "OUTPUT_EXISTS");
-  await rejectsWith(migrateProcedureFlowGraphCommand(join(root, "absent.yaml"), { out: join(root, "new.yaml") }), "INPUT_UNREADABLE");
-  assert.equal(await readFile(join(root, "taken.yaml"), "utf8"), "existing\n");
-  assert.equal(await readFile(input, "utf8"), flow);
-  assert.ok(!(await entries(root)).includes("new.yaml"));
-});
-
 test("blocked and skipped inputs never create --out", async t => {
   const root = await directory(t);
   const blocked = join(root, "blocked.yaml");
@@ -182,31 +131,4 @@ test("blocked and skipped inputs never create --out", async t => {
     process.exitCode = previous;
   }
   assert.deepEqual(await entries(root), ["blocked.yaml", "graph-input.yaml"]);
-});
-
-test("the temporary file is created in the same directory the target's own path resolves to", { skip: process.platform === "win32" && "symbolic links need extra privileges on Windows" }, async t => {
-  const root = await directory(t);
-  await mkdir(join(root, "actual", "inside"), { recursive: true });
-  await mkdir(join(root, "lexical"));
-  await symlink(join(root, "actual", "inside"), join(root, "lexical", "link"));
-  // lexical/link/.. resolves through the link to actual/, not to lexical/.
-  const out = `${join(root, "lexical", "link")}/../graph.yaml`;
-  let seen: string | undefined;
-  await publishNewFile(out, "x", { signal: t.signal, hooks: { beforeLink: path => { seen = path; } } });
-  assert.equal(await readFile(join(root, "actual", "graph.yaml"), "utf8"), "x");
-  assert.ok(seen?.startsWith(`${join(root, "lexical", "link")}/../.migrate-`), seen);
-  assert.deepEqual(await entries(join(root, "lexical")), ["link"]);
-});
-
-test("a Windows drive-relative target is published in the drive's current directory, with its temporary file there too", { skip: process.platform !== "win32" && "drive-relative paths exist only on Windows" }, async t => {
-  const root = await directory(t);
-  const previous = process.cwd();
-  process.chdir(root);
-  t.after(() => process.chdir(previous));
-  const drive = root.slice(0, 2);
-  let seen: string | undefined;
-  await publishNewFile(`${drive}graph.yaml`, "x", { signal: t.signal, hooks: { beforeLink: path => { seen = path; } } });
-  assert.match(seen ?? "", /^[A-Za-z]:\.migrate-[0-9a-f-]{36}\.tmp$/);
-  assert.equal(await readFile(join(root, "graph.yaml"), "utf8"), "x");
-  assert.deepEqual(await entries(root), ["graph.yaml"]);
 });
