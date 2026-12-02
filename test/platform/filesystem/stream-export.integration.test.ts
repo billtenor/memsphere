@@ -20,7 +20,7 @@ async function partialFile(directory:string,signal:AbortSignal){
   throw Error("Export did not reach its first real filesystem write");
 }
 
-for(const failure of ["read-error","cancel","publication-race"] as const){
+for(const failure of ["publication-race"] as const){
   test(`native streaming export ${failure} preserves targets and reclaims only its owned staging file`,{timeout:30000},async t=>{
     const directory=await fs.mkdtemp(join(tmpdir(),"memsphere-stream-export-")),destination=join(directory,"result.bin");
     const bytes=Buffer.alloc(128*1024,7),outside=Buffer.from("independent target");

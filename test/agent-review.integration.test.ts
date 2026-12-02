@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import crossSpawn from "cross-spawn";
-
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -9,13 +8,28 @@ import test from "node:test";
 import { artifactReviewAssignmentId } from "../src/artifact-review.js";
 import { readConfig } from "../src/config.js";
 import { abandonRun, appendArtifactReviewAgentComment, claimArtifactReviewAgentAssignment, currentArtifactReview, failArtifactReviewAgentAssignment, markArtifactReviewAgentCliReady, readRun, reportRun, retryArtifactReviewAgentAssignment, startRun, submitArtifactReviewAssignment, submitArtifactReviewAgentAssignment, updateArtifactReviewDraft, updateRunSlotBinding } from "../src/run/store.js";
-
 import { tryRunArtifactReviewAgents } from "../src/acp/debug.js";
 import { dispatchArtifactReviewAgents } from "../src/acp/dispatcher.js";
 import { withCurrentMemorySyntax } from "./helpers/memory.js";
-
 import { reviewConfiguration } from "./helpers/review.js";
 import { runGit } from "../src/git.js";
+import { type AgentReviewProviderLaunch } from "../src/acp/provider.js";
+import { runAgentReviewAcpSession } from "../src/acp/client.js";
+
+function fakeClientLaunch(
+  mode: string,
+  timeouts: Pick<AgentReviewProviderLaunch, "startupTimeoutMs" | "idleTimeoutMs" | "maxRuntimeMs">
+): AgentReviewProviderLaunch {
+  return {
+    provider: "fake-test-provider",
+    command: process.execPath,
+    args: [fakeReviewer, mode],
+    cwd: tmpdir(),
+    env: launcherEnv(),
+    promptVersion: "artifact-review-v1",
+    ...timeouts
+  };
+}
 
 const testDirectory = fileURLToPath(new URL("./", import.meta.url));
 const fakeReviewer = join(testDirectory, "fixtures", "fake-acp-reviewer.mjs");
@@ -409,3 +423,90 @@ flow:
 function normalizeNewlines(value: string): string {
   return value.replace(/\r\n/g, "\n");
 }
+
+test("ACP Client preserves Provider stderr when a Session request fails", async () => {
+  await assert.rejects(runAgentReviewAcpSession({
+    launch: {
+      provider: "fake-test-provider",
+      command: process.execPath,
+      args: [fakeReviewer, "internal-error"],
+      cwd: tmpdir(),
+      env: launcherEnv(),
+      startupTimeoutMs: 2_000,
+      idleTimeoutMs: 2_000,
+      maxRuntimeMs: 2_000,
+      promptVersion: "artifact-review-v1"
+    },
+    prompt: "Review",
+    reminder: "Submit",
+    workspaceRoot: tmpdir(),
+    isSubmitted: async () => false,
+    onSession: async () => undefined
+  }), (error: unknown) => {
+    assert(error instanceof Error);
+    assert.match(error.message, /Internal error/);
+    assert.match(error.message, /Agent stderr:\nprovider diagnostic: reconnecting/);
+    return true;
+  });
+});
+
+test("ACP Client separates startup, idle, and maximum runtime timeouts", async () => {
+  await assert.rejects(runAgentReviewAcpSession({
+    launch: fakeClientLaunch("slow-start", {
+      startupTimeoutMs: 500,
+      idleTimeoutMs: 1_000,
+      maxRuntimeMs: null
+    }),
+    prompt: "Review",
+    reminder: "Submit",
+    workspaceRoot: tmpdir(),
+    isSubmitted: async () => false,
+    onSession: async () => undefined
+  }), /agent_startup_timeout: startup exceeded 500ms/);
+
+  let idleSessionReady = false;
+  await assert.rejects(runAgentReviewAcpSession({
+    launch: fakeClientLaunch("silent-prompt", {
+      startupTimeoutMs: 10_000,
+      idleTimeoutMs: 500,
+      maxRuntimeMs: null
+    }),
+    prompt: "Review",
+    reminder: "Submit",
+    workspaceRoot: tmpdir(),
+    isSubmitted: async () => false,
+    onSession: async () => { idleSessionReady = true; }
+  }), /agent_idle_timeout: no ACP activity for 500ms/);
+  assert.equal(idleSessionReady, true, "idle expiration follows the completed ACP handshake");
+
+  const progressUpdates: string[] = [];
+  const activeWithoutMaximum = await runAgentReviewAcpSession({
+    launch: fakeClientLaunch("progress", {
+      startupTimeoutMs: 10_000,
+      idleTimeoutMs: 500,
+      maxRuntimeMs: null
+    }),
+    prompt: "Review",
+    reminder: "Submit",
+    workspaceRoot: tmpdir(),
+    isSubmitted: async () => true,
+    onSession: async () => undefined,
+    onUpdate: (update) => progressUpdates.push(update.sessionUpdate)
+  });
+  assert.equal(activeWithoutMaximum.stopReason, "end_turn");
+  assert.equal(progressUpdates.length, 8);
+  assert.equal(progressUpdates.every((update) => update === "agent_message_chunk"), true);
+
+  await assert.rejects(runAgentReviewAcpSession({
+    launch: fakeClientLaunch("progress-hang", {
+      startupTimeoutMs: 1_000,
+      idleTimeoutMs: 500,
+      maxRuntimeMs: 100
+    }),
+    prompt: "Review",
+    reminder: "Submit",
+    workspaceRoot: tmpdir(),
+    isSubmitted: async () => false,
+    onSession: async () => undefined
+  }), /agent_max_runtime_timeout: total runtime exceeded 100ms/);
+});

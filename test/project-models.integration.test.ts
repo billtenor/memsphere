@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, realpath, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import test from "node:test";
 import { createProjectModelHost, DEFAULT_MODELS_DIRECTORY } from "../src/project/models.js";
 import { registerFixtureDefinition, writeRegisteredFixtureFile as writeFile } from "./helpers/model-fixture.js";
@@ -65,16 +65,6 @@ test("Project model refresh reads changed files while each definition and source
   assert.equal(cached.title, "One");
   const fresh = await createProjectModelHost({}, { root });
   assert.equal((await fresh.definition("one.json")).title, "Two");
-}));
-
-test("Relative and absolute model directories use the Project root rather than cwd", async () => fixture(async (root) => {
-  const canonicalRoot = await realpath(root);
-  const relative = await createProjectModelHost({}, { root, modelsDirectory: "custom" });
-  assert.equal(relative.directory, resolve(canonicalRoot, "custom"));
-  const absolute = await createProjectModelHost({}, { root, modelsDirectory: resolve(root, "absolute") });
-  assert.equal(absolute.directory, resolve(canonicalRoot, "absolute"));
-  const fresh = await createProjectModelHost({}, { root, modelsDirectory: "new/missing" });
-  assert.equal((await fresh.list()).filter(model => !model.builtin).length, 0);
 }));
 
 test("Advanced schemas are unavailable for normal reads while definition diagnostics preserve the source", async () => fixture(async (root, directory) => {

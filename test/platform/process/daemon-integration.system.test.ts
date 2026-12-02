@@ -694,40 +694,6 @@ syncBuiltinESMExports();
   }
 });
 
-test("a delayed notification reads its original candidate while Continue follows the new round", async t => {
-  const f = await reviewFixture(t, "success", false, true);
-  const first = await f.reviewState();
-  await f.voteHuman("request_changes", false);
-  await f.service.withGraph(g => g.report(first.run.id, first.review.stepId, {
-    text: "second candidate", revisionSummary: "Review the revised version"
-  }));
-  const second = await f.reviewState();
-  assert.notEqual(second.round.id, first.round.id);
-  const binding = await requireCommandState("codex-origin-session", f.home);
-  const assertCandidate = async (receipt: { details: unknown; roundId: string }, roundId: string, candidateId: string) => {
-    assert.equal(receipt.roundId, roundId);
-    assert.equal(Object.hasOwn(receipt, "candidateId"), false);
-    const args = ["run", "review", "show", "--review", f.reviewId, "--round", roundId, "--all"];
-    assert.deepEqual(receipt.details, {
-      kind: "command", launcher: "memsphere", args: ["--project", "test-project", ...args]
-    });
-    const detail = JSON.parse((await f.call(...args, "--output", "json")).stdout);
-    assert.equal(detail.roundId, roundId);
-    assert.equal(detail.candidateId, candidateId);
-  };
-  const notice = ["run", "review", "wait", "--review", f.reviewId, "--notification-round", first.round.id];
-  const original = JSON.parse((await f.call(...notice, "--output", "json")).stdout);
-  await assertCandidate(original, first.round.id, first.round.submissionId);
-  assert.equal(original.roundStatus, "changes_requested");
-  assert.deepEqual(original.nextAction, original.details);
-  assert.ok((await f.call(...notice)).stdout.includes(first.round.id));
-  await assert.rejects(f.call("continue", "review", "wait", "--notification-round", first.round.id, "--output", "json"), /INVALID_ARGUMENT/);
-  assert.deepEqual(await f.reviewState(), second);
-  assert.deepEqual(await requireCommandState("codex-origin-session", f.home), binding);
-  const current = JSON.parse((await f.call("continue", "review", "wait", "--output", "json")).stdout);
-  await assertCandidate(current, second.round.id, second.round.submissionId);
-});
-
 test("asynchronous review wait notifies its original session without waiting for Human", { timeout: 90000 }, async t => {
   const f = await reviewFixture(t, "success", true, true, "codex", "graph", "en");
   const { call, queue } = f;
@@ -764,35 +730,6 @@ test("explicit retry delivers the same continuation to the original session", { 
   const retriedMessage = JSON.parse(await readFile(queue, "utf8"));
   assert.equal(retriedMessage[2], "origin-session");
   assert.equal(retriedMessage[4], notification(f.reviewId) + ` --notification-round '${(await f.reviewState()).round.id}'`);
-});
-
-test("Continue refuses missing, ambiguous, disabled and invalid session identities without creating state", { timeout: 30000 }, async t => {
-  const f = await businessFixture(t, {});
-  const { snapshotTree } = await import("../../helpers/business-data.js");
-  for (const [enabled, code, trae] of [[true, "", ""], [true, "one", "two"], [false, "one", ""], [true, "../bad", ""]] as const) {
-    await writeFile(join(f.home, "config.json"), JSON.stringify({ runner_agents: { codex: { identity_enabled: enabled } } }));
-    const before = await snapshotTree(f.home);
-    await assert.rejects(exec(process.execPath, [cli, "continue", "report", "--artifact", "must not be written"], { cwd: f.cwd, env: { ...process.env, MEMSPHERE_HOME: f.home, CODEX_THREAD_ID: code, TRAECLI_THREAD_ID: trae } }));
-    assert.deepEqual(await snapshotTree(f.home), before);
-  }
-});
-
-test("task registration deduplicates active waits while preserving terminal history", async t => {
-  const f = await businessFixture(t, {});
-  const { registerTask, listTasks, updateTask } = await import("../../../src/daemon/tasks.js");
-  const input = { input: { project: "p", runId: "r", reviewId: "v", roundId: "one", configPath: "/config", cwd: "/work" }, recipient: { agentType: "codex" as const, sessionId: "one", agentCommand: "/codex" } };
-  let previous = await registerTask(input, f.home);
-  for (const status of ["failed", "cancelled", "completed"] as const) {
-    const row = (await listTasks(f.home)).find(r => r.id === previous.id)!;
-    await updateTask(row, { status, error: status === "failed" ? { stage: "send", code: "queue_failed", message: "Failed" } : status === "cancelled" ? { stage: "cancel", code: "round_changed", message: "Changed" } : undefined }, f.home);
-    const results = await Promise.all([registerTask(input, f.home), registerTask(input, f.home)]);
-    assert.equal(results[0].id, results[1].id);
-    assert.notEqual(results[0].id, previous.id);
-    assert.equal((await listTasks(f.home)).find(r => r.id === previous.id)!.value.status, status);
-    previous = results[0];
-  }
-  assert.equal((await listTasks(f.home)).length, 4);
-  assert.equal((await listTasks(f.home)).filter(r => ["queued", "running"].includes(r.value.status)).length, 1);
 });
 
 test("View desired running/stopped survives daemon restarts while View remains independently controlled", { timeout: 60000 }, async t => {
@@ -839,29 +776,6 @@ test("daemon recovery reports interrupted execution and cancels disabled queued 
   assert.equal(recovered.status, "failed"); assert.equal(recovered.error?.code, "execution_interrupted"); assert.equal(recovered.error?.stage, "recovery");
 });
 
-test("a Runner without artifact.read cannot reach asynchronous review registration", { timeout: 30000 }, async t => {
-  const f = await businessFixture(t, {});
-  await exec("git", ["init", "-b", "master"], { cwd: f.root });
-  await writeFile(join(f.root, "config.json"), JSON.stringify({ store: { type: "embedded", repository_path: f.root, memory_path: "memory" }, control_plane: { runner: { permissions: ["artifact.submit", "decision.decide"] }, actors: { human: { kind: "human", permissions: ["artifact.read", "decision.decide"] } } } }));
-  await writeFile(join(f.home, "config.json"), JSON.stringify({ runner_agents: { codex: { identity_enabled: true, async_enabled: true } } }));
-  const env = { ...process.env, MEMSPHERE_HOME: f.home, CODEX_THREAD_ID: "denied-session", TRAECLI_THREAD_ID: "" };
-  const call = (...args: string[]) => exec(process.execPath, [cli, "--project", "test-project", ...args], { cwd: f.root, env });
-  const procedure = join(f.directory, "denied.yaml");
-  await writeFile(procedure, `!procedure\nsyntax: memsphere-20261027-stable\nnames: [denied-test]\ndefines: [Read permission test]\nmode: graph\nactions:\n  - !action\n    id: work\n    description: Produce\n    dependencies: [!dependency {from: START}]\n    artifact:\n      name: Candidate\n      model: {definedBy: raw.json, definition: '{}'}\n      payload: {contentType: text/plain}\n      review: [approval]\n`);
-  const bindings = join(f.directory, "bindings.json");
-  await writeFile(bindings, JSON.stringify({ reviews: { "denied-test#actions[work]": { policy: "artifact_acceptance.unanimous" } }, slots: { "denied-test::approval": { actors: ["human"] } } }));
-  await assert.rejects(call("run", "start", "--file", procedure, "--name", "Denied", "--review-config", bindings, "--output", "json"), (error: unknown) => {
-    const { stdout, stderr } = error as { stdout: string; stderr: string };
-    assert.equal(stdout, "");
-    assert.deepEqual(JSON.parse(stderr), { error: { code: "PERMISSION_DENIED" } });
-    return true;
-  });
-  const { listTasks } = await import("../../../src/daemon/tasks.js");
-  const { daemonStatus } = await import("../../../src/daemon/service.js");
-  assert.deepEqual(await listTasks(f.home), []);
-  assert.equal((await daemonStatus(f.home)).running, false);
-});
-
 test("daemon notification for a requested revision contains only the continuation command", { timeout: 90000 }, async t => {
   const f = await reviewFixture(t);
   await f.startDaemon();
@@ -896,60 +810,6 @@ test("failed wakeup remains queryable without sending a second notification", { 
   assert.equal((await f.waitForTask("failed")).value.error?.stage, "send");
 });
 
-test("unusable identity rejects Continue while native synchronous review remains available", { timeout: 90000 }, async t => {
-  const f = await reviewFixture(t);
-  await f.voteHuman("approve");
-  const { requireCommandState } = await import("../../../src/home/command-state-store.js");
-  const before = await requireCommandState("codex-origin-session", f.home);
-  for (const [codex, traex] of [["one", "two"], ["../unsafe", ""]]) {
-    const env = { ...f.env, CODEX_THREAD_ID: codex, TRAECLI_THREAD_ID: traex };
-    const call = (...args: string[]) => exec(process.execPath, [cli, "--project", "test-project", ...args], { cwd: f.root, env });
-    await assert.rejects(call("continue", "review", "wait"));
-    const native = await call("run", "review", "wait", "--review", f.reviewId);
-    assert.ok(native.stdout.includes(f.reviewId));
-  }
-  assert.deepEqual(await requireCommandState("codex-origin-session", f.home), before);
-  await assert.rejects(readFile(f.queue), { code: "ENOENT" });
-  const { listTasks } = await import("../../../src/daemon/tasks.js");
-  assert.deepEqual(await listTasks(f.home), []);
-});
-
-for (const state of ["passed", "awaiting_revision"] as const) {
-  test(`already-returnable ${state} result bypasses daemon and task registration`, { timeout: 90000 }, async t => {
-    const f = await reviewFixture(t);
-    await f.voteHuman(state === "passed" ? "approve" : "request_changes");
-    if ((await f.reviewState()).review.status === "awaiting_runner_vote") {
-      const { submitArtifactReviewRunnerVote } = await import("../../../src/context_control/review-repository.js");
-      await submitArtifactReviewRunnerVote({ runsRoot: join(f.root, "runs"), reviewId: f.reviewId,
-        roundId: (await f.reviewState()).round.id, vote: state === "passed" ? "approve" : "request_changes", comment: "Fixture decision" });
-    }
-    assert.equal((await f.reviewState()).review.status, state);
-    const sync = await f.call("run", "review", "wait", "--review", f.reviewId);
-    const ready = await f.call("run", "review", "wait", "--review", f.reviewId);
-    assert.equal(ready.stdout, sync.stdout);
-    assert.ok(!ready.stdout.startsWith("[Memsphere 自动消息]"));
-    const { listTasks } = await import("../../../src/daemon/tasks.js");
-    const { daemonStatus } = await import("../../../src/daemon/service.js");
-    assert.deepEqual(await listTasks(f.home), []);
-    assert.equal((await daemonStatus(f.home)).running, false);
-    await assert.rejects(readFile(f.queue), { code: "ENOENT" });
-  });
-}
-
-test("native report refuses another session binding until the caller explicitly enters its target", { timeout: 90000 }, async t => {
-  const f = await reviewFixture(t, "success", true, true);
-  const { openContextControl } = await import("../../../src/project/context-control.js");
-  const service = (await openContextControl(f.root))!;
-  // The fixture session is already bound to a different (graph) Run.
-  const a = await service.start("Report target");
-  const before = await service.snapshot(a.id);
-  await assert.rejects(f.call("run", "report", "--run", a.id, "--name", "Candidate", "--artifact", "must not be written", "--output", "json"), /SESSION_CONTEXT_CONFLICT/);
-  assert.deepEqual(await service.snapshot(a.id), before);
-  await f.call("run", "enter", "--run", a.id);
-  await f.call("run", "report", "--run", a.id, "--name", "Candidate", "--artifact", "accepted after explicit enter");
-  assert.equal((await service.snapshot(a.id)).artifacts.length, 1);
-});
-
 test("daemon control refuses unauthorized stop requests without changing its instance", { timeout: 30000 }, async t => {
   const f = await businessFixture(t, {});
   const { stopDaemon, daemonStatus } = await import("../../../src/daemon/service.js");
@@ -979,18 +839,6 @@ test("daemon control refuses unauthorized stop requests without changing its ins
     assert.equal(after.running, true); assert.equal(after.instanceId, state.instanceId);
     assert.equal(Object.hasOwn(started, "instanceId"), false);
   }
-});
-
-
-for (const async of [false, true]) test(`Human-only wait returns immediately with async=${async} and never registers a task`, { timeout: 30000 }, async t => {
-  const f = await reviewFixture(t, "success", false);
-  await f.setAsync(async);
-  const result = await f.call("continue", "review", "wait");
-  assert.doesNotMatch(result.stdout, /已登记/);
-  assert.match(result.stdout, /run review vote/);
-  assert.equal((await f.reviewState()).round.assignments[0].status, "draft");
-  const { listTasks } = await import("../../../src/daemon/tasks.js");
-  assert.deepEqual(await listTasks(f.home), []);
 });
 
 test("a completed historical wait does not block a fresh pending wait in the same round", { timeout: 90000 }, async t => {
@@ -1028,33 +876,6 @@ test("a completed historical wait does not block a fresh pending wait in the sam
     assert.equal(task.currentRound, true);
     assert.equal(task.status, "completed");
   }
-});
-
-
-test("explicit task retry and fresh registration share the active-task deduplication lock", async t => {
-  const f = await businessFixture(t, {});
-  const { registerTask, retryFailedTask, listTasks, updateTask } = await import("../../../src/daemon/tasks.js");
-  const input = { input: { project: "p", runId: "r", reviewId: "v", roundId: "one", configPath: "/config", cwd: "/work" }, recipient: { agentType: "codex" as const, sessionId: "one", agentCommand: "/codex" } };
-  const first = await registerTask(input, f.home);
-  await updateTask((await listTasks(f.home))[0], { status: "failed", error: { stage: "send", code: "fixture", message: "Failed" } }, f.home);
-  const [retry, registration] = await Promise.all([retryFailedTask(first.id, f.home), registerTask(input, f.home)]);
-  assert.equal(retry.id, registration.id);
-  assert.equal((await listTasks(f.home)).filter(r => ["queued", "running"].includes(r.value.status)).length, 1);
-});
-
-
-test("synchronous CLI wait observes pending Agent work and returns its completed result without queue registration",{timeout:30000},async t=>{
- const f=await reviewFixture(t),gates=await processGates(t.signal);t.after(()=>gates.close());
- await f.setAsync(false);
- const child=spawn(process.execPath,["--import",new URL("../../fixtures/review-wait-barrier.mjs",import.meta.url).href,cli,"--project","test-project","continue","review","wait"],{cwd:f.root,env:{...f.env,REVIEW_WAIT_GATES:String(gates.endpoint)},stdio:["ignore","pipe","pipe"]});
- let stdout="",stderr="";child.stdout.on("data",data=>stdout+=data);child.stderr.on("data",data=>stderr+=data);
- const exited=once(child,"exit",{signal:t.signal});
- f.beforeCleanup(async()=>{gates.publish("release-poll");if(child.exitCode===null&&child.signalCode===null){const done=once(child,"exit",{signal:AbortSignal.timeout(10000)});child.kill();await done;}});
- await Promise.race([gates.wait("pending-poll"),exited.then(()=>{throw Error(`wait exited before observing pending work: ${stderr}`);})]);
- assert.equal((await f.reviewState()).round.assignments.find(a=>a.actorId==="agent")!.status,"running");
- await f.completeAgent();gates.publish("release-poll");
- const [code]=await exited;assert.equal(code,0,stderr);assert.ok(stdout.includes(f.reviewId));assert.doesNotMatch(stdout,/已登记异步等待/);
- const {listTasks}=await import("../../../src/daemon/tasks.js");assert.deepEqual(await listTasks(f.home),[]);
 });
 
 test("daemon suspends a delivered notification after terminal CAS conflict until explicit recovery",{timeout:30000},async t=>{

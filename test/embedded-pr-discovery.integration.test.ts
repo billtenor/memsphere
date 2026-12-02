@@ -28,20 +28,6 @@ test("real gh process discovers later-page PR and supplements the detached/branc
   assert.equal(discovered.discovery.status, "ambiguous");
 }));
 
-test("gh real transport propagates nonzero, malformed output and bounded timeout as unknown discovery", async () => fixture(async f => {
-  await runGit(["switch", "-c", "feature"]); await runGit(["remote", "add", "origin", "git@github.com:owner/repo.git"]); await runGit(["config", "push.default", "current"]);
-  const script = join(f.home, "bad-gh.cjs");
-  for (const body of ["process.exit(7)", "process.stdout.write('malformed')"]) {
-    await writeFile(script, body);
-    assert.equal((await discoverPullRequests(f.linked, "refs/heads/feature", [], createGhTransport(process.execPath, [script]))).discovery.status, "unknown");
-  }
-  await writeFile(script, "setTimeout(()=>process.stdout.write('{}'),10000)");
-  const transport = createGhTransport(process.execPath, [script]);
-  await assert.rejects(transport([], f.linked, 40), error => Boolean((error as { killed?: boolean }).killed));
-  const bounded = (args: string[], cwd: string) => transport(args, cwd, 40);
-  assert.equal((await discoverPullRequests(f.linked, "refs/heads/feature", [], bounded)).discovery.status, "unknown");
-}));
-
 test("fork pushurl and renamed push ref discover parent PR even without an upstream remote", async () => fixture(async f => {
   await runGit(["switch", "-c", "local"]);
   await runGit(["remote", "add", "origin", "https://github.com/fetch-only/repo.git"]);

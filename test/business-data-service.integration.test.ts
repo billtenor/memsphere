@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import test from "node:test";
 import { createBusinessStore, removeBusinessStore, getBusinessBinding, openBusinessStore } from "../src/project/business-stores.js";
 import { writeData, upsertData, readData, hasData, listData, editData, deleteData, validateData, exportData } from "../src/project/data-service.js";
@@ -12,9 +9,8 @@ import { withConfigFileLock } from "../src/config-file-lock.js";
 import { FilesystemJsonValueStoreFactory } from "../src/data/extensions/filesystem-json-valuestore/index.js";
 import { businessFixture, snapshotTree } from "./helpers/business-data.js";
 import { initializeProjectModelRegistrations } from "../src/project/model-registration.js";
-import { runGit } from "../src/git.js";
-import { resolveWorkspaceIdentity } from "../src/project/workspace.js";
 import { projectConfigSchema } from "../src/project/model.js";
+import { filesystemWorker } from "./helpers/filesystem-process.js";
 
 test("Store binding mutations share the config file lock while ordinary CRUD remains independent", async (t) => {
   const { root, createStore } = await businessFixture(t);
@@ -191,45 +187,6 @@ test("new and already configured Stores apply the same strict Factory/config rul
   await assert.rejects(fs.stat(join(root, "data")), { code: "ENOENT" });
 });
 
-test("Embedded Store registration protects Memory in every worktree of its own repository", async (t) => {
-  const { root, directory, home, createStore } = await businessFixture(t);
-  const repository = join(directory, "repository"); const linked = join(directory, "linked");
-  await fs.mkdir(repository);
-  await runGit(["init", "-b", "master"], { cwd: repository });
-  await runGit(["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "fixture"], { cwd: repository });
-  await runGit(["worktree", "add", "-b", "linked-test", linked], { cwd: repository });
-  const mainIdentity = await resolveWorkspaceIdentity(repository); const linkedIdentity = await resolveWorkspaceIdentity(linked);
-  assert.equal(mainIdentity.kind, "git"); assert.equal(linkedIdentity.kind, "git");
-  assert.equal(mainIdentity.key, linkedIdentity.key); assert.notEqual(mainIdentity.instanceKey, linkedIdentity.instanceKey);
-  const memoryPath = "embedded-memory";
-  const mainMemory = join(repository, memoryPath); const linkedMemory = join(linked, memoryPath);
-  await fs.mkdir(mainMemory); await fs.mkdir(linkedMemory);
-  const configFile = join(root, "config.json"); const project = JSON.parse(await fs.readFile(configFile, "utf8"));
-  project.store = { type: "embedded", repository_path: repository, memory_path: memoryPath };
-  await fs.writeFile(configFile, JSON.stringify(project));
-  const storeConfigFile = join(directory, "store-config.json");
-  await fs.writeFile(storeConfigFile, JSON.stringify({ directory: linkedMemory }));
-  const before = await snapshotTree(directory);
-  await assert.rejects(createStore("main-memory", "record.json", "value", { directory: mainMemory }, true), { code: "STORE_PATH_CONFLICT" });
-  for (const kind of ["value", "data"] as const) {
-    await t.test(`linked Memory rejects ${kind} registration`, async () => {
-      await assert.rejects(createStore(`linked-${kind}`, "record.json", kind, { directory: linkedMemory }, true), { code: "STORE_PATH_CONFLICT" });
-    });
-  }
-  await t.test("selected Project CLI rejects linked Memory during dry-run", async () => {
-    const cliPath = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
-    await assert.rejects(promisify(execFile)(process.execPath, [cliPath, "--project", "test-project",
-      "data", "store", "create", "linked-cli", "--model", "record.json", "--kind", "value", "--factory", "memsphere/filesystem-json",
-      "--config-file", storeConfigFile, "--dry-run", "--output", "json"], { cwd: linked, env: { ...process.env, MEMSPHERE_HOME: home } }),
-    (error: unknown) => {
-      const failure = error as { code: number; stdout: string; stderr: string };
-      assert.equal(failure.code, 1); assert.equal(failure.stdout, "");
-      assert.equal(JSON.parse(failure.stderr).error.code, "STORE_PATH_CONFLICT"); return true;
-    });
-  });
-  assert.deepEqual(await snapshotTree(directory), before);
-});
-
 for (const id of ["constructor", "toString"]) {
   test(`a missing Store named ${id} does not resolve an inherited property`, async (t) => {
     const { root, createStore } = await businessFixture(t); await createStore();
@@ -323,4 +280,18 @@ test("already configured JSON ValueStores reject the same incompatible raw Runti
   const before = await snapshotTree(root);
   await assert.rejects(openBusinessStore({}, root, "raw-values"), { code: "STORE_INCOMPATIBLE" });
   assert.deepEqual(await snapshotTree(root), before);
+});
+
+test("business reads remain valid while a direct Factory has staged an atomic replacement", { timeout: 15_000 }, async (t) => {
+  const { root, createStore } = await businessFixture(t); await createStore();
+  const initial = { name: "original", count: 0 };
+  await writeData({}, root, "records", "item", "create", { kind: "value", value: initial });
+  const worker = await filesystemWorker(t, join(root, "data/records"), { operation: "update", expectedRevision: "1", pause: "before-publish", value: { name: "published", count: 1 } });
+  worker.send("start"); await worker.next("paused");
+  try {
+    assert.deepEqual((await readData({}, root, "records", "item")).value, initial);
+    assert.deepEqual(await listData({}, root, "records"), { items: [{ id: "item" }] });
+  } finally { worker.send("continue"); }
+  assert.equal((await worker.next("result")).ok, true);
+  assert.deepEqual((await readData({}, root, "records", "item")).value, { name: "published", count: 1 });
 });

@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { allReviewNodes, currentReviewNode } from "../src/review-nodes.js";
-import fs from "node:fs/promises";
+import fs, { mkdtemp, mkdir, readFile, readdir, rm, writeFile as writeRawFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile as writeRawFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -3908,5 +3907,77 @@ flow:
     });
     assert.equal(approved.review.status, "passed");
     assert.equal(approved.round.commentDispositions, undefined);
+  });
+});
+
+test("concurrent reports serialize through the per-Run write lock", async () => {
+  await withTempDir(async (dir) => {
+    const memoryRoot = join(dir, "memory");
+    const proceduresRoot = join(memoryRoot, "procedures");
+    const runsRoot = join(dir, "runs");
+    await mkdir(proceduresRoot, { recursive: true });
+    await writeFile(join(proceduresRoot, "concurrent.yaml"), `!procedure
+names: [concurrent-report]
+flow:
+  - !action
+    action: Capture first.
+    artifact: !artifact
+      name: first
+  - !action
+    action: Capture second.
+    artifact: !artifact
+      name: second
+`);
+    const started = await startRun({ name: "Test run", memoryRoot, runsRoot, procedureName: "concurrent-report" });
+
+    await Promise.all([
+      reportRun({ runsRoot, runId: started.id, artifact: { kind: "inline", value: "A" } }),
+      reportRun({ runsRoot, runId: started.id, artifact: { kind: "inline", value: "B" } })
+    ]);
+
+    const completed = await readRun(runsRoot, started.id);
+    assert.equal(completed.status, "done");
+    assert.equal(completed.events.length, 2);
+    assert.deepEqual(new Set(completed.events.map((event) => event.artifact.value)), new Set(["A", "B"]));
+  });
+});
+
+test("Run writes recover a lock left by a terminated process", async () => {
+  await withTempDir(async (dir) => {
+    const memoryRoot = join(dir, "memory");
+    const proceduresRoot = join(memoryRoot, "procedures");
+    const runsRoot = join(dir, "runs");
+    await mkdir(proceduresRoot, { recursive: true });
+    await writeFile(join(proceduresRoot, "stale-lock.yaml"), `!procedure
+names: [stale-lock]
+flow:
+  - !action
+    action: Capture result.
+    artifact: !artifact
+      name: result
+`);
+    const started = await startRun({ name: "Test run", memoryRoot, runsRoot, procedureName: "stale-lock" });
+    const lockRoot = join(runsRoot, ".locks");
+    const lockName = createHash("sha256").update(started.id).digest("hex");
+    await mkdir(lockRoot, { recursive: true });
+    await writeRawFile(join(lockRoot, `${lockName}.lock`), `${JSON.stringify({
+      pid: 99_999_999,
+      token: "terminated-owner",
+      startedAt: "2026-01-01T00:00:00.000Z"
+    })}\n`);
+
+    let reviewChecks = 0;
+    const completed = await reportRun({
+      runsRoot,
+      runId: started.id,
+      artifact: { kind: "inline", value: "done" },
+      beforeArtifactReview: async () => {
+        reviewChecks += 1;
+      }
+    });
+    assert.equal(reviewChecks, 0);
+    assert.equal(completed.status, "done");
+    assert.deepEqual(await readdir(lockRoot), []);
+    assert.equal((await readdir(join(runsRoot, started.id))).some((name) => name.endsWith(".tmp")), false);
   });
 });
