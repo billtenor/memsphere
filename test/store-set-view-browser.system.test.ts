@@ -59,6 +59,8 @@ test("switching from a set providing A and B to one providing only A previews B 
   await withStoreSetPage(t, async (page, root) => {
     await card(page, "aonly").getByRole("button", { name: "生效", exact: true }).click();
     assert.equal(await page.locator('[data-storeset-replace="ab"]').isChecked(), true, "the conflicting set is preselected");
+    assert.equal(await page.locator('[data-storeset-replace="ab"]').isDisabled(), true, "a conflicting set cannot be left active");
+    assert.equal(await page.locator('[data-storeset-replace="context_control-local"]').count(), 0, "non-conflicting sets are not offered");
     assert.equal(await page.locator('[data-action="storeset-confirm"]').isDisabled(), true, "confirmation needs a preview");
     await page.locator('[data-action="storeset-preview"]').click();
     await panel(page).getByText("biz/b: fs:rel:data/ab-b → 解除绑定").waitFor();
@@ -74,7 +76,8 @@ test("activation parameters typed in the dialog reach the preview and the saved 
   await withStoreSetPage(t, async (page, root) => {
     await card(page, "param").getByRole("button", { name: "生效", exact: true }).click();
     assert.equal(await page.locator("[data-storeset-missing]").innerText(), "biz/p: dir", "only the member lacking dir is listed");
-    await page.locator("#storeset-params").fill(JSON.stringify({ dir: "typed" }));
+    assert.match(await page.locator('label[for="storeset-param-dir"]').innerText(), /biz\/p/, "the field names the members that need it");
+    await page.locator('[data-storeset-param="dir"]').fill("typed");
     await page.locator('[data-action="storeset-preview"]').click();
     await panel(page).getByText("biz/p: — → fs:rel:data/typed").waitFor();
     await page.locator('[data-action="storeset-confirm"]').click();
@@ -124,6 +127,7 @@ test("a non-empty new context_control group shows its records before the operato
   await withStoreSetPage(t, async (page, root) => {
     await card(page, "cc2").getByRole("button", { name: "生效", exact: true }).click();
     assert.equal(await page.locator('[data-storeset-replace="context_control-local"]').isChecked(), true);
+    assert.equal(await page.locator('[data-storeset-replace="ab"]').count(), 0, "ab provides no context_control Store and stays active");
     await page.locator('[data-action="storeset-preview"]').click();
     const records = page.locator("[data-storeset-new-group]");
     await records.getByText("context_control/runs: 1").waitFor();
@@ -136,5 +140,13 @@ test("a non-empty new context_control group shows its records before the operato
     await page.locator('[data-action="storeset-confirm"]').click();
     await card(page, "cc2").getByText("生效中").waitFor();
     assert.deepEqual(await active(root), ["ab", "cc2"]);
+  });
+});
+
+test("StoreSet-provided Stores link to the set that provides them", { timeout: 60000 }, async t => {
+  await withStoreSetPage(t, async page => {
+    const row = page.locator('[data-provided-store="biz/a"]');
+    await row.getByRole("button", { name: "ab", exact: true }).click();
+    await page.waitForFunction(() => document.activeElement?.closest('[data-store-set="ab"]') !== null);
   });
 });
