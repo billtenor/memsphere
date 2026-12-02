@@ -84,3 +84,23 @@ test("business Store fingerprints are byte-identical before and after upgrade, w
   for (const [id, fingerprint] of Object.entries(before)) assert.equal((await inspectModelArtifactTarget(f.root, id)).target.fingerprint, fingerprint, id);
   assert.equal((await readConfig(f.root)).dataStores["biz/new"].registrationId, undefined, "new writes no longer produce registrationId");
 });
+
+test("a Run recorded before the upgrade stays readable and the Project keeps working afterwards", async t => {
+  const f = await businessFixture(t);
+  const { activateDefaultContextControl } = await import("../src/project/store-sets/bootstrap.js");
+  await activateDefaultContextControl(f.root, { writer: "project-create" });
+  const before = await (await openContextControl(f.root))!.start("before upgrade");
+  // Rewrite the configuration into its pre-StoreSet shape: five legacy entries carrying the same identities.
+  const migrated = await readConfig(f.root);
+  const legacy = { ...migrated, dataStores: { ...migrated.dataStores } };
+  for (const key of ["storeSets", "activeStoreSets", "storeBindings", "lastBindingOperation", "contextControlLocationHistory", "storeSetsMigration"]) delete legacy[key];
+  CC.forEach(name => { legacy.dataStores[`context_control/${name}`] = { ...legacyEntry(name, 0), registrationId: migrated.storeBindings[`context_control/${name}`].generation }; });
+  await writeConfig(f.root, legacy);
+  await assert.rejects(openContextControl(f.root), { code: "STORE_SET_MIGRATION_REQUIRED" });
+  assert.deepEqual(await upgradeStoreBindings(f.root), { status: "upgraded", case: "legacy-default" });
+  const upgraded = await readConfig(f.root);
+  CC.forEach(name => assert.equal(upgraded.storeBindings[`context_control/${name}`].generation, migrated.storeBindings[`context_control/${name}`].generation, name));
+  const service = (await openContextControl(f.root))!;
+  assert.equal((await service.inspect(before.id)).run.name, "before upgrade");
+  assert.ok(await service.start("after upgrade"), "new Runs start in the same location");
+});
