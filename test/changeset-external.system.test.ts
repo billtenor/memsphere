@@ -109,17 +109,17 @@ test("Continue captures only the requested checkpoint in its bound exploration R
   const run = JSON.parse((await invoke("run", "start", "--name", "Checkpoint receipt", "--output", "json")).stdout).runId;
   const service = (await openContextControl(f.projectRoot))!;
   const args = ["continue", "external", "add", "--change", f.edit.change.id, "--checkpoint"];
-  for (const format of ["text", "json"]) {
-    const output = format === "json" ? ["--output", "json"] : [];
-    const before = (await service.snapshot(run)).externals;
-    await assert.rejects(invoke(...args, "invalid-checkpoint", ...output), (e: any) => e.code === 1 && e.stdout === "");
-    assert.deepEqual((await service.snapshot(run)).externals, before);
-    const receipt = await invoke(...args, f.checkpoint.checkpointDigest, ...output);
-    const added = (await service.snapshot(run)).externals.filter(row => !before.some(old => old.id === row.id));
-    assert.equal(added.length, 1);
-    assert.ok(receipt.stdout.includes(added[0].id));
-    assert.ok(receipt.stdout.includes(f.checkpoint.checkpointDigest));
-    const snapshot = await service.readExternal(run, added[0].id);
-    assert.equal(JSON.parse(Buffer.from(snapshot.bytes).toString()).summary.checkpointDigest, f.checkpoint.checkpointDigest);
-  }
+  // Text/JSON receipt rendering of runner-continue-external-add is covered by
+  // cli-contract-rendering scenarios; one rejection and one capture keep the
+  // bound-Run wiring, failure without registration and default text dispatch.
+  const before = (await service.snapshot(run)).externals;
+  await assert.rejects(invoke(...args, "invalid-checkpoint", "--output", "json"), (e: any) => e.code === 1 && e.stdout === "");
+  assert.deepEqual((await service.snapshot(run)).externals, before);
+  const receipt = await invoke(...args, f.checkpoint.checkpointDigest);
+  const added = (await service.snapshot(run)).externals.filter(row => !before.some(old => old.id === row.id));
+  assert.equal(added.length, 1);
+  assert.ok(receipt.stdout.includes(added[0].id));
+  assert.ok(receipt.stdout.includes(f.checkpoint.checkpointDigest));
+  const snapshot = await service.readExternal(run, added[0].id);
+  assert.equal(JSON.parse(Buffer.from(snapshot.bytes).toString()).summary.checkpointDigest, f.checkpoint.checkpointDigest);
 });

@@ -8,54 +8,36 @@ import test from "node:test";
 
 import { assertChangeShowRejected, changeShowFixture } from "./helpers/change-show.js";
 
-test("Reviewer ChangeSet default options", async t => {
-  const f = await changeShowFixture(t);
-  const reference = ["--reference", "concepts/review-evidence"];
-  await t.test("omitted part equals explicit summary", () => {
-    assert.deepEqual(f.read(), f.read(["--part", "summary"]));
-  });
-  await t.test("reference filters summary without selecting body content", () => {
-    assert.deepEqual(f.read(reference), f.read([...reference, "--part", "summary"]));
-    assert.equal(f.read(reference).files.length, 1);
-    assert.equal(f.read(reference).content, undefined);
-  });
-  await t.test("omitted side equals explicit after for body content", () => {
-    assert.deepEqual(f.read([...reference, "--part", "memory"]), f.read([...reference, "--part", "memory", "--side", "after"]));
-  });
-});
-
+// Selector, body-side and diff matrices belong to memory-change-show unit and
+// integration tests. These cases keep the command-tree defaults, role access,
+// pinned-checkpoint wiring and representative restricted-launcher failures.
 test("Reviewer ChangeSet material receipts", async t => {
   const f = await changeShowFixture(t);
+  const reference = ["--reference", "concepts/review-evidence"];
+  await t.test("omitted part and side select summary and after through the command tree", async () => {
+    assert.deepEqual(await f.readMaterial(), await f.readMaterial(["--part", "summary"]));
+    const filtered = await f.readMaterial(reference);
+    assert.deepEqual(filtered, await f.readMaterial([...reference, "--part", "summary"]));
+    assert.equal(filtered.files.length, 1);
+    assert.equal(filtered.content, undefined);
+    assert.deepEqual(await f.readMaterial([...reference, "--part", "memory"]), await f.readMaterial([...reference, "--part", "memory", "--side", "after"]));
+  });
   await t.test("the Runner and the assigned Reviewer independently retrieve the same four checkpoint materials", async () => {
     for (const part of ["summary", "validation", "memory", "diff"]) {
-      const args = ["--part", part, ...(part === "memory" ? ["--reference", "concepts/review-evidence"] : [])];
+      const args = ["--part", part, ...(part === "memory" ? reference : [])];
       const material = await f.readMaterial(args, "runner");
       assert.equal(material.checkpointDigest, f.checkpoint.checkpointDigest);
-      assert.deepEqual(material, f.read(args));
+      assert.deepEqual(material, await f.readMaterial(args));
     }
   });
-  await t.test("body reads preserve both sides of create, update, delete and rename", async () => {
-    const body = async (reference: string, side = "after") => (await f.readMaterial(["--part", "memory", "--reference", reference, "--side", side])).content;
-    assert.match(await body("concepts/review-evidence"), /Pinned content/);
-    assert.equal(await body("concepts/review-evidence", "before"), null);
-    assert.match(await body("concepts/existing", "before"), /defines: \[\]/);
-    assert.match(await body("concepts/existing"), /Updated existing content/);
-    assert.equal(await body("concepts/deleted"), null);
-    assert.match(await body("concepts/deleted", "before"), /deleted/);
-    const renamed = f.read().files.find((file: { operation: string }) => file.operation === "rename");
-    assert.ok(renamed);
-    assert.match(await body(renamed.reference, "before"), /old-name/);
-    assert.match(await body(renamed.reference), /new-name/);
-  });
-  await t.test("diff receipts cover changed files and exact reference filtering", () => {
-    const diffs = f.read(["--part", "diff"]).files;
-    assert.equal(diffs.length, 4);
-    assert.ok(diffs.every((file: { diff: string }) => file.diff.includes("@@")));
-    const single = f.read(["--part", "diff", "--reference", "concepts/review-evidence"]).files;
-    assert.equal(single.length, 1); assert.match(single[0].diff, /\+.*Pinned content/);
-  });
-  await t.test("validation receipt reports the validated checkpoint result", () => {
-    assert.equal(f.read(["--part", "validation"]).validation.valid, true);
+  await t.test("pinned material reflects the ChangeSet's create, update, delete and rename", async () => {
+    const summary = await f.readMaterial();
+    assert.deepEqual(summary.files.map((file: { operation: string }) => file.operation).sort(), ["create", "delete", "rename", "update"]);
+    const body = async (side: string) => (await f.readMaterial(["--part", "memory", "--reference", "concepts/existing", "--side", side])).content;
+    assert.match(await body("before"), /defines: \[\]/);
+    assert.match(await body("after"), /Updated existing content/);
+    assert.equal((await f.readMaterial(["--part", "diff"])).files.length, 4);
+    assert.equal((await f.readMaterial(["--part", "validation"])).validation.valid, true);
   });
 });
 
@@ -78,17 +60,13 @@ test("Reviewer ChangeSet read boundary", async t => {
   await t.test("unknown references do not resolve outside the change", () => {
     assertChangeShowRejected(f.invoke(["--reference", "../../config.json"]), 1, /NOT_FOUND/);
   });
-  for (const extra of [["--project", "other"], ["--project=other"], ["--project", "project", "--project=other"]]) {
-    await t.test(`cross-Project selector is denied: ${extra.join(" ")}`, () => {
-      assertChangeShowRejected(f.invoke(extra), 1, /REVIEW_IDENTITY_CONFLICT/);
-    });
-  }
-  for (const operation of ["validate", "claim", "resume", "complete", "finish"]) {
-    await t.test(`Reviewer cannot mutate a ChangeSet using ${operation}`, () => {
-      const result = f.command(["memory", "change", operation, ...(operation === "validate" ? ["--change"] : []), f.edit.change.id]);
-      assertChangeShowRejected(result, 1, /REVIEW_SESSION_DENIED/);
-    });
-  }
+  // Identity-occurrence and allowed-command matrices: reviewer-command-policy unit tests.
+  await t.test("a later conflicting cross-Project selector is denied", () => {
+    assertChangeShowRejected(f.invoke(["--project", "project", "--project=other"]), 1, /REVIEW_IDENTITY_CONFLICT/);
+  });
+  await t.test("Reviewer cannot mutate a ChangeSet", () => {
+    assertChangeShowRejected(f.command(["memory", "change", "validate", "--change", f.edit.change.id]), 1, /REVIEW_SESSION_DENIED/);
+  });
 });
 
 
