@@ -117,10 +117,13 @@ test("project upgrade reports records in the default directories and recovers th
   assert.deepEqual(receipt.failure, { stage: "storeBindings", code: "CONTEXT_CONTROL_DEFAULT_NOT_EMPTY" });
   assert.deepEqual(receipt.storeBindings.adoptionRequired, { records: { "context_control/runs": 1 } });
   assert.equal(receipt.storeBindings.recovery, "verify_records_then_adopt", "the receipt asks to verify before adopting");
-  assert.deepEqual(receipt.nextAction.args.slice(-1), ["--adopt-existing"], "the next step adopts explicitly");
+  assert.equal(receipt.nextAction.kind, "human_confirmation", "adoption waits for a Human to confirm the records");
+  assert.deepEqual(receipt.nextAction.resume.args.slice(-1), ["--adopt-existing"], "the confirmed step adopts explicitly");
   const text = await up(["project", "upgrade", "up"]);
-  assert.match(text.stdout, /adoptionRequired/); assert.match(text.stdout, /verify_records_then_adopt/); assert.match(text.stdout, /--adopt-existing/);
-  const adopted = ok(await cli(t, f, [...receipt.nextAction.args, "--output", "json"], gitEnv));
+  assert.match(text.stdout, /adoptionRequired/); assert.match(text.stdout, /verify_records_then_adopt/);
+  assert.match(text.stdout, /请 Human 确认。\s*\n\s*memsphere .*--adopt-existing/, "the adopt command follows an explicit Human confirmation");
+  // After checking the counted records, the Human runs the confirmed step.
+  const adopted = ok(await cli(t, f, [...receipt.nextAction.resume.args, "--output", "json"], gitEnv));
   assert.deepEqual(adopted.storeBindings, { status: "upgraded", case: "zero-binding" });
   assert.equal(ok(await up(["run", "status", "--run", run.runId, "--output", "json"])).runId, run.runId);
 });

@@ -154,7 +154,11 @@ export async function projectUpgradeCommand(name?: string, options: { output?: "
       // State the condition before the next step: fix or move first, or confirm the records belong to this Project before adopting.
       if (records) result.storeBindings.recovery = "verify_records_then_adopt";
       else if (blocked) result.storeBindings.recovery = blocked.locationNotDefault ? "move_records_then_retry" : "fix_configuration_then_retry";
-      if (result.project) result.nextAction = cliCommand(["--project", result.project, "project", "upgrade", result.project, ...(records ? ["--adopt-existing"] : [])]);
+      if (result.project) {
+        const retry = cliCommand(["--project", result.project, "project", "upgrade", result.project, ...(records ? ["--adopt-existing"] : [])]);
+        // Adopting existing records is a Human decision: confirm they belong to this Project before running it.
+        result.nextAction = records ? { kind: "human_confirmation", resume: retry } : retry;
+      }
     }
     if (stage === "memory" || stage === "validation") result.memory.status = "failed";
     if (stage === "validation") result.validation = "failed";
