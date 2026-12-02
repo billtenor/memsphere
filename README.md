@@ -524,7 +524,7 @@ memsphere run finish --run R
 
 Continue 使用当前 Agent 会话：先在“设置 → Runner Agent”探测 Codex、Traex 或 Claude Code 并开启身份。会话无法识别时使用原生 `run` 命令。`review wait` 已就绪时直接返回；仍需等待时按配置选择异步登记或同步等待，无需 `--sync`。异步通知按 Run 的冻结语言显示来源标记和执行提示，第三行是定位到投递轮次的原生 wait 命令。执行通知命令可读回当时的结果，随后输入 `continue review wait` 会继续当前会话的评审。重复调用复用活动任务，历史终态不阻止新的必要等待。用 `run review wait status --review R` 查询任务，投递失败后用 `run review wait retry --review R --round ROUND` 显式重试。
 
-Claude Code Reviewer 通过另行安装和认证的 `@agentclientprotocol/claude-agent-acp@0.109.1` 接入。参与者配置的模型在 ACP 会话中生效。
+使用 Claude Code Reviewer 时，请另行安装 `@agentclientprotocol/claude-agent-acp` 并认证 Claude Code。Reviewer 要求适配器的 ACP 协议版本兼容，且会话支持 `default` 权限模式。参与者配置的模型在 ACP 会话中生效。
 
 Linux 上可以为 Claude Code Runner 开启异步等待。登记任务和发送通知时，Memsphere 通过 `claude agents --json` 核对原会话，并检查其本地收件箱。会话按 Claude Code 的 `crossSessionInbound` 策略接收消息。会话能力不可用时，可关闭异步开关使用同步等待。任务查询分别显示写入收件箱的时间 `sentAt` 和原会话读取评审结果的时间 `readAt`。
 
