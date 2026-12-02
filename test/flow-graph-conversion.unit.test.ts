@@ -314,6 +314,20 @@ test("a Statement reference in Schema rules does not hide a locally decidable Sc
   assert.deepEqual(schema("suggests: [!ref { target: statements/example-rules }]\n        "), { issues: ["contract_unmappable flow[1].artifact.schema"] });
 });
 
+test("reading a Statement reference as text is only for the local check: the output keeps the !ref and reads no Memory", () => {
+  const ok = contract(`
+      name: report
+      type: object
+      format: json
+      schema: !schema
+        type: object
+        fields: [value]
+        suggests: [!ref { target: statements/example-rules }]`);
+  const definition = (ok.model as { definition: string }).definition;
+  assert.match(definition, /suggests: \[ !ref \{ target: statements\/example-rules \} \]/);
+  assert.doesNotMatch(definition, /- statements\/example-rules/);
+});
+
 test("only a structural Schema reference defers the inner checks to run start, and says so", () => {
   const result = convert(`  - !action
     action: Produce
