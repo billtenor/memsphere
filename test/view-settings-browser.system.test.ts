@@ -644,15 +644,34 @@ test("Runner settings require installation detection and preserve identity/async
   const browser = await browserScope();
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
-    await page.route("**/api/settings/global/runner-agents/detect", route => route.fulfill({ json: { results: [{ id: "codex", status: "installed" }, { id: "traex", status: "missing" }] } }));
+    let claudeAsyncSupported = false;
+    await page.route("**/api/settings/global/runner-agents/detect", route => route.fulfill({ json: { results: [
+      { id: "codex", status: "installed" }, { id: "traex", status: "missing" },
+      { id: "claude", status: "installed", version: "2.1.333 (Claude Code)", asyncSupported: claudeAsyncSupported }
+    ] } }));
     await page.goto(`${origin}/projects/demo/settings/runners`);
     const identity = () => page.locator('[data-field="runner.codex.identity_enabled"]');
     const asynchronous = () => page.locator('[data-field="runner.codex.async_enabled"]');
+    const claudeIdentity = page.locator('[data-field="runner.claude.identity_enabled"]');
+    const claudeAsync = page.locator('[data-field="runner.claude.async_enabled"]');
+    const detect = page.getByRole("button", { name: "自动检测", exact: true });
     await identity().waitFor();
     assert.equal(await identity().isDisabled(), true);
-    await page.getByRole("button", { name: "自动检测", exact: true }).click();
+    await detect.click();
     await page.waitForFunction(() => !(document.querySelector('[data-field="runner.codex.identity_enabled"]') as HTMLInputElement)?.disabled);
     assert.equal(await page.locator('[data-field="runner.traex.identity_enabled"]').isDisabled(), true);
+    await page.getByText("Claude Code 异步通知仅支持 Linux。可使用同步等待。", { exact: true }).waitFor();
+    await claudeIdentity.check();
+    assert.equal(await claudeAsync.isDisabled(), true);
+    claudeAsyncSupported = true;
+    await detect.click();
+    await page.getByText("异步等待时检查当前 Claude Code 会话是否有可用收件箱。", { exact: true }).waitFor();
+    await claudeAsync.check();
+    await claudeIdentity.uncheck();
+    assert.equal(await claudeAsync.isChecked(), false);
+    assert.equal(await claudeAsync.isDisabled(), true);
+    await claudeIdentity.check();
+    await claudeAsync.check();
     await identity().check(); await asynchronous().check(); await identity().uncheck();
     assert.equal(await asynchronous().isChecked(), false); assert.equal(await asynchronous().isDisabled(), true);
     await identity().check(); await asynchronous().check();
@@ -661,9 +680,12 @@ test("Runner settings require installation detection and preserve identity/async
     await page.getByRole("button", { name: "保存", exact: true }).waitFor();
     await page.reload(); await identity().waitFor();
     assert.equal(await identity().isChecked(), true); assert.equal(await asynchronous().isChecked(), true);
+    assert.equal(await claudeIdentity.isChecked(), true);
+    assert.equal(await claudeAsync.isChecked(), true);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     const saved = JSON.parse(await readFile(join(config.homeRoot!, "config.json"), "utf8"));
     assert.deepEqual(saved.acp_providers, { codex: { idle_timeout_ms: 90000 } });
+    assert.deepEqual(saved.runner_agents.claude, { identity_enabled: true, async_enabled: true });
   } finally { await browser.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); await rm(dir, { recursive: true, force: true }); }
 });
 

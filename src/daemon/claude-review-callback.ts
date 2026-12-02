@@ -31,7 +31,7 @@ export async function prepareClaudeReviewRecipient(sessionId: string, target: Re
   if (!detection.path || detection.status !== "installed") {
     throw failure("UNSUPPORTED_CAPABILITY", "Install the Claude Code CLI or disable asynchronous execution to wait synchronously");
   }
-  const inbox = await captureClaudeInbox({ command: detection.path, version: detection.version, cwd: process.cwd(), sessionId });
+  const inbox = await captureClaudeInbox({ command: detection.path, cwd: process.cwd(), sessionId });
   return { agentType: "claude", sessionId, agentCommand: detection.path, inbox };
 }
 
