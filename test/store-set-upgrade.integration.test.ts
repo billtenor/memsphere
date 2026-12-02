@@ -127,3 +127,17 @@ test("an unfinished Run from before the upgrade continues with its existing Arti
   assert.equal((await service.finish(before.id, [draft.id])).status, "done");
   assert.ok(await service.start("after upgrade"), "new Runs start in the same location");
 });
+
+test("zero-binding Projects with data in the default directories adopt it explicitly and keep their Runs", async t => {
+  const f = await businessFixture(t);
+  const { activateDefaultContextControl } = await import("../src/project/store-sets/bootstrap.js");
+  await activateDefaultContextControl(f.root, { writer: "project-create" });
+  const run = await (await openContextControl(f.root))!.start("kept by adoption");
+  // A pre-StoreSet Project whose Runs sit in the default directories without any configuration entries.
+  const config = await readConfig(f.root);
+  for (const key of ["storeSets", "activeStoreSets", "storeBindings", "lastBindingOperation", "contextControlLocationHistory", "storeSetsMigration"]) delete config[key];
+  await writeConfig(f.root, config);
+  await assert.rejects(upgradeStoreBindings(f.root), { code: "CONTEXT_CONTROL_DEFAULT_NOT_EMPTY" });
+  assert.deepEqual(await upgradeStoreBindings(f.root, { adoptExisting: true }), { status: "upgraded", case: "zero-binding" });
+  assert.equal((await (await openContextControl(f.root))!.inspect(run.id)).run.name, "kept by adoption");
+});
