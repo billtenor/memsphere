@@ -44,29 +44,20 @@ async function fixture(t:test.TestContext,actions:GraphAction[], humanActors: st
  return {...f,service,runId,runner,active,produce,seed,claim};
 }
 
-for(const nonempty of [false,true])test(`production CLI accepts ${nonempty?'nonempty':'empty'} collect control provenance and restricts its Reviewer`,async t=>{
- const b=action('B','X');b.dependencies[0].when=String(nonempty);
+// Graph evidence semantics (empty and nonempty collect provenance, loop and
+// rewind pinning, unrelated-Artifact rejection) are covered by
+// graph-evidence.module; CLI rewind by procedure-graph-cli.system; rewind
+// revocation of a restricted Session by reviewer-session-integration.system.
+// This file keeps one representative per CLI argument and restricted-read path.
+test('production CLI accepts collect control provenance, rejects an unrelated Artifact and restricts its Reviewer',async t=>{
+ const b=action('B','X');b.dependencies[0].when='true';
  const f=await fixture(t,[action('X'),b,action('stop'),{tag:'!action',id:'gather',description:'Gather',dependencies:[{tag:'!dependency',from:'stop'}],collect:['B']},action('summary','gather',true),action('U')]);
- const x=await f.produce('X','control source'),u=await f.produce('U','unrelated');if(nonempty)await f.produce('B','member');const stop=await f.produce('stop','stop');
+ const x=await f.produce('X','control source'),u=await f.produce('U','unrelated');await f.produce('B','member');const stop=await f.produce('stop','stop');
  const step=(await f.active('summary')).id;
  f.runner(['run','report','--run',f.runId,'--step',step,'--artifact','bad','--depends-on',`artifact:${u.artifactId}`,'--output','json'],false);
  const file=join(f.cwd,'summary.json');await writeFile(file,JSON.stringify({content:{model:{definedBy:'raw.json',definition:'{}'},payload:{contentType:'text/plain',content:'summary'}},dependencies:[{kind:'artifact',id:x.artifactId},{kind:'artifact',id:stop.artifactId}]}));
  f.runner(['run','step','enter','--run',f.runId,'--step',step]);const report=JSON.parse(f.runner(['run','report','--run',f.runId,'--step',step,'--file',file,'--output','json']).stdout);assert.ok(report.dependencies.some((d:any)=>d.id===x.artifactId));
  const reviewer=await f.claim(step);reviewer.read('artifact',x.artifactId,'control.txt');reviewer.read('artifact',u.artifactId,'unrelated.txt',false);
-});
-
-test('real production CLI loops and rewinds pin each acceptance Session to the correct requirement version',async t=>{
- const requirements=action('requirements');requirements.dependencies.push({tag:'!dependency',from:'again',when:'artifacts.again = true'});
- const again=action('again','acceptance');again.artifact!.payload.contentType='application/json';again.artifact!.model={definedBy:'json-schema/draft-07.json',definition:'{"type":"boolean"}'};
- const f=await fixture(t,[requirements,action('acceptance','requirements',true),again]);
- const r1=await f.produce('requirements','requirements v1'),c1=await f.produce('acceptance','first'),s1=await f.claim(c1.stepId);s1.read('artifact',r1.artifactId,'first-r1.txt');await s1.decide('approve');
- await f.produce('again','true');const r2=await f.produce('requirements','requirements v2'),c2=await f.produce('acceptance','second'),s2=await f.claim(c2.stepId);s2.read('artifact',r2.artifactId,'second-r2.txt');s2.read('artifact',r1.artifactId,'deny-v1.txt',false);s1.read('artifact',r1.artifactId,'history-r1.txt');s1.read('artifact',r2.artifactId,'deny-v2.txt',false);await s2.decide('approve');
- const rewound=JSON.parse(f.runner(['run','step','rewind','--run',f.runId,'--step',r1.stepId,'--reason','new confirmed requirements','--output','json']).stdout);
- const r3=await f.produce('requirements','requirements after rewind',[],rewound.replacementStepId),c3=await f.produce('acceptance','after rewind'),s3=await f.claim(c3.stepId);s3.read('artifact',r3.artifactId,'third-r3.txt');s3.read('artifact',r2.artifactId,'deny-v2-after.txt',false);
- s1.read('artifact',r1.artifactId,'revoked.txt',false);
- const history=await f.service.inspect(f.runId);const original=history.artifacts.find((a:any)=>a.id===c1.artifactId);assert.ok(original.dependencies.some((d:any)=>d.id===r1.artifactId));assert.ok(!original.dependencies.some((d:any)=>d.id===r2.artifactId||d.id===r3.artifactId));
- f.runner(['run','artifact','show','--run',f.runId,'--artifact',r1.artifactId,'--out',join(f.cwd,'historical-requirements.txt'),'--output','json']);assert.equal(await readFile(join(f.cwd,'historical-requirements.txt'),'utf8'),'requirements v1');
- assert.equal((await f.service.readArtifact(f.runId,r1.artifactId)).bytes.toString(),'requirements v1');assert.equal(await readFile(join(f.cwd,'history-r1.txt'),'utf8'),'requirements v1');
 });
 
 async function supplementalRevisionFixture(t:test.TestContext){
@@ -97,13 +88,6 @@ test('a historical restricted Session retains its original candidate and Externa
  assert.equal(await readFile(join(f.cwd,'historical-candidate.txt'),'utf8'),'previous candidate');
  assert.equal(await readFile(join(f.cwd,'historical-external.txt'),'utf8'),'first external');
 });
-test('production CLI rejects an unrelated supplemental Artifact and accepts a causal ancestor',async t=>{
- const f=await fixture(t,[action('R'),action('P','R'),action('U'),action('C','P',true)]),r=await f.seed('R','requirements');await f.seed('P','plan');const u=await f.seed('U','unrelated'),step=(await f.active('C')).id;
- f.runner(['run','step','enter','--run',f.runId,'--step',step]);const before=(await f.service.snapshot(f.runId)).artifacts.length;
- const denied=f.runner(['run','report','--run',f.runId,'--step',step,'--artifact','invalid','--depends-on',`artifact:${u.artifactId}`,'--output','json'],false);assert.match(denied.stderr,/PERMISSION_DENIED|INVALID_ARGUMENT/);assert.equal((await f.service.snapshot(f.runId)).artifacts.length,before);
- await f.produce('C','valid',['--depends-on',`artifact:${r.artifactId}`]);const reader=await f.claim(step);reader.read('artifact',r.artifactId,'ancestor.txt');reader.read('artifact',u.artifactId,'unrelated.txt',false);
-});
-
 test("Runner follows a completed review receipt to its authorized round details", async t => {
   const f = await fixture(t, [action("deliver", "START", true)]);
   const candidate = await f.produce("deliver", "candidate");
