@@ -4,6 +4,7 @@ import { readFlowProcedureSource } from "../src/migration/flow-procedure-source.
 import { convertFlowProcedure, type FlowGraphConversion } from "../src/migration/flow-graph-conversion.js";
 import { JsonSchemaModelRuntimeFactory } from "../src/data/extensions/json-schema/index.js";
 import { schemaRuntime } from "../src/context_control/schema-contract.js";
+import { convertFlowProcedureToGraph } from "../src/migration/procedure-flow-graph.js";
 
 const header = `!procedure
 syntax: memsphere-20261027-stable
@@ -348,8 +349,31 @@ ${fields}`);
   assert.deepEqual(ready.issues, []);
   const notice = ready.notices.find(item => item.code === "schema_reference_unchecked");
   assert.deepEqual(notice?.paths, ["step_1 <- flow[1].artifact: inline Schema with Schema references; the root and local Schema node types were checked"]);
-  assert.match(notice!.message, /A named Schema \(schema: <name> or !ref\) is not checked here at all/);
+  assert.match(notice!.message, /A named Schema \(schema: <name> or !ref\) is not read here, and the declared type is not carried into the graph file/);
   assert.match(notice!.message, /what the referenced Schemas contribute, required fields and layouts are checked by run start/);
+});
+
+test("inside an inline Schema only real YAML tags declare references; a spelled-out tag field is rejected", () => {
+  const schema = (fields: string) => {
+    const read = readFlowProcedureSource(`${header}  - !action
+    action: Produce
+    artifact: !artifact
+      name: report
+      type: object
+      format: json
+      schema: !schema
+        type: object
+        fields:
+${fields}`);
+    assert.ok(read.status === "flow");
+    return read.issues.map(issue => `${issue.code} ${issue.path}`);
+  };
+  assert.deepEqual(schema("          - !ref { target: schemas/real-field }\n"), []);
+  assert.deepEqual(schema("          - !ref { target: schemas/real-field }\n          - { tag: '!ref', target: schemas/fake-field }\n"),
+    ["invalid_flow_input flow[1].artifact.schema.fields[2].tag"]);
+  assert.deepEqual(schema("          - { tag: '!schema', name: fake, type: string }\n"), ["invalid_flow_input flow[1].artifact.schema.fields[1].tag"]);
+  const result = convertFlowProcedureToGraph(`${header}  - !action\n    action: Produce\n    artifact: !artifact\n      name: report\n      type: object\n      format: json\n      schema: !schema\n        type: object\n        fields:\n          - !ref { target: schemas/real-field }\n          - { tag: '!ref', target: schemas/fake-field }\n`);
+  assert.equal(result.status, "blocked");
 });
 
 test("a source Procedure cannot carry two identities", () => {

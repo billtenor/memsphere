@@ -333,7 +333,13 @@ class SourceReader {
     }
     if (isMap(node) && node.tag === "!schema") {
       // References nested in an inline Schema follow the same boundary as every other !ref.
-      visit(node, { Map: (_key, value, ancestors) => { if (value.tag === "!ref") this.reference(value, `${path}${nodePath(node, ancestors, value)}`); } });
+      // A tag field is never an identity inside a Schema: a mapping that spells one out would be read as a node of
+      // that kind by the graph YAML reader, so only real YAML tags may declare references or nested Schemas.
+      visit(node, { Map: (_key, value, ancestors) => {
+        const at = `${path}${nodePath(node, ancestors, value)}`;
+        if (value.has("tag")) this.invalid(`${at}.tag`, "Write Schema node kinds as YAML tags (!schema, !ref, !repeat), not as a tag field");
+        if (value.tag === "!ref") this.reference(value, at);
+      } });
       return { kind: "inline", path, node, hasReferences: containsReference(node) };
     }
     return this.invalid(path, "schema must be a Schema name, !ref or inline !schema");
