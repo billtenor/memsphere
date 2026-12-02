@@ -71,6 +71,16 @@ test("Embedded upgrade retry requires the dedicated ID and accepts that ID",asyn
 test("Embedded upgrade retry rejects a different worktree before model changes",async()=>{
  const f=await upgradedFixture();try{const wrong=f.upgrade("embedded",["--change",f.id]);assert.notEqual(wrong.result.status,0);assert.equal(wrong.value.models.status,"not_run");}finally{await f.cleanup();}
 });
+// The Embedded repair writes only the upgraded System Memory path; no lower-level
+// test asserts this write scope, so it stays here with the shared upgraded fixture.
+test("Committing Embedded upgrade targets does not mark the ChangeSet integrated",async()=>{
+ const f=await upgradedFixture();try{
+  f.git(["add","--",".memsphere/memory"],f.linked);f.git(["commit","-m","Upgrade System Memory only"],f.linked);
+  assert.deepEqual(f.git(["show","--format=","--name-only","HEAD"],f.linked).split("\n"),[`.memsphere/memory/${memoryPath}`]);
+  assert.equal(JSON.parse(await readFile(join(f.project,"changes",f.id,"change.json"),"utf8")).status,"active");
+ }finally{await f.cleanup();}
+});
+
 test("Embedded upgrade CLI refuses dirty Memory before model writes", async () => {
   // The API suite covers original/main, detached HEAD and missing master.
   // This CLI boundary proves rejection happens before either resource is changed.
