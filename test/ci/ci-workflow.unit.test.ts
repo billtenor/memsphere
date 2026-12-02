@@ -5,7 +5,7 @@ import { parse } from 'yaml';
 import { ciProfile, createCiPlan, rowTests, shardedIntegration, systemShards } from '../../scripts/ci/ci-plan.mjs';
 import { parseShard, selectTests, selectWindowsPackageSmokeTests, shardTests } from '../../scripts/ci/test-plan.mjs';
 const workflow = parse(await readFile('.github/workflows/ci.yml', 'utf8'));
-const files = ['memory.unit.test.ts', 'nested/new.unit.test.ts', 'business.module.test.ts', 'future/business.module.test.ts', 'platform/process/future-native.integration.test.ts', 'platform/filesystem/future-paths.integration.test.ts', 'domain.integration.test.ts', 'browser.system.test.ts', 'journey.e2e.test.ts'];
+const files = ['memory.unit.test.ts', 'nested/new.unit.test.ts', 'business.module.test.ts', 'future/business.module.test.ts', 'platform/process/future-osContracts.integration.test.ts', 'platform/filesystem/future-paths.integration.test.ts', 'domain.integration.test.ts', 'browser.system.test.ts', 'journey.e2e.test.ts'];
 const sources = Object.fromEntries(files.map(file => [file, file === 'browser.system.test.ts' ? 'helpers/browser' : '']));
 const systems = ['ubuntu-24.04','macos-latest','windows-latest'];
 
@@ -21,7 +21,7 @@ test('every profile runs every unit on all systems without mixing integration in
   assert.throws(()=>createCiPlan('default',['integration.test.ts'],{'integration.test.ts':''}),/No unit tests/);
 });
 
-test('default runs portable integration on Linux and native contracts on all systems', () => {
+test('default runs portable integration on Linux and OS contracts on all systems', () => {
   const rows=createCiPlan('default',files,sources).include;
   for (const os of systems) {
     const integration=rows.filter(row=>row.os===os&&row.layer==='integration').flatMap(row=>rowTests(files,sources,row));
@@ -35,7 +35,8 @@ test('full assigns every discovered layer exactly once per system', () => {
     const assigned=createCiPlan('full',files,sources).include.filter(row=>row.os===os).flatMap(row=>rowTests(files,sources,row));
     assert.deepEqual(assigned.sort(),[...files].sort());
   }
-  assert.throws(()=>createCiPlan('full',[...files,'platform/unowned/new.integration.test.ts'],{...sources,'platform/unowned/new.integration.test.ts':''}),/Unassigned or duplicate/);
+  // An unregistered platform directory fails the plan and names the file that no job runs.
+  assert.throws(()=>createCiPlan('full',[...files,'platform/unowned/new.integration.test.ts'],{...sources,'platform/unowned/new.integration.test.ts':''}),/Unassigned or duplicate tests on windows-latest: unassigned=\[platform\/unowned\/new\.integration\.test\.ts\] duplicate=\[\]/);
 });
 
 test('unit and integration jobs are separate and retain their configured execution limits', () => {
@@ -201,16 +202,16 @@ test('system shard jobs keep distinct names, result files and timing artifacts',
 });
 
 test('macOS and Linux integration run as policy groups in shards while Windows keeps responsibility jobs', () => {
-  const native = ['process', 'locks', 'cli', 'rewind', 'filesystem', 'git', 'memory-publication'].map(group => `platform/${group}/contract.integration.test.ts`);
+  const osContracts = ['process', 'locks', 'cli', 'rewind', 'filesystem', 'git', 'memory-publication'].map(group => `platform/${group}/contract.integration.test.ts`);
   const portable = ['domain.integration.test.ts', 'other.integration.test.ts'];
-  const discovered = [...files.filter(file => !file.endsWith('.integration.test.ts')), ...native, ...portable];
+  const discovered = [...files.filter(file => !file.endsWith('.integration.test.ts')), ...osContracts, ...portable];
   const texts = Object.fromEntries(discovered.map(file => [file, sources[file] ?? '']));
   for (const profile of ['default', 'full'] as const) {
     const rows = createCiPlan(profile, discovered, texts).include.filter(row => row.layer === 'integration');
     const mac = rows.filter(row => row.os === 'macos-latest');
     const contract = mac.filter(row => row.suite === 'platform');
     assert.equal(contract.length, shardedIntegration['macos-latest'].platform, `${profile}: OS-contract shards`);
-    assert.deepEqual(contract.flatMap(row => rowTests(discovered, texts, row)).sort(), [...native].sort(), `${profile}: each OS contract runs once on macOS`);
+    assert.deepEqual(contract.flatMap(row => rowTests(discovered, texts, row)).sort(), [...osContracts].sort(), `${profile}: each OS contract runs once on macOS`);
     for (const row of contract) { assert.equal(row.timeoutMinutes, 5, 'OS contracts also run in default and keep its deadline'); assert.match(row.title, /^Platform integration( \d\/\d)?$/); }
     const portableRows = mac.filter(row => row.suite === 'integration-portable');
     if (profile === 'default') assert.equal(portableRows.length, 0, 'portable integration stays Linux-only in default');
@@ -223,8 +224,8 @@ test('macOS and Linux integration run as policy groups in shards while Windows k
     // Linux runs every integration file in default and full under one deadline: one group.
     const linux = rows.filter(row => row.os === 'ubuntu-24.04');
     assert.ok(linux.every(row => row.suite === 'integration' && row.timeoutMinutes === 5));
-    assert.equal(linux.length, Math.min(shardedIntegration['ubuntu-24.04'].integration, native.length + portable.length));
-    assert.deepEqual(linux.flatMap(row => rowTests(discovered, texts, row)).sort(), [...native, ...portable].sort(), `${profile}: each integration file runs once on Linux`);
+    assert.equal(linux.length, Math.min(shardedIntegration['ubuntu-24.04'].integration, osContracts.length + portable.length));
+    assert.deepEqual(linux.flatMap(row => rowTests(discovered, texts, row)).sort(), [...osContracts, ...portable].sort(), `${profile}: each integration file runs once on Linux`);
     const windows = rows.filter(row => row.os === 'windows-latest');
     assert.ok(windows.length > 0 && windows.every(row => row.shardCount === 1 && !['platform', 'integration-portable', 'integration'].includes(row.suite)), 'Windows keeps its responsibility jobs');
   }

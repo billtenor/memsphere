@@ -12,7 +12,7 @@ export function ciProfile(event, input = "default") {
 
 const systems = ["ubuntu-24.04", "macos-latest", "windows-latest"];
 const portableSuites = ["integration-model-ui", "integration-review-ui", "integration-cli", "integration-memory-and-projects", "integration-runtime-core"];
-const nativeSuites = ["platform-process", "platform-locks", "platform-cli", "platform-rewind", "platform-filesystem", "platform-git", "platform-memory-publication"];
+const osContractSuites = ["platform-process", "platform-locks", "platform-cli", "platform-rewind", "platform-filesystem", "platform-git", "platform-memory-publication"];
 /**
  * One runner has a fixed CPU count, so the system layer is split across runners.
  * Counts follow each platform's relative cost and the account's concurrent-job
@@ -23,8 +23,8 @@ export const systemShards = { "ubuntu-24.04": 3, "macos-latest": 2, "windows-lat
  * Test files are organized by business responsibility; CI jobs are grouped by
  * execution policy (OS, profile, deadline) and sharded by capacity.
  * - macOS has the scarcest runners and spends most of a small job on setup: its
- *   OS contracts (default and full) run as one group in 2 shards, its portable
- *   integration (full only) as one group.
+ *   OS contracts (default and full) and its portable integration (full only)
+ *   each run as one group; shard counts live in the table below.
  * - Linux runs all integration in default and full under one deadline, so it is a
  *   single group, sharded as widely as its former per-responsibility jobs.
  * Windows keeps its per-responsibility jobs until its shard balance is measured.
@@ -36,7 +36,7 @@ export const shardedIntegration = {
 const defaultIntegration = { "macos-latest": ["platform"], "ubuntu-24.04": ["integration"] };
 const integrationSuites = (os, profile) => shardedIntegration[os]
   ? Object.keys(shardedIntegration[os]).filter(suite => profile === "full" || defaultIntegration[os].includes(suite))
-  : [...nativeSuites, ...(profile === "full" ? portableSuites : [])];
+  : [...osContractSuites, ...(profile === "full" ? portableSuites : [])];
 const shardCount = (os, suite) => suite === "system" ? systemShards[os] : shardedIntegration[os]?.[suite] ?? 1;
 
 /** The files a matrix row executes: its suite selection, narrowed to its shard. */
@@ -53,7 +53,7 @@ export function createCiPlan(profile, files, sources) {
   const include = systems.flatMap(os => ["unit", "module", ...(profile === "full" ? ["system", "e2e"] : []), ...integrationSuites(os, profile)].flatMap(suite => {
     const selected = selectTests(files, sources, suite);
     if (!selected.length) return [];
-    const runsInDefault = ["unit", "module"].includes(suite) || nativeSuites.includes(suite) || (defaultIntegration[os] ?? []).includes(suite);
+    const runsInDefault = ["unit", "module"].includes(suite) || osContractSuites.includes(suite) || (defaultIntegration[os] ?? []).includes(suite);
     const layer = ["unit", "module", "system", "e2e"].includes(suite) ? suite : "integration";
     const count = Math.min(shardCount(os, suite), selected.length);
     return Array.from({ length: count }, (_, position) => {
@@ -72,7 +72,13 @@ export function createCiPlan(profile, files, sources) {
     const assigned = include.filter(row => row.os === os).flatMap(row => rowTests(files, sources, row));
     if (runsPackagedTests) assigned.push(...packagedTests);
     assigned.sort();
-    if (JSON.stringify(assigned) !== JSON.stringify(expected)) throw new Error(`Unassigned or duplicate tests on ${os}`);
+    if (JSON.stringify(assigned) !== JSON.stringify(expected)) {
+      const count = list => list.reduce((counts, file) => counts.set(file, (counts.get(file) ?? 0) + 1), new Map());
+      const got = count(assigned), want = count(expected);
+      const unassigned = [...want.keys()].filter(file => !got.has(file));
+      const duplicate = [...got].filter(([file, n]) => n > (want.get(file) ?? 0)).map(([file]) => file);
+      throw new Error(`Unassigned or duplicate tests on ${os}: unassigned=[${unassigned.join(", ")}] duplicate=[${duplicate.join(", ")}]`);
+    }
   }
   return { include };
 }

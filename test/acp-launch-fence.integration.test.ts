@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { EventEmitter, once } from "node:events";
+import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { tmpdir } from "node:os";
 import test from "node:test";
@@ -78,10 +78,10 @@ createInterface({ input: process.stdin }).on("line", line => {
   assert.equal((await run("ready")).stopReason, "end_turn");
 });
 
-for (const invalidAt of [1]) test(`ACP launch fence rejects invalidation at check ${invalidAt} and leaves no provider`, { timeout: 15000 }, async t => {
+// Invalidation before spawn must never start a Provider.
+test("ACP launch fence rejects invalidation at check 1 and leaves no provider", { timeout: 15000 }, async t => {
   let checks = 0;
   let provider: ChildProcessWithoutNullStreams | undefined;
-  let exited: Promise<unknown> | undefined;
   t.after(async () => { if (provider?.pid) await terminateProcessTree(provider.pid).catch(() => undefined); });
   await assert.rejects(runAgentReviewAcpSession({
     launch: { provider: "test", command: process.execPath, args: ["-e", "setInterval(()=>{},1000)"],
@@ -90,23 +90,18 @@ for (const invalidAt of [1]) test(`ACP launch fence rejects invalidation at chec
     prompt: "review", reminder: "submit", workspaceRoot: tmpdir(),
     isSubmitted: async () => false, onSession: async () => assert.fail("stale provider connected"),
     assertLaunchValid: async () => {
-      if (++checks === invalidAt) throw Error("attempt invalidated");
+      if (++checks === 1) throw Error("attempt invalidated");
     }
   }, { spawn: launch => {
     provider = spawn(launch.command, launch.args, { stdio: "pipe", env: launch.env });
-    exited = once(provider, "exit", { signal: t.signal });
     return provider;
   } }), /attempt invalidated/);
-  assert.equal(checks, invalidAt);
-  if (invalidAt === 1) assert.equal(provider, undefined);
-  else {
-    assert.ok(provider);
-    await exited;
-    assert.ok(provider.exitCode !== null || provider.signalCode !== null);
-  }
+  assert.equal(checks, 1);
+  assert.equal(provider, undefined);
 });
 
-for (const mode of ["provider-exited"] as const) test(`ACP preserves ${mode} diagnostics when lifecycle capture also fails`, { timeout:15000 }, async t => {
+// A Provider that exits after its first request keeps its own diagnostics even when capture fails.
+test("ACP preserves provider-exited diagnostics when lifecycle capture also fails", { timeout:15000 }, async () => {
   let captured = false;
   let closed:Promise<void>|undefined;
   // Let the initial write finish before the deliberate Provider failure.
@@ -122,22 +117,20 @@ process.stdin.on("data", function receive(chunk) {
   process.stderr.write("provider configuration rejected\n", () => process.exit(7));
 });`;
   await assert.rejects(runAgentReviewAcpSession({
-    launch:{provider:"test",command:mode==="missing-executable"?`missing-provider-${process.pid}`:process.execPath,args:mode==="missing-executable"?[]:["-e",exitAfterRequest],cwd:tmpdir(),env:process.env,startupTimeoutMs:5000,idleTimeoutMs:null,maxRuntimeMs:null,promptVersion:"artifact-review-v1"},
+    launch:{provider:"test",command:process.execPath,args:["-e",exitAfterRequest],cwd:tmpdir(),env:process.env,startupTimeoutMs:5000,idleTimeoutMs:null,maxRuntimeMs:null,promptVersion:"artifact-review-v1"},
     prompt:"review",reminder:"submit",workspaceRoot:tmpdir(),isSubmitted:async()=>false,onSession:async()=>assert.fail("failed provider connected"),
-    onBeforeStop:async pid=>{captured=true;if(mode==="missing-executable")assert.equal(typeof pid,process.platform==="win32"?"number":"undefined");throw Error("capture unavailable");}
+    onBeforeStop:async()=>{captured=true;throw Error("capture unavailable");}
   },{spawn:launch=>{
     const provider=spawnCommand(launch.command,launch.args,{cwd:launch.cwd,env:launch.env,stdio:"pipe"}) as ChildProcessWithoutNullStreams;
     closed=new Promise<void>(resolve=>provider.once("close",()=>resolve()));return provider;
   }}), (error:unknown)=>{
     assert.ok(error instanceof AggregateError);
-    assert.match(error.message,mode==="missing-executable"?/agent_process_spawn:/ : /agent_process_exit:|agent_connection_closed:/);
+    assert.match(error.message,/agent_process_exit:|agent_connection_closed:/);
     assert.match(error.message,/capture unavailable/);
     assert.equal(error.errors.length,2);
-    if(mode==="provider-exited") {
-      assert.match(error.message,/provider configuration rejected/);
-      assert.match(error.errors[0].message,/provider configuration rejected/);
-      assert.equal(error.cause,error.errors[0]);
-    }
+    assert.match(error.message,/provider configuration rejected/);
+    assert.match(error.errors[0].message,/provider configuration rejected/);
+    assert.equal(error.cause,error.errors[0]);
     return true;
   });
   await closed; // All OS/wrapper events must still belong to this test/session.

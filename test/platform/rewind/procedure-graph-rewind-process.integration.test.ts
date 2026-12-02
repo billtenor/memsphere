@@ -111,7 +111,9 @@ for(const {resistant,late,failOnce,launchGate=undefined,submitted=false,nativeDi
    return;
   }
   const candidate=candidates[i],ready=join(f.directory,`ready-${i}.json`),input=join(f.directory,`worker-${i}.json`);
-  await writeFile(input,JSON.stringify({config:join(f.root,'config.json'),review:reviews.graphReviewHandle(start.run.id,candidate.step.id),round:candidate.step.reviewRounds![0].id,assignment:'reviewer',cliEntrypoint:fileURLToPath(new URL("../../../dist/cli.js",import.meta.url)),workspaceRoot:f.cwd,ready,gates:gates.endpoint,setupApi:!(completed&&i===0),...(completed&&i===0?{completed:true}:{}),...(submitted&&i===0?{submitted:true}:{}),...(launchGate&&i===0?{launchGate}:{}),...(late&&i===0?{claimGate:join(f.directory,'release-claim')}:{})}));
+  // These Workers must stay alive until rewind stops them externally; cooperative
+  // self-stop on cancellation is covered by review-worker-cancellation.
+  await writeFile(input,JSON.stringify({cancellationCheckMs:3_600_000,config:join(f.root,'config.json'),review:reviews.graphReviewHandle(start.run.id,candidate.step.id),round:candidate.step.reviewRounds![0].id,assignment:'reviewer',cliEntrypoint:fileURLToPath(new URL("../../../dist/cli.js",import.meta.url)),workspaceRoot:f.cwd,ready,gates:gates.endpoint,setupApi:!(completed&&i===0),...(completed&&i===0?{completed:true}:{}),...(submitted&&i===0?{submitted:true}:{}),...(launchGate&&i===0?{launchGate}:{}),...(late&&i===0?{claimGate:join(f.directory,'release-claim')}:{})}));
   const worker=spawn(process.execPath,[fileURLToPath(new URL("../../fixtures/graph-review-worker.mjs",import.meta.url)),input],{detached:true,stdio:['ignore','ignore','pipe'],env:{...process.env,MEMSPHERE_HOME:f.home,...(resistant&&i===0?{REVIEW_TEST_RESISTANT:'yes'}:{})}});
   let errors='';worker.stderr!.on('data',s=>errors+=s);
   beforeCleanup(async()=>{
@@ -193,16 +195,13 @@ for(const {resistant,late,failOnce,launchGate=undefined,submitted=false,nativeDi
     await assert.rejects(g.enter(start.run.id,replacement),{code:'RECOVERY_REQUIRED'});
     await assert.rejects(g.report(start.run.id,replacement,{text:'premature product'}),{code:'RECOVERY_REQUIRED'});
     assert.equal((await g.snapshot(start.run.id)).artifacts.length,saved.artifacts.length);
-    if(submitted)await assertProcesses(processes[0],['workerPid','providerPid','childPid'],true);
+    await assertProcesses(processes[0],['workerPid','providerPid','childPid'],true);
    }finally{release();runtime.materialize=materialize;await stale.catch(()=>undefined);}
   });
   const pending=await service.snapshot(start.run.id);
   assert.ok(pending.run.frames![0].graphFrame.pendingRewind);
   assert.equal(pending.reviews.find(r=>r.artifactId===old.artifact.id)!.status,submitted?'submitted':'cancelled');
-  // A failed external stop leaves a submitted Reviewer running. A cancelled
-  // Attempt's Worker may already have stopped itself (cooperative cancellation),
-  // so only the later advance proves the external stop for that case.
-  if(submitted)await assertProcesses(processes[0],['workerPid','providerPid','childPid'],true);
+  await assertProcesses(processes[0],['workerPid','providerPid','childPid'],true);
   await service.withGraph(g=>g.advance(start.run.id));
  }else if(resistant){
   await assert.rejects(service.withGraph(g=>g.rewind(start.run.id,product.step.id,'bad product')),{code:'PROCESS_TERMINATION_PENDING'});

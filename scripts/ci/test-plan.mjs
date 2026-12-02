@@ -95,7 +95,7 @@ export function shardTests(selected, { index, count }) {
   return selected.filter((_, position) => position % count === index - 1);
 }
 
-/** Layer and native-system contracts are declared by placement, not timing or business-name guesses. */
+/** Layers and OS contracts are declared by placement, not timing or business-name guesses. */
 export function selectTests(files, sources, suite = "all") {
   if (suite !== "all" && !testSuites[suite]) throw new Error(`Unknown test suite: ${suite}`);
   return files.filter(file => {
