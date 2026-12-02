@@ -8,6 +8,7 @@ import { initializeContextControl, openContextControl } from "../src/project/con
 import { createBusinessStore } from "../src/project/business-stores.js";
 import { inspectModelArtifactTarget } from "../src/project/model-artifact.js";
 import { businessFixture } from "./helpers/business-data.js";
+import { textContent } from "../src/context_control/types.js";
 
 const CC = ["runs", "steps", "artifacts", "externals", "reviews"];
 const readConfig = async (root: string) => JSON.parse(await readFile(join(root, "config.json"), "utf8"));
@@ -85,11 +86,14 @@ test("business Store fingerprints are byte-identical before and after upgrade, w
   assert.equal((await readConfig(f.root)).dataStores["biz/new"].registrationId, undefined, "new writes no longer produce registrationId");
 });
 
-test("a Run recorded before the upgrade stays readable and the Project keeps working afterwards", async t => {
+test("an unfinished Run from before the upgrade continues with its existing Artifacts after the upgrade", async t => {
   const f = await businessFixture(t);
   const { activateDefaultContextControl } = await import("../src/project/store-sets/bootstrap.js");
   await activateDefaultContextControl(f.root, { writer: "project-create" });
-  const before = await (await openContextControl(f.root))!.start("before upgrade");
+  const old = (await openContextControl(f.root))!;
+  const before = await old.start("before upgrade");
+  const requirement = await old.report(before.id, { name: "要求", content: textContent("离线可用") });
+  const draft = await old.createArtifact(before.id, { name: "方案" });
   // Rewrite the configuration into its pre-StoreSet shape: five legacy entries carrying the same identities.
   const migrated = await readConfig(f.root);
   const legacy = { ...migrated, dataStores: { ...migrated.dataStores } };
@@ -101,6 +105,11 @@ test("a Run recorded before the upgrade stays readable and the Project keeps wor
   const upgraded = await readConfig(f.root);
   CC.forEach(name => assert.equal(upgraded.storeBindings[`context_control/${name}`].generation, migrated.storeBindings[`context_control/${name}`].generation, name));
   const service = (await openContextControl(f.root))!;
-  assert.equal((await service.inspect(before.id)).run.name, "before upgrade");
+  // The same Run continues: earlier Artifacts are readable, the draft is completed, reviewed and the Run finished.
+  assert.equal(Buffer.from((await service.readArtifact(before.id, requirement.artifact.id)).bytes).toString(), "离线可用");
+  const completed = await service.report(before.id, { target: draft.id, content: textContent("本地快照"), dependsOn: [`artifact:${requirement.artifact.id}`] });
+  assert.equal(completed.artifact.id, draft.id); assert.equal(completed.step.status, "done");
+  assert.equal((await service.review(before.id, draft.id, "human", ["通过"])).comments.length, 1);
+  assert.equal((await service.finish(before.id, [draft.id])).status, "done");
   assert.ok(await service.start("after upgrade"), "new Runs start in the same location");
 });
