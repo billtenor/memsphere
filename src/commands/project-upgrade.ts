@@ -1,3 +1,4 @@
+import type { StoreBindingsBlocked } from "../compat/context-control-store-set/index.js";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { readFile } from "node:fs/promises";
@@ -26,7 +27,8 @@ const upgradeResult = z.object({
     status: phase, created: count.optional(), updated: count.optional(), retained: count.optional(),
     system: z.object({ status: z.enum(["installed", "upgraded", "unchanged"]), created: count, updated: count, retained: count }).strict().optional()
   }).strict(),
-  storeBindings: z.object({ status: phase, case: z.enum(["legacy-default", "zero-binding"]).optional() }).strict(),
+  storeBindings: z.object({ status: phase, case: z.enum(["legacy-default", "zero-binding"]).optional(),
+    blocked: z.object({ missing: z.array(z.string()).optional(), modelMismatch: z.array(z.string()).optional(), locationNotDefault: z.array(z.string()).optional() }).strict().optional() }).strict(),
   memory: z.object({
     status: phase, created: count.optional(), updated: count.optional(), deleted: count.optional(),
     changeSet: z.object({
@@ -141,6 +143,8 @@ export async function projectUpgradeCommand(name?: string, options: { output?: "
     if (stage === "models") result.models.status = "failed";
     if (stage === "storeBindings") {
       result.storeBindings.status = "failed";
+      const blocked = (error as { details?: { blocked?: StoreBindingsBlocked } }).details?.blocked;
+      if (blocked) result.storeBindings.blocked = blocked;
       if (result.project) result.nextAction = cliCommand(["--project", result.project, "project", "upgrade", result.project]);
     }
     if (stage === "memory" || stage === "validation") result.memory.status = "failed";

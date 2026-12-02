@@ -505,7 +505,7 @@ memsphere skill upgrade --global
 
 升级分为项目运行资源（project upgrade）、Agent Skill（skill upgrade，支持默认/global/directory 位置）和 CLI 本身（按实际 npm 或源码安装来源更新）。完整 Agent 协助指引集中在 `src/skills/memsphere/SKILL.md`；整体升级先更新 CLI 资源来源，再更新 Skill 和目标项目，按需要重启 View 或处理明确确认的旧格式迁移。
 
-`project upgrade` 的 `storeBindings` 阶段把旧版五条默认 context_control Store 配置转换为生效的 `context_control-local`（只改配置，不改写记录）；记录需升级时先执行 `project models initialize`，默认目录已有数据而无旧配置时加 `--adopt-existing`，非默认布局按诊断调整后重试。
+`project upgrade` 的 `storeBindings` 阶段把旧版五条默认 context_control Store 配置转换为生效的 `context_control-local`（只改配置，不改写记录）；记录需升级时先执行 `project models initialize`，默认目录已有数据而无旧配置时加 `--adopt-existing`，受阻时按回执 `storeBindings.blocked` 处理：`missing` 补回指向默认目录的条目、`modelMismatch` 改正 model 与 kind，二者都不动数据；`locationNotDefault` 表示记录存放在别处，需把记录移入空的默认目录并改配置。处理后重试。
 
 Managed 系统记忆升级使用专用 ChangeSet 校验并发布。Embedded 在基于 master 的独立升级分支/worktree 运行，生成仅含 System 升级目标的专用 ChangeSet；命令不 commit/push/merge。integrationStatus=pending 表示升级差异已准备，Agent 按授权形成系统记忆单独 commit，审阅并合入 master 后 ChangeSet 才完成。原用户差异和协作记录不复用，其他集成分支本轮暂不支持。project repair 和 project models initialize 保留原单项用途；模型升级不迁移冻结 Run 历史。
 

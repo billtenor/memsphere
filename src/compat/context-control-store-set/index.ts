@@ -18,6 +18,8 @@ import { bindingEditViolation } from "../../project/store-sets/edit-rule.js";
 import { commitBindingChange } from "../../project/store-sets/ledger.js";
 
 export type StoreBindingsUpgrade = { status: "upgraded" | "unchanged"; case?: "legacy-default" | "zero-binding" };
+/** Why a pre-StoreSet layout cannot be converted, by Store: configuration-only fixes vs. data that lives elsewhere. */
+export type StoreBindingsBlocked = { missing?: string[]; modelMismatch?: string[]; locationNotDefault?: string[] };
 
 export async function upgradeStoreBindings(root: string, options: { adoptExisting?: boolean; signal?: AbortSignal } = {}): Promise<StoreBindingsUpgrade> {
   const project = await readBusinessProject(root);
@@ -28,17 +30,26 @@ export async function upgradeStoreBindings(root: string, options: { adoptExistin
     return { status: "upgraded", case: "zero-binding" };
   }
   const expected = renderStoreSet(BUILTIN_STORE_SETS[DEFAULT_CONTEXT_CONTROL_STORE_SET]).members;
-  const mismatches = CONTEXT_CONTROL_STORE_IDS.flatMap(id => {
+  // Classify each Store so the operator knows whether a configuration fix suffices or data must move.
+  const blocked: StoreBindingsBlocked = {};
+  const add = (key: keyof StoreBindingsBlocked, id: string) => { (blocked[key] ??= []).push(id); };
+  for (const id of CONTEXT_CONTROL_STORE_IDS) {
     const actual = project.dataStores?.[id];
     const target = expected[id];
-    if (!target.ok) return [{ storeId: id, problem: "builtin_invalid" }];
-    if (!actual) return [{ storeId: id, problem: "missing", expected: target.binding.config }];
-    return bindingEditViolation(actual, target.binding) ? [{ storeId: id, problem: "not_default", actual: { factory: actual.factory, model: actual.model, config: actual.config }, expected: target.binding }] : [];
-  });
-  if (mismatches.length) {
-    throw serviceError("STORE_BINDINGS_UPGRADE_BLOCKED",
-      "context_control Stores do not match the default layout; old Runs stay at their current locations. Move the data to the default layout and fix the configuration (or restore the missing entries), then rerun project upgrade",
-      { mismatches });
+    if (!target.ok) throw serviceError("STORE_SET_RENDER_FAILED", `Builtin StoreSet cannot render ${id}`);
+    if (!actual) add("missing", id);
+    else if (!bindingEditViolation({ ...actual, model: target.binding.model, kind: target.binding.kind } as typeof target.binding, target.binding)) {
+      if (bindingEditViolation(actual, target.binding)) add("modelMismatch", id);
+    } else add("locationNotDefault", id);
+  }
+  if (Object.keys(blocked).length) {
+    throw serviceError("STORE_BINDINGS_UPGRADE_BLOCKED", [
+      "context_control Stores do not match the default layout; configuration and records are unchanged.",
+      blocked.missing ? `Missing entries (${blocked.missing.join(", ")}): restore them in config.json dataStores pointing to data/context_control/<name>; the data does not move.` : "",
+      blocked.modelMismatch ? `Wrong model or kind (${blocked.modelMismatch.join(", ")}): set model memsphere/context_control/<entity>.json and kind value in config.json; the data does not move.` : "",
+      blocked.locationNotDefault ? `Non-default location or factory (${blocked.locationNotDefault.join(", ")}): Runs are stored there; move those records into the empty default directories and update config.json, or keep using a CLI version from before StoreSets.` : "",
+      "Then rerun memsphere project upgrade."
+    ].filter(Boolean).join(" "), { blocked });
   }
   // Read-only checks: no pending maintenance and records already in the current format.
   if (await readModelOperationStamp(root) !== "absent")

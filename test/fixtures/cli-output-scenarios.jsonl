@@ -61,7 +61,7 @@
 {"id":"cli-project-register-1","like":"cli-project-create-1"}
 {"id":"cli-project-list-1","value":{"items":[{"name":"Example","root":"root-1","missing":true,"relation":"primary"}]}}
 {"id":"cli-project-show-1","value":{"name":"Example","root":"root-1","storeType":"managed","canonicalMemoryRoot":"canonicalMemoryRoot-1","health":{"status":"ok"}}}
-{"id":"cli-project-upgrade-1","value":{"cliVersion":"cliVersion-1","overall":"upgraded","models":{"status":"upgraded"},"storeBindings":{"status":"upgraded","case":"legacy-default"},"memory":{"status":"upgraded"},"validation":"not_run"}}
+{"id":"cli-project-upgrade-1","value":{"cliVersion":"cliVersion-1","overall":"failed","models":{"status":"upgraded"},"storeBindings":{"status":"failed","blocked":{"missing":["context_control/reviews"],"locationNotDefault":["context_control/runs"]}},"memory":{"status":"not_run"},"validation":"not_run","failure":{"stage":"storeBindings","code":"STORE_BINDINGS_UPGRADE_BLOCKED"}}}
 {"id":"cli-project-repair-1","value":{"project":"example","storeType":"managed","created":1,"updated":1,"deleted":1}}
 {"id":"cli-project-bind-1","value":{"project":"example","relation":"primary"}}
 {"id":"cli-project-unbind-1","value":{"project":"example","relation":"unbound"}}

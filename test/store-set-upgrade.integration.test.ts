@@ -48,17 +48,31 @@ test("five default legacy entries convert to context_control-local and keep thei
   assert.deepEqual(await upgradeStoreBindings(f.root), { status: "unchanged" });
 });
 
-test("partial, non-default or mismatched legacy layouts are blocked and leave config untouched", async t => {
-  for (const variant of [
-    (name: string, i: number) => name === "reviews" ? undefined : legacyEntry(name, i),
-    (name: string, i: number) => legacyEntry(name, i, `custom/${name}`),
-    (name: string, i: number) => ({ ...legacyEntry(name, i), model: "memsphere/context_control/run.json" })
-  ]) {
+test("blocked legacy layouts are classified by recovery: configuration fixes versus data elsewhere", async t => {
+  const others = CC.filter(name => name !== "runs").map(name => `context_control/${name}`);
+  for (const [variant, blocked] of [
+    [(name: string, i: number) => name === "reviews" ? undefined : legacyEntry(name, i), { missing: ["context_control/reviews"] }],
+    [(name: string, i: number) => legacyEntry(name, i, `custom/${name}`), { locationNotDefault: CC.map(name => `context_control/${name}`) }],
+    [(name: string, i: number) => ({ ...legacyEntry(name, i), model: "memsphere/context_control/run.json" }), { modelMismatch: others }]
+  ] as const) {
     const f = await legacyProject(t, variant);
     const before = await readFile(join(f.root, "config.json"), "utf8");
-    await assert.rejects(upgradeStoreBindings(f.root), { code: "STORE_BINDINGS_UPGRADE_BLOCKED" });
-    assert.equal(await readFile(join(f.root, "config.json"), "utf8"), before);
+    await assert.rejects(upgradeStoreBindings(f.root), (error: { code: string; details: { blocked: unknown } }) => {
+      assert.equal(error.code, "STORE_BINDINGS_UPGRADE_BLOCKED");
+      assert.deepEqual(error.details.blocked, blocked);
+      return true;
+    });
+    assert.equal(await readFile(join(f.root, "config.json"), "utf8"), before, "configuration stays unchanged");
   }
+});
+
+test("restoring a missing legacy entry is enough for the upgrade to succeed", async t => {
+  const f = await legacyProject(t, (name, i) => name === "reviews" ? undefined : legacyEntry(name, i));
+  await assert.rejects(upgradeStoreBindings(f.root), { code: "STORE_BINDINGS_UPGRADE_BLOCKED" });
+  const config = await readConfig(f.root);
+  config.dataStores["context_control/reviews"] = legacyEntry("reviews", 4);
+  await writeConfig(f.root, config);
+  assert.deepEqual(await upgradeStoreBindings(f.root), { status: "upgraded", case: "legacy-default" });
 });
 
 test("zero-binding projects activate local; existing default data needs --adopt-existing", async t => {
