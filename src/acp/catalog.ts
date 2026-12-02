@@ -1,5 +1,5 @@
 export const acpProviderTypes = ["traex", "qwen", "kimi", "codex", "claude"] as const;
-export const claudeAcpVersion = "0.109.1";
+export const claudeAcpPackageName = "@agentclientprotocol/claude-agent-acp";
 
 export type AcpProviderType = typeof acpProviderTypes[number];
 
@@ -75,7 +75,7 @@ const definitions: Record<AcpProviderType, AcpProviderDefinition> = {
     name: "Claude Code",
     defaultCommand: "claude-agent-acp",
     versionArgs: ["--version"],
-    installHelp: `Install @agentclientprotocol/claude-agent-acp@${claudeAcpVersion} and authenticate Claude Code.`,
+    installHelp: `Install ${claudeAcpPackageName} and authenticate Claude Code.`,
     windowsSupport: {
       status: "experimental",
       reason: "Claude Reviewer tool and lifecycle validation on native Windows is pending."

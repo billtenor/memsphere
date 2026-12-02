@@ -81,7 +81,7 @@ export const zhCNViewMessages = {
   "settings.runnerAsync": "开启 Agent 异步执行",
   "settings.runnerClaudeSessionCheck": "异步等待时检查当前 Claude Code 会话是否有可用收件箱。",
   "settings.runnerClaudeSyncHelp": "Claude Code 异步通知仅支持 Linux。可使用同步等待。",
-  "settings.provider.installHelp.claude": "安装已验证的 @agentclientprotocol/claude-agent-acp@0.109.1 适配器，并认证 Claude Code。",
+  "settings.provider.installHelp.claude": "安装 @agentclientprotocol/claude-agent-acp 适配器，并认证 Claude Code。",
   "settings.provider.windowsReason.claude": "原生 Windows 上的 Claude 评审者工具与进程生命周期仍待验证。",
 
   "settings.optionalActorName": "选填，未填时显示 ID",
