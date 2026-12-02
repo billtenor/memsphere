@@ -520,7 +520,7 @@ Continue uses the calling Agent session. Detect Codex, Traex, or Claude Code und
 
 For Claude Code Reviewers, install `@agentclientprotocol/claude-agent-acp@0.109.1` separately, authenticate Claude Code, and choose the optional model on the Agent Actor.
 
-Local asynchronous notifications are verified on Linux with Claude Code CLI 2.1.330. The session needs a local inbox and must accept messages under Claude Code's `crossSessionInbound` policy. Turn off asynchronous execution to wait synchronously when the platform, CLI version, or session inbox is unavailable. Task status records when Memsphere writes to the inbox (`sentAt`) and when the original session reads the review result (`readAt`).
+On Linux, you can enable asynchronous waits for the Claude Code Runner. When registering a wait and sending a notification, Memsphere uses `claude agents --json` to verify the original session and checks its local inbox. The session handles incoming messages according to Claude Code's `crossSessionInbound` policy. If the session capability is unavailable, turn off asynchronous execution to wait synchronously. Task status records when Memsphere writes to the inbox (`sentAt`) and when the original session reads the review result (`readAt`).
 
 Manage the Home background process with `memsphere daemon start/status/stop/restart`. View retains `view start/status/stop/restart`; stopping View leaves waiting tasks active, and restarting the daemon restores the previous View running/stopped intent. No operating-system boot service is installed.
 

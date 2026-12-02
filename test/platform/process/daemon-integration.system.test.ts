@@ -297,9 +297,11 @@ function daemonTaskLock(home: string, taskId: string) {
 async function claudeNotificationFixture(t: TestContext, beforeRoster = "", mode: "graph" | "exploration" = "graph") {
   const f = await reviewFixture(t, "success", true, true, "claude", mode);
   const path = join(f.directory, `${process.pid}.sock`);
+  const versionFile = join(f.directory, "claude-version.txt");
   const roster = [{ sessionId: "origin-session", pid: process.pid, startedAt: 1795350000000, kind: "interactive", status: "idle", cwd: f.root }];
+  await writeFile(versionFile, "2.1.333 (Claude Code)");
   await writeTestCommand(join(dirname(f.queueCommand), "claude"), `#!${process.execPath}
-if (process.argv[2] === "--version") console.log("2.1.330 (Claude Code)");
+if (process.argv[2] === "--version") console.log(require("node:fs").readFileSync(${JSON.stringify(versionFile)}, "utf8"));
 else if (process.argv.slice(2).join(" ") === "agents --json") {
   (async () => {
     ${beforeRoster}
@@ -325,7 +327,7 @@ else process.exitCode = 1;
   server.listen(path);
   await once(server, "listening", { signal: t.signal });
   f.env.CLAUDE_CODE_MESSAGING_SOCKET = path;
-  return { ...f, messages, async waitForMessages(count: number) {
+  return { ...f, messages, versionFile, async waitForMessages(count: number) {
     while (messages.length < count) await once(received, "message", { signal: t.signal });
     return [...messages];
   } };
@@ -335,8 +337,16 @@ test("Claude notification is completed on socket write and only the bound sessio
   skip: process.platform !== "linux", timeout: 90000
 }, async t => {
   const f = await claudeNotificationFixture(t);
+  const { listTasks, readTask, updateTask } = await import("../../../src/daemon/tasks.js");
   await f.startDaemon();
+  const withoutInbox = { ...f.env };
+  delete withoutInbox.CLAUDE_CODE_MESSAGING_SOCKET;
+  await assert.rejects(f.nativeCall(withoutInbox, "continue", "review", "wait"), /UNSUPPORTED_CAPABILITY/);
+  assert.deepEqual(await listTasks(f.home), []);
+  assert.deepEqual(f.messages, []);
+
   assert.match((await f.call("continue", "review", "wait")).stdout, /taskId[:：]/);
+  await writeFile(f.versionFile, "2.1.334 (Claude Code)");
   await f.completeAgent();
   const { value: sent } = await f.waitForTask("completed");
   assert.ok(sent.claudeDelivery?.sentAt);
@@ -346,7 +356,6 @@ test("Claude notification is completed on socket write and only the bound sessio
 
   const args = ["run", "review", "wait", "--review", f.reviewId, "--callback", callback];
   const continueArgs = ["continue", "review", "wait", "--callback", callback];
-  const { listTasks, readTask, updateTask } = await import("../../../src/daemon/tasks.js");
   const states = (await openCommandStates(false, f.home))!;
   const stateId = "claude-origin-session";
   const original = (await requireCommandState(stateId, f.home)).value;
@@ -399,6 +408,10 @@ test("Claude notification is completed on socket write and only the bound sessio
   await updateTask((await readTask(sent.id, f.home))!, { input: sent.input }, f.home);
   await f.setAsync(false);
   await rejectsWithoutSideEffects(/PERMISSION_DENIED/, () => f.call(...args), () => f.call(...continueArgs));
+  const beforeSyncWait = await listTasks(f.home);
+  const synchronous = await f.nativeCall(withoutInbox, "continue", "review", "wait", "--output", "json");
+  assert.equal(JSON.parse(synchronous.stdout).roundId, sent.input.roundId);
+  assert.deepEqual(await listTasks(f.home), beforeSyncWait);
   await writeFile(join(f.home, "config.json"), JSON.stringify({ runner_agents: { claude: { identity_enabled: false } } }));
   await rejectsWithoutSideEffects(/AGENT_SESSION_REQUIRED/, () => f.call(...args), () => f.call(...continueArgs));
   await f.setAsync(true);
@@ -562,7 +575,13 @@ test("Claude notification restart distinguishes interrupted attempts and never r
   assert.match(beforeSend.error!.message, /before attempting to write/);
   assert.equal(f.messages.length, 0);
 
-  const retry = () => f.call("run", "review", "wait", "retry", "--review", f.reviewId, "--round", registered.input.roundId);
+  const retryArgs = ["run", "review", "wait", "retry", "--review", f.reviewId, "--round", registered.input.roundId];
+  const retry = () => f.call(...retryArgs);
+  const withoutInbox = { ...f.env };
+  delete withoutInbox.CLAUDE_CODE_MESSAGING_SOCKET;
+  await assert.rejects(f.nativeCall(withoutInbox, ...retryArgs), /UNSUPPORTED_CAPABILITY/);
+  assert.deepEqual((await readTask(registered.id, f.home))!.value, beforeSend);
+  assert.deepEqual(f.messages, []);
   await retry();
   const holdRoster = join(f.root, "hold-claude-roster");
   await writeFile(holdRoster, "");

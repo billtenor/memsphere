@@ -140,8 +140,8 @@ export const enViewMessages = {
   "settings.runners": "Runner Agents",
   "settings.runnerIdentity": "Enable Agent identity",
   "settings.runnerAsync": "Enable asynchronous execution",
-  "settings.runnerClaudeSessionCheck": "Asynchronous waits check whether the current session has a usable inbox.",
-  "settings.runnerClaudeSyncHelp": "Asynchronous notification is unverified for this platform or version. Turn it off to wait synchronously.",
+  "settings.runnerClaudeSessionCheck": "Asynchronous waits check whether the current Claude Code session has a usable inbox.",
+  "settings.runnerClaudeSyncHelp": "Claude Code asynchronous notifications require Linux. You can wait synchronously.",
   "settings.provider.installHelp.claude": "Install the verified @agentclientprotocol/claude-agent-acp@0.109.1 adapter and authenticate Claude Code.",
   "settings.provider.windowsReason.claude": "Claude Reviewer tool and lifecycle validation on native Windows is pending.",
 

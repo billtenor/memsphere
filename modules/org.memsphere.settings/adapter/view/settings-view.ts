@@ -1478,8 +1478,8 @@ ${modelRegistrationSetupEnabled ? `<button class="btn" data-action="initialize-m
       const asyncAvailable = installed && options.identity_enabled && result.asyncSupported !== false;
       const status = result?.version ?? result?.status ?? this.t("settings.pendingDetection", "需要检测");
       const help = agent === "claude" && installed ? (result.asyncSupported
-        ? this.t("settings.runnerClaudeSessionCheck", "异步等待时验证当前会话是否有可用收件箱。")
-        : this.t("settings.runnerClaudeSyncHelp", "此平台或版本未验证异步通知，可关闭异步执行使用同步等待。")) : "";
+        ? this.t("settings.runnerClaudeSessionCheck", "异步等待时检查当前 Claude Code 会话是否有可用收件箱。")
+        : this.t("settings.runnerClaudeSyncHelp", "Claude Code 异步通知仅支持 Linux。可使用同步等待。")) : "";
       return `<div class="settings-participant"><h4>${escapeHtml(agent === "claude" ? "Claude Code" : agent)}</h4><p>${escapeHtml(status)}</p>${help ? `<p>${escapeHtml(help)}</p>` : ""}<label><input type="checkbox" data-field="runner.${agent}.identity_enabled"${options.identity_enabled ? " checked" : ""}${installed || options.identity_enabled ? "" : " disabled"}>${escapeHtml(this.t("settings.runnerIdentity", "开启 Agent 身份"))}</label><label><input type="checkbox" data-field="runner.${agent}.async_enabled"${options.async_enabled ? " checked" : ""}${asyncAvailable || options.async_enabled ? "" : " disabled"}>${escapeHtml(this.t("settings.runnerAsync", "开启 Agent 异步执行"))}</label></div>`;
     }).join("")}${this.errorsHtml(scope)}</section>`;
   }
