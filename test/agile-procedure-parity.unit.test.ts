@@ -6,8 +6,8 @@ import { readMemoryFile } from '../src/memory/store.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
-// agile-reviewer-context.system runs its full Reviewer journey once, on the
-// shipped Procedure. That is sufficient only while the repository Procedure keeps
+// agile-reviewer-context.module (workflow Review contexts) and .system (restricted
+// Reviewer CLI) run their journeys once, on the shipped Procedure. That is sufficient only while the repository Procedure keeps
 // the same workflow: it may differ by its names and by repository rule references
 // in Action asserts, but not in its graph, Actions, dependencies or Review Slots.
 // If this fails, give the repository Procedure its own journey again.
