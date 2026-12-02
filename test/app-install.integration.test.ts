@@ -15,6 +15,10 @@ import { readAppState } from "../src/app/state.js";
 import { packageDigest } from "../src/app/files.js";
 import { bindCli, checkCli, showCli } from "../src/tools/registry.js";
 import { invokeAppOperation } from "../src/app/backend.js";
+
+// Keep recovery subprocesses independent of concurrent builds replacing dist.
+// The packed CLI is checked separately by the guide acceptance workflow.
+const cliArguments = ["--import", import.meta.resolve("tsx"), resolve("src/cli.ts")];
 const expenseExample = resolve("examples/apps/expense");
 async function fixture(action: (root: string, context: Awaited<ReturnType<typeof resolveProjectContext>>, app: string) => Promise<void>, embedded = false) {
   const root = await mkdtemp(join(tmpdir(), "memsphere-app-test-"));
