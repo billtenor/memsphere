@@ -161,6 +161,8 @@ import {
   writeViewServiceState
 } from "../view/service.js";
 
+/** A missing Run may belong to a context_control location that is not active now. */
+const RUN_NOT_FOUND_HINT = "Run not found. Run records come from the active StoreSet; if it was just switched, check Settings > Business Stores and switch back to the original location.";
 const markdown = createMarkdownRenderer();
 
 type ViewServeOptions = {
@@ -872,6 +874,11 @@ async function handleRequest(
     return;
   }
 
+  if (url.pathname.startsWith("/api/settings/project/store-sets")) {
+    await handleStoreSetSettings(url, request, response, config, options);
+    return;
+  }
+
   if (url.pathname === "/api/settings/project" && request.method === "GET") {
     if (!authorizeSettingsRequest(request, response, config, options)) return;
     const document = await readCurrentProjectSettingsDocument(config);
@@ -920,7 +927,12 @@ async function handleRequest(
         const { validateModelStoragePaths } = await import("../project/model-storage-paths.js");
         await validateModelStoragePaths({ root: document.scopeRoot, modelsDirectory: validation.candidate.modelsDirectory, modelRegistration: validation.candidate.modelRegistration });
         const { validateBusinessBindings } = await import("../project/business-stores.js");
-        await validateBusinessBindings(document.scopeRoot, validation.candidate);
+        // Validate what saving would write: the binding ledger is rebuilt for the draft, as on PUT.
+        const { planBindingChange } = await import("../project/store-sets/ledger.js");
+        const { projectConfigSchema } = await import("../project/model.js");
+        const planned = await planBindingChange(document.scopeRoot, projectConfigSchema.parse(document.raw), validation.candidate,
+          { writer: "settings", validatePlacements: async (root, project) => { await validateBusinessBindings(root, project); } });
+        await validateBusinessBindings(document.scopeRoot, planned.config);
         const { prepareModelRegistrationMigration, DEFAULT_MODEL_REGISTRATION_CONFIG } = await import("../project/model-registration.js");
         await prepareModelRegistrationMigration({}, { root: document.scopeRoot, modelsDirectory: document.raw.modelsDirectory, modelRegistration: document.raw.modelRegistration }, validation.candidate.modelRegistration ?? DEFAULT_MODEL_REGISTRATION_CONFIG);
       } catch (error) {
@@ -1474,7 +1486,7 @@ async function handleRequest(
   const contextLocation = contextRunPath ? await contextRunForView(config, decodeURIComponent(contextRunPath[1])) : undefined;
   const contextArtifactMatch = url.pathname.match(/^\/api\/runs\/([^/]+)\/(artifacts|externals)\/([^/]+)\/content$/);
   if (request.method === "GET" && contextArtifactMatch) {
-    if (!contextLocation) { sendJson(response, 404, { error: "Run not found" }); return; }
+    if (!contextLocation) { sendJson(response, 404, { code: "NOT_FOUND", error: RUN_NOT_FOUND_HINT }); return; }
     try {
       const value = await withContextControlViewRead(config.scopeRoot, () => contextArtifactMatch[2] === "externals" ? contextLocation.service.readExternal(contextLocation.run.id, decodeURIComponent(contextArtifactMatch[3])) : contextLocation.service.readViewArtifact(contextLocation.run.id, decodeURIComponent(contextArtifactMatch[3])));
       if (url.searchParams.get("download") === "1") {
@@ -1797,7 +1809,7 @@ async function handleRequest(
       located = await readViewRunById(config, runId);
     } catch (error) {
       if (error instanceof Error && error.message === `Run not found: ${runId}`) {
-        sendJson(response, 404, { error: "run not found" });
+        sendJson(response, 404, { code: "NOT_FOUND", error: RUN_NOT_FOUND_HINT });
         return;
       }
       throw error;
@@ -2308,12 +2320,34 @@ async function systemMemoryReferences(): Promise<Set<string>> {
 
 // Existing embedders may supply a bare Run configuration. Model-backed Runs
 // require a Project; never treat an actual Project Store failure as absence.
-const viewContextServices=new Map<string,ReturnType<typeof openContextControl>>();
-function contextControlForView(config: MemsphereConfig) {
+// Keyed by Project root plus the effective-binding snapshot and referenced credential revisions:
+// a StoreSet switch or credential edit gives new requests a new service, while requests already
+// running keep the snapshot they started with. Only the newest entry per root is retained.
+const viewContextServices=new Map<string,{key:string;pending:ReturnType<typeof openContextControl>}>();
+async function contextControlForView(config: MemsphereConfig) {
   if(!config.project)return undefined;
-  const key=resolve(config.scopeRoot);let pending=viewContextServices.get(key);
-  if(!pending){pending=openContextControl(key).then(service=>{if(!service)viewContextServices.delete(key);return service;}).catch(error=>{viewContextServices.delete(key);throw error;});viewContextServices.set(key,pending);}
+  const root=resolve(config.scopeRoot);
+  const key=await viewContextServiceKey(root);
+  const cached=viewContextServices.get(root);
+  if(cached?.key===key)return cached.pending;
+  const pending=openContextControl(root).then(service=>{if(!service&&viewContextServices.get(root)?.key===key)viewContextServices.delete(root);return service;}).catch(error=>{if(viewContextServices.get(root)?.key===key)viewContextServices.delete(root);throw error;});
+  viewContextServices.set(root,{key,pending});
   return pending;
+}
+async function viewContextServiceKey(root: string): Promise<string> {
+  const { readBusinessProject } = await import("../project/business-stores.js");
+  const { resolveEffectiveBindings } = await import("../project/store-sets/effective.js");
+  const { readModelOperationStamp } = await import("../project/model-operation.js");
+  const effective = resolveEffectiveBindings(await readBusinessProject(root));
+  const credentials: string[] = [];
+  for (const item of effective.bindings.values()) {
+    const binding = item.binding;
+    if ((binding.factory === "memsphere/tos" || binding.factory === "memsphere/tos-json") && binding.config.credentials.source === "settings") {
+      const { tosCredentialRevision } = await import("../tos-credentials.js");
+      credentials.push(`${binding.config.credentials.id}:${await tosCredentialRevision(binding.config.credentials.id)}`);
+    }
+  }
+  return JSON.stringify([effective.snapshotDigest, await readModelOperationStamp(root), credentials.sort()]);
 }
 
 async function contextRunForView(config: MemsphereConfig, runId: string) {
@@ -2971,6 +3005,82 @@ function projectCompositionState(
 
 function readGlobalSettingsDocument(config: MemsphereConfig): Promise<GlobalConfigDocument> {
   return readGlobalConfigDocument(homePaths(config.homeRoot).configPath);
+}
+
+/** StoreSet settings API: list, preview and execute share the CLI's activation logic. */
+async function handleStoreSetSettings(url: URL, request: IncomingMessage, response: ServerResponse, config: MemsphereConfig, options: Parameters<typeof authorizeSettingsRequest>[3]) {
+  const write = request.method !== "GET";
+  if (!authorizeSettingsRequest(request, response, config, options, write)) return;
+  const document = await readCurrentProjectSettingsDocument(config);
+  if (!document) { sendJson(response, 404, { code: "project_unavailable", error: "No Project is currently selected" }); return; }
+  const root = document.scopeRoot;
+  const { listStoreSets, renderStoreSet, validateStoreSetDefinition } = await import("../project/store-sets/definitions.js");
+  const { previewStoreSet, executeStoreSet } = await import("../project/store-sets/activation.js");
+  const { createActivationDeps } = await import("../project/store-sets/runtime-deps.js");
+  const { placementHook } = await import("../project/store-sets/bootstrap.js");
+  const { readBusinessProject } = await import("../project/business-stores.js");
+  const { resolveEffectiveBindings } = await import("../project/store-sets/effective.js");
+  const { locationIdOf } = await import("../project/store-sets/locations.js");
+  const deps = createActivationDeps({ paths: { root } as never, memoryRoot: document.resolved.memoryRoot });
+  const fail = (error: unknown) => {
+    const code = (error as { code?: string }).code ?? "INTERNAL_ERROR";
+    const details = (error as { details?: unknown }).details;
+    const status = code === "CONFIRMATION_STALE" || code === "STORE_SET_CONFLICT" || code === "CONFIG_REVISION_CONFLICT" ? 409
+      : code === "INTERNAL_ERROR" ? 500 : 422;
+    sendJson(response, status, { code, error: error instanceof Error ? error.message : String(error), ...(details !== undefined ? { details } : {}) });
+  };
+  try {
+    const renderedMembers = async (definition: Parameters<typeof renderStoreSet>[0], vars: Parameters<typeof renderStoreSet>[1]) =>
+      Promise.all(Object.entries(renderStoreSet(definition, vars).members).map(async ([storeId, member]) => member.ok
+        ? { storeId, factory: member.binding.factory, model: member.binding.model, kind: member.binding.kind, location: await locationIdOf(root, member.binding) }
+        : { storeId, missing: member.missing, ...(member.error ? { error: member.error.message } : {}) }));
+    if (url.pathname === "/api/settings/project/store-sets" && request.method === "GET") {
+      const project = await readBusinessProject(root);
+      const effective = resolveEffectiveBindings(project);
+      const items = await Promise.all(listStoreSets(project).map(async entry => {
+        const active = project.activeStoreSets?.[entry.id];
+        const members = await renderedMembers(entry.definition, (active?.vars ?? {}) as never);
+        return { id: entry.id, builtin: entry.builtin, active: Boolean(active), definition: entry.definition, parameters: active?.vars ?? {}, members };
+      }));
+      const bindings = [...effective.bindings.values()].map(item => ({ storeId: item.id, source: item.source }));
+      sendJson(response, 200, { items, bindings, lastOperation: project.lastBindingOperation ? { opId: project.lastBindingOperation.opId, kind: project.lastBindingOperation.kind, at: project.lastBindingOperation.at } : null });
+      return;
+    }
+    const body = await readJsonBody<{ request?: unknown; confirm?: unknown; definition?: unknown }>(request, 128 * 1024);
+    // Read-only rendering of an unsaved definition for the editor; nothing is written.
+    if (url.pathname === "/api/settings/project/store-sets/render" && request.method === "POST") {
+      // An invalid draft is an ordinary render result while typing, not a failed request.
+      let definition;
+      try { definition = validateStoreSetDefinition("draft", body.definition); }
+      catch (error) {
+        const { code, details } = error as { code?: string; details?: unknown };
+        if (!code?.startsWith("STORE_SET_") && !code?.startsWith("TEMPLATE_")) throw error;
+        sendJson(response, 200, { invalid: { code, error: error instanceof Error ? error.message : String(error), ...(details !== undefined ? { details } : {}) } });
+        return;
+      }
+      // The editor shows the full rendered binding; TOS credentials are only references (names), never secrets.
+      const rendered = renderStoreSet(definition, {} as never).members;
+      const members = await renderedMembers(definition, {} as never);
+      sendJson(response, 200, { members: members.map(member => { const item = rendered[member.storeId]; return item?.ok ? { ...member, config: item.binding.config } : member; }) });
+      return;
+    }
+    const storeSetRequest = body.request as Parameters<typeof previewStoreSet>[2];
+    if (!storeSetRequest || typeof storeSetRequest !== "object" || typeof (storeSetRequest as { storeSetId?: unknown }).storeSetId !== "string") {
+      sendJson(response, 400, { code: "invalid_request", error: "request with kind and storeSetId is required" });
+      return;
+    }
+    if (url.pathname === "/api/settings/project/store-sets/preview" && request.method === "POST") {
+      const { preview } = await previewStoreSet({}, root, storeSetRequest, deps, placementHook);
+      sendJson(response, 200, preview);
+      return;
+    }
+    if (url.pathname === "/api/settings/project/store-sets/execute" && request.method === "POST") {
+      const result = await executeStoreSet({}, root, storeSetRequest, typeof body.confirm === "string" ? body.confirm : undefined, deps, placementHook);
+      sendJson(response, 200, result ?? {});
+      return;
+    }
+    sendJson(response, 404, { code: "not_found", error: "Unknown StoreSet settings route" });
+  } catch (error) { fail(error); }
 }
 
 function readCurrentProjectSettingsDocument(config: MemsphereConfig): Promise<ProjectConfigDocument | undefined> {

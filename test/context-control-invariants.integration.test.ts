@@ -9,6 +9,7 @@ import { openContextControl } from "../src/project/context-control.js";
 import { businessFixture } from "./helpers/business-data.js";
 import { commitModelOperation, withModelMaintenance } from "../src/project/model-operation.js";
 import { upgradeContextControlOutputs } from "../src/project/context-control-upgrade.js";
+import { openNewContextControl } from "./helpers/context-control.js";
 
 const time = "2026-10-27T00:00:00.000Z";
 const graph = () => ({ memoryRef: "procedures/a", triggers: [], joins: [], pendingSteps: [], processedStepIds: [], nextCompletionSequence: 1 });
@@ -16,7 +17,7 @@ const run = () => ({ id: "r", name: "R", status: "running", createdAt: time, lan
 const step = () => ({ id: "s", runId: "r", status: "pending", createdAt: time });
 
 for (const status of ["failed", "cancelled"]) test(`known model upgrade preserves old ${status} Step and its revision`, async t => {
-  const f = await businessFixture(t, {}), service = (await openContextControl(f.root, true))!;
+  const f = await businessFixture(t, {}), service = (await openNewContextControl(f.root));
   const r = await service.start("historical");
   const value = { ...step(), runId: r.id, status };
   await service.stores.step.create({}, `${r.id}/s`, value);
@@ -29,7 +30,7 @@ for (const status of ["failed", "cancelled"]) test(`known model upgrade preserve
 });
 
 for (const entity of ["run", "step"] as const) test(`generic ${entity} writes, corrupted reads and explicit upgrade reject invalid frames`, async t => {
-  const f = await businessFixture(t, {}), service = (await openContextControl(f.root, true))!;
+  const f = await businessFixture(t, {}), service = (await openNewContextControl(f.root));
   const r = await service.start("invalid frame"), store = service.stores[entity];
   const key = entity === "run" ? r.id : `${r.id}/s`;
   const value = entity === "run" ? r : { ...step(), runId: r.id };
@@ -48,7 +49,7 @@ for (const entity of ["run", "step"] as const) test(`generic ${entity} writes, c
 });
 
 for (const nextStatus of ["done", "awaiting_review"] as const) test(`submission ${nextStatus} rejects the opposite round presence on writes, reads and explicit upgrade`, async t => {
-  const f = await businessFixture(t, {}), service = (await openContextControl(f.root, true))!;
+  const f = await businessFixture(t, {}), service = (await openNewContextControl(f.root));
   const r = await service.start("review gate");
   const artifact = { id: "a", stepId: "s", name: "A", status: "submitted", tags: ["default"], dependencies: [] };
   const round = { id: "round", artifactId: "a", createdAt: time, reviewConfig: { policy: { id: "unanimous", kind: "artifact_acceptance", completion: "all_assigned", resolution: "unanimous" }, bindings: {}, reviewers: {}, runner: { permissions: [] } } };
@@ -71,7 +72,7 @@ for (const nextStatus of ["done", "awaiting_review"] as const) test(`submission 
 });
 
 for (const conflict of ["different", "duplicate", "schema"] as const) test(`submission intent excludes ${conflict} second frame on Store write, corrupt read and upgrade`, async t => {
-  const f = await businessFixture(t, {}), service = (await openContextControl(f.root, true))!;
+  const f = await businessFixture(t, {}), service = (await openNewContextControl(f.root));
   const r = await service.start("single recovery intent"), store = service.stores.step, key = `${r.id}/s`;
   const first = { id: "first", type: "submission", submissionFrame: { artifact: { id: "a", stepId: "s", name: "A", status: "submitted", tags: ["default"], dependencies: [] }, nextStatus: "done" } };
   const second = conflict === "schema" ? { id: "second", type: "schema", schemaFrame: { sequence: [], index: 0, decisions: [] } }
@@ -92,7 +93,7 @@ for (const conflict of ["different", "duplicate", "schema"] as const) test(`subm
 
 test("an opened Context Control rejects changed model bytes and refreshes after restoration", async t => {
   const f = await businessFixture(t, {});
-  const service = (await openContextControl(f.root, true))!;
+  const service = (await openNewContextControl(f.root));
   const created = await service.start("Model refresh");
   const before = await service.snapshot(created.id);
   const asset = readContextControlModels().find(asset => asset.entity === "review")!;

@@ -119,6 +119,9 @@ export async function projectCreateFacts(
     const models = await initializeProjectModelRegistrations({}, { root });
     config.modelRegistration = models.config;
     await writeProjectMetadata(root, name, config);
+    // New Projects start migrated with the default local StoreSet providing context_control.
+    const { activateDefaultContextControl } = await import("../project/store-sets/bootstrap.js");
+    await activateDefaultContextControl(root, { writer: "project-create" });
     if (options.embedded) await bootstrapEmbeddedSystemMemory(name);
     else await bootstrapManagedSystemMemory(name);
     await registerCreatedProject(home, name, root, options.bind);

@@ -1,3 +1,4 @@
+import type { StoreBindingsBlocked } from "../compat/context-control-store-set/index.js";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { readFile } from "node:fs/promises";
@@ -26,6 +27,10 @@ const upgradeResult = z.object({
     status: phase, created: count.optional(), updated: count.optional(), retained: count.optional(),
     system: z.object({ status: z.enum(["installed", "upgraded", "unchanged"]), created: count, updated: count, retained: count }).strict().optional()
   }).strict(),
+  storeBindings: z.object({ status: phase, case: z.enum(["legacy-default", "zero-binding"]).optional(),
+    blocked: z.object({ missing: z.array(z.string()).optional(), modelMismatch: z.array(z.string()).optional(), locationNotDefault: z.array(z.string()).optional() }).strict().optional(),
+    adoptionRequired: z.object({ records: z.record(z.string(), count) }).strict().optional(),
+    recovery: z.enum(["fix_configuration_then_retry", "move_records_then_retry", "verify_records_then_adopt"]).optional() }).strict(),
   memory: z.object({
     status: phase, created: count.optional(), updated: count.optional(), deleted: count.optional(),
     changeSet: z.object({
@@ -41,10 +46,10 @@ const upgradeResult = z.object({
 }).strict();
 
 /** One selected Project, two separately recoverable resource upgrades. */
-export async function projectUpgradeCommand(name?: string, options: { output?: "text" | "json"; change?: string } = {}) {
+export async function projectUpgradeCommand(name?: string, options: { output?: "text" | "json"; change?: string; adoptExisting?: boolean } = {}) {
   const previous = process.env.MEMSPHERE_PROJECT;
   const result: z.input<typeof upgradeResult> = {
-    cliVersion: version, overall: "failed", models: { status: "not_run" }, memory: { status: "not_run" }, validation: "not_run"
+    cliVersion: version, overall: "failed", models: { status: "not_run" }, storeBindings: { status: "not_run" }, memory: { status: "not_run" }, validation: "not_run"
   };
   let stage = "target";
   try {
@@ -84,6 +89,11 @@ export async function projectUpgradeCommand(name?: string, options: { output?: "
     });
     result.models = { status: models.changed ? "upgraded" : "unchanged",
       created: models.created, updated: models.updated, retained: models.retained, system: models.system };
+    // Models are ready; convert pre-StoreSet context_control configuration (config only, no records).
+    stage = "storeBindings";
+    const { upgradeStoreBindings } = await import("../compat/context-control-store-set/index.js");
+    const converted = await upgradeStoreBindings(context.primary.paths.root, { adoptExisting: Boolean(options.adoptExisting) });
+    result.storeBindings = { status: converted.status, ...(converted.case ? { case: converted.case } : {}) };
     // Settings writes invalidate the prior config; resolve again before publication.
     context = await resolveProjectContext({ project: context.primary.name });
     stage = "memory";
@@ -126,13 +136,30 @@ export async function projectUpgradeCommand(name?: string, options: { output?: "
     if (validation.issues.length) throw new Error(`System Memory validation failed: ${validation.issues[0]!.message}`);
     if ((await readSystemMemoryUpgradeTargets(context.primary.name)).targets.length) throw new Error("System Memory does not match current bundled targets");
     result.validation = "passed";
-    result.overall = result.models.status === "upgraded" || result.memory.status === "upgraded" ? "upgraded" : "unchanged";
+    result.overall = [result.models.status, result.storeBindings.status, result.memory.status].includes("upgraded") ? "upgraded" : "unchanged";
   } catch (error) {
     result.failure = { stage, code: errorCode(error) };
     if (result.memory.changeSet && result.project) result.nextAction = cliCommand([
       "--project", result.project, "project", "upgrade", result.project, "--change", result.memory.changeSet.id
     ]);
     if (stage === "models") result.models.status = "failed";
+    if (stage === "storeBindings") {
+      result.storeBindings.status = "failed";
+      const blocked = (error as { details?: { blocked?: StoreBindingsBlocked } }).details?.blocked;
+      if (blocked) result.storeBindings.blocked = blocked;
+      // Records already sit in the default directories: check that they belong to this Project, then adopt them explicitly.
+      const records = (error as { code?: string; details?: { records?: Record<string, number> } }).code === "CONTEXT_CONTROL_DEFAULT_NOT_EMPTY"
+        ? (error as { details?: { records?: Record<string, number> } }).details?.records : undefined;
+      if (records) result.storeBindings.adoptionRequired = { records };
+      // State the condition before the next step: fix or move first, or confirm the records belong to this Project before adopting.
+      if (records) result.storeBindings.recovery = "verify_records_then_adopt";
+      else if (blocked) result.storeBindings.recovery = blocked.locationNotDefault ? "move_records_then_retry" : "fix_configuration_then_retry";
+      if (result.project) {
+        const retry = cliCommand(["--project", result.project, "project", "upgrade", result.project, ...(records ? ["--adopt-existing"] : [])]);
+        // Adopting existing records is a Human decision: confirm they belong to this Project before running it.
+        result.nextAction = records ? { kind: "human_confirmation", resume: retry } : retry;
+      }
+    }
     if (stage === "memory" || stage === "validation") result.memory.status = "failed";
     if (stage === "validation") result.validation = "failed";
     process.exitCode = 1;

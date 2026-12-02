@@ -1,4 +1,6 @@
 import { assertSettingsReadOnly } from "../view/app-settings-schema.js";
+import { resolveEffectiveBindings } from "../project/store-sets/effective.js";
+import { isReservedContextControlId } from "../project/store-sets/definitions.js";
 import type { AppSettingsStoreChoices } from "../view/app-settings-contracts.js";
 import type { AppProject, AppInstallation } from "./state.js";
 import { appConfigurationRevision, readAppState, requireApp } from "./state.js";
@@ -15,7 +17,8 @@ export async function appStoreChoices(project: AppProject, app: AppInstallation)
     const config = await readBusinessProject(project.paths.root);
     return Promise.all(app.manifest.projectStores.map(async (requirement) => {
         const candidates: string[] = [];
-        for (const [id, binding] of Object.entries(config.dataStores ?? {})) {
+        for (const { id, binding } of resolveEffectiveBindings(config).bindings.values()) {
+            if (isReservedContextControlId(id)) continue;
             if (binding.model !== requirement.model || binding.kind !== (requirement.kind === "ValueStore" ? "value" : "data"))
                 continue;
             const candidate = structuredClone(app);

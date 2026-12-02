@@ -10,13 +10,14 @@ import { openContextControl } from "../src/project/context-control.js";
 import { withContextControlViewRead } from "../src/project/context-control-access.js";
 import { commitModelOperation, withModelMaintenance } from "../src/project/model-operation.js";
 import { textContent } from "../src/context_control/types.js";
+import { openNewContextControl } from "./helpers/context-control.js";
 
 describe("View reads with initialized model Stores", () => {
   type Fixture = Awaited<ReturnType<typeof businessFixture>> & { service: NonNullable<Awaited<ReturnType<typeof openContextControl>>> };
   const fixtures = new Map<string, Fixture>();
   beforeEach(async t => {
     const f = await businessFixture(t, {});
-    fixtures.set(t.name, { ...f, service: (await openContextControl(f.root, true))! });
+    fixtures.set(t.name, { ...f, service: (await openNewContextControl(f.root)) });
     t.after(() => { fixtures.delete(t.name); });
   });
   function preparedFixture(t: TestContext) { return fixtures.get(t.name)!; }

@@ -140,7 +140,12 @@ async function allowedPaths(root: string, operation?: Operation) {
     roots.add(paths.modelsDirectory); roots.add(paths.registrationDirectory);
     if (operation?.kind === "context-control.outputs-upgrade") {
       for (const [id, model] of [["context_control/runs", "memsphere/context_control/run.json"], ["context_control/steps", "memsphere/context_control/step.json"]]) {
-        const binding = (value as { dataStores?: Record<string, { kind?: string; factory?: string; model?: string; config?: { directory?: string } }> }).dataStores?.[id];
+        // Effective bindings cover both legacy dataStores entries and the active StoreSet.
+        const { projectConfigSchema } = await import("./model.js");
+        const { deriveBindings } = await import("./store-sets/effective.js");
+        const parsed = projectConfigSchema.safeParse(value);
+        const derived = parsed.success ? deriveBindings(parsed.data).get(id)?.binding : undefined;
+        const binding = derived as { kind?: string; factory?: string; model?: string; config?: { directory?: string } } | undefined;
         if (binding?.kind !== "value" || binding.factory !== "memsphere/filesystem-json" || binding.model !== model || !binding.config?.directory) throw failure("MODEL_OPERATION_DAMAGED", "Invalid context record upgrade binding");
         const recordRoot = await canonicalPath(resolve(root, binding.config.directory));
         contextRecordRoots.add(recordRoot); roots.add(recordRoot);

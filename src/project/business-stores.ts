@@ -3,9 +3,6 @@ import { TosJsonValueStoreFactory, parseTosJsonConfig } from "../data/extensions
 import { resolveTosCredentials } from "../tos-credentials.js";
 import { validateTosRecord } from "./tos-record-validation.js";
 import { ConfigRevisionConflictError, configRevision } from "../config-management.js";
-import { withConfigFileLock } from "../config-file-lock.js";
-import { randomUUID } from "node:crypto";
-import { withSharedStoreLock } from "./shared-store-lock.js";
 import { mkdir, readFile, readdir, rmdir, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { Config } from "../data/api/config.js";
@@ -22,9 +19,12 @@ import { createProjectModelHost } from "./models.js";
 import { projectConfigSchema, businessStoreBindingSchema, type ProjectConfigFile, type BusinessStoreBinding } from "./model.js";
 import { canonicalPath, validateModelStoragePaths, within } from "./model-storage-paths.js";
 import { readModelOperationStamp, assertModelOperationStamp, withConsistentModelRead } from "./model-operation.js";
-import { atomicWriteJson } from "../persistence.js";
 import { assertModelRef } from "./model-registration-contract.js";
 import { runGit } from "../git.js";
+import { resolveEffectiveBindings, type EffectiveBinding } from "./store-sets/effective.js";
+import { isReservedContextControlId } from "./store-sets/definitions.js";
+import { validateHistoryPlacement } from "./store-sets/placement.js";
+import { commitBindingChange, planBindingChange } from "./store-sets/ledger.js";
 
 export const serviceError = (code: string, message: string, details?: unknown) => Object.assign(new Error(message), { code, details });
 export async function readBusinessProject(root: string): Promise<ProjectConfigFile> {
@@ -40,7 +40,8 @@ export async function validateBusinessBindings(root: string, project: ProjectCon
   const protectedInputs = [paths.modelsDirectory, paths.backupDirectory, ...paths.excludedDirectories,
     ...["memory", "runs", "archives", "changes", "evals", ".runtime"].map(path => join(root, path)),
     ...(project.store.type === "embedded" ? [resolve(project.store.repository_path, project.store.memory_path)] : [])];
-  if (project.store.type === "embedded" && Object.keys(project.dataStores ?? {}).length) {
+  const effective = resolveEffectiveBindings(project);
+  if (project.store.type === "embedded" && effective.bindings.size) {
     // Data stays rooted at the Registry Project; protect its Memory in every linked worktree as well.
     const memoryPath = project.store.memory_path;
     const { stdout } = await runGit(["worktree", "list", "--porcelain", "-z"], { cwd: project.store.repository_path, preserveStdout: true });
@@ -50,9 +51,9 @@ export async function validateBusinessBindings(root: string, project: ProjectCon
   const protectedPaths = await Promise.all(protectedInputs.map(canonicalPath));
   const directories = new Map<string, string>();
   const remote: Array<{ id: string; region: string; bucket: string; prefix: string }> = [];
-  for (const [id, input] of Object.entries(project.dataStores ?? {})) {
+  for (const [id, item] of effective.bindings) {
     assertBusinessStoreId(id);
-    const binding = businessStoreBindingSchema.parse(input);
+    const binding = businessStoreBindingSchema.parse(item.binding);
     assertModelRef(binding.model);
     const config = new Config(binding.config);
     if ((binding.factory === "memsphere/tos" || binding.factory === "memsphere/tos-json")) {
@@ -70,23 +71,26 @@ export async function validateBusinessBindings(root: string, project: ProjectCon
       throw serviceError("STORE_PATH_CONFLICT", `Stores ${id} and ${otherId} overlap`, { storeId: id, otherStoreId: otherId, directory });
     directories.set(id, directory);
   }
+  await validateHistoryPlacement(root, project, effective.bindings);
   return directories;
 }
 async function readBusinessBindings(root: string) {
   const stamp = await readModelOperationStamp(root);
   const project = await readBusinessProject(root);
   const directories = await validateBusinessBindings(root, project);
-  return { stamp, project, directories };
+  const effective = resolveEffectiveBindings(project);
+  return { stamp, project, directories, effective };
 }
 
-function selectBusinessBinding({ stamp, project, directories }: Awaited<ReturnType<typeof readBusinessBindings>>, id: string) {
-  const binding = project.dataStores && Object.hasOwn(project.dataStores, id) ? project.dataStores[id] : undefined;
-  if (!binding) throw serviceError("STORE_NOT_FOUND", `Business Store not found: ${id}`);
+function selectBusinessBinding({ stamp, project, directories, effective }: Awaited<ReturnType<typeof readBusinessBindings>>, id: string) {
+  const item: EffectiveBinding | undefined = effective.bindings.get(id);
+  if (!item) throw serviceError("STORE_NOT_FOUND", `Business Store not found: ${id}`);
+  const binding = item.binding;
   const directory = directories.get(id);
   const location = (binding.factory === "memsphere/tos" || binding.factory === "memsphere/tos-json")
     ? { kind: "tos" as const, bucket: binding.config.bucket, prefix: binding.config.prefix }
     : { kind: "filesystem" as const, directory: directory! };
-  return { project, binding, directory, location, stamp };
+  return { project, binding, directory, location, stamp, generation: item.generation, source: item.source, snapshotDigest: effective.snapshotDigest };
 }
 
 export async function getBusinessBinding(root: string, id: string) {
@@ -212,59 +216,92 @@ export async function preflightBusinessBinding(context: Context, root: string, i
   }
 }
 
+const placementHook = async (root: string, project: ProjectConfigFile) => { await validateBusinessBindings(root, project); };
+
+/** Admission shared by every dataStores writer: reserved IDs and StoreSet-provided IDs are rejected. */
+export function assertDataStoreWriteAllowed(project: ProjectConfigFile, id: string, operation: "create" | "remove") {
+  if (isReservedContextControlId(id)) throw serviceError("SYSTEM_STORE_FORBIDDEN", `Reserved Store ${id} can only be provided by a StoreSet`, { storeId: id });
+  const provided = resolveEffectiveBindings(project).bindings.get(id);
+  if (provided && provided.source !== "dataStores")
+    throw serviceError("STORE_PROVIDED_BY_STORE_SET", `Store ${id} is provided by ${provided.source}; deactivate or update that StoreSet instead`, { storeId: id, source: provided.source });
+  if (operation === "create" && provided) throw serviceError("ALREADY_EXISTS", `Store already exists: ${id}`);
+}
+
 export async function createBusinessStore(context: Context, root: string, id: string, input: unknown, dryRun = false) {
   assertBusinessStoreId(id);
-  const binding = businessStoreBindingSchema.parse(input);
+  const { registrationId: _ignored, ...binding } = businessStoreBindingSchema.parse(input);
   const path = join(root, "config.json"), source = await readFile(path, "utf8"), stamp = await readModelOperationStamp(root);
   const project = projectConfigSchema.parse(JSON.parse(source));
-  if (project.dataStores && Object.hasOwn(project.dataStores, id)) throw serviceError("ALREADY_EXISTS", `Store already exists: ${id}`);
-  const next = { ...project, dataStores: { ...project.dataStores, [id]: { ...binding, registrationId:randomUUID() } } };
-  const directories = await validateBusinessBindings(root, next), directory = directories.get(id);
+  assertDataStoreWriteAllowed(project, id, "create");
+  const add = (draft: ProjectConfigFile) => { draft.dataStores = { ...draft.dataStores, [id]: binding as BusinessStoreBinding }; };
+  const candidate = structuredClone(project); add(candidate);
+  const planned = await planBindingChange(root, project, candidate, { writer: "data-store", validatePlacements: placementHook });
+  const directories = await validateBusinessBindings(root, planned.config), directory = directories.get(id);
   const host = await createProjectModelHost(context, { root, ...project }), runtime = await host.runtime(binding.model);
   if (binding.kind === "value") {
     try { assertJsonDescriptor(runtime.descriptor.root); }
     catch { throw serviceError("STORE_INCOMPATIBLE", "filesystem JSON ValueStore requires a JSON-compatible model"); }
   }
   // Cloud I/O and compatibility reads occur before the short config CAS lock.
-  await preflightBusinessBinding(context, root, id, binding, runtime, directory);
+  await preflightBusinessBinding(context, root, id, binding as BusinessStoreBinding, runtime, directory);
   const location = (binding.factory === "memsphere/tos" || binding.factory === "memsphere/tos-json") ? { kind: "tos" as const, bucket: binding.config.bucket, prefix: binding.config.prefix }
     : { kind: "filesystem" as const, directory: directory! };
-  if (dryRun) return { operation: "data.store.create", storeId: id, binding, location, ...(directory ? { directory } : {}), dryRun: true };
-  return withSharedStoreLock(root, () => withConfigFileLock(path, async () => {
-    const current = await readFile(path, "utf8");
-    if (current !== source) throw new ConfigRevisionConflictError(configRevision(source), configRevision(current));
-    await assertModelOperationStamp(root, stamp);
-    const absent: string[] = [];
-    if (directory) {
-      let ancestor = directory;
-      while (true) {
-        try { await stat(ancestor); break; }
-        catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-        absent.push(ancestor); ancestor = dirname(ancestor);
+  const result = { operation: "data.store.create", storeId: id, binding, location, ...(directory ? { directory } : {}) };
+  if (dryRun) return { ...result, dryRun: true };
+  const absent: string[] = [];
+  try {
+    await commitBindingChange(root, add, {
+      writer: "data-store", expectedRevision: configRevision(source), validatePlacements: placementHook, signal: context.signal,
+      verifyUnderLock: async () => {
+        await assertModelOperationStamp(root, stamp);
+        if (!directory) return;
+        let ancestor = directory;
+        while (true) {
+          try { await stat(ancestor); break; }
+          catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+          absent.push(ancestor); ancestor = dirname(ancestor);
+        }
+        await mkdir(directory, { recursive: true });
       }
+    });
+  } catch (error) {
+    if ((error as { code?: string }).code === "CONFIRMATION_STALE") {
+      const current = await readFile(path, "utf8");
+      throw new ConfigRevisionConflictError(configRevision(source), configRevision(current));
     }
-    try { if (directory) await mkdir(directory, { recursive: true }); await atomicWriteJson(path, next); }
-    catch (error) {
-      try {
-        if (JSON.stringify(JSON.parse(await readFile(path, "utf8"))) === JSON.stringify(next))
-          return { operation: "data.store.create", storeId: id, binding, location, ...(directory ? { directory } : {}), pendingCleanup: true };
-      } catch { /* Keep the failure and clean only our empty local directories. */ }
-      const remaining: string[] = [];
-      for (const folder of absent) try { await rmdir(folder); } catch (cause) { if ((cause as NodeJS.ErrnoException).code !== "ENOENT") remaining.push(folder); }
-      if (remaining.length) throw serviceError("STORE_CLEANUP_REQUIRED", "Store creation failed; retained directories require attention", { directories: remaining });
-      throw error;
-    }
-    return { operation: "data.store.create", storeId: id, binding, location, ...(directory ? { directory } : {}) };
-  }, context.signal), context.signal);
+    if ((error as { code?: string }).code === "BINDING_COMMIT_UNCONFIRMED") return { ...result, pendingCleanup: true };
+    const remaining: string[] = [];
+    for (const folder of absent) try { await rmdir(folder); } catch (cause) { if ((cause as NodeJS.ErrnoException).code !== "ENOENT") remaining.push(folder); }
+    if (remaining.length) throw serviceError("STORE_CLEANUP_REQUIRED", "Store creation failed; retained directories require attention", { directories: remaining });
+    throw error;
+  }
+  return result;
 }
 export async function removeBusinessStore(context: Context, root: string, id: string, dryRun = false) {
-  const execute = async () => {
-    const state = await getBusinessBinding(root, id);
-    if (!dryRun) {
-      const next = structuredClone(state.project); delete next.dataStores![id];
-      await atomicWriteJson(join(root, "config.json"), next);
-    }
-    return { operation: "data.store.remove", storeId: id, dataRetained: true, directory: state.directory, ...(dryRun ? { dryRun: true } : {}) };
-  };
-  return dryRun ? execute() : withSharedStoreLock(root, () => withConfigFileLock(join(root, "config.json"), execute, context.signal), context.signal);
+  const state = await getBusinessBinding(root, id);
+  assertDataStoreWriteAllowed(state.project, id, "remove");
+  const result: { operation: string; storeId: string; dataRetained: boolean; directory: string | undefined; dryRun?: boolean } = { operation: "data.store.remove", storeId: id, dataRetained: true, directory: state.directory };
+  if (dryRun) return { ...result, dryRun: true };
+  await commitBindingChange(root, draft => { if (draft.dataStores) delete draft.dataStores[id]; }, { writer: "data-store", validatePlacements: placementHook, signal: context.signal });
+  return result;
+}
+
+/**
+ * Best-effort, read-only record count for a location that is not bound yet.
+ * Returns 0 for a missing directory; for TOS it only distinguishes empty from non-empty.
+ */
+export async function countCandidateRecords(context: Context, root: string, id: string, binding: BusinessStoreBinding): Promise<{ count: number; exact: boolean }> {
+  if (binding.factory === "memsphere/tos" || binding.factory === "memsphere/tos-json") {
+    const host = await createProjectModelHost(context, { root, ...await readBusinessProject(root) });
+    const store = binding.factory === "memsphere/tos-json"
+      ? await new TosJsonValueStoreFactory(resolveTosCredentials).createStore(context, id, await host.runtime(binding.model), new Config(binding.config))
+      : await new TosDataStoreFactory(resolveTosCredentials).createStore(context, id, binding.model, new Config(binding.config));
+    const page = await store.list(context, { limit: 1 });
+    return { count: page.items.length, exact: page.items.length === 0 };
+  }
+  const directory = resolve(root, binding.config.directory);
+  try { if (!(await stat(directory)).isDirectory()) return { count: 1, exact: false }; }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return { count: 0, exact: true }; throw error; }
+  const names = (await listRelativeFilenames(context, directory)).filter(name => !name.startsWith(`${FILESYSTEM_JSON_METADATA_DIRECTORY}/`) && !/(^|\/)\.memsphere-/.test(name));
+  return { count: names.length, exact: true };
 }

@@ -8,6 +8,11 @@ Check the Artifact and field constraints against the validation results.
 {{#ifEq code "INVALID_ARGUMENT"}}
 Check the command syntax and arguments.
 {{/ifEq}}
+{{#ifEq code "NOT_FOUND"}}
+{{#if action}}
+Run records come from the active StoreSet; if it was just switched, check the active StoreSet and switch back to the original location.
+{{/if}}
+{{/ifEq}}
 {{#ifEq code "INVALID_INPUT"}}
 Check the input format.
 {{/ifEq}}

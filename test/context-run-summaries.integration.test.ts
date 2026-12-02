@@ -1,7 +1,7 @@
 // @integration-platform: native — verifies real filesystem, process or build-adapter behavior.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { businessFixture } from "./helpers/business-data.js";
 import { openContextControl } from "../src/project/context-control.js";
@@ -9,11 +9,11 @@ import { createContextRunReader } from "../src/project/context-run-summaries.js"
 import { contextRunSummary } from "../src/context_control/view.js";
 import { textContent } from "../src/context_control/types.js";
 import { FilesystemJsonValueStoreFactory } from "../src/data/extensions/filesystem-json-valuestore/index.js";
-import { createBusinessStore, removeBusinessStore } from "../src/project/business-stores.js";
 import { mutateModel } from "../src/project/model-service.js";
+import { openNewContextControl, switchContextControl } from "./helpers/context-control.js";
 
 test("list summaries read only Run records, include all pages and reuse unchanged summary records while detecting updates", async t => {
-  const f = await businessFixture(t, {}), service = (await openContextControl(f.root, true))!;
+  const f = await businessFixture(t, {}), service = (await openNewContextControl(f.root));
   const a = await service.start("first"), b = await service.start("second");
   await service.report(a.id, { name: "result", content: textContent("body") });
   const before = await service.stores.run.get({}, a.id);
@@ -49,7 +49,7 @@ test("list summaries read only Run records, include all pages and reuse unchange
 });
 
 test("child corruption does not block the Run list or trigger production recovery", async t => {
-  const f = await businessFixture(t, {}), service = (await openContextControl(f.root, true))!;
+  const f = await businessFixture(t, {}), service = (await openNewContextControl(f.root));
   const run = await service.start("damaged child");
   const artifact = (await service.report(run.id, { name: "result", content: textContent("body") })).artifact;
   const path = join(f.root, "data/context_control/artifacts", run.id, `${artifact.id}.json`);
@@ -62,7 +62,7 @@ test("child corruption does not block the Run list or trigger production recover
 });
 
 test("View can isolate a corrupt Run using only the Run Store while configuration errors remain fatal", async t => {
-  const f = await businessFixture(t, {}), service = (await openContextControl(f.root, true))!;
+  const f = await businessFixture(t, {}), service = (await openNewContextControl(f.root));
   const healthy = await service.start("healthy"), other = await service.start("other"), broken = await service.start("broken");
   const before = await service.stores.run.get({}, healthy.id);
   await writeFile(join(f.root, "data/context_control/runs", `${broken.id}.json`), "broken JSON");
@@ -78,17 +78,21 @@ test("View can isolate a corrupt Run using only the Run Store while configuratio
   assert.equal(unavailable.unavailable, true); assert.ok(unavailable.error);
   assert.equal(contextRunSummary(unavailable).readOnly, true);
   assert.deepEqual(await service.stores.run.get({}, healthy.id), before);
-  await removeBusinessStore({}, f.root, "context_control/runs");
-  await assert.rejects(read(), { code: "INITIALIZATION_INCOMPLETE" });
+  await switchContextControl(f.root, undefined);
+  assert.deepEqual(await read(), [], "no active StoreSet lists no Runs");
+  const config = JSON.parse(await readFile(join(f.root, "config.json"), "utf8"));
+  await writeFile(join(f.root, "config.json"), JSON.stringify({ ...config, activeStoreSets: { "context_control-local": { vars: {} } } }));
+  await assert.rejects(read(), { code: "STORE_BINDING_LEDGER_INVALID" });
 });
 
 test("cached Run resources follow binding removal and replacement without a model-operation stamp change", async t => {
-  const f = await businessFixture(t, {}), service = (await openContextControl(f.root, true))!;
+  const f = await businessFixture(t, {}), service = (await openNewContextControl(f.root));
   const old = await service.start("old location"), read = createContextRunReader(f.root);
   assert.equal((await read())[0].id, old.id);
-  await removeBusinessStore({}, f.root, "context_control/runs");
-  await assert.rejects(read(), { code: "INITIALIZATION_INCOMPLETE" });
-  await createBusinessStore({}, f.root, "context_control/runs", { kind: "value", factory: "memsphere/filesystem-json", model: "memsphere/context_control/run.json", config: { directory: "data/rebound-runs" } });
+  await switchContextControl(f.root, undefined);
+  assert.deepEqual(await read(), []);
+  for (const name of ["runs", "steps", "artifacts", "externals", "reviews"]) await mkdir(join(f.root, "data/rebound", name), { recursive: true });
+  await switchContextControl(f.root, "rebound", { template: { factory: "memsphere/filesystem-json", model: "memsphere/context_control/{{entity}}.json", config: { directory: "data/rebound/{{name}}" } }, members: Object.fromEntries(["run", "step", "artifact", "external", "review"].map(entity => [`context_control/${entity}s`, { entity, name: `${entity}s` }])) });
   assert.deepEqual(await read(), []);
   const fresh = (await openContextControl(f.root))!;
   const current = await fresh.start("new location");
@@ -96,25 +100,24 @@ test("cached Run resources follow binding removal and replacement without a mode
 });
 
 test("cached Run resources reject an incompatible model and recover after a controlled repair", async t => {
-  const f = await businessFixture(t, {}), service = (await openContextControl(f.root, true))!;
+  const f = await businessFixture(t, {}), service = (await openNewContextControl(f.root));
   const run = await service.start("model revision"), read = createContextRunReader(f.root);
   await read();
   const source = await readFile(join(f.root, "models/json-schema/draft-07/memsphere/context_control/run.json"), "utf8");
   const changed = JSON.parse(source); changed.description = "incompatible definition";
-  await removeBusinessStore({}, f.root, "context_control/runs");
+  await switchContextControl(f.root, undefined);
   await mutateModel({}, f.root, "update", "memsphere/context_control/run.json", { source: JSON.stringify(changed) });
-  const binding = { kind: "value", factory: "memsphere/filesystem-json", model: "memsphere/context_control/run.json", config: { directory: "data/context_control/runs" } };
-  await createBusinessStore({}, f.root, "context_control/runs", binding);
+  await switchContextControl(f.root, "context_control-local");
   await assert.rejects(read(), { code: "MODEL_INCOMPATIBLE" });
-  await removeBusinessStore({}, f.root, "context_control/runs");
+  await switchContextControl(f.root, undefined);
   await mutateModel({}, f.root, "update", "memsphere/context_control/run.json", { source });
-  await createBusinessStore({}, f.root, "context_control/runs", binding);
+  await switchContextControl(f.root, "context_control-local");
   assert.equal((await read())[0].id, run.id);
 });
 
 for (const broken of ["identity", "invalid-status", "running-archived"] as const) {
   test(`a ${broken} Run record cannot be listed as valid`, async t => {
-    const f = await businessFixture(t, {}), service = (await openContextControl(f.root, true))!, run = await service.start("invalid");
+    const f = await businessFixture(t, {}), service = (await openNewContextControl(f.root)), run = await service.start("invalid");
     const path = join(f.root, "data/context_control/runs", `${run.id}.json`);
     const row = JSON.parse(await readFile(path, "utf8"));
     if (broken === "identity") row.value.id = "other";

@@ -97,6 +97,16 @@ export function createSettingsViews(options: SettingsViewOptions): Readonly<{ li
   };
 }
 
+
+/** Field-level reasons from a StoreSet validation error, as "path: message" pairs. */
+function storeSetIssues(details: unknown): string {
+  const value = details as { issues?: Array<{ path?: unknown[]; message?: string }>; path?: unknown; member?: unknown } | undefined;
+  const issues = value?.issues;
+  if (Array.isArray(issues) && issues.length) return ` (${issues.map(issue => `${(issue.path ?? []).join(".") || "/"}: ${issue.message ?? ""}`).join("; ")})`;
+  const at = [value?.member, Array.isArray(value?.path) ? value.path.join(".") : value?.path].filter(part => part !== undefined && part !== "").join(" · ");
+  return at ? ` (${at})` : "";
+}
+
 class SettingsApplication {
   readonly #root: HTMLElement;
   #listRoot: HTMLElement | null = null;
@@ -128,6 +138,11 @@ class SettingsApplication {
   #tosCredentialEditing: string | null | undefined = undefined;
   #tosCredentialSaving = false;
   #tosCredential: JsonObject = { id: "", accessKeyId: "", accessKeySecret: "", stsToken: "" };
+  #storeSets: JsonObject | null = null;
+  #storeSetsLoading = false;
+  #storeSetPanel: { id: string; kind: "activate" | "deactivate" | "create" | "update"; params: string; replace: string[]; adopt: boolean; definition: string; preview?: JsonObject; error?: string; busy?: boolean; rendered?: string; groupRecords?: Record<string, JsonObject>; fields?: Record<string, string> } | null = null;
+  #storeSetRenderTimer: ReturnType<typeof setTimeout> | undefined;
+  #storeSetRenderSeq = 0;
   readonly #scopes: Record<ScopeName, ScopeState>;
 
   constructor(root: HTMLElement, options: SettingsViewOptions, signal: AbortSignal, scopes: Record<ScopeName, ScopeState>, route: Readonly<RouteLocation>) {
@@ -418,7 +433,196 @@ class SettingsApplication {
       <div class="settings-grid">${this.tosTimeoutFields("tosDraft", draft)}</div>
       <div class="settings-actions"><button class="btn" data-action="cancel-tos-store">${escapeHtml(this.t("common.cancel", "取消"))}</button><button class="btn primary" data-action="add-tos-store">${escapeHtml(this.t("settings.addStore", "添加存储"))}</button></div>
       <p class="settings-help">${escapeHtml(this.t("settings.storeDraftHelp", "添加到列表后，点击页面底部“保存”以生效。"))}</p></section>`;
-    return `<div class="settings-section-head"><div><h3>${escapeHtml(this.t("settings.savedStores", "已有 Store"))}</h3><p class="settings-help">${escapeHtml(this.t("settings.businessStoresHelp", "管理本项目的数据存储。每个 Store 绑定一个模型，数据保存在所选位置。"))}</p></div><button class="btn primary" data-action="new-tos-store">${escapeHtml(this.t("settings.addTosStore", "新增 TOS Store"))}</button></div>${existing || `<div class="empty">${escapeHtml(this.t("settings.noBusinessStores", "还没有业务 Store。"))}</div>`}${form}${this.errorsHtml(scope)}`;
+    return `${this.storeSetsHtml()}<div class="settings-section-head"><div><h3>${escapeHtml(this.t("settings.savedStores", "已有 Store"))}</h3><p class="settings-help">${escapeHtml(this.t("settings.businessStoresHelp", "管理本项目的数据存储。每个 Store 绑定一个模型，数据保存在所选位置。"))}</p></div><button class="btn primary" data-action="new-tos-store">${escapeHtml(this.t("settings.addTosStore", "新增 TOS Store"))}</button></div>${existing || `<div class="empty">${escapeHtml(this.t("settings.noBusinessStores", "还没有业务 Store。"))}</div>`}${form}${this.errorsHtml(scope)}`;
+  }
+
+  /** StoreSets: templated, switchable Store configurations. Changes go through preview then confirm. */
+  storeSetsHtml(): string {
+    if (!this.#storeSets && !this.#storeSetsLoading) { this.#storeSetsLoading = true; void this.loadStoreSets(); }
+    const data = this.#storeSets;
+    if (!data) return `<section class="settings-section"><h3>${escapeHtml(this.t("settings.storeSets", "StoreSet"))}</h3><div class="empty">${escapeHtml(this.t("settings.loading", "加载中……"))}</div></section>`;
+    const items = (data.items ?? []) as JsonObject[];
+    const panel = this.#storeSetPanel;
+    const cards = items.map(item => {
+      const id = String(item.id);
+      const members = (item.members ?? []) as JsonObject[];
+      const badges = `${item.builtin ? `<span class="settings-store-type">${escapeHtml(this.t("settings.storeSetBuiltin", "预置·只读"))}</span>` : ""}${item.active ? `<span class="settings-store-type">${escapeHtml(this.t("settings.storeSetActive", "生效中"))}</span>` : ""}`;
+      const actions = `${item.active ? `<button class="btn" data-action="storeset-open:deactivate:${escapeAttr(encodeURIComponent(id))}">${escapeHtml(this.t("settings.storeSetDeactivate", "停用"))}</button>` : `<button class="btn" data-action="storeset-open:activate:${escapeAttr(encodeURIComponent(id))}">${escapeHtml(this.t("settings.storeSetActivate", "生效"))}</button>`}${item.builtin ? "" : `<button class="btn" data-action="storeset-open:update:${escapeAttr(encodeURIComponent(id))}">${escapeHtml(this.t("common.edit", "编辑"))}</button>${item.active ? "" : `<button class="btn" data-action="storeset-remove:${escapeAttr(encodeURIComponent(id))}">${escapeHtml(this.t("common.delete", "删除"))}</button>`}`}`;
+      const rows = members.map(member => `<li><span class="mono">${escapeHtml(String(member.storeId))}</span> → ${member.location ? `<span class="mono">${escapeHtml(String(member.location))}</span>` : escapeHtml(member.error ? String(member.error) : this.t("settings.storeSetNeedsParams", "需要生效参数：{names}", { names: ((member.missing ?? []) as string[]).join(", ") }))}</li>`).join("");
+      return `<article class="settings-section settings-store-card" data-store-set="${escapeAttr(id)}"><div class="settings-store-header"><div class="settings-store-heading"><strong>${escapeHtml(id)}</strong>${badges}</div><div class="settings-row-actions">${actions}</div></div><ul class="settings-change-list">${rows}</ul>${panel && panel.id === id ? this.storeSetPanelHtml(items) : ""}</article>`;
+    }).join("");
+    const createPanel = panel && panel.kind === "create" ? `<article class="settings-section settings-store-card">${this.storeSetPanelHtml(items)}</article>` : "";
+    const provided = ((data.bindings ?? []) as JsonObject[]).filter(binding => String(binding.source).startsWith("storeSet:"));
+    const providedList = provided.length ? `<p class="settings-help">${escapeHtml(this.t("settings.storeSetProvided", "以下 Store 由 StoreSet 提供（只读，请在上方的 StoreSet 中修改）："))}</p><ul class="settings-change-list">${provided.map(binding => { const setId = String(binding.source).slice("storeSet:".length); return `<li data-provided-store="${escapeAttr(String(binding.storeId))}"><span class="mono">${escapeHtml(String(binding.storeId))}</span> · <button type="button" class="btn" data-action="storeset-focus:${escapeAttr(encodeURIComponent(setId))}">${escapeHtml(setId)}</button></li>`; }).join("")}</ul>` : "";
+    return `<section class="settings-section"><div class="settings-section-head"><div><h3>${escapeHtml(this.t("settings.storeSets", "StoreSet"))}</h3><p class="settings-help">${escapeHtml(this.t("settings.storeSetsHelp", "StoreSet 是一组 Store 的配置模板；切换生效会改变存储位置，数据不会随之迁移。"))}</p></div><button class="btn" data-action="storeset-open:create:">${escapeHtml(this.t("settings.storeSetNew", "新建 StoreSet"))}</button></div>${cards}${createPanel}${providedList}</section>`;
+  }
+
+  storeSetPanelHtml(items: JsonObject[]): string {
+    const panel = this.#storeSetPanel!;
+    const preview = panel.preview;
+    const target = items.find(item => item.id === panel.id);
+    const missingByMember = ((target?.members ?? []) as JsonObject[]).filter(member => ((member.missing ?? []) as string[]).length);
+    const missingHtml = missingByMember.length
+      ? `<p class="settings-help">${escapeHtml(this.t("settings.storeSetMissingByMember", "各成员缺少的变量（同名参数只补给缺少它的成员，已赋值的成员保持原值）："))}</p><ul class="settings-change-list" data-storeset-missing>${missingByMember.map(member => `<li><span class="mono">${escapeHtml(String(member.storeId))}</span>: ${escapeHtml(((member.missing ?? []) as string[]).join(", "))}</li>`).join("")}</ul>`
+      : "";
+    // One input per missing variable, naming the members that need it; credentials pick a saved TOS credential.
+    const usage = new Map<string, string[]>();
+    for (const member of missingByMember) for (const name of (member.missing ?? []) as string[]) usage.set(name, [...(usage.get(name) ?? []), String(member.storeId)]);
+    const credentialIds = this.tosCredentialIds();
+    const paramFields = [...usage].map(([name, members]) => {
+      const value = panel.fields?.[name] ?? "";
+      const label = `<label for="storeset-param-${escapeAttr(name)}"><span class="mono">${escapeHtml(name)}</span> · ${escapeHtml(this.t("settings.storeSetUsedBy", "用于：{ids}", { ids: members.join(", ") }))}</label>`;
+      const input = /credential/i.test(name) && credentialIds.length
+        ? `<select id="storeset-param-${escapeAttr(name)}" class="settings-input mono" data-storeset-param="${escapeAttr(name)}"><option value="">${escapeHtml(this.t("settings.storeSetChooseCredential", "选择已保存的 TOS 凭据"))}</option>${credentialIds.map(id => { const encoded = JSON.stringify({ source: "settings", id }); return `<option value="${escapeAttr(encoded)}"${value === encoded ? " selected" : ""}>${escapeHtml(id)}</option>`; }).join("")}</select>`
+        : `<input id="storeset-param-${escapeAttr(name)}" class="settings-input mono" data-storeset-param="${escapeAttr(name)}" value="${escapeAttr(value)}">`;
+      return `<div class="settings-field">${label}${input}</div>`;
+    }).join("");
+    const paramsHelp = usage.size ? `<p class="settings-help">${escapeHtml(this.t("settings.storeSetParamsHelp", "值按 JSON 解析，解析不了时作为字符串；同名参数只补给缺少它的成员。"))}</p>` : "";
+    const fields = panel.kind === "activate"
+      ? `${missingHtml}${paramsHelp}${paramFields}<details class="settings-field"${panel.params.trim() && panel.params.trim() !== "{}" ? " open" : ""}><summary>${escapeHtml(this.t("settings.storeSetAdvancedParams", "高级：其他生效参数（JSON 对象）"))}</summary><textarea id="storeset-params" class="settings-input mono" rows="4">${escapeHtml(panel.params)}</textarea></details>
+        ${panel.replace.length ? `<fieldset class="settings-store-group"><legend>${escapeHtml(this.t("settings.storeSetReplace", "一并停用（与本方案冲突，必须一并停用）"))}</legend>${panel.replace.map(id => `<label><input type="checkbox" data-storeset-replace="${escapeAttr(id)}" checked disabled> ${escapeHtml(id)}</label>`).join("<br>")}</fieldset>` : ""}
+        <label><input type="checkbox" id="storeset-adopt"${panel.adopt ? " checked" : ""}> ${escapeHtml(this.t("settings.storeSetAdopt", "接管全新位置组中已有的数据（确认这些位置属于同一套数据）"))}</label>`
+      : panel.kind === "create" || panel.kind === "update"
+        ? `${panel.kind === "create" ? `<div class="settings-field"><label for="storeset-id">${escapeHtml(this.t("settings.storeSetId", "StoreSet ID"))}</label><input id="storeset-id" class="settings-input mono" value="${escapeAttr(panel.id)}"></div>` : ""}<div class="settings-field"><label for="storeset-definition">${escapeHtml(this.t("settings.storeSetDefinition", "定义（JSON：template、vars、members）"))}</label><textarea id="storeset-definition" class="settings-input mono" rows="12">${escapeHtml(panel.definition)}</textarea></div><div class="settings-field"><h4>${escapeHtml(this.t("settings.storeSetRendered", "渲染结果"))}</h4><div data-storeset-render aria-live="polite">${panel.rendered ?? ""}</div></div>`
+        : "";
+    const changes = preview ? ((preview.changes ?? []) as JsonObject[]).map(change => `<li><span class="mono">${escapeHtml(String(change.storeId))}</span>: ${escapeHtml(change.before ? `${(change.before as JsonObject).location}` : "—")} → ${escapeHtml(change.after ? `${(change.after as JsonObject).location}` : this.t("settings.storeSetUnbound", "解除绑定"))}${change.generationChanges ? ` · ${escapeHtml(this.t("settings.storeSetNewIdentity", "新绑定身份"))}` : ""}</li>`).join("") : "";
+    const runtime = preview?.runtime as JsonObject | undefined;
+    const warnings = runtime ? (["runs", "apps", "procedures"] as const).map(key => {
+      const entry = runtime[key] as JsonObject; const ids = (entry.ids ?? []) as string[];
+      return `<li>${escapeHtml(this.t(`settings.storeSetImpact.${key}`, key))}: ${escapeHtml(entry.status === "known" ? (ids.length ? ids.join(", ") : this.t("settings.storeSetNone", "无")) : `${entry.status}${entry.reason ? ` (${entry.reason})` : ""}${ids.length ? ` ${ids.join(", ")}` : ""}`)}</li>`;
+    }).join("") : "";
+    const groupRecords = ((preview?.newContextControlGroup as JsonObject | undefined)?.records ?? panel.groupRecords) as Record<string, JsonObject> | undefined;
+    const groupHtml = groupRecords ? `<h4>${escapeHtml(this.t("settings.storeSetNewGroup", "新位置组中已有的记录"))}</h4><ul class="settings-change-list" data-storeset-new-group>${Object.entries(groupRecords).map(([storeId, entry]) => `<li><span class="mono">${escapeHtml(storeId)}</span>: ${escapeHtml(entry.exact ? String(entry.count) : this.t("settings.storeSetAtLeast", "至少 {count}", { count: String(entry.count) }))}</li>`).join("")}</ul>` : "";
+    const previewHtml = preview ? `<h4>${escapeHtml(this.t("settings.storeSetPreview", "影响预览"))}</h4>${changes ? `<ul class="settings-change-list">${changes}</ul>` : `<p class="settings-help">${escapeHtml(this.t("settings.noChanges", "没有配置变化。"))}</p>`}${(preview.deactivated as string[] ?? []).length ? `<p class="settings-help">${escapeHtml(this.t("settings.storeSetWillDeactivate", "将一并停用：{ids}", { ids: (preview.deactivated as string[]).join(", ") }))}</p>` : ""}${preview ? groupHtml : ""}<h4>${escapeHtml(this.t("settings.storeSetWarnings", "运行时警告（不阻止执行）"))}</h4><ul class="settings-change-list">${warnings}</ul>` : "";
+    // Editing an active StoreSet may change bindings, so it is previewed before it can be saved.
+    const editsActive = panel.kind === "update" && items.some(item => item.id === panel.id && item.active);
+    const needsConfirm = panel.kind === "activate" || panel.kind === "deactivate" || editsActive;
+    const confirmDisabled = needsConfirm && !preview ? " disabled" : "";
+    return `<div class="settings-store-form" data-storeset-panel>${fields}${panel.error ? `<p class="settings-help" role="alert">${escapeHtml(panel.error)}</p>` : ""}${!preview ? groupHtml : ""}${previewHtml}<div class="settings-actions"><button class="btn" data-action="storeset-cancel">${escapeHtml(this.t("common.cancel", "取消"))}</button>${panel.kind === "create" ? "" : `<button class="btn" data-action="storeset-preview"${panel.busy ? " disabled" : ""}>${escapeHtml(this.t("settings.storeSetPreviewButton", "预览"))}</button>`}<button class="btn primary" data-action="storeset-confirm"${confirmDisabled}${panel.busy ? " disabled" : ""}>${escapeHtml(this.t("settings.confirmSave", "确认保存"))}</button></div></div>`;
+  }
+
+  /** Render the definition being edited without saving it; only the result area is replaced so typing is not interrupted. */
+  scheduleStoreSetRender(definition: string): void {
+    const panel = this.#storeSetPanel;
+    if (!panel) return;
+    panel.definition = definition;
+    if (panel.rendered === undefined) panel.rendered = "";
+    clearTimeout(this.#storeSetRenderTimer);
+    this.#storeSetRenderTimer = setTimeout(() => void this.renderStoreSetDraft(definition), 300);
+  }
+
+  async renderStoreSetDraft(definition: string): Promise<void> {
+    const seq = ++this.#storeSetRenderSeq;
+    let html: string;
+    try {
+      const response = await this.settingsFetch("/api/settings/project/store-sets/render", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ definition: JSON.parse(definition) }) });
+      const body = await response.json();
+      if (!response.ok) throw new Error(`${body.code ? `${body.code}: ` : ""}${body.error ?? response.status}${storeSetIssues(body.details)}`);
+      if (body.invalid) throw new Error(`${body.invalid.code}: ${body.invalid.error}${storeSetIssues(body.invalid.details)}`);
+      const members = (body.members ?? []) as JsonObject[];
+      html = members.length ? `<ul class="settings-change-list">${members.map(member => `<li data-storeset-rendered="${escapeAttr(String(member.storeId))}"><span class="mono">${escapeHtml(String(member.storeId))}</span> → ${member.location ? `<span class="mono">${escapeHtml(String(member.location))}</span><br><small class="mono">${escapeHtml(`${member.factory} · ${member.kind} · ${member.model}`)}</small><br><code class="mono">${escapeHtml(JSON.stringify(member.config))}</code>` : escapeHtml(member.error ? String(member.error) : this.t("settings.storeSetNeedsParams", "需要生效参数：{names}", { names: ((member.missing ?? []) as string[]).join(", ") }))}</li>`).join("")}</ul>` : `<p class="settings-help">${escapeHtml(this.t("settings.storeSetNoMembers", "没有成员。"))}</p>`;
+    } catch (error) {
+      html = `<p class="settings-help" role="alert">${escapeHtml(error instanceof Error ? error.message : String(error))}</p>`;
+    }
+    if (seq !== this.#storeSetRenderSeq || !this.#storeSetPanel) return;
+    this.#storeSetPanel.rendered = html;
+    const target = this.detailRoot().querySelector<HTMLElement>("[data-storeset-render]");
+    if (target) target.innerHTML = html;
+  }
+
+  async loadStoreSets(): Promise<void> {
+    try {
+      const response = await this.settingsFetch("/api/settings/project/store-sets");
+      const body = await response.json();
+      if (!response.ok) throw new Error(String(body.error ?? body.code ?? response.status));
+      this.#storeSets = body;
+    } catch (error) {
+      this.#storeSets = { items: [], bindings: [] };
+      this.state.errors = [{ path: "storeSets", message: String(error instanceof Error ? error.message : error) }];
+    } finally { this.#storeSetsLoading = false; this.render(); }
+  }
+
+  storeSetRequest(): JsonObject {
+    const panel = this.#storeSetPanel!;
+    const root = this.detailRoot();
+    if (panel.kind === "activate") {
+      panel.params = root.querySelector<HTMLTextAreaElement>("#storeset-params")?.value ?? panel.params;
+      panel.fields = Object.fromEntries([...root.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-storeset-param]")].map(input => [input.dataset.storesetParam!, input.value]));
+      panel.adopt = root.querySelector<HTMLInputElement>("#storeset-adopt")?.checked ?? false;
+      const parameters: JsonObject = panel.params.trim() ? JSON.parse(panel.params) : {};
+      for (const [name, raw] of Object.entries(panel.fields)) {
+        if (!raw.trim()) continue;
+        try { parameters[name] = JSON.parse(raw); } catch { parameters[name] = raw; }
+      }
+      return { kind: "activate", storeSetId: panel.id, parameters, replace: panel.replace, adoptExisting: panel.adopt };
+    }
+    if (panel.kind === "create" || panel.kind === "update") {
+      panel.definition = root.querySelector<HTMLTextAreaElement>("#storeset-definition")?.value ?? panel.definition;
+      if (panel.kind === "create") panel.id = root.querySelector<HTMLInputElement>("#storeset-id")?.value.trim() ?? panel.id;
+      return { kind: panel.kind, storeSetId: panel.id, definition: JSON.parse(panel.definition) };
+    }
+    return { kind: "deactivate", storeSetId: panel.id };
+  }
+
+  async storeSetCall(path: "preview" | "execute", body: JsonObject): Promise<JsonObject> {
+    const response = await this.settingsFetch(`/api/settings/project/store-sets/${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const result = await response.json();
+    if (!response.ok) throw Object.assign(new Error(String(result.error ?? result.code)), { code: result.code, details: result.details });
+    return result;
+  }
+
+  async storeSetAction(name: string): Promise<void> {
+    const panel = this.#storeSetPanel;
+    if (name.startsWith("storeset-open:")) {
+      const [, kind, encoded] = name.split(":");
+      const id = decodeURIComponent(encoded ?? "");
+      const item = ((this.#storeSets?.items ?? []) as JsonObject[]).find(entry => entry.id === id);
+      const conflicts = ((this.#storeSets?.items ?? []) as JsonObject[]).filter(entry => entry.active && entry.id !== id && ((entry.members ?? []) as JsonObject[]).some(m => ((item?.members ?? []) as JsonObject[]).some(n => n.storeId === m.storeId))).map(entry => String(entry.id));
+      this.#storeSetPanel = { id, kind: kind as "activate", params: item?.active ? JSON.stringify(item.parameters ?? {}, null, 2) : "{}", replace: conflicts, adopt: false,
+        definition: item ? JSON.stringify(item.definition, null, 2) : JSON.stringify({ template: { factory: "memsphere/filesystem-json", model: "", config: { directory: "data/{{name}}" } }, members: {} }, null, 2) };
+      this.render();
+      return;
+    }
+    if (name === "storeset-cancel") { this.#storeSetPanel = null; this.render(); return; }
+    if (name.startsWith("storeset-focus:")) {
+      const card = this.detailRoot().querySelector<HTMLElement>(`[data-store-set="${CSS.escape(decodeURIComponent(name.slice("storeset-focus:".length)))}"]`);
+      card?.scrollIntoView({ block: "center" }); card?.querySelector<HTMLElement>("button")?.focus();
+      return;
+    }
+    if (name.startsWith("storeset-remove:")) {
+      const id = decodeURIComponent(name.slice("storeset-remove:".length));
+      if (!window.confirm(this.t("settings.storeSetRemoveConfirm", "删除 StoreSet {id}？只删除定义，不删除任何数据。", { id }))) return;
+      await this.storeSetCall("execute", { request: { kind: "remove", storeSetId: id } });
+      this.#storeSets = null; this.render();
+      return;
+    }
+    if (!panel) return;
+    // Read the form before re-rendering: rendering rebuilds the inputs from the panel state.
+    let request: JsonObject;
+    try { request = this.storeSetRequest(); }
+    catch (error) { panel.error = error instanceof Error ? error.message : String(error); this.render(); return; }
+    panel.busy = true; panel.error = undefined; panel.groupRecords = undefined; this.render();
+    try {
+      if (name === "storeset-preview") panel.preview = await this.storeSetCall("preview", { request });
+      else if (name === "storeset-confirm") {
+        const confirm = panel.preview?.digest as string | undefined;
+        await this.storeSetCall("execute", { request, ...(confirm ? { confirm } : {}) });
+        this.#storeSetPanel = null; this.#storeSets = null;
+        this.state.notice = this.t("settings.storeSetDone", "StoreSet 已更新。");
+      }
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      const details = (error as { details?: JsonObject }).details;
+      if (code === "CONTEXT_CONTROL_NEW_GROUP_NOT_EMPTY" && details?.records) {
+        // Show what is already there before the operator decides to adopt it.
+        panel.preview = undefined;
+        panel.groupRecords = details.records as Record<string, JsonObject>;
+        panel.error = this.t("settings.storeSetGroupNotEmpty", "新位置组中已有记录。确认这些位置属于同一套数据后，勾选“接管”并重新预览。");
+      } else if (code === "CONFIRMATION_STALE" && (error as { details?: JsonObject }).details?.preview) {
+        panel.preview = (error as { details: JsonObject }).details.preview as JsonObject;
+        panel.error = this.t("settings.storeSetStale", "配置已变化，已刷新预览，请重新确认。");
+      } else panel.error = `${code ? `${code}: ` : ""}${error instanceof Error ? error.message : String(error)}${storeSetIssues((error as { details?: unknown }).details)}`;
+    } finally { if (this.#storeSetPanel) this.#storeSetPanel.busy = false; this.render(); }
   }
 
   tosDraftReference(): JsonObject {
@@ -779,6 +983,11 @@ ${modelRegistrationSetupEnabled ? `<button class="btn" data-action="initialize-m
       root.querySelector("#settings-operator-token-error")?.remove();
     }, { signal: this.#signal });
     root.querySelectorAll<HTMLInputElement>("[data-permission]").forEach(input => input.addEventListener("change", () => this.updatePermission(input), { signal: this.#signal }));
+    const storeSetDefinition = root.querySelector<HTMLTextAreaElement>("#storeset-definition");
+    if (storeSetDefinition) {
+      storeSetDefinition.addEventListener("input", () => this.scheduleStoreSetRender(storeSetDefinition.value), { signal: this.#signal });
+      if (this.#storeSetPanel && this.#storeSetPanel.rendered === undefined) this.scheduleStoreSetRender(storeSetDefinition.value);
+    }
     root.querySelectorAll<HTMLButtonElement>("[data-edit-tos-credential]").forEach(button => button.addEventListener("click", () => this.editTosCredential(button.dataset.editTosCredential!), { signal: this.#signal }));
     root.querySelectorAll<HTMLButtonElement>("[data-action]").forEach(button => button.addEventListener("click", () => void this.action(button.dataset.action!), { signal: this.#signal }));
     root.querySelectorAll<HTMLButtonElement>("[data-remove-store]").forEach(button => button.addEventListener("click", () => {
@@ -838,6 +1047,7 @@ ${modelRegistrationSetupEnabled ? `<button class="btn" data-action="initialize-m
       else if (name === "new-tos-store") { this.#showTosStoreForm = true; this.render(); this.detailRoot().querySelector<HTMLInputElement>('[data-field="tosDraft.id"]')?.focus(); }
       else if (name === "cancel-tos-store") { this.#showTosStoreForm = false; this.state.errors = []; this.state.notice = ""; this.render(); this.detailRoot().querySelector<HTMLElement>('[data-action="new-tos-store"]')?.focus(); }
       else if (name === "save-tos-credential") await this.saveTosCredential();
+      else if (name.startsWith("storeset-")) await this.storeSetAction(name);
       else if (name.startsWith("delete-tos-credential:")) await this.deleteTosCredential(decodeURIComponent(name.slice("delete-tos-credential:".length)));
       else if (name === "add-tos-store") {
         const form = this.#tosDraft, stores = this.state.draft!.dataStores ??= {};

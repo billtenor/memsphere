@@ -7,13 +7,19 @@ import { JsonPayloadSerializer } from "../data/extensions/json-serializer/index.
 import { readAll } from "../data/extensions/shared/payload.js";
 import { ContextControl, failure, type Stores, type ContentReader } from "../context_control/service.js";
 import { ENTITIES, modelId, storeId, definitionHash, readContextControlModels } from "../context_control/model-assets.js";
-import { createBusinessStore, openBusinessStore, openBusinessStores, readBusinessProject } from "./business-stores.js";
+import { openBusinessStore, openBusinessStores, readBusinessProject } from "./business-stores.js";
+import { contextControlCoverage, resolveEffectiveBindings } from "./store-sets/effective.js";
 import { checkModelDefinition } from "./model-validation.js";
 import { mutateModel } from "./model-service.js";
 import { createProjectModelHost } from "./models.js";
 
 export async function openContextControl(root: string, initialize = false, legacyUpgrade = false): Promise<ContextControl | undefined> {
-  if (initialize) await initializeContextControl(root);
+  if (initialize) {
+    await initializeContextControl(root);
+    const service = await openContextControl(root, false, legacyUpgrade);
+    if (!service) throw failure("CONTEXT_STORE_SET_INACTIVE", "No active StoreSet provides context_control; activate one, for example: memsphere data store-set activate context_control-local --dry-run");
+    return service;
+  }
   return withContextControlAccess(root, async () => {
     const service = await openContextControlUnlocked(root, legacyUpgrade);
     if (!service) return undefined;
@@ -41,9 +47,15 @@ async function openContextControlUnlocked(root: string, legacyUpgrade: boolean):
 async function openContextControlSnapshot(root: string, legacyUpgrade: boolean): Promise<ContextControl | undefined> {
   const stamp = await readModelOperationStamp(root);
   const config = await readBusinessProject(root);
-  const bindings = ENTITIES.map(e => config.dataStores?.[storeId(e)]);
-  if (bindings.every(b => !b)) return undefined;
-  if (bindings.some(b => !b)) throw failure("INITIALIZATION_INCOMPLETE", "Context control Store bindings are incomplete; start a free exploration to initialize");
+  const coverage = contextControlCoverage(resolveEffectiveBindings(config));
+  if (coverage.state === "none") return undefined;
+  if (coverage.state === "legacy") {
+    if (config.storeSetsMigration !== 1 && !legacyUpgrade)
+      throw failure("STORE_SET_MIGRATION_REQUIRED", "This Project's context_control Stores use the old configuration; run memsphere project upgrade");
+    if (ENTITIES.some(e => !config.dataStores?.[storeId(e)])) throw failure("INITIALIZATION_INCOMPLETE", "Old context control Store bindings are incomplete; run memsphere project upgrade for guidance");
+  }
+  if (coverage.state === "invalid")
+    throw failure("CONTEXT_CONTROL_INCOMPLETE", `context_control must be provided completely by one active StoreSet: ${coverage.problems.map(p => `${p.storeId} ${p.problem}${p.source ? ` (${p.source})` : ""}`).join("; ")}; activate a complete StoreSet with memsphere data store-set activate`);
   // One operation-local host reads the same model catalog for all five Stores.
   // It is discarded after opening, and the operation stamp fences the snapshot.
   const host = await createProjectModelHost({}, { root, ...config });
@@ -77,6 +89,7 @@ async function openContextControlSnapshot(root: string, legacyUpgrade: boolean):
   return new ContextControl(stores, contentReader, undefined, graphBusinessStores(root));
 }
 
+/** Install or verify the context_control models. Store bindings come from StoreSets, never from here. */
 export async function initializeContextControl(root: string) {
   const assets = readContextControlModels();
   for (const asset of assets) {
@@ -89,19 +102,11 @@ export async function initializeContextControl(root: string) {
     } else {
       const saved = await host.definition(asset.id);
       if (!isDeepStrictEqual(saved.definition, asset.definition)) {
-        if (config.dataStores?.[storeId(asset.entity)] || definitionHash(saved.definition) !== asset.baselineSha256) throw failure("MODEL_INCOMPATIBLE", `Context control model differs; update explicitly before starting: ${asset.id}`);
+        const bound = resolveEffectiveBindings(config).bindings.has(storeId(asset.entity));
+        if (bound || definitionHash(saved.definition) !== asset.baselineSha256) throw failure("MODEL_INCOMPATIBLE", `Context control model differs; update explicitly before starting: ${asset.id}`);
         await mutateModel({}, root, "update", asset.id, { source: asset.source });
       }
     }
-    const current = await readBusinessProject(root);
-    const binding = current.dataStores?.[storeId(asset.entity)];
-    if (!binding) {
-      try { await createBusinessStore({}, root, storeId(asset.entity), { kind: "value", model: asset.id, factory: "memsphere/filesystem-json", config: { directory: `data/context_control/${asset.entity}s` } }); }
-      catch (error) { if ((error as { code?: string }).code !== "ALREADY_EXISTS") throw error; }
-    }
-    // A concurrent initializer may have won. Always check the actual installed binding.
-    const opened = await openBusinessStore({}, root, storeId(asset.entity));
-    if (opened.store.kind !== "ValueStore" || opened.binding.model !== asset.id) throw failure("STORE_INCOMPATIBLE", `Wrong Store binding: ${storeId(asset.entity)}`);
     const installed = await (await createProjectModelHost({}, { root, ...await readBusinessProject(root) })).definition(asset.id);
     if (!isDeepStrictEqual(installed.definition, asset.definition)) throw failure("MODEL_INCOMPATIBLE", `Wrong model definition: ${asset.id}`);
   }

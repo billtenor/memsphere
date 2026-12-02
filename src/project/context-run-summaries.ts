@@ -3,9 +3,10 @@ import { join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { ValueStore } from "../data/api/value-store.js";
 import { failure } from "../context_control/service.js";
-import { ENTITIES, modelId, readContextControlModels, storeId } from "../context_control/model-assets.js";
+import { modelId, readContextControlModels, storeId } from "../context_control/model-assets.js";
 import type { Run } from "../context_control/types.js";
 import { openBusinessStore, readBusinessProject } from "./business-stores.js";
+import { contextControlCoverage, resolveEffectiveBindings } from "./store-sets/effective.js";
 import { withContextControlViewRead } from "./context-control-access.js";
 import { readModelOperationStamp } from "./model-operation.js";
 import { createProjectModelHost } from "./models.js";
@@ -17,7 +18,8 @@ export function createContextRunReader(projectRoot: string, options: { isolateCo
   let store: ValueStore | undefined;
   let directory="";
   const records=new Map<string,{stamp:string;run:Run}>();
-  const stamp=async(id:string)=>{const s=await lstat(join(directory,`${id}.json`),{bigint:true});return s.isFile()&&!s.isSymbolicLink()?`${s.dev}:${s.ino}:${s.mtimeNs}:${s.ctimeNs}:${s.size}`:"";};
+  // Remote Stores have no local stat; every record is re-read within the request budget.
+  const stamp=async(id:string)=>{if(!directory)return "";const s=await lstat(join(directory,`${id}.json`),{bigint:true});return s.isFile()&&!s.isSymbolicLink()?`${s.dev}:${s.ino}:${s.mtimeNs}:${s.ctimeNs}:${s.size}`:"";};
   return () => withContextControlViewRead(root, async () => {
     const project = await readBusinessProject(root);
     const current = JSON.stringify([await readModelOperationStamp(root), project]);
@@ -25,27 +27,32 @@ export function createContextRunReader(projectRoot: string, options: { isolateCo
       // A failed replacement must never leave an old binding usable.
       store = undefined;records.clear();directory="";
       fingerprint = undefined;
-      const bindings = ENTITIES.map(entity => project.dataStores?.[storeId(entity)]);
-      if (bindings.some(Boolean)) {
-        if (bindings.some(binding => !binding)) throw failure("INITIALIZATION_INCOMPLETE", "Context control Store bindings are incomplete; start a free exploration to initialize");
+      const effective = resolveEffectiveBindings(project);
+      const coverage = contextControlCoverage(effective);
+      if (coverage.state !== "none") {
+        if (coverage.state === "legacy" && project.storeSetsMigration !== 1) throw failure("STORE_SET_MIGRATION_REQUIRED", "This Project's context_control Stores use the old configuration; run memsphere project upgrade");
+        if (coverage.state === "invalid") throw failure("CONTEXT_CONTROL_INCOMPLETE", "context_control must be provided completely by one active StoreSet");
         const host = await createProjectModelHost({}, { root, ...project });
         const asset = readContextControlModels().find(asset => asset.entity === "run")!;
         if (!isDeepStrictEqual((await host.definition(asset.id)).definition, asset.definition)) {
           throw failure("MODEL_INCOMPATIBLE", `Context control models need an explicit upgrade: memsphere project models initialize (${asset.id})`);
         }
         const opened = await openBusinessStore({}, root, storeId("run"));
-        if (opened.store.kind !== "ValueStore" || opened.binding.model !== modelId("run") || !opened.directory) {
+        if (opened.store.kind !== "ValueStore" || opened.binding.model !== modelId("run")) {
           throw failure("STORE_INCOMPATIBLE", `Wrong context control Store: ${storeId("run")}`);
         }
-        store = opened.store;directory=opened.directory;
+        store = opened.store;directory=opened.directory ?? "";
       }
       fingerprint = current;
     }
     if (!store) return [];
-    const runs: Array<Run & { unavailable?: boolean; error?: string }> = [];
+    const runs: Array<Run & { unavailable?: boolean; error?: string }> & { incomplete?: boolean } = [];
     let cursor: string | undefined;
     const seen=new Set<string>();
+    // Remote Stores pay one request per record: bound each request and mark partial results.
+    const remote=!directory, deadline=Date.now()+10_000;
     do {
+      if (remote && (runs.length >= 200 || Date.now() > deadline)) { runs.incomplete = true; break; }
       const page = await store.list({}, { limit: 1000, cursor });
       for (const item of page.items) {
         seen.add(item.id);
@@ -68,7 +75,7 @@ export function createContextRunReader(projectRoot: string, options: { isolateCo
       }
       cursor = page.nextCursor;
     } while (cursor);
-    for(const id of records.keys())if(!seen.has(id))records.delete(id);
+    if (!runs.incomplete) for(const id of records.keys())if(!seen.has(id))records.delete(id);
     return runs;
   });
 }

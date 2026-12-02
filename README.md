@@ -411,6 +411,8 @@ memsphere data export one --store counters --as json --out one.json --output jso
 
 TOS Store 在“设置 → 火山云配置 → TOS 凭据”按名称新增、编辑或删除多组 AK/SK（可选 STS Token），再在当前 Project 的“业务 Store”选择模型、已有 bucket、专用 prefix、region/endpoint 和 raw/revision 模式，并从下拉框选择已保存凭据；也可用 `data store create ... --kind data --factory memsphere/tos --config-file tos.json`。配置示例及限制见 [TOS DataStore](src/data/extensions/tos-datastore/README.md)。保存后模型、位置和模式固定，凭据引用可修改。删除凭据不会删除 Store 或云端数据，但引用它的 Store 需更换凭据；Store 列表外侧的删除按钮只解除绑定。只有接入 TOS 的 Store 数据在云端。revision 模式读取的删除态仍含 revision，以普通 update 携该版本及新 Payload 即可重新写入；没有额外恢复命令。首版最多 5 GiB 总对象大小，无分片，仅支持从未启用版本控制的桶。
 
+**StoreSet（配置方案）**：一组 Store 的配置模板，用 `{{name}}` 插值把公共配置渲染到每个成员 StoreId；同一批 Store 可以准备多套方案并切换生效。`memsphere data store-set list/read/create/update/remove/activate/deactivate` 管理方案，生效、切换（`--replace`）与停用先 `--dry-run` 查看影响和警告，再用 `--confirm <digest>` 执行；切换只换存储位置，不迁移数据。context_control 的五个 Store 由预置的 `context_control-local`（新 Project 默认生效）或 `context_control-tos`（位置与凭据作为生效参数）等方案整组提供；设置 → 业务 Store 页提供相同操作。概念见 System Memory `concepts/memsphere-store-set`。
+
 全部六种 `list`（model、data、data store、project、memory、archive）都支持 `--limit <n>` 和 `--cursor <token>`，默认 100，范围 1–1000。先筛选再分页；JSON/YAML 输出为 `{ "items": [...], "nextCursor": "..." }`，末页省略 nextCursor，空页为 items 空数组。继续时可改 limit，必须保持命令、Project/Store/Run、筛选条件及 Memory 父节点等查询范围。Memory 子节点保持声明顺序；Reviewer 列表继续使用 Session 绑定的 Project 与冻结 Run。
 
 ```sh
@@ -502,6 +504,8 @@ memsphere skill upgrade --global
 ```
 
 升级分为项目运行资源（project upgrade）、Agent Skill（skill upgrade，支持默认/global/directory 位置）和 CLI 本身（按实际 npm 或源码安装来源更新）。完整 Agent 协助指引集中在 `src/skills/memsphere/SKILL.md`；整体升级先更新 CLI 资源来源，再更新 Skill 和目标项目，按需要重启 View 或处理明确确认的旧格式迁移。
+
+`project upgrade` 的 `storeBindings` 阶段把旧版五条默认 context_control Store 配置转换为生效的 `context_control-local`（只改配置，不改写记录）；记录需升级时先执行 `project models initialize`，默认目录已有数据而无旧配置时，回执 `storeBindings.adoptionRequired` 列出各位置记录数，该下一步以 Human 确认（`human_confirmation`）给出，须先核对记录确属本 Project，再执行其中的 `--adopt-existing` 命令；受阻时先看回执 `storeBindings.recovery`（`fix_configuration_then_retry`、`move_records_then_retry` 或 `verify_records_then_adopt`），再按 `storeBindings.blocked` 处理：`missing` 补回指向默认目录的条目、`modelMismatch` 改正 model 与 kind，二者都不动数据；`locationNotDefault` 表示记录存放在别处，需把记录移入空的默认目录并改配置。处理后重试。
 
 Managed 系统记忆升级使用专用 ChangeSet 校验并发布。Embedded 在基于 master 的独立升级分支/worktree 运行，生成仅含 System 升级目标的专用 ChangeSet；命令不 commit/push/merge。integrationStatus=pending 表示升级差异已准备，Agent 按授权形成系统记忆单独 commit，审阅并合入 master 后 ChangeSet 才完成。原用户差异和协作记录不复用，其他集成分支本轮暂不支持。project repair 和 project models initialize 保留原单项用途；模型升级不迁移冻结 Run 历史。
 

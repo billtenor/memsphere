@@ -11,6 +11,7 @@ import { readProjectConfig } from "../src/config.js";
 import { createViewServer } from "../src/commands/view.js";
 import { startRun, reportRun, readRun } from "../src/run/store.js";
 import { archiveRun } from "../src/archive/store.js";
+import { openNewContextControl } from "./helpers/context-control.js";
 
 for (const archived of [false, true]) {
   test(`View rejects shared Run IDs for content and download when the legacy source is ${archived ? "archived" : "active"}`, async t => {
@@ -30,7 +31,7 @@ flow:
       await reportRun({ runsRoot: config.runsRoot, runId: legacy.id, artifact: { kind: "inline", value: "旧来源正文" } });
       await archiveRun({ archiveRoot: config.archiveRoot, runsRoot: config.runsRoot, id: legacy.id });
     }
-    const service = (await openContextControl(f.root, true))!;
+    const service = (await openNewContextControl(f.root));
     await service.stores.run.create({}, legacy.id, { id: legacy.id, name: "同ID新来源", status: "running", language: "zh-CN", createdAt: new Date().toISOString() });
     const artifact = (await service.report(legacy.id, { name: "产物", content: textContent("禁止泄露的新来源正文") })).artifact;
     const server = createViewServer(config);
@@ -94,7 +95,7 @@ flow:
 
 test("summary API lists all Run states without reading a broken Artifact, while detail reports the failure", async t => {
   const f = await businessFixture(t, {}), config = await readProjectConfig("test-project", f.home);
-  const service = (await openContextControl(f.root, true))!;
+  const service = (await openNewContextControl(f.root));
   const running = await service.start("running"), done = await service.start("done"), abandoned = await service.start("abandoned"), archived = await service.start("archived");
   await service.finish(done.id); await service.abandon(abandoned.id); await service.finish(archived.id); await service.archive(archived.id);
   const artifact = (await service.report(running.id, { name: "broken child", content: textContent("body") })).artifact;
