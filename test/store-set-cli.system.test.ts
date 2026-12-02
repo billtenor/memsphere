@@ -91,8 +91,7 @@ test("a user StoreSet provides business Stores; typed parameters from every inpu
   fails(await cli(t, f, ["data", "store", "remove", "biz/notes", "--output", "json"]), "STORE_PROVIDED_BY_STORE_SET");
 });
 
-test("project upgrade reports records in the default directories and recovers through the returned --adopt-existing action", { timeout: 60000 }, async t => {
-  // A Project created by the real CLI, so every upgrade stage runs as for users.
+async function createdProject(t: import("node:test").TestContext) {
   const f = await businessFixture(t, {});
   // CI runners have no git identity; Managed Project creation commits Memory.
   const gitEnv = { GIT_AUTHOR_NAME: "StoreSet test", GIT_AUTHOR_EMAIL: "storeset@example.test", GIT_COMMITTER_NAME: "StoreSet test", GIT_COMMITTER_EMAIL: "storeset@example.test",
@@ -101,9 +100,14 @@ test("project upgrade reports records in the default directories and recovers th
   assert.equal(git.status, 0, git.stderr);
   ok(await cli(t, f, ["project", "create", "up", "--output", "json"], gitEnv));
   const up = (args: string[]) => cli(t, f, ["--project", "up", ...args], gitEnv);
+  return { f, up, gitEnv, configPath: join(f.home, "projects", "up", "config.json"), runs: join(f.home, "projects", "up", "data", "context_control", "runs") };
+}
+
+test("project upgrade reports records in the default directories and recovers through the returned --adopt-existing action", { timeout: 60000 }, async t => {
+  // A Project created by the real CLI, so every upgrade stage runs as for users.
+  const { f, up, gitEnv, configPath } = await createdProject(t);
   const run = ok(await up(["run", "start", "--name", "kept", "--output", "json"]));
   // Turn it into a pre-StoreSet Project: Runs in the default directories, no configuration entries for them.
-  const configPath = join(f.home, "projects", "up", "config.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));
   for (const key of ["storeSets", "activeStoreSets", "storeBindings", "lastBindingOperation", "contextControlLocationHistory", "storeSetsMigration"]) delete config[key];
   await writeFile(configPath, JSON.stringify(config));
@@ -112,10 +116,40 @@ test("project upgrade reports records in the default directories and recovers th
   const receipt = JSON.parse(blocked.stdout);
   assert.deepEqual(receipt.failure, { stage: "storeBindings", code: "CONTEXT_CONTROL_DEFAULT_NOT_EMPTY" });
   assert.deepEqual(receipt.storeBindings.adoptionRequired, { records: { "context_control/runs": 1 } });
+  assert.equal(receipt.storeBindings.recovery, "verify_records_then_adopt", "the receipt asks to verify before adopting");
   assert.deepEqual(receipt.nextAction.args.slice(-1), ["--adopt-existing"], "the next step adopts explicitly");
   const text = await up(["project", "upgrade", "up"]);
-  assert.match(text.stdout, /adoptionRequired/); assert.match(text.stdout, /--adopt-existing/);
+  assert.match(text.stdout, /adoptionRequired/); assert.match(text.stdout, /verify_records_then_adopt/); assert.match(text.stdout, /--adopt-existing/);
   const adopted = ok(await cli(t, f, [...receipt.nextAction.args, "--output", "json"], gitEnv));
   assert.deepEqual(adopted.storeBindings, { status: "upgraded", case: "zero-binding" });
+  assert.equal(ok(await up(["run", "status", "--run", run.runId, "--output", "json"])).runId, run.runId);
+});
+
+test("a blocked project upgrade leaves configuration and Runs unchanged and succeeds after the stated fix", { timeout: 60000 }, async t => {
+  const { up, configPath, runs } = await createdProject(t);
+  const run = ok(await up(["run", "start", "--name", "kept", "--output", "json"]));
+  // A pre-StoreSet Project with four of the five legacy entries (reviews is missing).
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  const legacy = Object.fromEntries(["runs", "steps", "artifacts", "externals"].map(name => [`context_control/${name}`, {
+    model: `memsphere/context_control/${name.replace(/s$/, "")}.json`, kind: "value", factory: "memsphere/filesystem-json",
+    registrationId: config.storeBindings[`context_control/${name}`].generation, config: { directory: `data/context_control/${name}` } }]));
+  for (const key of ["storeSets", "activeStoreSets", "storeBindings", "lastBindingOperation", "contextControlLocationHistory", "storeSetsMigration"]) delete config[key];
+  config.dataStores = { ...config.dataStores, ...legacy };
+  await writeFile(configPath, JSON.stringify(config));
+  const before = await readFile(configPath, "utf8"), runFile = join(runs, `${run.runId}.json`), runBefore = await readFile(runFile, "utf8");
+  const blocked = await up(["project", "upgrade", "up", "--output", "json"]);
+  assert.equal(blocked.code, 1, blocked.stderr);
+  const receipt = JSON.parse(blocked.stdout);
+  assert.deepEqual(receipt.failure, { stage: "storeBindings", code: "STORE_BINDINGS_UPGRADE_BLOCKED" });
+  assert.deepEqual(receipt.storeBindings.blocked, { missing: ["context_control/reviews"] });
+  assert.equal(receipt.storeBindings.recovery, "fix_configuration_then_retry");
+  assert.equal(await readFile(configPath, "utf8"), before, "the blocked upgrade writes no configuration");
+  assert.equal(await readFile(runFile, "utf8"), runBefore, "Run records are untouched");
+  // The stated fix: restore the missing entry pointing to the default directory, then retry.
+  const fixed = JSON.parse(before);
+  fixed.dataStores["context_control/reviews"] = { model: "memsphere/context_control/review.json", kind: "value", factory: "memsphere/filesystem-json", config: { directory: "data/context_control/reviews" } };
+  await writeFile(configPath, JSON.stringify(fixed));
+  const upgraded = ok(await up(["project", "upgrade", "up", "--output", "json"]));
+  assert.deepEqual(upgraded.storeBindings, { status: "upgraded", case: "legacy-default" });
   assert.equal(ok(await up(["run", "status", "--run", run.runId, "--output", "json"])).runId, run.runId);
 });
