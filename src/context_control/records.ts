@@ -1,7 +1,7 @@
 import type { ValueStore, StoredValue } from "../data/api/value-store.js";
 import type { Context } from "../data/api/context.js";
 import type { Entity } from "./model-assets.js";
-import { failure } from "./errors.js";
+import { failure, runNotFound } from "./errors.js";
 
 export class Records {
   constructor(readonly stores: Record<Entity, ValueStore>) {}
@@ -13,7 +13,7 @@ export class Records {
   }
   async require<T extends { id: string }>(entity: Entity, runId: string, id: string) {
     const row = await this.get<T>(entity, runId, id);
-    if (!row) throw failure("NOT_FOUND", `${entity} not found: ${id}`);
+    if (!row) throw entity === "run" ? runNotFound(id) : failure("NOT_FOUND", `${entity} not found: ${id}`);
     return row;
   }
   create<T extends { id: string }>(entity: Entity, runId: string, value: T, context: Context = {}) {

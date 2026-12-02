@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { z } from "zod";
 import { publicCommandError } from "../src/commands/cli-errors.js";
+import { runNotFound } from "../src/context_control/errors.js";
 import { cliCommand, renderCommandResult, renderCliError, renderCliResult } from "../src/commands/output.js";
 import { nextAction } from "../src/prompts/cli-output.js";
 
@@ -129,4 +130,22 @@ test("branch labels stay paired with the intended commands at UTF-8 display limi
       }
     }
   }
+});
+
+test("a missing Run points to the active StoreSets; other missing objects stay bare", () => {
+  const failure = publicCommandError(runNotFound("run-123"), "test");
+  assert.deepEqual(JSON.parse(renderCliError(failure, "json", "en")), { error: {
+    code: "NOT_FOUND", details: { runId: "run-123" }, nextAction: cliCommand(["--project", "test", "data", "store-set", "list"])
+  } });
+  for (const locale of ["en", "zh-CN"] as const) {
+    const text = renderCliError(failure, "text", locale);
+    assert.match(text, /StoreSet/);
+    assert.match(text, /memsphere --project test data store-set list/);
+  }
+  const bare = publicCommandError(Object.assign(new Error("missing"), { code: "NOT_FOUND" }), "test");
+  assert.deepEqual(JSON.parse(renderCliError(bare, "json", "en")), { error: { code: "NOT_FOUND" } });
+  assert.doesNotMatch(renderCliError(bare, "text", "zh-CN"), /StoreSet/);
+  // Only a read-only inspection may accompany NOT_FOUND.
+  const writing = { code: "NOT_FOUND", details: { runId: "run-123" }, nextAction: cliCommand(["data", "store-set", "deactivate", "x"]) };
+  assert.deepEqual(JSON.parse(renderCliError(writing, "json", "en")), { error: { code: "NOT_FOUND", details: { runId: "run-123" } } });
 });

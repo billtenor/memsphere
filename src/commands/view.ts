@@ -161,6 +161,8 @@ import {
   writeViewServiceState
 } from "../view/service.js";
 
+/** A missing Run may belong to a context_control location that is not active now. */
+const RUN_NOT_FOUND_HINT = "Run not found. Run records come from the active StoreSet; if it was just switched, check Settings > Business Stores and switch back to the original location.";
 const markdown = createMarkdownRenderer();
 
 type ViewServeOptions = {
@@ -1479,7 +1481,7 @@ async function handleRequest(
   const contextLocation = contextRunPath ? await contextRunForView(config, decodeURIComponent(contextRunPath[1])) : undefined;
   const contextArtifactMatch = url.pathname.match(/^\/api\/runs\/([^/]+)\/(artifacts|externals)\/([^/]+)\/content$/);
   if (request.method === "GET" && contextArtifactMatch) {
-    if (!contextLocation) { sendJson(response, 404, { error: "Run not found" }); return; }
+    if (!contextLocation) { sendJson(response, 404, { code: "NOT_FOUND", error: RUN_NOT_FOUND_HINT }); return; }
     try {
       const value = await withContextControlViewRead(config.scopeRoot, () => contextArtifactMatch[2] === "externals" ? contextLocation.service.readExternal(contextLocation.run.id, decodeURIComponent(contextArtifactMatch[3])) : contextLocation.service.readViewArtifact(contextLocation.run.id, decodeURIComponent(contextArtifactMatch[3])));
       if (url.searchParams.get("download") === "1") {
@@ -1802,7 +1804,7 @@ async function handleRequest(
       located = await readViewRunById(config, runId);
     } catch (error) {
       if (error instanceof Error && error.message === `Run not found: ${runId}`) {
-        sendJson(response, 404, { error: "run not found" });
+        sendJson(response, 404, { code: "NOT_FOUND", error: RUN_NOT_FOUND_HINT });
         return;
       }
       throw error;

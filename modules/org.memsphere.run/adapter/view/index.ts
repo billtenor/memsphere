@@ -31,6 +31,7 @@ type RefreshableViewMount = ViewMount & { refresh(): Promise<void> };
 const zh: Readonly<Record<string, string>> = Object.freeze({
   run: "运行", running: "运行中", done: "已完成", abandoned: "已废弃",
   loading: "加载中…", empty: "当前状态下没有 Run。", choose: "选择一个 Run 查看详情。",
+  runNotFound: "未找到这个运行。运行记录来自当前生效的 StoreSet；如果刚切换过方案，请在“设置 → 业务 Store”中检查当前生效的方案并切回原位置。",
   retry: "重试", refresh: "刷新", archive: "归档", abandon: "废弃", review: "产物评审", jumpCurrent: "跳到当前步骤",
   finish: "结束运行", finishConfirm: "以当前成果结束这个 Run？结束后产物与评审记录将保持只读。", restore: "恢复归档", archived: "已归档",
   archiveConfirm: "确认归档这个 Run？", abandonConfirm: "确认废弃这个 Run？",
@@ -65,6 +66,7 @@ const zh: Readonly<Record<string, string>> = Object.freeze({
 const en: Readonly<Record<string, string>> = Object.freeze({
   run: "Runs", running: "Running", done: "Done", abandoned: "Abandoned",
   loading: "Loading…", empty: "No runs in this status.", choose: "Choose a run to inspect.",
+  runNotFound: "Run not found. Run records come from the active StoreSet; if it was just switched, check the active StoreSet in Settings → Business Stores and switch back to the original location.",
   retry: "Retry", refresh: "Refresh", archive: "Archive", abandon: "Abandon", review: "Artifact review", jumpCurrent: "Jump to current step",
   finish: "Finish run", finishConfirm: "Finish this run with its current outputs? Artifacts and reviews will become read-only.", restore: "Restore", archived: "Archived",
   archiveConfirm: "Archive this run?", abandonConfirm: "Abandon this run?",
@@ -767,7 +769,7 @@ class RunApplication {
       if(options.replaceMoved&&(payload.run.status!==this.#status||Boolean(payload.run.archived)!==(this.#status==="archived"))&&!(this.#detail?.id===runId&&this.#detail?.archived)){this.#detail=null;this.#lastLoadChanged=true;return undefined;}
       this.#detail=this.#rememberRun(payload.run);this.#detailError="";this.#detailErrorRunId="";this.#lastLoadChanged=true;
       if(options.adoptStatus&&payload.run.status)this.#status=payload.run.archived&&(!this.#route.projected||this.#status==="archived")?"archived":payload.run.status;
-    }catch(error){if(generation!==this.#loadGeneration)return undefined;this.#detail=null;this.#detailError=error instanceof Error?error.message:String(error);this.#detailErrorRunId=runId;}
+    }catch(error){if(generation!==this.#loadGeneration)return undefined;this.#detail=null;this.#detailError=runDetailError(this.#config,error);this.#detailErrorRunId=runId;}
     return runId;
   }
   async #refresh(awaitNavigation = true): Promise<void> {
@@ -875,7 +877,7 @@ class RunApplication {
         return;
       }
       try{const payload=await this.#request(`/api/runs/${encodeURIComponent(id)}`);this.#detail=this.#rememberRun(payload.run);this.#detailError="";this.#detailErrorRunId="";}
-      catch(error){this.#detail=null;this.#detailError=error instanceof Error?error.message:String(error);this.#detailErrorRunId=id;}
+      catch(error){this.#detail=null;this.#detailError=runDetailError(this.#config,error);this.#detailErrorRunId=id;}
       this.#render();
     } finally { this.#busy=false; }
   }
@@ -1287,6 +1289,12 @@ class ArtifactReviewSession {
   #assignmentUrl(context:Json,operation:string):string{return `/api/artifact-reviews/${encodeURIComponent(context.review.id)}/rounds/${encodeURIComponent(context.review.currentRoundId)}/assignments/${encodeURIComponent(context.assignment.actorId)}/${operation}`;}
 }
 
+/** A missing Run is explained with the StoreSet hint; other failures keep the server text. */
+function runDetailError(config: Readonly<RunConfig>, error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  try { if ((JSON.parse(message) as { code?: unknown }).code === "NOT_FOUND") return tr(config, "runNotFound"); } catch { /* not a JSON error body */ }
+  return message;
+}
 function tr(config: Readonly<RunConfig>, key: string): string { const candidate=config.messages?.[key];return typeof candidate==="string"?candidate:((config.locale||document.documentElement.lang).startsWith("en")?en:zh)[key]||key; }
 function projectApiUrl(config: Readonly<RunConfig>, path: string): string { return path.startsWith("/api/") && config.projectApiBase ? `${config.projectApiBase}${path.slice(4)}` : path; }
 function normalizedRunStatus(value: unknown): string { return ["running", "done", "abandoned", "archived"].includes(String(value)) ? String(value) : "running"; }

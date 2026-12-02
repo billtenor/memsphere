@@ -44,10 +44,11 @@ const detailsByCode: Record<string, z.ZodTypeAny> = {
   CHECKPOINT_CONFLICT: change, MEMORY_CHECKPOINT_INVALID: change,
   BUSINESS_RECEIPT_SAVE_FAILED: run, BUSINESS_WRITE_RECOVERY_REQUIRED: run, BUSINESS_WRITE_UNCONFIRMED: run,
   SCHEMA_RECOVERY_REQUIRED: run, EMBEDDED_CLAIM_WRITE_FAILED: change.extend({ checkpointDigest: optional }),
-  OUTPUT_RENDER_FAILED: z.object({ savedId: id }).strict()
+  OUTPUT_RENDER_FAILED: z.object({ savedId: id }).strict(),
+  NOT_FOUND: z.object({ runId: id }).strict()
 };
 const recoveryCodes = new Set(["OUTPUT_RENDER_FAILED", "ALREADY_EXISTS", "STEP_SUPERSEDED", "STEP_FINISHED", "REVISION_CONFLICT",
-  "BUSINESS_RECEIPT_SAVE_FAILED", "BUSINESS_WRITE_RECOVERY_REQUIRED", "BUSINESS_WRITE_UNCONFIRMED", "SCHEMA_RECOVERY_REQUIRED", "EMBEDDED_CLAIM_WRITE_FAILED"]);
+  "BUSINESS_RECEIPT_SAVE_FAILED", "BUSINESS_WRITE_RECOVERY_REQUIRED", "BUSINESS_WRITE_UNCONFIRMED", "SCHEMA_RECOVERY_REQUIRED", "EMBEDDED_CLAIM_WRITE_FAILED", "NOT_FOUND"]);
 // Saved operations may only point to a known inspection. Options that publish a
 // file, change state or select a private implementation never belong here.
 function readOnlyRecovery(command: CliCommand): boolean {
@@ -88,5 +89,5 @@ export function acceptsPublicError(input: { code: string; details?: unknown; nex
   }
   const command = cliCommandSchema.safeParse(input.nextAction);
   if (!recoveryCodes.has(input.code) || !command.success || !validPublicCommand(command.data)) return false;
-  return input.code !== "OUTPUT_RENDER_FAILED" || readOnlyRecovery(command.data);
+  return (input.code !== "OUTPUT_RENDER_FAILED" && input.code !== "NOT_FOUND") || readOnlyRecovery(command.data);
 }

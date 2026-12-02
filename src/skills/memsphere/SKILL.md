@@ -116,7 +116,7 @@ flow 普通步骤用 `run report --run <id> --artifact <text>` 或 `--artifact-f
 
 collect Action 由命令自动完成，Agent 不执行 enter/report；结果是按 Step 创建序固定的具体 Artifact 引用数组，空数组保留，无额外聚合 Artifact 或 Review。普通依赖只传本次正式采用的产物；when 使用 JSONata 且严格返回 boolean，不提供全局业务 State。原始 MIME 解码、现有模型校验或求值失败应按错误修复，不能当作 false 跳过。
 
-`run status --run R` 可恢复未完成写入并推进；`run show`、`step show`、列表和 View 详情只读。使用 `memory list/read --run R` 阅读固定 Memory 快照。全部 Step 完成且没有未齐 Join 后通过 `run finish --run R` 结束；归档恢复只改变历史可见性。已有上下文模型须按提示显式 `project models initialize` 升级，旧 flow 不迁移。graph 与自由探索共用模型 Store，它们由一个生效的 StoreSet 提供；新建 Run 报 `CONTEXT_STORE_SET_INACTIVE` 时用 `data store-set activate` 恢复，报 `STORE_SET_MIGRATION_REQUIRED` 时先 `project upgrade`。切换 StoreSet 后原有 Run 只在原位置可见，切回即可继续。自由探索可通过 report 完整成果或 enter-schema 撰写草稿创建 Step。
+`run status --run R` 可恢复未完成写入并推进；`run show`、`step show`、列表和 View 详情只读。使用 `memory list/read --run R` 阅读固定 Memory 快照。全部 Step 完成且没有未齐 Join 后通过 `run finish --run R` 结束；归档恢复只改变历史可见性。已有上下文模型须按提示显式 `project models initialize` 升级，旧 flow 不迁移。graph 与自由探索共用模型 Store，它们由一个生效的 StoreSet 提供；新建 Run 报 `CONTEXT_STORE_SET_INACTIVE` 时用 `data store-set activate` 恢复，报 `STORE_SET_MIGRATION_REQUIRED` 时先 `project upgrade`。切换 StoreSet 后原有 Run 只在原位置可见，切回即可继续；查询 Run 报 `NOT_FOUND` 时按其下一步 `data store-set list` 核对当前生效方案。自由探索可通过 report 完整成果或 enter-schema 撰写草稿创建 Step。
 
 
 graph 可用 `run external add --run R --source S --content C` 登记原始依据，或用 `--change C --checkpoint D` 捕获同一固定 ChangeSet 的完整证据；两种来源互斥。External 由当前 Step 生产的 Artifact.dependencies 引用，不由 Step 直接引用。上报时用 `--depends-on artifact:A|external:E` 或结构化 `--file` 的 dependencies（互斥），补充 Artifact 须是本实例固定数据/控制来源中已接纳且当前有效的具体版本。强制输入不变；修订省略继承前身补充依赖，空数组清空，非空完整替换。不要为传递验收依据增加调度边或默认读取同 Action 最新产物。
