@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { cleanupFixtureResources, createFixtureProcesses, fixtureProcesses, rewindFixtureResources, stopFixtureChild, stopFixtureJob, untilFixture } from "../../helpers/fixture-process.js";
+import { cleanupFixtureResources, createFixtureProcesses, fixtureProcesses, rewindFixtureResources, stopFixtureChild, untilFixture } from "../../helpers/fixture-process.js";
 import { writeFile, readdir } from 'node:fs/promises';
 import { readConfig } from "../../../src/config.js";
 import { dispatchArtifactReviewAgents } from "../../../src/acp/dispatcher.js";
@@ -14,6 +14,7 @@ import { openContextControl } from "../../../src/project/context-control.js";
 import { captureProcessIdentity, stopRewindWorker } from "../../../src/context_control/review-process.js";
 import * as reviews from "../../../src/context_control/review-repository.js";
 import type { GraphProcedureMemory } from "../../../src/memory/ast.js";
+import { externalStopCancellationCheckMs } from "../../fixtures/review-worker-timing.mjs";
 import type { Run } from "../../../src/context_control/types.js";
 // Hooks have their own deadline; a test timeout does not bound an exit event.
 async function boundedCleanup<T>(operation:Promise<T>,description:string):Promise<T>{
@@ -41,19 +42,18 @@ test('a mismatched OS start identity never signals a live detached process', {sk
  assert.equal(await alive(child.pid!),false);
 });
 
-for(const {resistant,late,failOnce,orphan=false,launchGate=undefined,submitted=false,nativeDispatch=false,completed=false,failedBeforeProvider=false,lateDescendant=false} of [{resistant:false,late:false,failOnce:false,submitted:true,completed:true,failedBeforeProvider:true},{resistant:false,late:false,failOnce:false,submitted:true,completed:true,lateDescendant:true},{resistant:false,late:false,failOnce:false,submitted:true,completed:true},{resistant:false,late:false,failOnce:true,nativeDispatch:true},{resistant:false,late:false,failOnce:true,submitted:true},{resistant:false,late:false,failOnce:false},{resistant:true,late:false,failOnce:false},{resistant:false,late:true,failOnce:false},{resistant:false,late:false,failOnce:false,orphan:true},{resistant:false,late:false,failOnce:false,launchGate:"before-provider"},{resistant:false,late:false,failOnce:false,launchGate:"after-provider"}])test(`rewind stops the real ACP worker/provider group${failedBeforeProvider?" after Provider construction failure and successful retry":lateDescendant?" with a descendant born after the saved lifecycle snapshot":completed?" after normal completion and exit":nativeDispatch?" through the native dispatcher":submitted?" after voting but before prompt returns":launchGate?` at ${launchGate}`:resistant?' through persisted cancellation recovery':late?' before late claim':failOnce?' after termination failure':orphan?' after forced Windows worker exit':''} and preserves an unrelated reviewer`,{timeout:240000,skip:((failedBeforeProvider||lateDescendant)&&process.platform!=='win32')||(resistant&&process.platform==='win32')||(orphan&&process.platform!=='win32')},async t=>{
+for(const {resistant,late,failOnce,launchGate=undefined,submitted=false,nativeDispatch=false,completed=false} of [{resistant:false,late:false,failOnce:false,submitted:true,completed:true},{resistant:false,late:false,failOnce:true,nativeDispatch:true},{resistant:false,late:false,failOnce:true,submitted:true},{resistant:false,late:false,failOnce:false},{resistant:true,late:false,failOnce:false},{resistant:false,late:true,failOnce:false},{resistant:false,late:false,failOnce:false,launchGate:"before-provider"},{resistant:false,late:false,failOnce:false,launchGate:"after-provider"}])test(`rewind stops the real ACP worker/provider group${completed?" after normal completion and exit":nativeDispatch?" through the native dispatcher":submitted?" after voting but before prompt returns":launchGate?` at ${launchGate}`:resistant?' through persisted cancellation recovery':late?' before late claim':failOnce?' after termination failure':''} and preserves an unrelated reviewer`,{timeout:240000,skip:process.platform==='win32'},async t=>{
  const resources=await rewindFixtureResources(t);
  const {gates,observed}=resources;
  const cleanups:Array<()=>unknown|Promise<unknown>>=[];
  const beforeCleanup=(cleanup:()=>unknown|Promise<unknown>)=>{cleanups.push(cleanup);};
  let dispatch:Promise<number>|undefined,releaseDispatch:(()=>void)|undefined;
  resources.defer(()=>cleanupFixtureResources([...cleanups,async()=>{releaseDispatch?.();if(dispatch)await boundedCleanup(dispatch,"dispatcher cleanup");}]));
- let failCleanupJob=false;
- const cleanupFailure=Error('injected first owned Job probe failure');
- const jobCleanupAttempts:number[]=[];
- const cleanupJob=async(job:string|undefined,i:number)=>{
-  if(failCleanupJob){jobCleanupAttempts.push(i);if(jobCleanupAttempts.length===1)throw cleanupFailure;}
-  if(process.platform==='win32'&&job)await stopFixtureJob(job);
+ let failCleanupProbe=false;
+ const cleanupFailure=Error('injected first owned cleanup probe failure');
+ const cleanupProbeAttempts:number[]=[];
+ const cleanupProbe=async(i:number)=>{
+  if(failCleanupProbe){cleanupProbeAttempts.push(i);if(cleanupProbeAttempts.length===1)throw cleanupFailure;}
  };
  const alive=async(pid:number)=>(await observed.alive(pid))[0];
  const assertProcesses=async(record:any,keys:string[],expected:boolean)=>{
@@ -73,7 +73,6 @@ for(const {resistant,late,failOnce,orphan=false,launchGate=undefined,submitted=f
  for(const name of ['T','independent'])candidates.push(await service.withGraph(async g=>{const s=product.snapshot.steps.find(s=>s.source?.actionId===name)!;await g.enter(start.run.id,s.id);return g.report(start.run.id,s.id,{text:name});}));
  const processes=[];
  let verifiedCleanup=false;
- let failedAttempt:any, failureConsumed=false;
  const launch=async(i:number)=>{
   if(nativeDispatch&&i===0){
    const candidate=candidates[0],config=await readConfig(join(f.root,'config.json'));
@@ -93,9 +92,6 @@ for(const {resistant,late,failOnce,orphan=false,launchGate=undefined,submitted=f
     gates.publish(`stop:${ready}`);
     gates.publish(`release-provider:${ready}`);
     gates.publish(`cleanup-child:${ready}`);
-    const current=await reviews.readArtifactReviewForActor({runsRoot:config.runsRoot,reviewId:reviews.graphReviewHandle(start.run.id,candidate.step.id),roundId:candidate.step.reviewRounds![0].id,actorId:'reviewer'});
-    const job=current.assignment.attempts?.find(a=>a.workerPid===pid&&a.workerIdentity?.started===observed.original(pid)?.started)?.workerJob;
-    if(process.platform==='win32'&&job&&!processes[0]?.retired)await stopFixtureJob(job);
     await untilFixture(async()=>!(await alive(pid)),'native dispatcher original worker exit');
    };
    beforeCleanup(cleanupNative);
@@ -115,54 +111,30 @@ for(const {resistant,late,failOnce,orphan=false,launchGate=undefined,submitted=f
    processes[0]={workerPid,ready,...info,cleanup:cleanupNative};
    return;
   }
-  const failProviderBuild=Boolean(failedBeforeProvider&&i===0&&!failureConsumed);
   const candidate=candidates[i],ready=join(f.directory,`ready-${i}.json`),input=join(f.directory,`worker-${i}.json`);
-  await writeFile(input,JSON.stringify({config:join(f.root,'config.json'),review:reviews.graphReviewHandle(start.run.id,candidate.step.id),round:candidate.step.reviewRounds![0].id,assignment:'reviewer',cliEntrypoint:fileURLToPath(new URL("../../../dist/cli.js",import.meta.url)),workspaceRoot:f.cwd,ready,gates:gates.endpoint,setupApi:!(completed&&!lateDescendant&&!failedBeforeProvider&&i===0),...(failProviderBuild?{failProviderBuild}:{}),...(lateDescendant&&i===0?{lateDescendant}:{}),...(completed&&i===0?{completed:true}:{}),...(submitted&&i===0?{submitted:true}:{}),...(launchGate&&i===0?{launchGate}:{}),...(orphan?{release:join(f.directory,`release-orphans-${i}`)}:{}) ,...(late&&i===0?{claimGate:join(f.directory,'release-claim')}:{})}));
+  // These Workers must stay alive until rewind stops them externally.
+  await writeFile(input,JSON.stringify({cancellationCheckMs:externalStopCancellationCheckMs,config:join(f.root,'config.json'),review:reviews.graphReviewHandle(start.run.id,candidate.step.id),round:candidate.step.reviewRounds![0].id,assignment:'reviewer',cliEntrypoint:fileURLToPath(new URL("../../../dist/cli.js",import.meta.url)),workspaceRoot:f.cwd,ready,gates:gates.endpoint,setupApi:!(completed&&i===0),...(completed&&i===0?{completed:true}:{}),...(submitted&&i===0?{submitted:true}:{}),...(launchGate&&i===0?{launchGate}:{}),...(late&&i===0?{claimGate:join(f.directory,'release-claim')}:{})}));
   const worker=spawn(process.execPath,[fileURLToPath(new URL("../../fixtures/graph-review-worker.mjs",import.meta.url)),input],{detached:true,stdio:['ignore','ignore','pipe'],env:{...process.env,MEMSPHERE_HOME:f.home,...(resistant&&i===0?{REVIEW_TEST_RESISTANT:'yes'}:{})}});
-  let ownedJob:string|undefined;
   let errors='';worker.stderr!.on('data',s=>errors+=s);
   beforeCleanup(async()=>{
    const wasAlive=worker.exitCode===null&&worker.signalCode===null;
    await cleanupFixtureResources([()=>{
-   gates.publish(join(f.directory,`release-orphans-${i}`));
    gates.publish(join(f.directory,'release-claim'));
    gates.publish(`finish-review:${ready}`);
    gates.publish(`release-launch:${ready}`);
    gates.publish(`release-provider:${ready}`);
    gates.publish(`cleanup-child:${ready}`);
-   if(lateDescendant){gates.publish(`release-late:${ready}`);gates.publish(`snapshot-continue:${ready}`);gates.publish(`spawn-late:${ready}`);}
    },()=>stopFixtureChild(worker),async()=>{
-   const current=await reviews.readArtifactReviewForActor({runsRoot:join(f.root,'runs'),reviewId:reviews.graphReviewHandle(start.run.id,candidate.step.id),roundId:candidate.step.reviewRounds![0].id,actorId:'reviewer'});
-   const attempt=current.assignment.attempts?.find(a=>a.workerPid===worker.pid&&observed.original(worker.pid!)?.started===a.workerIdentity?.started);
-   const job=ownedJob??attempt?.workerJob;
-   if(wasAlive||!verifiedCleanup)await cleanupJob(job,i);
+   if(wasAlive||!verifiedCleanup)await cleanupProbe(i);
    }]);
   });
-  if(failProviderBuild){
-   const [code]=await once(worker,'exit');
-   assert.equal(code,0,errors);
-   const common={runsRoot:join(f.root,'runs'),reviewId:reviews.graphReviewHandle(start.run.id,candidate.step.id),roundId:candidate.step.reviewRounds![0].id,actorId:'reviewer'};
-   const failed=await reviews.readArtifactReviewForActor(common);
-   failedAttempt=(await service.snapshot(start.run.id)).reviews.find(r=>r.artifactId===candidate.artifact.id)!.attempts!.at(-1)!;
-   ownedJob=failedAttempt.workerJob;
-   assert.equal(failedAttempt.completion.kind,'failed');
-   assert.ok(failedAttempt.workerJob,failedAttempt.completion.failure?.message??'enrollment proof was saved with claim before Provider preparation');
-   assert.equal(failed.assignment.attempts!.length,1);
-   assert.equal(gates.has(`provider-launched:${ready}`),false);
-   await reviews.retryArtifactReviewAgentAssignment(common);
-   failureConsumed=true;
-   return launch(i);
-  }
   const lifetime=new AbortController();
   worker.once('exit',()=>lifetime.abort(new Error(errors||'Fixture worker exited before readiness')));
   const info=await Promise.race([gates.wait(ready),new Promise((_,reject)=>lifetime.signal.addEventListener('abort',()=>reject(lifetime.signal.reason),{once:true}))]);
-  const own=await reviews.readArtifactReviewForActor({runsRoot:join(f.root,'runs'),reviewId:reviews.graphReviewHandle(start.run.id,candidate.step.id),roundId:candidate.step.reviewRounds![0].id,actorId:'reviewer'});
-  const ownAttempt=own.assignment.attempts?.at(-1);
-  if(ownAttempt?.workerPid===worker.pid)ownedJob=ownAttempt.workerJob;
   processes[i]={workerPid:worker.pid!,worker,exited:once(worker,'exit'),errors:()=>errors,ready,...info};
  };
  // The native dispatcher needs the unrelated assignment already claimed.
- // The teardown fault case needs retired Job 0 registered before live Job 1:
+ // The teardown fault case needs worker 0's cleanup registered before worker 1's:
  // the cleanups container executes in registration order, so its first probe
  // must fail before the second runs. Parallel launch races that registration.
  // Other workers use separate Review records and can reach readiness together.
@@ -172,7 +144,7 @@ for(const {resistant,late,failOnce,orphan=false,launchGate=undefined,submitted=f
   const results=await Promise.allSettled([0,1].map(launch));
   for(const result of results)if(result.status==='rejected')throw result.reason;
  }
- // Both ready barriers are still held: capture all roles in one fresh CIM query.
+ // Both ready barriers are still held: capture all roles in one fresh query.
  await observed.remember(...new Set(processes.flatMap(p=>[p.workerPid,p.providerPid,p.childPid]).filter(Number.isInteger)));
  const old=candidates[0],common={runsRoot:join(f.root,'runs'),reviewId:reviews.graphReviewHandle(start.run.id,old.step.id),roundId:old.step.reviewRounds![0].id,actorId:'reviewer'};
  const draft=await reviews.readArtifactReviewForActor(common);
@@ -181,56 +153,13 @@ for(const {resistant,late,failOnce,orphan=false,launchGate=undefined,submitted=f
  if(submitted){assert.equal(draft.assignment.status,'submitted');assert.ok(submittedReview!.attempts!.at(-1)!.completion);}
  if(completed){
   gates.publish(`finish-review:${processes[0].ready}`);
-  if(lateDescendant){
-   await gates.wait(`snapshot-ready:${processes[0].ready}`);
-   gates.publish(`spawn-late:${processes[0].ready}`);
-   const late=await gates.wait(`late-descendant:${processes[0].ready}`);
-   await observed.remember(late.latePid);
-   processes[0].latePid=late.latePid;
-   await until(async()=>await alive(processes[0].childPid)?undefined:true);
-   const attempt=(await service.snapshot(start.run.id)).reviews.find(r=>r.artifactId===old.artifact.id)!.attempts!.at(-1)!;
-   assert.equal(attempt.workerMembers?.some(member=>member.pid===late.latePid),false,'late descendant is absent from the saved snapshot');
-   gates.publish(`snapshot-continue:${processes[0].ready}`);
-  }
   const [code]=await processes[0].exited;
   assert.equal(code,0,`Reviewer completes the actual ACP session normally: ${processes[0].errors?.()??''}`);
   await until(async()=>await alive(processes[0].providerPid)||await alive(processes[0].childPid)?undefined:true);
   const attempt=(await service.snapshot(start.run.id)).reviews.find(r=>r.artifactId===old.artifact.id)!.attempts!.at(-1)!;
   assert.ok(attempt.workerMembers?.some(member=>member.pid===processes[0].childPid),'descendant identity persisted before Provider stop');
  }
- if(lateDescendant||orphan){
-  // Real ACP startup creates libuv Jobs before the tracked Job. Those outer
-  // kill-on-close Jobs may reap descendants as the Worker/Provider exits.
-  // Do not confuse that valid OS cleanup with a missing rewind rejection.
-  // The native fixture separately guarantees live orphan/late-descendant
-  // preconditions and strictly asserts PROCESS_TERMINATION_PENDING.
-  let pending=false;
-  try {
-   await service.withGraph(g=>{
-    if(orphan)g.stopReviewer=async worker=>{
-     await stopFixtureChild(processes[0].worker);
-     await until(async()=>await alive(worker.pid)?undefined:true);
-     await stopRewindWorker(worker);
-    };
-    return g.rewind(start.run.id,product.step.id,'old reviewer lifecycle must finish');
-   });
-  } catch(error) {
-   assert.equal((error as {code?:string}).code,'PROCESS_TERMINATION_PENDING');pending=true;
-  }
-  if(pending){
-   const saved=await service.snapshot(start.run.id),replacement=saved.run.frames![0].graphFrame.rewinds!.at(-1)!.replacementStepId;
-   assert.ok(saved.run.frames![0].graphFrame.pendingRewind);
-   await assert.rejects(service.withGraph(g=>g.enter(start.run.id,replacement)),{code:'RECOVERY_REQUIRED'});
-   await assert.rejects(service.withGraph(g=>g.report(start.run.id,replacement,{text:'premature'})),{code:'RECOVERY_REQUIRED'});
-   if(lateDescendant)gates.publish(`release-late:${processes[0].ready}`);
-   else gates.publish(join(f.directory,'release-orphans-0'));
-   await until(async()=>await alive(lateDescendant?processes[0].latePid:processes[0].childPid)||await alive(processes[0].providerPid)?undefined:true);
-   await service.withGraph(g=>g.advance(start.run.id));
-  }
-  // Success is safe only after the actual known descendants are gone, even
-  // when the native Job disappeared before the Runner inspected it.
-  await assertProcesses(processes[0],['workerPid','providerPid','childPid',...(lateDescendant?['latePid']:[])],false);
- }else if(completed){
+ if(completed){
   await assert.rejects(service.withGraph(g=>{
    g.stopReviewer=async()=>{throw Error('interrupted before persisted evidence refresh');};
    return g.rewind(start.run.id,product.step.id,'completed product needs revision');
@@ -315,43 +244,19 @@ for(const {resistant,late,failOnce,orphan=false,launchGate=undefined,submitted=f
   const produced=await service.withGraph(g=>g.report(start.run.id,replacement,{text:'replacement product'}));
   assert.equal(produced.artifact.stepId,replacement,'replacement can produce after cleanup');
  }
- if(failedAttempt)assert.deepEqual(snapshot.reviews.find(r=>r.artifactId===old.artifact.id)!.attempts![0],failedAttempt,'failed historical Attempt remains byte-equivalent');
- if(orphan){
-  // A second actual graph rewind starts only after the independent leader has
-  // exited. No descendant snapshot was persisted while that leader was alive.
-  await stopFixtureChild(processes[1].worker);
-  await processes[1].exited;
-  // Absence of recorded Job evidence must fail closed even if libuv has
-  // already reaped the descendants; dead old PIDs are not a complete proof.
-  const review=snapshot.reviews.find(r=>r.artifactId===candidates[1].artifact.id)!;
-  const historical=(await service.stores.review.get({},`${start.run.id}/${review.id}`))!;
-  const oldEvidence=structuredClone(historical.value) as typeof review;
-  delete oldEvidence.attempts!.at(-1)!.workerJob;
-  await service.stores.review.update({},`${start.run.id}/${review.id}`,oldEvidence,{expectedRevision:historical.revision});
-  await assert.rejects(service.withGraph(g=>g.rewind(start.run.id,candidates[1].step.id,'leader already gone')),{code:'PROCESS_IDENTITY_UNAVAILABLE'});
-  const blocked=await service.snapshot(start.run.id);
-  const pending=blocked.run.frames![0].graphFrame.pendingRewind!;
-  assert.ok(pending);
-  const replacement=blocked.run.frames![0].graphFrame.rewinds!.at(-1)!.replacementStepId;
-  await assert.rejects(service.withGraph(g=>g.enter(start.run.id,replacement)),{code:'RECOVERY_REQUIRED'});
-  gates.publish(join(f.directory,'release-orphans-1'));
-  await until(async()=>await alive(processes[1].childPid)||await alive(processes[1].providerPid)?undefined:true);
-  await assert.rejects(service.withGraph(g=>g.advance(start.run.id)),{code:'PROCESS_IDENTITY_UNAVAILABLE'});
-  assert.deepEqual((await service.snapshot(start.run.id)).run.frames![0].graphFrame.pendingRewind,pending,'absence of evidence cannot clear the saved intent');
- }
  verifiedCleanup=true;
- if(failOnce&&submitted&&!completed)await t.test('ACP teardown still cleans the second original execution after the first Job probe rejects',async()=>{
+ if(failOnce&&submitted&&!completed)await t.test('ACP teardown still cleans the second original execution after the first cleanup probe rejects',async()=>{
   // Exercise the actual registered ACP cleanup chain, not just the aggregator.
-  // Fail whichever Job probe runs first; the other cleanup must still be
+  // Fail whichever cleanup probe runs first; the other cleanup must still be
   // attempted and all original worker/provider/child processes must exit.
   const pids=[...new Set(processes.flatMap(p=>[p.workerPid,p.providerPid,p.childPid]).filter(Number.isInteger))];
   const verification=fixtureProcesses();
   verification.rememberSnapshot(...pids.map(pid=>observed.original(pid)!));
-  failCleanupJob=true;verifiedCleanup=false;
+  failCleanupProbe=true;verifiedCleanup=false;
   const includesOriginal=(error:unknown):boolean=>error===cleanupFailure||error instanceof AggregateError&&error.errors.some(includesOriginal);
   await assert.rejects(resources.close(),includesOriginal);
-  assert.equal(jobCleanupAttempts.length,2,'the second owned Job is attempted after the first fails');
-  assert.deepEqual([...jobCleanupAttempts].sort(),[0,1],'both owned Jobs are attempted');
+  assert.equal(cleanupProbeAttempts.length,2,'the second owned cleanup is attempted after the first fails');
+  assert.deepEqual([...cleanupProbeAttempts].sort(),[0,1],'both owned cleanups are attempted');
   await untilFixture(async()=>!(await verification.alive(...pids)).some(Boolean),'all original ACP executions exit after a cleanup probe failure');
  });
 

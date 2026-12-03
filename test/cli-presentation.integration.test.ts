@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { z } from "zod";
-import { publicCommandError } from "../src/commands/cli-errors.js";
+import { invalidCliOptions, publicCommandError } from "../src/commands/cli-errors.js";
 import { cliCommand, renderCommandResult, renderCliError, renderCliResult } from "../src/commands/output.js";
 import { nextAction } from "../src/prompts/cli-output.js";
 
@@ -43,6 +43,20 @@ test("converted errors retain only approved fields in both formats", () => {
     } else {
       assert.match(stderr, /BUSINESS_RECEIPT_SAVE_FAILED/);
       assert.match(stderr, /memsphere --project test run step store retry --run run-123 --step step-123/);
+    }
+  }
+});
+
+test("invalid option diagnostics name every conflicting flag in both locales and formats", () => {
+  // Moved from the Review CLI matrices: each entry keeps its JSON diagnostics,
+  // while the text template is verified once here for every issue shape.
+  for (const [issue, flags] of [["mutually_exclusive", ["--node", "--all"]], ["exactly_one_required", ["--artifact", "--artifact-file"]]] as const) {
+    const failure = publicCommandError(invalidCliOptions(issue, ...flags));
+    for (const locale of ["en", "zh-CN"] as const) for (const format of ["json", "text"] as const) {
+      const stderr = renderCliError(failure, format, locale);
+      assert.match(stderr, /INVALID_ARGUMENT/);
+      for (const flag of flags) assert.ok(stderr.includes(flag), stderr);
+      if (format === "json") assert.deepEqual(JSON.parse(stderr).error.details.diagnostics, [{ code: issue, path: flags }]);
     }
   }
 });

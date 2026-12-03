@@ -12,13 +12,32 @@ export function ciProfile(event, input = "default") {
 
 const systems = ["ubuntu-24.04", "macos-latest", "windows-latest"];
 const portableSuites = ["integration-model-ui", "integration-review-ui", "integration-cli", "integration-memory-and-projects", "integration-runtime-core"];
-const nativeSuites = ["platform-process", "platform-locks", "platform-cli", "platform-rewind", "platform-filesystem", "platform-git", "platform-memory-publication", "platform-upgrade", "platform-context", "platform-artifacts", "platform-models"];
+const osContractSuites = ["platform-process", "platform-locks", "platform-cli", "platform-rewind", "platform-filesystem", "platform-git", "platform-memory-publication"];
 /**
  * One runner has a fixed CPU count, so the system layer is split across runners.
  * Counts follow each platform's relative cost and the account's concurrent-job
  * limits (macOS has the fewest slots); they are not derived from a duration table.
  */
 export const systemShards = { "ubuntu-24.04": 3, "macos-latest": 2, "windows-latest": 4 };
+/**
+ * Test files are organized by business responsibility; CI jobs are grouped by
+ * execution policy (OS, profile, deadline) and sharded by capacity.
+ * - macOS has the scarcest runners and spends most of a small job on setup: its
+ *   OS contracts (default and full) and its portable integration (full only)
+ *   each run as one group; shard counts live in the table below.
+ * - Linux runs all integration in default and full under one deadline, so it is a
+ *   single group, sharded as widely as its former per-responsibility jobs.
+ * Windows keeps its per-responsibility jobs until its shard balance is measured.
+ */
+export const shardedIntegration = {
+  "macos-latest": { platform: 1, "integration-portable": 1 },
+  "ubuntu-24.04": { integration: 14 }
+};
+const defaultIntegration = { "macos-latest": ["platform"], "ubuntu-24.04": ["integration"] };
+const integrationSuites = (os, profile) => shardedIntegration[os]
+  ? Object.keys(shardedIntegration[os]).filter(suite => profile === "full" || defaultIntegration[os].includes(suite))
+  : [...osContractSuites, ...(profile === "full" ? portableSuites : [])];
+const shardCount = (os, suite) => suite === "system" ? systemShards[os] : shardedIntegration[os]?.[suite] ?? 1;
 
 /** The files a matrix row executes: its suite selection, narrowed to its shard. */
 export function rowTests(files, sources, row) {
@@ -31,13 +50,12 @@ export function createCiPlan(profile, files, sources) {
   if (!selectTests(files, sources, "unit").length) throw new Error("No unit tests discovered");
   const unknown = files.filter(file => !isUnitTest(file) && !isModuleTest(file) && !isIntegrationTest(file) && !isSystemTest(file) && !isE2ETest(file));
   if (unknown.length) throw new Error(`Tests need an explicit layer suffix: ${unknown.join(", ")}`);
-  const include = systems.flatMap(os => ["unit", "module", ...(profile === "full" ? ["system", "e2e"] : []), ...nativeSuites, ...(profile === "full" || os === "ubuntu-24.04" ? portableSuites : [])].flatMap(suite => {
+  const include = systems.flatMap(os => ["unit", "module", ...(profile === "full" ? ["system", "e2e"] : []), ...integrationSuites(os, profile)].flatMap(suite => {
     const selected = selectTests(files, sources, suite);
     if (!selected.length) return [];
-    const runsInDefault = ["unit", "module"].includes(suite) || nativeSuites.includes(suite)
-      || (os === "ubuntu-24.04" && portableSuites.includes(suite));
+    const runsInDefault = ["unit", "module"].includes(suite) || osContractSuites.includes(suite) || (defaultIntegration[os] ?? []).includes(suite);
     const layer = ["unit", "module", "system", "e2e"].includes(suite) ? suite : "integration";
-    const count = suite === "system" ? Math.min(systemShards[os], selected.length) : 1;
+    const count = Math.min(shardCount(os, suite), selected.length);
     return Array.from({ length: count }, (_, position) => {
       const row = { os, suite, layer, title: testSuites[suite].title + (count > 1 ? ` ${position + 1}/${count}` : ""),
         shardIndex: position + 1, shardCount: count, timeoutMinutes: runsInDefault ? 5 : 30 };
@@ -50,11 +68,17 @@ export function createCiPlan(profile, files, sources) {
   for (const os of systems) {
     const runsPackagedTests = profile === "full" && os === "windows-latest";
     const expected = files.filter(file => isWindowsPackageSmokeTest(file) ? runsPackagedTests
-      : profile === "full" || (!isSystemTest(file) && !isE2ETest(file) && (os === "ubuntu-24.04" || isUnitTest(file) || isModuleTest(file) || isPlatformTest(file, sources[file])))).sort();
+      : profile === "full" || (!isSystemTest(file) && !isE2ETest(file) && (os === "ubuntu-24.04" || isUnitTest(file) || isModuleTest(file) || isPlatformTest(file)))).sort();
     const assigned = include.filter(row => row.os === os).flatMap(row => rowTests(files, sources, row));
     if (runsPackagedTests) assigned.push(...packagedTests);
     assigned.sort();
-    if (JSON.stringify(assigned) !== JSON.stringify(expected)) throw new Error(`Unassigned or duplicate tests on ${os}`);
+    if (JSON.stringify(assigned) !== JSON.stringify(expected)) {
+      const count = list => list.reduce((counts, file) => counts.set(file, (counts.get(file) ?? 0) + 1), new Map());
+      const got = count(assigned), want = count(expected);
+      const unassigned = [...want.keys()].filter(file => !got.has(file));
+      const duplicate = [...got].filter(([file, n]) => n > (want.get(file) ?? 0)).map(([file]) => file);
+      throw new Error(`Unassigned or duplicate tests on ${os}: unassigned=[${unassigned.join(", ")}] duplicate=[${duplicate.join(", ")}]`);
+    }
   }
   return { include };
 }

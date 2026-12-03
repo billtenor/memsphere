@@ -4,7 +4,7 @@ import { detectIdentity, runnerAgentsSchema } from "../src/runner/identity.js";
 import { taskSchema } from "../src/daemon/tasks.js";
 import { parseWindowsNodeShim } from "../src/runner/queue-command.js";
 import { stripRunnerEnvironment } from "../src/runner/agent-types.js";
-import { supportsClaudeNotifications } from "../src/runner/claude-notifications.js";
+import { isClaudeNotificationPlatform } from "../src/runner/claude-notifications.js";
 import { authorizeClaudeTool, claudeReviewerSession } from "../src/acp/claude-reviewer.js";
 import { acpProviderConfigSchema } from "../src/control-plane/schema.js";
 
@@ -37,6 +37,13 @@ test("identity is the current Agent session and ambiguous or unsafe IDs fail clo
   assert.throws(() => runnerAgentsSchema.parse({ codex: { async_enabled: true } }));
 });
 
+test("blank session variables are not an Agent identity and never mask a conflict", () => {
+  assert.equal(detectIdentity({ CODEX_THREAD_ID: "", TRAECLI_THREAD_ID: "" }), undefined);
+  assert.equal(detectIdentity({ CODEX_THREAD_ID: "  ", CLAUDE_CODE_SESSION_ID: "" }), undefined);
+  assert.deepEqual(detectIdentity({ CODEX_THREAD_ID: "one", TRAECLI_THREAD_ID: " " }), { agentType: "codex", sessionId: "one", id: "codex-one" });
+  assert.throws(() => detectIdentity({ CODEX_THREAD_ID: "one", TRAECLI_THREAD_ID: "two", CLAUDE_CODE_SESSION_ID: "" }), /CONFLICT/);
+});
+
 test("managed processes strip all inherited Runner identity and Claude inbox credentials", () => {
   const env = { CODEX_THREAD_ID: "codex", TRAECLI_THREAD_ID: "traex", CLAUDE_CODE_SESSION_ID: "claude",
     CLAUDE_CODE_MESSAGING_SOCKET: "socket", CLAUDE_CODE_MESSAGING_TOKEN: "token", TERM: "xterm" };
@@ -44,10 +51,10 @@ test("managed processes strip all inherited Runner identity and Claude inbox cre
   assert.deepEqual(env, { TERM: "xterm" });
 });
 
-test("Claude notification support tracks the verified native version and platform", () => {
-  assert.equal(supportsClaudeNotifications("2.1.330 (Claude Code)", "linux"), true);
-  assert.equal(supportsClaudeNotifications("2.1.331 (Claude Code)", "linux"), false);
-  assert.equal(supportsClaudeNotifications("2.1.330", "win32"), false);
+test("Claude local inbox notifications are available on Linux", () => {
+  assert.equal(isClaudeNotificationPlatform("linux"), true);
+  assert.equal(isClaudeNotificationPlatform("win32"), false);
+  assert.equal(isClaudeNotificationPlatform("darwin"), false);
 });
 
 test("Claude Reviewer only permits a one-time literal launcher command in its own session", async () => {

@@ -143,9 +143,8 @@ test("model/data/Store failures keep stdout empty and wire the shared JSON or re
     [["model", "read", "missing.json"], "MODEL_NOT_FOUND"],
     [["data", "read", "missing", "--store", "records"], "NOT_FOUND"],
     [["data", "store", "read", "missing"], "STORE_NOT_FOUND"],
-    [["model", "list", "--unknown-option"], "INVALID_ARGUMENT"],
-    [["data", "list", "--store", "records", "--unknown-option"], "INVALID_ARGUMENT"],
-    [["data", "store", "list", "--unknown-option"], "INVALID_ARGUMENT"]
+    // Unknown options share one Commander parse path; one list command keeps its wiring.
+    [["data", "list", "--store", "records", "--unknown-option"], "INVALID_ARGUMENT"]
   ] as const;
   for (const [index, [args, code]] of cases.entries()) {
     const json = cli(f, [...args], "json");
@@ -325,12 +324,14 @@ for (const command of ["syntax", "artifact-contract-v2", "schema-contract-v2"]) 
         assert.equal(value.status, "ready");
         assert.equal(value.migration, command === "syntax" ? "memory-syntax" : command);
       } else assert.match(checked.stdout, /check/);
-      for (const flags of [[], ["--check", "--write"]]) {
-        const invalid = cli(f, [...args, ...flags], format);
-        assert.notEqual(invalid.status, 0);
-        assert.equal(invalid.stdout, "");
-        for (const field of ["INVALID_ARGUMENT", "exactly_one_required", "--check", "--write"]) assert.ok(invalid.stderr.includes(field), invalid.stderr);
-      }
+    }
+    // Both conflicting mode combinations are exhausted by migrate-command unit
+    // tests; each combination keeps one readable and one JSON error dispatch here.
+    for (const [flags, format] of [[[], undefined], [["--check", "--write"], "json"]] as const) {
+      const invalid = cli(f, [...args, ...flags], format);
+      assert.notEqual(invalid.status, 0);
+      assert.equal(invalid.stdout, "");
+      for (const field of ["INVALID_ARGUMENT", "exactly_one_required", "--check", "--write"]) assert.ok(invalid.stderr.includes(field), invalid.stderr);
     }
     assert.deepEqual(await snapshotTree(f.root), before);
   });
@@ -339,13 +340,13 @@ for (const command of ["syntax", "artifact-contract-v2", "schema-contract-v2"]) 
 test("Skill destination flags identify the conflict before writing", async t => {
   const f = await businessFixture(t, {});
   const before = await snapshotTree(f.root);
-  for (const operation of ["init", "upgrade"]) {
-    for (const format of [undefined, "json"] as const) {
-      const invalid = cli(f, ["skill", operation, "--global", "--directory", f.root], format);
-      assert.notEqual(invalid.status, 0);
-      assert.equal(invalid.stdout, "");
-      for (const field of ["INVALID_ARGUMENT", "mutually_exclusive", "--directory", "--global"]) assert.ok(invalid.stderr.includes(field));
-    }
+  // skill-command unit tests cover the guard for both operations; each operation
+  // keeps its CLI wiring with one of the two error protocols.
+  for (const [operation, format] of [["init", undefined], ["upgrade", "json"]] as const) {
+    const invalid = cli(f, ["skill", operation, "--global", "--directory", f.root], format);
+    assert.notEqual(invalid.status, 0);
+    assert.equal(invalid.stdout, "");
+    for (const field of ["INVALID_ARGUMENT", "mutually_exclusive", "--directory", "--global"]) assert.ok(invalid.stderr.includes(field));
   }
   assert.deepEqual(await snapshotTree(f.root), before);
 });

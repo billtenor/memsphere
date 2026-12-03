@@ -21,8 +21,6 @@ import { getAgentReviewProvider, type AgentReviewProvider } from "./provider.js"
 import { AcpProviderConfigurationError } from "./validation.js";
 import { resolvePromptLocale } from "../prompts/index.js";
 import { assertWindowsPrerequisites } from "../windows-prerequisites.js";
-import { captureProcessIdentity } from "../context_control/review-process.js";
-import { startWindowsReviewJob } from "../context_control/windows-review-job.js";
 
 export type AgentReviewWorkerOptions = {
   signal?: AbortSignal;
@@ -35,7 +33,46 @@ export type AgentReviewWorkerOptions = {
   workspaceRoot?: string;
   providerResolver?: (id: string | undefined) => AgentReviewProvider;
   runSession?: typeof runAgentReviewAcpSession;
+  /** How often a running worker checks that its attempt is still current. */
+  cancellationCheckMs?: number;
 };
+
+/** A Store-confirmed cancellation of this attempt, as opposed to a worker failure. */
+export class ReviewAttemptCancelled extends Error {
+  constructor() { super("review_attempt_cancelled: the attempt is no longer current"); this.name = "ReviewAttemptCancelled"; }
+}
+
+/**
+ * The worker owns its Provider process, so it stops the Provider itself once a
+ * rewind, cancellation or retry makes its attempt stale. Only a Store-confirmed
+ * conflict that is not a completed submission aborts; read errors are checked
+ * again on the next interval.
+ */
+export function watchAttemptCancellation(input: {
+  assertCurrent(): Promise<void>;
+  isSubmitted(): Promise<boolean>;
+  intervalMs: number;
+}): { signal: AbortSignal; stop(): Promise<void> } {
+  const cancellation = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+  let inFlight: Promise<void> = Promise.resolve();
+  const check = async () => {
+    try { await input.assertCurrent(); }
+    catch (error) {
+      if ((error as { code?: string }).code === "REVIEW_CONFLICT" && !(await input.isSubmitted().catch(() => false))) {
+        cancellation.abort(new ReviewAttemptCancelled());
+        return;
+      }
+    }
+    schedule();
+  };
+  const schedule = () => { if (!stopped) timer = setTimeout(() => { inFlight = check(); }, input.intervalMs); };
+  schedule();
+  // Stopping also waits for a check already reading the Store, so a returning
+  // worker leaves no open Store file behind (Windows cannot remove it otherwise).
+  return { signal: cancellation.signal, stop: async () => { stopped = true; clearTimeout(timer); await inFlight; } };
+}
 
 export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOptions): Promise<void> {
   options.signal?.throwIfAborted();
@@ -46,24 +83,12 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
   const cliEntrypoint = requiredOption(options.cliEntrypoint, "--cli-entrypoint");
   const config = await readConfig(requiredOption(options.config, "--config"));
   options.signal?.throwIfAborted();
-  let workerJob: string | undefined;
-  let enrollmentFailure: unknown;
-  if (process.platform === "win32" && isModelReviewHandle(reviewId)) {
-    try {
-      const identity = await captureProcessIdentity(process.pid);
-      if (!identity) throw new Error("Worker creation identity unavailable");
-      workerJob = await startWindowsReviewJob(identity);
-    } catch (error) { enrollmentFailure = error; }
-  }
   const claimed = await claimArtifactReviewAgentAssignment({
     runsRoot: config.runsRoot,
     reviewId,
     roundId,
     actorId: assignmentId,
-    // Failed enrollment has not run provider preparation or spawned a Provider.
-    // No uncontained Reviewer is allowed to continue after this failure.
-    workerPid: enrollmentFailure ? undefined : process.pid,
-    ...(workerJob ? { workerJob } : {})
+    workerPid: process.pid
   });
   if (!claimed) return;
 
@@ -92,9 +117,23 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
   });
   activity.recordLifecycle("running", "Agent worker started");
   let cliRuntime: Awaited<ReturnType<typeof createAgentReviewCliRuntime>> | undefined;
+  const isSubmitted = async () => {
+    const current = await readArtifactReviewForActor({
+      runsRoot: config.runsRoot,
+      reviewId,
+      roundId,
+      actorId
+    });
+    return current.assignment.status === "submitted";
+  };
+  const cancellation = watchAttemptCancellation({
+    assertCurrent: () => assertArtifactReviewAgentAttemptRunning(common),
+    isSubmitted,
+    intervalMs: options.cancellationCheckMs ?? 2_000
+  });
+  const sessionSignal = options.signal ? AbortSignal.any([options.signal, cancellation.signal]) : cancellation.signal;
   try {
     options.signal?.throwIfAborted();
-    if (enrollmentFailure) throw enrollmentFailure;
     if (config.project?.store?.type === "embedded") {
       const canonical = await resolveWorkspaceIdentity(config.memoryRoot);
       const caller = await resolveWorkspaceIdentity(callerDirectory);
@@ -140,7 +179,7 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
     });
     const result = await (options.runSession ?? runAgentReviewAcpSession)({
       launch,
-      signal: options.signal,
+      signal: sessionSignal,
       assertLaunchValid: () => assertArtifactReviewAgentAttemptRunning(common),
       onBeforeStop: providerPid => recordArtifactReviewAgentProcesses({ ...common, workerPid: process.pid, providerPid }),
       prompt: `${prompt}\n\n${claimed.run.language === "en"
@@ -151,15 +190,7 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
         claimed.assignment.nodeTree ? "artifact-review-v3" : claimed.attempt.promptVersion ?? launch.promptVersion
       ),
       workspaceRoot,
-      isSubmitted: async () => {
-        const current = await readArtifactReviewForActor({
-          runsRoot: config.runsRoot,
-          reviewId,
-          roundId,
-          actorId
-        });
-        return current.assignment.status === "submitted";
-      },
+      isSubmitted,
       onSession: async (metadata) => {
         await recordArtifactReviewAgentSession({ ...common, ...metadata });
         activity.recordLifecycle("connected", "ACP session connected");
@@ -170,6 +201,11 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
     activity.recordLifecycle(result.stopReason === "submitted" ? "submitted" : "stopped", "Agent review stopped");
     await recordArtifactReviewAgentStop({ ...common, stopReason: result.stopReason });
   } catch (error) {
+    if (cancellation.signal.aborted) {
+      // The attempt was already cancelled in the Store; there is nothing to fail.
+      activity.recordLifecycle("stopped", "Agent review stopped: the attempt is no longer current");
+      return;
+    }
     const failure = classifyAgentFailure(error);
     activity.recordLifecycle("failed", `Agent review failed: ${failure.code}`);
     await failArtifactReviewAgentAssignment({
@@ -178,6 +214,7 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
       stopReason: "worker_error"
     });
   } finally {
+    await cancellation.stop();
     await cliRuntime?.cleanup().catch(() => undefined);
     if (attemptDirectory) {
       try { await rm(attemptDirectory,{recursive:true,force:true}); }
@@ -237,4 +274,3 @@ function requiredOption(value: string | undefined, name: string): string {
   if (!normalized) throw new Error(`${name} is required`);
   return normalized;
 }
-import { isModelReviewHandle } from "../context_control/exploration-review.js";

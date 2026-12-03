@@ -7,7 +7,6 @@ import { z } from "zod";
 import { failure } from "../context_control/errors.js";
 import { safeDetectionEnvironment } from "../acp/detection.js";
 
-export const claudeNotificationVersion = "2.1.330";
 export const claudeInboxSchema = z.object({
   path: z.string().min(1),
   device: z.string().regex(/^\d+$/),
@@ -25,8 +24,8 @@ const rosterSchema = z.array(z.object({
   startedAt: z.number().int().positive()
 }));
 
-export function supportsClaudeNotifications(version?: string, platform = process.platform): boolean {
-  return platform === "linux" && (version === claudeNotificationVersion || version === `${claudeNotificationVersion} (Claude Code)`);
+export function isClaudeNotificationPlatform(platform = process.platform): boolean {
+  return platform === "linux";
 }
 
 export class ClaudeNotificationError extends Error {
@@ -83,9 +82,9 @@ async function socketIdentity(path: string, pid: number) {
   return { device: String(stat.dev), inode: String(stat.ino) };
 }
 
-export async function captureClaudeInbox(input: { command: string; version?: string; cwd: string; sessionId: string }, env = process.env): Promise<ClaudeInbox> {
-  if (!supportsClaudeNotifications(input.version)) {
-    throw failure("UNSUPPORTED_CAPABILITY", `Claude Code asynchronous reviews require verified Linux CLI ${claudeNotificationVersion}; disable asynchronous execution to wait synchronously`);
+export async function captureClaudeInbox(input: { command: string; cwd: string; sessionId: string }, env = process.env): Promise<ClaudeInbox> {
+  if (!isClaudeNotificationPlatform()) {
+    throw failure("UNSUPPORTED_CAPABILITY", "Claude Code asynchronous reviews require Linux; disable asynchronous execution to wait synchronously");
   }
   const path = env.CLAUDE_CODE_MESSAGING_SOCKET;
   if (!path) throw failure("UNSUPPORTED_CAPABILITY", "The current Claude Code session has no inbox; disable asynchronous execution to wait synchronously");
@@ -134,13 +133,13 @@ function writeInbox(path: string, message: string, signal: AbortSignal): Promise
 }
 
 export async function sendClaudeNotification(input: { command: string; sessionId: string; inbox: ClaudeInbox; cwd: string; message: string; signal: AbortSignal }): Promise<void> {
+  if (!isClaudeNotificationPlatform()) {
+    throw new ClaudeNotificationError("claude_send_not_written", "Claude Code asynchronous notifications require Linux");
+  }
   const signal = AbortSignal.any([input.signal, AbortSignal.timeout(5000)]);
   const { inbox } = input;
-  let check = "CLI version";
+  let check = "local session list";
   try {
-    const version = await runClaudeCommand(input.command, ["--version"], input.cwd, inbox.configDir, signal);
-    if (!supportsClaudeNotifications(version.trim())) throw new ClaudeInboxCheckError("version is not verified for notifications");
-    check = "local session list";
     const current = selectSession(await readRoster(input.command, input.cwd, inbox.configDir, signal), input.sessionId);
     check = "inbox identity";
     const identity = await socketIdentity(inbox.path, current.pid);

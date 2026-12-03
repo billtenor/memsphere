@@ -1,4 +1,3 @@
-// @integration-platform: native — verifies real filesystem, process or build-adapter behavior.
 
 
 

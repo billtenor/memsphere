@@ -11,6 +11,7 @@ import { definitionHash } from "./model-assets.js";
 import { Records } from "./records.js";
 import type { ContextControl } from "./service.js";
 import type { Artifact, External, Ref, Review, ReviewRound, Run, Step } from "./types.js";
+import { tracksProcessIdentity } from "./review-process.js";
 
 const prefix = "exploration-review-";
 export const explorationReviewHandle = (run: string, review: string) => `${prefix}${run}__${review}`;
@@ -174,6 +175,7 @@ export class ExplorationReviews {
 
   async recordProcesses(runId: string, recordId: string, input: { roundId: string; actorId: string; attemptId: string; workerPid: number; providerPid?: number }) {
     const workers = this.service.runtime.workers;
+    if (!tracksProcessIdentity(workers.platform)) return;
     await this.mutate(runId, recordId, input.roundId, input.actorId, async value => {
       const attempt = value.attempts?.at(-1);
       if (attempt?.id !== input.attemptId || !attempt.workerIdentity || attempt.workerPid !== input.workerPid || workers.pid !== input.workerPid)

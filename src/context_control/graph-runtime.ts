@@ -28,7 +28,7 @@ import { deriveOutputs } from "./outputs.js";
 import { assertContextControlRecord } from "./invariants.js";
 import { collectMemberTriggerIds, collectReplayReady, effectiveStep, mergeArrivals, planRewind, requireEffectiveStep, triggerArrivals } from "./graph-rewind.js";
 import { systemContextRuntime, type ContextRuntime } from "./runtime.js";
-import type { stopRewindWorker } from "./review-process.js";
+import { tracksProcessIdentity, type stopRewindWorker } from "./review-process.js";
 import { graphEvidence, supplementalDependencies } from "./graph-evidence.js";
 
 const newId = (kind: string) => `${kind}-${randomUUID()}`;
@@ -178,6 +178,7 @@ export class GraphRuntime {
     return result;
   }
   async recordReviewProcesses(runId: string, stepId: string, roundId: string, actorId: string, attemptId: string, workerPid: number, providerPid?: number) {
+    if (!tracksProcessIdentity(this.runtime.workers.platform)) return;
     const run = (await this.run(runId)).value;
     const step = (await this.step(run, stepId)).value;
     if (!step.reviewRounds?.some(round => round.id === roundId)) throw failure("NOT_FOUND", "Review Round not found");
@@ -554,14 +555,14 @@ export class GraphRuntime {
     for (const review of snapshot.reviews) {
       const artifact = snapshot.artifacts.find(a => a.id === review.artifactId);
       // A saved vote/completion is not proof that the OS process has exited.
-      for (const attempt of review.attempts ?? []) {
+      // Without tracked identities (Windows) cancelled workers stop themselves.
+      for (const attempt of tracksProcessIdentity(this.runtime.workers.platform) ? review.attempts ?? [] : []) {
         if (!artifact || !plan.affectedStepIds.includes(artifact.stepId) || !attempt.workerPid) continue;
         const identity = attempt.workerIdentity;
-        if (attempt.workerJob) { workers.push({ reviewId: review.id, attemptId: attempt.id, pid: attempt.workerPid, identity, job: attempt.workerJob }); continue; }
         const observed = await this.runtime.workers.captureGroup(identity?.group ?? attempt.workerPid);
         const current = observed.find(member => member.pid === attempt.workerPid);
         const members = identity && current && isDeepStrictEqual(identity, current) ? [...(attempt.workerMembers ?? []), ...observed] : attempt.workerMembers;
-        workers.push({ reviewId: review.id, attemptId: attempt.id, pid: attempt.workerPid, ...(identity ? { identity } : {}), ...(members ? { members } : {}), ...(attempt.workerJob ? { job: attempt.workerJob } : {}) });
+        workers.push({ reviewId: review.id, attemptId: attempt.id, pid: attempt.workerPid, ...(identity ? { identity } : {}), ...(members ? { members } : {}) });
       }
     }
     frame.rewinds = [...(frame.rewinds ?? []), event]; frame.joins = plan.joins;
@@ -593,6 +594,7 @@ export class GraphRuntime {
   private async recoverRewind(runId: string) {
     const row = await this.run(runId), intent = this.frame(row.value).pendingRewind;
     if (!intent) return;
+    const tracked = tracksProcessIdentity(this.runtime.workers.platform);
     // A claim can finish after the initial multi-store snapshot. Discover its live
     // worker again before cancellation, and save its identity before signalling.
     const snapshot = await this.snapshotValue(runId);
@@ -601,14 +603,13 @@ export class GraphRuntime {
     for (const review of snapshot.reviews) {
       const artifact = snapshot.artifacts.find(a => a.id === review.artifactId);
       if (!artifact || !affected.has(artifact.stepId)) continue;
-      for (const attempt of review.attempts ?? []) {
+      for (const attempt of tracked ? review.attempts ?? [] : []) {
         if (!attempt.workerPid || intent.workers.some(w => w.reviewId === review.id && w.attemptId === attempt.id)) continue;
         const identity = attempt.workerIdentity;
-        if (attempt.workerJob) { missing.push({reviewId:review.id,attemptId:attempt.id,pid:attempt.workerPid,identity,job:attempt.workerJob}); continue; }
         const observed = await this.runtime.workers.captureGroup(identity?.group ?? attempt.workerPid);
         const current = observed.find(member => member.pid === attempt.workerPid);
-        if (this.runtime.workers.platform !== "win32" && !current && !observed.length) continue;
-        missing.push({reviewId:review.id,attemptId:attempt.id,pid:attempt.workerPid,...(attempt.workerJob?{job:attempt.workerJob}:{}),...(identity?{identity}:{}),...(identity && current && isDeepStrictEqual(identity,current)?{members:observed}:attempt.workerMembers?{members:attempt.workerMembers}:{})});
+        if (!current && !observed.length) continue;
+        missing.push({reviewId:review.id,attemptId:attempt.id,pid:attempt.workerPid,...(identity?{identity}:{}),...(identity && current && isDeepStrictEqual(identity,current)?{members:observed}:attempt.workerMembers?{members:attempt.workerMembers}:{})});
       }
     }
     if (missing.length) {
@@ -618,10 +619,12 @@ export class GraphRuntime {
       intent.workers.push(...missing);
     }
     await this.cancelSupersededReviews(runId);
-    for (const worker of intent.workers) {
+    // Intents saved by an earlier Windows version may still list workers; on an
+    // untracked platform the cancelled workers stop themselves.
+    for (const worker of tracked ? intent.workers : []) {
       const review = (await this.records.require<Review>("review", runId, worker.reviewId)).value;
       const attempt = review.attempts?.find(attempt => attempt.id === worker.attemptId);
-      if (!attempt || !isDeepStrictEqual(attempt.workerIdentity, worker.identity) || attempt.workerJob !== worker.job) throw failure("REVIEW_CONFLICT", "Cancelled worker identity changed");
+      if (!attempt || !isDeepStrictEqual(attempt.workerIdentity, worker.identity)) throw failure("REVIEW_CONFLICT", "Cancelled worker identity changed");
       // The worker may save its shutdown snapshot after rewind's initial read.
       // Persist the new evidence before using it; status can then recover even
       // when the leader exited between those two writes.

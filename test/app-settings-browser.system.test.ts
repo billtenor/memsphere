@@ -3,6 +3,7 @@ import { join } from "node:path";
 import {removeBusinessStore} from "../src/project/business-stores.js";
 import assert from "node:assert/strict";
 import nodeTest, {type TestContext, type TestOptions} from "node:test";
+import type { Locator, Page } from "playwright";
 import { browserScope as sharedBrowserScope } from "./helpers/browser.js";
 import { appSettingsServer, emptyAppSettingsServer } from "./helpers/app-settings.js";
 import { readAppSettings } from "../src/app/settings.js";
@@ -43,6 +44,20 @@ async function customPage(t: import("node:test").TestContext) {
     await page.getByText("App 自定义分组", {exact:true}).waitFor();
     return {...fixture, page, errors};
 }
+
+// The product deadlines (View Package import/apply 10s, history restoration 5s)
+// are setTimeout calls inside the page, so these UI tests advance the page clock
+// instead of waiting for them in real time. Each round gives the page a short real slice to register its
+// timer, then jumps the fake clock; a late registration only falls back to the
+// original real-time bound, it never changes the asserted outcome.
+async function advanceClockUntilVisible(page:Page,locator:Locator,{stepMs=1000,rounds=30,timeout=18000}={}){
+ for(let round=0;round<rounds;round++){
+  if(await locator.waitFor({timeout:200}).then(()=>true,()=>false))return;
+  await page.clock.fastForward(stepMs);
+ }
+ await locator.waitFor({timeout});
+}
+
 test("dirty App navigation cancellation preserves the mounted draft across menu and history", async t => {
     const {page} = await customPage(t);
     await page.getByLabel("名称", {exact:true}).fill("B");
@@ -129,8 +144,9 @@ test("schema-only App uses the same public form and survives real save and refre
 
 for(const fault of ["hang-import","hang-apply","bad-root"] as const)test(`settings ${fault} stays bounded and offers explicit generic recovery`,async t=>{
  const {origin,project}=await appSettingsServer(t,"127.0.0.1",fault);const browser=await browserScope();t.after(()=>browser.close());const page=await browser.newPage();
+ await page.clock.install();
  await page.goto(`${origin}/projects/test-project/settings/apps?app=example.app`);
- await page.getByRole("button",{name:"使用通用配置",exact:true}).waitFor({timeout:18000});
+ await advanceClockUntilVisible(page,page.getByRole("button",{name:"使用通用配置",exact:true}));
  assert.equal((await readAppSettings(project,"example.app")).config.name,"A");
  await page.getByRole("button",{name:"使用通用配置",exact:true}).click();await page.getByLabel("name",{exact:true}).fill("Recovered");await page.getByRole("button",{name:"保存配置",exact:true}).click();await page.getByText(/配置已保存。/).waitFor();assert.equal((await readAppSettings(project,"example.app")).config.name,"Recovered");
 });
@@ -147,18 +163,19 @@ test("a missing matching Store explains preparation without changing the saved t
  const {origin,project,f}=await appSettingsServer(t,"127.0.0.1",true);await removeBusinessStore({},f.root,"first");await removeBusinessStore({},f.root,"second");const browser=await browserScope();t.after(()=>browser.close());const page=await browser.newPage();await page.goto(`${origin}/projects/test-project/settings/apps?app=example.app`);await page.getByText(/请先在当前 Project 登记符合所需模型和类型的 Store/).waitFor();assert.equal(await page.getByLabel("记录 Store",{exact:true}).isDisabled(),true);await page.getByText("用途：records · 模型：record.json · 类型：ValueStore",{exact:true}).waitFor();assert.equal((await readAppSettings(project,"example.app")).config.store,"first");
 });
 
-for (const action of ["validate", "save"] as const) test(`real HTTP ${action} locks public controls and SDK until the response is released`,async t=>{
-    const {page,origin}=await customPage(t);
+// Validate shares the same busy state and form/SDK locking; its in-flight lock is
+// covered by app-settings-controller.unit "validate in flight rejects editing...".
+test("real HTTP save locks public controls and SDK until the response is released",async t=>{
+    const {page}=await customPage(t);
     await page.getByLabel("名称",{exact:true}).fill("Busy");
     const {gate,handshake,arrived,release,fail}=httpGate(t);
-    const suffix=action==="validate"?"/validate":"";
-    await page.route(`**/api/projects/test-project/settings/apps/example.app${suffix}`,async route=>{
-        if(route.request().method()!==(action==="save"?"PUT":"POST")){await route.continue();return;}
+    await page.route("**/api/projects/test-project/settings/apps/example.app",async route=>{
+        if(route.request().method()!=="PUT"){await route.continue();return;}
         try { const response=await route.fetch({timeout:10000});arrived();await gate;await route.fulfill({response}); }
         catch(error){fail(error);await route.abort().catch(()=>{});}
     });
     try {
-    await page.getByRole("button",{name:action==="save"?"保存配置":"校验",exact:true}).click();
+    await page.getByRole("button",{name:"保存配置",exact:true}).click();
     await handshake;
     assert.equal(await page.getByLabel("名称",{exact:true}).isDisabled(),true);
     const codes=await page.evaluate(async()=>{
@@ -229,8 +246,9 @@ test("late options from a disposed presentation cannot overwrite the new form",a
 
 test("a timed-out apply released after generic recovery cannot register into the new presentation",async t=>{
     const {origin}=await appSettingsServer(t,"127.0.0.1","late-apply");const browser=await browserScope();t.after(()=>browser.close());const page=await browser.newPage();
+    await page.clock.install();
     await page.goto(`${origin}/projects/test-project/settings/apps?app=example.app`);
-    await page.getByRole("button",{name:"使用通用配置",exact:true}).waitFor({timeout:18000});
+    await advanceClockUntilVisible(page,page.getByRole("button",{name:"使用通用配置",exact:true}));
     await page.getByRole("button",{name:"使用通用配置",exact:true}).click();
     await page.getByLabel("name",{exact:true}).fill("New context");
     await page.evaluate(()=>(globalThis as any).__releaseSettingsApply());
@@ -263,23 +281,26 @@ test("validation preserves a confirmed pending restart until an actual View serv
     const after=await (await fetch(`${next}/api/projects/test-project/settings/apps/example.app`)).json() as any;assert.equal(after.runtime.state,"unknown");
 });
 
-for (const custom of [false,true]) test(`${custom?"custom":"generic"} Store field applies Schema readOnly after configKey resolution`, {timeout:60000}, async t=>{
-    const {origin,project}=await appSettingsServer(t,"127.0.0.1",custom,"zh-CN",{readOnly:true});
+// Generic and custom forms render Store fields through the same settings form;
+// the custom descriptor additionally omits required, so it is the stronger case.
+// Constraint lookup by the resolved configKey: app-settings-schema.unit.
+test("custom Store field applies Schema readOnly after configKey resolution", {timeout:60000}, async t=>{
+    const {origin,project}=await appSettingsServer(t,"127.0.0.1",true,"zh-CN",{readOnly:true});
     const browser=await browserScope();t.after(()=>browser.close());const page=await browser.newPage();
     await page.goto(`${origin}/projects/test-project/settings/apps?app=example.app`);
-    const store=page.getByLabel(custom?"记录 Store":"records",{exact:true});
+    const store=page.getByLabel("记录 Store",{exact:true});
     await store.locator("option",{hasText:"second"}).waitFor({state:"attached",timeout:10000});
     assert.equal(await store.isDisabled(),true);
     assert.equal(await store.inputValue(),"0");
-    await page.getByLabel(custom?"名称":"name",{exact:true}).fill("Other edit");
+    await page.getByLabel("名称",{exact:true}).fill("Other edit");
     await page.getByRole("button",{name:"保存配置",exact:true}).click();await page.getByText(/配置已保存。/).waitFor({timeout:10000});
     assert.equal((await readAppSettings(project,"example.app")).config.store,"first");
 });
-for (const custom of [false,true]) test(`${custom?"custom":"generic"} Store field applies required and enum from its resolved configKey`, {timeout:60000}, async t=>{
-    const {origin}=await appSettingsServer(t,"127.0.0.1",custom,"zh-CN",{enum:["first"]});
+test("custom Store field applies required and enum from its resolved configKey", {timeout:60000}, async t=>{
+    const {origin}=await appSettingsServer(t,"127.0.0.1",true,"zh-CN",{enum:["first"]});
     const browser=await browserScope();t.after(()=>browser.close());const page=await browser.newPage();
     await page.goto(`${origin}/projects/test-project/settings/apps?app=example.app`);
-    const store=page.getByLabel(custom?"记录 Store":"records",{exact:true});
+    const store=page.getByLabel("记录 Store",{exact:true});
     await page.getByText("用途：records · 模型：record.json · 类型：ValueStore",{exact:true}).waitFor({timeout:10000});
     assert.equal(await store.isDisabled(),false);
     assert.equal(await store.getAttribute("required"),"");
@@ -324,22 +345,17 @@ test("App settings can be edited, reached by Tab and saved with Enter",async t=>
     assert.equal((await readAppSettings(project,"example.app")).config.name,"Keyboard saved");
 });
 
-test("full JSON cannot replace a readOnly descendant but can save other fields",async t=>{
-    const {origin,project}=await appSettingsServer(t,"127.0.0.1",false,"zh-CN",{readOnly:true});
-    const browser=await browserScope();t.after(()=>browser.close());const page=await browser.newPage();
-    await page.goto(`${origin}/projects/test-project/settings/apps?app=example.app`);
-    await page.getByRole("button",{name:"编辑完整 JSON",exact:true}).click();
-    const editor=page.getByLabel("完整配置（JSON）",{exact:true});await editor.waitFor();
-    const initial=await readAppSettings(project,"example.app");
-    await editor.fill(JSON.stringify({...initial.config,store:"second",name:"B"}));
-    assert.equal(await page.getByRole("button",{name:"保存配置",exact:true}).isDisabled(),true);
-    assert.equal((await readAppSettings(project,"example.app")).config.store,"first");
-    await editor.fill(JSON.stringify({...initial.config,name:"B"}));
-    await page.getByRole("button",{name:"保存配置",exact:true}).click();await page.getByText(/配置已保存。/).waitFor();
-    const saved=await readAppSettings(project,"example.app");assert.equal(saved.config.store,"first");assert.equal(saved.config.name,"B");
-});
-for(const kind of ["array-fields","tuple-fields"] as const)test(`${kind} public controls preserve items readOnly, required and enum`,async t=>{
-    const {origin,project}=await appSettingsServer(t,"127.0.0.1",kind);
+// Full JSON replacement of a readOnly descendant: app-settings-controller.unit
+// "setText protects readOnly descendants at []" and "root and ancestor replacement
+// can preserve readOnly values while editing siblings"; the editor's disabled save
+// for a text error is exercised by the typed-fields test, and the HTTP guard by
+// app-settings-http.system "App settings PUT rejects readOnly changes".
+
+// Homogeneous items resolve through the same lookup (app-settings-schema.unit
+// "homogeneous array items ...") and the same item readOnly guard
+// (app-settings-controller.unit "homogeneous item readOnly survives ...").
+test("tuple-fields public controls preserve items readOnly, required and enum",async t=>{
+    const {origin,project}=await appSettingsServer(t,"127.0.0.1","tuple-fields");
     const browser=await browserScope();t.after(()=>browser.close());const page=await browser.newPage();
     await page.goto(`${origin}/projects/test-project/settings/apps?app=example.app`);
     const name=page.getByLabel("数组名称",{exact:true});await name.waitFor();
@@ -387,7 +403,8 @@ test("reload preserves actual route history for dirty Back and Forward cancellat
 test("a missing history restoration event fails finitely and retains the current route and draft",async t=>{
     const {page,detailUrl,index}=await historyPage(t);await page.getByLabel("名称",{exact:true}).fill("Keep draft");
     await page.evaluate(()=>{const go=history.go.bind(history);(globalThis as any).__restoreNativeGo=go;history.go=(delta=0)=>{if(delta!==1)go(delta);};});
-    await page.goBack();await page.locator("[data-view-navigation-error]").getByText(/History navigation could not be restored/).waitFor({timeout:8000});
+    await page.clock.install();
+    await page.goBack();await advanceClockUntilVisible(page,page.locator("[data-view-navigation-error]").getByText(/History navigation could not be restored/),{timeout:8000});
     assert.equal(page.url(),detailUrl);assert.equal(await page.evaluate(()=>history.state.memsphereViewIndex),index);assert.equal(await page.getByLabel("名称",{exact:true}).inputValue(),"Keep draft");
     await page.evaluate(()=>history.go=(globalThis as any).__restoreNativeGo);
     await page.getByRole("button",{name:"所有 App",exact:true}).click();await page.getByRole("button",{name:"继续编辑",exact:true}).last().click();
@@ -404,20 +421,22 @@ async function leavingPage(t:TestContext) {
     await page.getByLabel("偏好 JSON",{exact:true}).click();
     return {...fixture,page};
 }
-for(const mode of ["invalid","format-only"] as const)test(`${mode} JSON Project switch cancels intact and discards once with cleanup`,async t=>{
+// Formatting-only JSON is dirty too (app-settings-controller.unit "invalid and
+// formatting-only JSON stay dirty"); the leave guards below do not depend on
+// which kind of dirty input triggered them, so invalid JSON represents both.
+test("invalid JSON Project switch cancels intact and discards once with cleanup",async t=>{
     const {page,project,secondary}=await leavingPage(t);
-    const editor=page.getByLabel("偏好 JSON",{exact:true}),original=await editor.inputValue();
-    const raw=mode==="invalid"?'{"color":':JSON.stringify(JSON.parse(original));assert.notEqual(raw,original);
+    const editor=page.getByLabel("偏好 JSON",{exact:true});
+    const raw='{"color":';
     await editor.fill(raw);const url=page.url();
     assert.equal(await page.evaluate(()=>(globalThis as any).__appSettingsContext.getState().dirty),true);
-    if(mode==="invalid")await page.locator("[data-request-errors]").waitFor();
-    else assert.deepEqual(await page.evaluate(()=>(globalThis as any).__appSettingsContext.getState().draft.prefs),{color:"blue"});
+    await page.locator("[data-request-errors]").waitFor();
     const nativeDialogs:string[]=[];page.on("dialog",async dialog=>{nativeDialogs.push(dialog.type());await dialog.accept();});
     await page.evaluate(()=>{localStorage.removeItem("settings-disposed");(globalThis as any).__appSettingsContext.signal.addEventListener("abort",()=>localStorage.setItem("settings-disposed","yes"),{once:true});});
     const choose=async()=>{if(await page.locator("#view-shell-project-trigger").getAttribute("aria-expanded")!=="true")await page.locator("#view-shell-project-trigger").click();await page.getByRole("menuitem",{name:"second-project",exact:true}).click();};
     await choose();await page.getByRole("button",{name:"继续编辑",exact:true}).last().click();
     assert.equal(page.url(),url);assert.equal(await editor.inputValue(),raw);
-    assert.equal(await page.locator("[data-request-errors]").count(),mode==="invalid"?1:0);
+    assert.equal(await page.locator("[data-request-errors]").count(),1);
     assert.equal(await page.evaluate(()=>localStorage.getItem("settings-disposed")),null);
     await choose();await page.getByRole("button",{name:"放弃并离开",exact:true}).last().click();
     await page.waitForURL("**/projects/second-project/settings/apps");await page.getByRole("heading",{name:"App 配置",exact:true,level:2}).waitFor();
@@ -432,14 +451,20 @@ for(const mode of ["invalid","format-only"] as const)test(`${mode} JSON Project 
     assert.equal(await page.getByRole("dialog").count(),0);assert.deepEqual(nativeDialogs,[]);
 });
 
-for(const mode of ["invalid","format-only"] as const)test(`${mode} JSON native reload cancellation retains raw input and confirmation discards it`,async t=>{
+test("invalid JSON native reload cancellation retains raw input and confirmation discards it",async t=>{
     const {page,project}=await leavingPage(t);const editor=page.getByLabel("偏好 JSON",{exact:true}),original=await editor.inputValue();
-    const raw=mode==="invalid"?'{"color":':JSON.stringify(JSON.parse(original));await editor.fill(raw);const url=page.url();
+    const raw='{"color":';await editor.fill(raw);const url=page.url();
+    // A dismissed beforeunload cancels the navigation, so reload() never settles by
+    // itself; bound it and prove the original document survived instead of waiting
+    // for the 15s navigation timeout.
+    await page.evaluate(()=>{(globalThis as any).__beforeReload=true;});
     const first=page.waitForEvent("dialog",{timeout:10000});
-    const cancelled=page.reload().then(()=>null,error=>error);
-    const dialog=await first;assert.equal(dialog.type(),"beforeunload");await dialog.dismiss();await cancelled;
+    const cancelled=page.reload({timeout:2000}).then(()=>null,error=>error);
+    const dialog=await first;assert.equal(dialog.type(),"beforeunload");await dialog.dismiss();
+    assert.ok(await cancelled,"a dismissed reload does not complete");
+    assert.equal(await page.evaluate(()=>(globalThis as any).__beforeReload),true,"the original document was not replaced");
     assert.equal(page.url(),url);assert.equal(await editor.inputValue(),raw);
-    assert.equal(await page.locator("[data-request-errors]").count(),mode==="invalid"?1:0);
+    assert.equal(await page.locator("[data-request-errors]").count(),1);
     const second=page.waitForEvent("dialog",{timeout:10000});const accepted=page.reload();
     const confirm=await second;assert.equal(confirm.type(),"beforeunload");await confirm.accept();await accepted;
     await page.getByLabel("偏好 JSON",{exact:true}).waitFor();assert.equal(await page.getByLabel("偏好 JSON",{exact:true}).inputValue(),original);
@@ -449,15 +474,15 @@ for(const mode of ["invalid","format-only"] as const)test(`${mode} JSON native r
     const closed=page.waitForEvent("close",{timeout:10000});await page.close({runBeforeUnload:true});await closed;assert.equal(cleanDialogs,0);
 });
 
-for(const mode of ["invalid","format-only"] as const)test(`${mode} native close cancellation preserves raw JSON; accepting closes without saving`,async t=>{
+test("invalid native close cancellation preserves raw JSON; accepting closes without saving",async t=>{
     const {page,project}=await leavingPage(t);const editor=page.getByLabel("偏好 JSON",{exact:true});
-    const raw=mode==="invalid"?'{"color":':JSON.stringify(JSON.parse(await editor.inputValue()));await editor.fill(raw);
+    const raw='{"color":';await editor.fill(raw);
     // Use Chrome's native close command: Playwright Page.close keeps a closing
     // state after a dismissed beforeunload and will not issue a second close.
     const native=await page.context().newCDPSession(page);
     const first=page.waitForEvent("dialog",{timeout:10000});const cancelled=native.send("Page.close");
     const dialog=await first;assert.equal(dialog.type(),"beforeunload");await dialog.dismiss();await cancelled;
-    assert.equal(page.isClosed(),false);assert.equal(await page.getByLabel("偏好 JSON",{exact:true}).inputValue(),raw);assert.equal(await page.locator("[data-request-errors]").count(),mode==="invalid"?1:0);
+    assert.equal(page.isClosed(),false);assert.equal(await page.getByLabel("偏好 JSON",{exact:true}).inputValue(),raw);assert.equal(await page.locator("[data-request-errors]").count(),1);
     const second=page.waitForEvent("dialog",{timeout:10000}),closed=page.waitForEvent("close",{timeout:10000});
     const accepted=native.send("Page.close");const confirm=await second;assert.equal(confirm.type(),"beforeunload");await confirm.accept();await accepted;await closed;
     assert.deepEqual((await readAppSettings(project,"example.app")).config.prefs,{color:"blue"});

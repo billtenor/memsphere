@@ -21,6 +21,7 @@ export const testSuites = {
   system: { title: "System tests", categories: [] },
   e2e: { title: "End-to-end tests", categories: [] },
   integration: { title: "Integration tests", categories: [] },
+  "integration-portable": { title: "Integration · Portable", categories: [] },
   "integration-model-ui": { title: "Integration · Models & Settings UI", categories: ["model-ui"] },
   "integration-review-ui": { title: "Integration · Content, Reviews & Shell UI", categories: ["review-ui"] },
   "integration-browser": { title: "Integration · Browser UI", categories: ["model-ui", "review-ui"] },
@@ -28,14 +29,10 @@ export const testSuites = {
   "integration-memory-and-projects": { title: "Integration · Memory & Projects", categories: ["project-core", "project-upgrade", "runtime-upgrades", "memory-core"] },
   "integration-runtime-core": { title: "Integration · Run, Data & SDK", categories: ["runtime-core"] },
   "platform-locks": { title: "Platform integration · Cross-process locks", categories: [] },
-  "platform-context": { title: "Platform integration · Context & Review", categories: [] },
-  "platform-artifacts": { title: "Platform integration · Artifacts & Archives", categories: [] },
-  "platform-models": { title: "Platform integration · Model storage", categories: [] },
   "platform-cli": { title: "Platform integration · Native CLI sessions", categories: [] },
   "platform-process": { title: "Platform integration · Processes & launchers", categories: [] },
   "platform-rewind": { title: "Platform integration · Rewind & process ownership", categories: [] },
   "platform-filesystem": { title: "Platform integration · Filesystem & paths", categories: [] },
-  "platform-upgrade": { title: "Platform integration · Project upgrades", categories: [] },
   "platform-memory-publication": { title: "Platform integration · Memory publication", categories: [] },
   "platform-git": { title: "Platform integration · Git & worktrees", categories: [] },
   platform: { title: "Platform integration", categories: [] },
@@ -79,19 +76,10 @@ export const isSystemTest = file => file.endsWith(".system.test.ts");
 export const isE2ETest = file => file.endsWith(".e2e.test.ts");
 export const isWindowsPackageSmokeTest = file => isSystemTest(file) && key(file).startsWith("packaged-cli/");
 export const selectWindowsPackageSmokeTests = files => files.filter(isWindowsPackageSmokeTest).sort();
-export const isPlatformTest = (file, source = "") => /(?:^|\/)platform\//.test(key(file)) || source.includes("// @integration-platform: native");
-export function platformGroup(file, source = "") {
-  const declared = key(file).match(/(?:^|\/)platform\/([^/]+)\//)?.[1];
-  if (declared) return declared;
-  if (!isPlatformTest(file, source)) return undefined;
-  const name = basename(file);
-  if (/^(context-|procedure-graph-|review-node)/.test(name)) return "context";
-  if (/^(run-model|run-rule|archive-)/.test(name)) return "artifacts";
-  if (/^(model-|project-model|system-model|data-manager|data-extensions|data-raw)/.test(name)) return "models";
-  if (/^(memory-|file-memory|project-memory|market-store|artifact-migration|schema-contract-migration|checkpoint-publication|example-relocation|legacy-general)/.test(name)) return "memory-publication";
-  if (/^runner-identity/.test(name)) return "process";
-  return "filesystem";
-}
+/** OS contracts are declared only by location under a `platform/` directory. */
+export const isPlatformTest = file => /(?:^|\/)platform\//.test(key(file));
+/** The Windows platform job is the first directory below `platform/`. */
+export const platformGroup = file => key(file).match(/(?:^|\/)platform\/([^/]+)\//)?.[1];
 
 /** Parse a 1-based `index/count` shard such as `2/4`. */
 export function parseShard(value) {
@@ -107,7 +95,7 @@ export function shardTests(selected, { index, count }) {
   return selected.filter((_, position) => position % count === index - 1);
 }
 
-/** Layer and native-system contracts are declared by placement, not timing or business-name guesses. */
+/** Layers and OS contracts are declared by placement, not timing or business-name guesses. */
 export function selectTests(files, sources, suite = "all") {
   if (suite !== "all" && !testSuites[suite]) throw new Error(`Unknown test suite: ${suite}`);
   return files.filter(file => {
@@ -120,9 +108,10 @@ export function selectTests(files, sources, suite = "all") {
     if (suite === "system") return isSystemTest(file);
     if (suite === "e2e") return isE2ETest(file);
     if (suite === "integration") return isIntegrationTest(file);
-    if (suite === "platform") return isIntegrationTest(file) && isPlatformTest(file, sources[file]);
-    if (suite.startsWith("platform-")) return isIntegrationTest(file) && platformGroup(file, sources[file]) === suite.slice(9);
-    if (suite.startsWith("integration-")) return isIntegrationTest(file) && !isPlatformTest(file, sources[file]) && testSuites[suite].categories.includes(testCategory(file, sources[file]));
+    if (suite === "platform") return isIntegrationTest(file) && isPlatformTest(file);
+    if (suite === "integration-portable") return isIntegrationTest(file) && !isPlatformTest(file);
+    if (suite.startsWith("platform-")) return isIntegrationTest(file) && platformGroup(file) === suite.slice(9);
+    if (suite.startsWith("integration-")) return isIntegrationTest(file) && !isPlatformTest(file) && testSuites[suite].categories.includes(testCategory(file, sources[file]));
     return testSuites[suite].categories.includes(testCategory(file, sources[file]));
   }).sort((a, b) => a.localeCompare(b, "en"));
 }

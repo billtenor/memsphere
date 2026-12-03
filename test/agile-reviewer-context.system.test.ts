@@ -64,10 +64,14 @@ type AcceptedDelivery = {
   review: ReviewerSession;
 };
 // The repository agile Procedure has the same workflow as the shipped one
-// (agile-procedure-parity.unit), so the full journey runs once, on the shipped
-// Procedure.
+// (agile-procedure-parity.unit), so this journey runs once, on the shipped
+// Procedure. Which accepted versions each formal Review fixes through the
+// direct product gate, acceptance loops and rewind is graph workflow semantics,
+// covered by agile-reviewer-context.module. This system journey keeps the
+// restricted Reviewer CLI reads, denials, confirmations and fixed-context view of
+// the first technical and product acceptance.
 for (const source of ['reserved-memory/official-memory/procedures/generic-agile-requirement-development.yaml'])
-  test(`${source}: formal technical/product Sessions pin actual workflow inputs through loops and rewind`, {
+  test(`${source}: restricted technical/product Reviewer CLI reads the fixed workflow inputs of the first acceptance`, {
     timeout: 180000
   }, async (t) => {
     const f = await initializedContextFixture(t);
@@ -225,10 +229,10 @@ for (const source of ['reserved-memory/official-memory/procedures/generic-agile-
     async function runner(args: string[], json = true) {
       checkCancellation();
       const command = ['--project', 'test-project', ...args];
-      // One report per Procedure and the rewind retain the OS boundary. Other
-      // Runner setup calls use the real command tree, under the same 20s limit.
+      // The first Runner report retains the OS boundary. Other Runner setup
+      // calls use the real command tree, under the same 20s limit.
       // Every Reviewer read below still executes the restricted OS launcher.
-      if (!checkedRunnerProcess || args[1] === 'step') {
+      if (!checkedRunnerProcess) {
         checkedRunnerProcess = true;
         const r = crossSpawn.sync(process.execPath, [entrypoint, ...command], {
           cwd: f.cwd, env, encoding: 'utf8', timeout: 20000, maxBuffer: 2000000
@@ -447,16 +451,15 @@ for (const source of ['reserved-memory/official-memory/procedures/generic-agile-
       };
     }
     // Routing values are isolated test inputs, not claims about repository CI.
-    async function gate(version: string, route = version === 'v1' ? 'follow_ci' : 'technical_acceptance'): Promise<void> {
+    async function gate(version: string): Promise<void> {
       await produce('release_gate', JSON.stringify({
-        route,
+        route: 'follow_ci',
         headSha: `fixture-${version}`,
         masterSha: 'fixture-master',
         prUrl: 'https://example.invalid/pr/1',
         evidence: 'Workflow access fixture only; no actual CI certification.'
       }));
-      if (route === 'follow_ci')
-        await produce('check_ci', 'false');
+      await produce('check_ci', 'false');
     }
     async function acceptance(version: string, inputs: WorkflowInputs): Promise<AcceptedDelivery> {
       await gate(version);
@@ -467,19 +470,17 @@ for (const source of ['reserved-memory/official-memory/procedures/generic-agile-
       const view = await tech.verify([
         inputs.requirements,
         inputs.plan]);
-      if (version === 'v1') {
-        assert.ok(view.contextArtifacts.some(a => a.artifact.value === false), 'first technical review receives check_ci=false plus fixed requirements/plan');
-        await tech.read(inputs.requirements);
-        await tech.read(inputs.plan);
-        await tech.confirmation(inputs.requirements);
-        tech.cli([
-          'run',
-          'artifact',
-          'show',
-          '--artifact',
-          inputs.pr.artifactId
-        ], false);
-      }
+      assert.ok(view.contextArtifacts.some(a => a.artifact.value === false), 'first technical review receives check_ci=false plus fixed requirements/plan');
+      await tech.read(inputs.requirements);
+      await tech.read(inputs.plan);
+      await tech.confirmation(inputs.requirements);
+      tech.cli([
+        'run',
+        'artifact',
+        'show',
+        '--artifact',
+        inputs.pr.artifactId
+      ], false);
       await tech.accept();
       const product = await produce('delivery', `Product ${version}`, [
         inputs.requirements,
@@ -490,10 +491,8 @@ for (const source of ['reserved-memory/official-memory/procedures/generic-agile-
         inputs.plan,
         technical
       ]);
-      if (version === 'v1') {
-        await review.read(technical);
-        await review.confirmation(technical);
-      }
+      await review.read(technical);
+      await review.confirmation(technical);
       await review.accept();
       return {
         technical,
@@ -502,65 +501,5 @@ for (const source of ['reserved-memory/official-memory/procedures/generic-agile-
       };
     }
     const firstInputs = await phase('confirm initial requirements and plan', () => setup('v1'));
-    const first = await phase('first technical and product acceptance', () => acceptance('v1', firstInputs));
-    await phase('direct product gate retains the accepted technical version', async () => {
-      await gate('product-only', 'product_acceptance');
-      const productOnly = await produce('delivery', 'Product via gate', [
-        firstInputs.requirements,
-        firstInputs.plan,
-        first.technical
-      ], true);
-      const productOnlyReview = await session(productOnly);
-      await productOnlyReview.verify([
-        firstInputs.requirements,
-        firstInputs.plan,
-        first.technical
-      ]);
-      await productOnlyReview.confirmation(first.technical);
-      await productOnlyReview.accept();
-    });
-    await phase('loop acceptance keeps earlier Review versions isolated', async () => {
-      const accepted = await acceptance('v2', firstInputs);
-      await first.review.read(first.technical);
-      first.review.cli([
-        'run',
-        'artifact',
-        'show',
-        '--artifact',
-        accepted.technical.artifactId
-      ], false);
-      await accepted.review.read(accepted.technical);
-      return accepted;
-    });
-    const replacement = await phase('rewind and confirm replacement requirements and plan', async () => {
-      await runner([
-        'run',
-        'step',
-        'rewind',
-        '--run',
-        runId,
-        '--step',
-        firstInputs.requirements.stepId,
-        '--reason',
-        'Replace confirmed requirements in fixture',
-        '--output',
-        'json'
-      ]);
-      currentSnapshot = await checked(() => service.snapshot(runId));
-      return setup('after-rewind');
-    });
-    await phase('post-rewind acceptance and historical snapshots retain exact versions', async () => {
-      const third = await acceptance('after-rewind', replacement);
-      third.review.cli([
-        'run',
-        'artifact',
-        'show',
-        '--artifact',
-        firstInputs.requirements.artifactId
-      ], false);
-      const history = await checked(() => service.withGraph(g => g.reviewSnapshot(runId, first.product.stepId, first.review.roundId)));
-      assert.ok(history.artifacts.some(a => a.id === firstInputs.requirements.artifactId));
-      assert.ok(history.artifacts.some(a => a.id === first.technical.artifactId));
-      assert.ok(!history.artifacts.some(a => a.id === replacement.requirements.artifactId || a.id === third.technical.artifactId));
-    });
+    await phase('first technical and product acceptance', () => acceptance('v1', firstInputs));
   });

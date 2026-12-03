@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Command, Option } from "commander";
 import { z } from "zod";
-import { errorCode, requestedCliOutput } from "../src/commands/cli-errors.js";
+import { errorCode, invalidCliOptions, publicCommandError, requestedCliOutput } from "../src/commands/cli-errors.js";
 
 function program() {
   const root = new Command().option("--project <name>");
@@ -51,4 +51,15 @@ test("error codes preserve domain errors and never depend on their prose", () =>
   const invalid = z.object({ directory: z.string() }).safeParse({ directory: 1 });
   assert.equal(invalid.success, false);
   if (!invalid.success) assert.equal(errorCode(invalid.error), "INVALID_ARGUMENT");
+});
+
+test("invalid option combinations expose only their issue code and flag names", () => {
+  for (const [issue, flags] of [["mutually_exclusive", ["--node", "--all"]], ["exactly_one_required", ["--artifact", "--artifact-file"]], ["not_allowed", ["--artifact", "--artifact-file"]]] as const) {
+    const error = invalidCliOptions(issue, ...flags);
+    assert.equal(errorCode(error), "INVALID_ARGUMENT");
+    assert.deepEqual(publicCommandError(error, "test-project"), { code: "INVALID_ARGUMENT", details: { diagnostics: [{ code: issue, path: [...flags] }] } });
+  }
+  // A caller-supplied value never becomes a diagnostic path.
+  const leaked = Object.assign(new Error("private-body"), { code: "INVALID_ARGUMENT", issues: [{ code: "exactly_one_required", path: ["--artifact", "private body\nvalue"] }] });
+  assert.deepEqual(publicCommandError(leaked), { code: "INVALID_ARGUMENT", details: { diagnostics: [{ code: "exactly_one_required", path: ["--artifact"] }] } });
 });

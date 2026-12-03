@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { reviewerCapabilities, reviewerCommandDefaults, validateReviewerIdentities, type ReviewerIdentities, type ReviewerIdentityOption } from '../src/acp/reviewer-command-policy.js';
+import { reviewerCapabilities, reviewerCommandDefaults, reviewerCommands, validateReviewerIdentities, type ReviewerIdentities, type ReviewerIdentityOption } from '../src/acp/reviewer-command-policy.js';
 
 const bound: ReviewerIdentities = { project: 'current-project', run: 'run-current', assignment: 'assignment-current' };
 const denied = (error: unknown) => (error as { code: string }).code === 'REVIEW_IDENTITY_CONFLICT';
@@ -71,4 +71,11 @@ test('protocol capabilities expose fixed External reads only for graph and never
     for (const write of ['run report', 'run external add', 'memory edit', 'run review vote'])
       assert.ok(!capabilities.commands.some(command => command === write));
   }
+});
+
+test('memory change exposes only the pinned material read to Review Sessions', () => {
+  assert.ok(reviewerCommands.includes('memory change show'));
+  for (const protocol of ['graph', 'flow'] as const) assert.ok(reviewerCapabilities(protocol).commands.includes('memory change show'));
+  for (const operation of ['validate', 'claim', 'resume', 'complete', 'finish', 'publish', 'discard'])
+    assert.ok(!reviewerCommands.some(command => command === `memory change ${operation}`), operation);
 });

@@ -1,4 +1,3 @@
-// @integration-platform: native — verifies real filesystem, process or build-adapter behavior.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test, { beforeEach, describe, type TestContext } from "node:test";
