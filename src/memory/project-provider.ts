@@ -2,7 +2,7 @@ import type { MemoryEntity } from "./ast.js";
 import { FileMemoryProvider } from "./file-provider.js";
 import { GitRevisionMemoryProvider } from "./git-provider.js";
 import type { MemoryProvider, MemoryProviderQuery, ProviderMemoryDescriptor } from "./provider.js";
-import { gitOutput } from "../git.js";
+import { gitWorkingTreeStatus } from "../git.js";
 import { AppMemoryProvider } from "../app/memory-provider.js";
 
 export type ProjectMemorySource = {
@@ -62,16 +62,11 @@ async function frozenMemoryReferences(
 ): Promise<Set<string>> {
   if (!source.managed) return new Set();
   const managed = source.managed;
-  const [branch, head, status] = await Promise.all([
-    gitOutput(["branch", "--show-current"], source.memoryRoot),
-    gitOutput(["rev-parse", "HEAD"], source.memoryRoot),
-    gitOutput(["status", "--porcelain"], source.memoryRoot)
-  ]);
+  const { branch, head, changedPaths } = await gitWorkingTreeStatus(source.memoryRoot);
   if (branch !== managed.branch || head !== managed.publishedRevision) {
     return new Set(descriptors.map(logicalReference));
   }
-  if (!status) return new Set();
-  const changedPaths = new Set(status.split("\n").flatMap((line) => line.slice(3).split(" -> ")));
+  if (changedPaths.size === 0) return new Set();
   const frozen = new Set(descriptors.filter((descriptor) => changedPaths.has(descriptor.id)).map(logicalReference));
   const dependencies = new Map<string, Set<string>>();
   for (const descriptor of descriptors) {
