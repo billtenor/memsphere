@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { runGit } from "../../../src/git.js";
 import { resolveWorkspaceIdentity } from "../../../src/project/workspace.js";
 
@@ -10,16 +10,33 @@ import { resolveWorkspaceIdentity } from "../../../src/project/workspace.js";
 // same repository and worktree must resolve to the same keys from any directory.
 const key = (path: string) => process.platform === "win32" ? resolve(path).toLowerCase() : resolve(path);
 
-test("workspace identity distinguishes a repository from its worktrees and falls back outside a work tree", async t => {
+// Git discovers repositories upwards. Stop at the fixture so a temporary
+// directory that happens to sit inside another repository cannot change results.
+async function isolatedFixture(t: TestContext) {
   const fixture = await realpath(await mkdtemp(join(tmpdir(), "memsphere-workspace-identity-")));
-  t.after(() => rm(fixture, { recursive: true, force: true }));
+  const previous = process.env.GIT_CEILING_DIRECTORIES;
+  process.env.GIT_CEILING_DIRECTORIES = fixture;
+  t.after(async () => {
+    if (previous === undefined) delete process.env.GIT_CEILING_DIRECTORIES; else process.env.GIT_CEILING_DIRECTORIES = previous;
+    await rm(fixture, { recursive: true, force: true });
+  });
+  return fixture;
+}
+
+async function repository(path: string) {
+  await mkdir(path, { recursive: true });
+  await runGit(["init", "-b", "master"], { cwd: path });
+  await runGit(["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "initial"], { cwd: path });
+}
+
+test("workspace identity distinguishes a repository from its worktrees and falls back outside a work tree", async t => {
+  const fixture = await isolatedFixture(t);
   const main = join(fixture, "main");
   const linked = join(fixture, "linked");
   const plain = join(fixture, "plain");
+  await repository(main);
   await mkdir(join(main, "nested", "deeper"), { recursive: true });
   await mkdir(plain);
-  await runGit(["init", "-b", "master"], { cwd: main });
-  await runGit(["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "initial"], { cwd: main });
   await runGit(["worktree", "add", "-b", "feature", linked], { cwd: main });
   const commonDir = await realpath(join(main, ".git"));
   const linkedGitDir = await realpath(join(commonDir, "worktrees", "linked"));
@@ -37,4 +54,16 @@ test("workspace identity distinguishes a repository from its worktrees and falls
   assert.deepEqual(await resolveWorkspaceIdentity(insideGitDir), {
     key: `dir:${key(insideGitDir)}`, instanceKey: `dir:${key(insideGitDir)}`, path: insideGitDir, kind: "directory"
   }, "a Git administrative directory is not a work tree");
+});
+
+// Windows does not allow a line break in a file name.
+test("a repository path containing a line break keeps its Git workspace identity", { skip: process.platform === "win32" }, async t => {
+  const fixture = await isolatedFixture(t);
+  const main = join(fixture, "repo\nwith a line break");
+  await repository(main);
+  await mkdir(join(main, "nested"));
+  const commonDir = await realpath(join(main, ".git"));
+  assert.deepEqual(await resolveWorkspaceIdentity(join(main, "nested")), {
+    key: `git:${key(commonDir)}`, instanceKey: `git-worktree:${key(commonDir)}`, path: await realpath(main), kind: "git"
+  });
 });
