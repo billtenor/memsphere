@@ -713,44 +713,6 @@ syncBuiltinESMExports();
   }
 });
 
-test("asynchronous review wait notifies its original session without waiting for Human", { timeout: 90000 }, async t => {
-  const f = await reviewFixture(t, "success", true, true, "codex", "graph", "en");
-  const { call, queue } = f;
-  await f.startDaemon();
-  const wait = await call("continue", "review", "wait");
-  assert.match(wait.stdout, /taskId[:：]/);
-  await f.completeAgent();
-  assert.equal((await f.reviewState()).round.assignments.find(a => a.actorId === "human")!.status, "draft");
-  await f.waitForTask("completed");
-  const sent: string[] = JSON.parse(await readFile(queue, "utf8"));
-  assert.equal(sent[0], "queue"); assert.equal(sent[2], "origin-session");
-  assert.equal((await f.reviewState()).round.assignments.find(a => a.actorId === "human")!.status, "draft");
-  assert.equal(sent[4], `[Memsphere automated message]\nRun this command to continue:\nmemsphere --project 'test-project' run review wait --review '${f.reviewId}' --notification-round '${(await f.reviewState()).round.id}'`);
-  assert.doesNotMatch(sent[4], /approve|投票|状态|Reviewer/);
-  const ready = await call("continue", "review", "wait");
-  assert.ok(ready.stdout.includes(f.reviewId));
-  assert.doesNotMatch(ready.stdout, /已登记/);
-  assert.equal((await f.reviewState()).round.assignments.find(a => a.actorId === "human")!.status, "draft");
-});
-
-test("explicit retry delivers the same continuation to the original session", { timeout: 90000 }, async t => {
-  const f = await reviewFixture(t);
-  const { call, queue } = f;
-  await f.startDaemon();
-  await call("continue", "review", "wait");
-  await f.completeAgent();
-  const task = await f.waitForTask("completed");
-  const { updateTask } = await import("../../../src/daemon/tasks.js");
-  await updateTask(task, { status: "failed", error: { stage: "send", code: "fixture", message: "Explicit retry fixture" } }, f.home);
-  await rm(queue);
-  const retry = await call("run", "review", "wait", "retry", "--review", task.value.input.reviewId, "--round", task.value.input.roundId);
-  assert.match(retry.stdout, /mayRepeatNotification[:：] ?true/);
-  await f.waitForTask("completed");
-  const retriedMessage = JSON.parse(await readFile(queue, "utf8"));
-  assert.equal(retriedMessage[2], "origin-session");
-  assert.equal(retriedMessage[4], notification(f.reviewId) + ` --notification-round '${(await f.reviewState()).round.id}'`);
-});
-
 test("View desired running/stopped survives daemon restarts while View remains independently controlled", { timeout: 60000 }, async t => {
   const f = await businessFixture(t, {});
   const env = { ...process.env, MEMSPHERE_HOME: f.home, CODEX_THREAD_ID: "", TRAECLI_THREAD_ID: "" };
@@ -918,41 +880,53 @@ test("daemon suspends a delivered notification after terminal CAS conflict until
  assert.equal((await readFile(f.queueLog,"utf8")).trim().split("\n").length,1,"restart exposes uncertain outcome without automatic redelivery");
 });
 
-for (const language of ["en", "zh-CN"] as const) for (const json of [false, true]) {
-  test(`daemon, View and review wait deliver the registered ${language} ${json ? "JSON" : "default text"} receipts`, { timeout: 90000 }, async t => {
-    const f = await reviewFixture(t, "success", true, true, "codex", "graph", language);
-    const settings = join(f.home, "config.json");
-    await writeFile(settings, JSON.stringify({ ...JSON.parse(await readFile(settings, "utf8")), language }));
-    const call = async (args: string[], fact: string, expected?: unknown) => {
-      const { stdout, stderr } = await f.call(...args, ...(json ? ["--output", "json"] : []));
-      assert.equal(stderr, "");
-      if (json) {
-        const fields = JSON.parse(stdout);
-        assert.ok(Object.hasOwn(fields, fact), stdout);
-        if (expected !== undefined) assert.equal(fields[fact], expected);
-      } else {
-        assert.ok(stdout.includes(fact + (language === "en" ? ": " : "：")), stdout);
-        if (expected !== undefined) assert.ok(stdout.includes(String(expected)), stdout);
-      }
-    };
-    const stop = (await import("../../../src/daemon/service.js")).stopDaemon;
-    f.beforeCleanup(() => stop(f.home).then(() => undefined));
-    await call(["daemon", "start"], "running", true);
-    await call(["daemon", "restart"], "running", true);
-    await call(["daemon", "status"], "running", true);
-    for (const verb of ["start", "status", "restart", "stop"]) await call(["view", verb], "view");
-    const round = (await f.reviewState()).round.id;
-    const native = ["run", "review", "wait", "--review", f.reviewId];
-    await call(native, "taskId");
-    await call(["continue", "review", "wait"], "taskId");
-    await f.completeAgent();
-    const task = await f.waitForTask("completed");
-    await call(["continue", "review", "wait"], "roundId", round);
-    const { updateTask } = await import("../../../src/daemon/tasks.js");
-    await updateTask(task, { status: "failed", error: { stage: "send", code: "fixture", message: "Fixture retry" } }, f.home);
-    await call(["run", "review", "wait", "retry", "--review", f.reviewId, "--round", round], "taskId", task.id);
-    await f.waitForTask("completed");
-    assert.equal((await f.reviewState()).round.id, round);
-    await call(["daemon", "stop"], "running", false);
-  });
-}
+// Locale and format rendering of these receipts is covered by
+// test/cli-receipt-delivery.module.test.ts; this journey keeps the non-default
+// en locale to verify the Home setting and every command's process wiring.
+test("daemon, View and review wait deliver en receipts, notify only the original session and redeliver on explicit retry", { timeout: 90000 }, async t => {
+  const f = await reviewFixture(t, "success", true, true, "codex", "graph", "en");
+  const settings = join(f.home, "config.json");
+  await writeFile(settings, JSON.stringify({ ...JSON.parse(await readFile(settings, "utf8")), language: "en" }));
+  const call = async (args: string[], fact: string, expected?: unknown) => {
+    const { stdout, stderr } = await f.call(...args);
+    assert.equal(stderr, "");
+    assert.ok(stdout.includes(fact + ": "), stdout);
+    // Keep the exact value check of the former JSON variants on the fact line.
+    if (expected !== undefined) assert.ok(stdout.split("\n").includes(`${fact}: ${expected}`), stdout);
+    return stdout;
+  };
+  const humanStatus = async () => (await f.reviewState()).round.assignments.find(a => a.actorId === "human")!.status;
+  const stop = (await import("../../../src/daemon/service.js")).stopDaemon;
+  f.beforeCleanup(() => stop(f.home).then(() => undefined));
+  await call(["daemon", "start"], "running", true);
+  await call(["daemon", "restart"], "running", true);
+  await call(["daemon", "status"], "running", true);
+  for (const verb of ["start", "status", "restart", "stop"]) await call(["view", verb], "view");
+  const round = (await f.reviewState()).round.id;
+  const native = ["run", "review", "wait", "--review", f.reviewId];
+  await call(native, "taskId");
+  await call(["continue", "review", "wait"], "taskId");
+  await f.completeAgent();
+  assert.equal(await humanStatus(), "draft");
+  const task = await f.waitForTask("completed");
+  const sent: string[] = JSON.parse(await readFile(f.queue, "utf8"));
+  assert.equal(sent[0], "queue"); assert.equal(sent[2], "origin-session");
+  assert.equal(sent[4], `[Memsphere automated message]\nRun this command to continue:\nmemsphere --project 'test-project' run review wait --review '${f.reviewId}' --notification-round '${round}'`);
+  assert.doesNotMatch(sent[4], /approve|投票|状态|Reviewer/);
+  assert.equal(await humanStatus(), "draft");
+  const ready = await call(["continue", "review", "wait"], "roundId", round);
+  assert.ok(ready.includes(f.reviewId));
+  assert.doesNotMatch(ready, /taskId/);
+  assert.equal(await humanStatus(), "draft");
+  const { updateTask } = await import("../../../src/daemon/tasks.js");
+  await updateTask(task, { status: "failed", error: { stage: "send", code: "fixture", message: "Fixture retry" } }, f.home);
+  await rm(f.queue);
+  const retry = await call(["run", "review", "wait", "retry", "--review", f.reviewId, "--round", round], "taskId", task.id);
+  assert.match(retry, /mayRepeatNotification: true/);
+  await f.waitForTask("completed");
+  const retried: string[] = JSON.parse(await readFile(f.queue, "utf8"));
+  assert.equal(retried[2], "origin-session");
+  assert.equal(retried[4], sent[4]);
+  assert.equal((await f.reviewState()).round.id, round);
+  await call(["daemon", "stop"], "running", false);
+});

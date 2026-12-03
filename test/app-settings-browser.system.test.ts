@@ -163,18 +163,19 @@ test("a missing matching Store explains preparation without changing the saved t
  const {origin,project,f}=await appSettingsServer(t,"127.0.0.1",true);await removeBusinessStore({},f.root,"first");await removeBusinessStore({},f.root,"second");const browser=await browserScope();t.after(()=>browser.close());const page=await browser.newPage();await page.goto(`${origin}/projects/test-project/settings/apps?app=example.app`);await page.getByText(/请先在当前 Project 登记符合所需模型和类型的 Store/).waitFor();assert.equal(await page.getByLabel("记录 Store",{exact:true}).isDisabled(),true);await page.getByText("用途：records · 模型：record.json · 类型：ValueStore",{exact:true}).waitFor();assert.equal((await readAppSettings(project,"example.app")).config.store,"first");
 });
 
-for (const action of ["validate", "save"] as const) test(`real HTTP ${action} locks public controls and SDK until the response is released`,async t=>{
-    const {page,origin}=await customPage(t);
+// Validate shares the same busy state and form/SDK locking; its in-flight lock is
+// covered by app-settings-controller.unit "validate in flight rejects editing...".
+test("real HTTP save locks public controls and SDK until the response is released",async t=>{
+    const {page}=await customPage(t);
     await page.getByLabel("名称",{exact:true}).fill("Busy");
     const {gate,handshake,arrived,release,fail}=httpGate(t);
-    const suffix=action==="validate"?"/validate":"";
-    await page.route(`**/api/projects/test-project/settings/apps/example.app${suffix}`,async route=>{
-        if(route.request().method()!==(action==="save"?"PUT":"POST")){await route.continue();return;}
+    await page.route("**/api/projects/test-project/settings/apps/example.app",async route=>{
+        if(route.request().method()!=="PUT"){await route.continue();return;}
         try { const response=await route.fetch({timeout:10000});arrived();await gate;await route.fulfill({response}); }
         catch(error){fail(error);await route.abort().catch(()=>{});}
     });
     try {
-    await page.getByRole("button",{name:action==="save"?"保存配置":"校验",exact:true}).click();
+    await page.getByRole("button",{name:"保存配置",exact:true}).click();
     await handshake;
     assert.equal(await page.getByLabel("名称",{exact:true}).isDisabled(),true);
     const codes=await page.evaluate(async()=>{
@@ -280,23 +281,26 @@ test("validation preserves a confirmed pending restart until an actual View serv
     const after=await (await fetch(`${next}/api/projects/test-project/settings/apps/example.app`)).json() as any;assert.equal(after.runtime.state,"unknown");
 });
 
-for (const custom of [false,true]) test(`${custom?"custom":"generic"} Store field applies Schema readOnly after configKey resolution`, {timeout:60000}, async t=>{
-    const {origin,project}=await appSettingsServer(t,"127.0.0.1",custom,"zh-CN",{readOnly:true});
+// Generic and custom forms render Store fields through the same settings form;
+// the custom descriptor additionally omits required, so it is the stronger case.
+// Constraint lookup by the resolved configKey: app-settings-schema.unit.
+test("custom Store field applies Schema readOnly after configKey resolution", {timeout:60000}, async t=>{
+    const {origin,project}=await appSettingsServer(t,"127.0.0.1",true,"zh-CN",{readOnly:true});
     const browser=await browserScope();t.after(()=>browser.close());const page=await browser.newPage();
     await page.goto(`${origin}/projects/test-project/settings/apps?app=example.app`);
-    const store=page.getByLabel(custom?"记录 Store":"records",{exact:true});
+    const store=page.getByLabel("记录 Store",{exact:true});
     await store.locator("option",{hasText:"second"}).waitFor({state:"attached",timeout:10000});
     assert.equal(await store.isDisabled(),true);
     assert.equal(await store.inputValue(),"0");
-    await page.getByLabel(custom?"名称":"name",{exact:true}).fill("Other edit");
+    await page.getByLabel("名称",{exact:true}).fill("Other edit");
     await page.getByRole("button",{name:"保存配置",exact:true}).click();await page.getByText(/配置已保存。/).waitFor({timeout:10000});
     assert.equal((await readAppSettings(project,"example.app")).config.store,"first");
 });
-for (const custom of [false,true]) test(`${custom?"custom":"generic"} Store field applies required and enum from its resolved configKey`, {timeout:60000}, async t=>{
-    const {origin}=await appSettingsServer(t,"127.0.0.1",custom,"zh-CN",{enum:["first"]});
+test("custom Store field applies required and enum from its resolved configKey", {timeout:60000}, async t=>{
+    const {origin}=await appSettingsServer(t,"127.0.0.1",true,"zh-CN",{enum:["first"]});
     const browser=await browserScope();t.after(()=>browser.close());const page=await browser.newPage();
     await page.goto(`${origin}/projects/test-project/settings/apps?app=example.app`);
-    const store=page.getByLabel(custom?"记录 Store":"records",{exact:true});
+    const store=page.getByLabel("记录 Store",{exact:true});
     await page.getByText("用途：records · 模型：record.json · 类型：ValueStore",{exact:true}).waitFor({timeout:10000});
     assert.equal(await store.isDisabled(),false);
     assert.equal(await store.getAttribute("required"),"");
@@ -341,22 +345,17 @@ test("App settings can be edited, reached by Tab and saved with Enter",async t=>
     assert.equal((await readAppSettings(project,"example.app")).config.name,"Keyboard saved");
 });
 
-test("full JSON cannot replace a readOnly descendant but can save other fields",async t=>{
-    const {origin,project}=await appSettingsServer(t,"127.0.0.1",false,"zh-CN",{readOnly:true});
-    const browser=await browserScope();t.after(()=>browser.close());const page=await browser.newPage();
-    await page.goto(`${origin}/projects/test-project/settings/apps?app=example.app`);
-    await page.getByRole("button",{name:"编辑完整 JSON",exact:true}).click();
-    const editor=page.getByLabel("完整配置（JSON）",{exact:true});await editor.waitFor();
-    const initial=await readAppSettings(project,"example.app");
-    await editor.fill(JSON.stringify({...initial.config,store:"second",name:"B"}));
-    assert.equal(await page.getByRole("button",{name:"保存配置",exact:true}).isDisabled(),true);
-    assert.equal((await readAppSettings(project,"example.app")).config.store,"first");
-    await editor.fill(JSON.stringify({...initial.config,name:"B"}));
-    await page.getByRole("button",{name:"保存配置",exact:true}).click();await page.getByText(/配置已保存。/).waitFor();
-    const saved=await readAppSettings(project,"example.app");assert.equal(saved.config.store,"first");assert.equal(saved.config.name,"B");
-});
-for(const kind of ["array-fields","tuple-fields"] as const)test(`${kind} public controls preserve items readOnly, required and enum`,async t=>{
-    const {origin,project}=await appSettingsServer(t,"127.0.0.1",kind);
+// Full JSON replacement of a readOnly descendant: app-settings-controller.unit
+// "setText protects readOnly descendants at []" and "root and ancestor replacement
+// can preserve readOnly values while editing siblings"; the editor's disabled save
+// for a text error is exercised by the typed-fields test, and the HTTP guard by
+// app-settings-http.system "App settings PUT rejects readOnly changes".
+
+// Homogeneous items resolve through the same lookup (app-settings-schema.unit
+// "homogeneous array items ...") and the same item readOnly guard
+// (app-settings-controller.unit "homogeneous item readOnly survives ...").
+test("tuple-fields public controls preserve items readOnly, required and enum",async t=>{
+    const {origin,project}=await appSettingsServer(t,"127.0.0.1","tuple-fields");
     const browser=await browserScope();t.after(()=>browser.close());const page=await browser.newPage();
     await page.goto(`${origin}/projects/test-project/settings/apps?app=example.app`);
     const name=page.getByLabel("数组名称",{exact:true});await name.waitFor();

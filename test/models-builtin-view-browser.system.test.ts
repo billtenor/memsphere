@@ -123,16 +123,11 @@ test("referenced fields show actual types and expandable target structure withou
   assert.equal(await readFile(path, "utf8"), source);
 }));
 
-test("a forbidden cross-model reference shows the unavailable screen and preserves its source", async () => withView(async (page, fixture) => {
-  const id = "external-ref.json";
-  const source = JSON.stringify({ type: "object", properties: { external: { $ref: "other.json" }, valid: { type: "integer" } } });
-  const path = join(fixture.root, "models/json-schema/draft-07", id);
-  await writeFile(path, source);
-  await unavailable(page, fixture, id);
-  assert.equal(await readFile(path, "utf8"), source);
-  await order(page, fixture);
-}));
-
+// A forbidden cross-model reference is one of the unavailable classifications in
+// model-unavailable.integration ("saved external-ref.json stays unavailable ...")
+// and project-models.integration ("Project models reject cross-model references ...");
+// the unavailable screen, source preservation and recovery stay covered below by
+// the unsupported-format case.
 test("recursive references expand on demand but bulk expansion stays finite and collapse retains identity", async () => withView(async (page, fixture) => {
   await writeFile(join(fixture.root, "models/json-schema/draft-07/recursive.json"), JSON.stringify({ title: "递归结构", type: "object", properties: {
     name: { type: "string" }, children: { type: "array", items: { $ref: "#" } }
@@ -480,10 +475,9 @@ test("a corrupt model remains selectable without preventing other definitions fr
   await showStructure(page);
 }));
 
-test("unsupported union roots remain listed as unavailable and cannot open a normal definition", async () => withView(async (page, fixture) => {
-  await unavailable(page, fixture, "advanced.json", /anyOf/);
-}));
-
+// Union roots (advanced.json) are unavailable per project-models.integration
+// "Advanced schemas are unavailable for normal reads ..."; the same browser screen
+// for advanced.json is still asserted in the English locale test below.
 test("built-in raw models show whole-content semantics without pretending to declare object fields", async () => withView(async (page, fixture) => {
   await page.goto(`${fixture.origin}/projects/alpha/models?model=memsphere%2Frun%2Fartifact.json`);
   await showStructure(page);

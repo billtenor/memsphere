@@ -86,28 +86,32 @@ test("definition input filenames resolve from cwd while mutations use the explic
   assert.deepEqual(await snapshotTree(f.root), before);
 });
 
+// Every System model and metadata/dry-run variant is rejected by assertWritableModelRef
+// (model-service.module) and mutateModel (model-service.integration); the CLI keeps the
+// commands that would otherwise read the still-open definition stdin.
 test("system model writes reject before consuming an open stdin", { timeout: 30_000 }, async t => {
   const f = await businessFixture(t, {}); const before = await snapshotTree(f.root);
   for (const args of [
     ["create", "memsphere/model-registration.json", "--definition-file", "-", "--name", "changed"],
-    ["update", "memsphere/model-registration.json", "--definition-file", "-", "--description", "changed"],
-    ["update", "memsphere/run/artifact.json", "--tag", "changed", "--dry-run"],
-    ["update", "memsphere/run/artifact.json", "--unset", "name"],
-    ["delete", "memsphere/run/artifact.json", "--dry-run"]
+    ["update", "memsphere/model-registration.json", "--definition-file", "-", "--description", "changed"]
   ]) failure(await cli(t, f, ["model", ...args, ...json], { keepStdin: true }), "SYSTEM_MODEL_READ_ONLY");
   assert.deepEqual(await snapshotTree(f.root), before);
 });
 
+// The identity matrix is covered by model-service.module (assertWritableModelRef runs before stdin is read).
 test("invalid model identities reject before consuming an open stdin", { timeout: 30_000 }, async t => {
   const f = await businessFixture(t, {}); const before = await snapshotTree(f.root);
-  for (const ref of ["no-suffix", "../outside.json", "/absolute.json"]) failure(await cli(t, f, ["model", "create", ref, "--definition-file", "-", ...json], { keepStdin: true }), "MODEL_ID_INVALID");
+  for (const ref of ["../outside.json"]) failure(await cli(t, f, ["model", "create", ref, "--definition-file", "-", ...json], { keepStdin: true }), "MODEL_ID_INVALID");
   assert.deepEqual(await snapshotTree(f.root), before);
 });
 
+// Update without any change is rejected by mutateModel before I/O and is covered with its
+// INVALID_ARGUMENT code by model-service.integration; the remaining combinations are
+// Commander or handler checks that must run before definition stdin is read.
 test("CLI rejects invalid option combinations before reading stdin and reports JSON diagnostics", { timeout: 30_000 }, async t => {
   const f = await businessFixture(t);
   for (const args of [
-    ["create", "missing.json"], ["update", "record.json"], ["read", "record.json", "--part", "references"],
+    ["create", "missing.json"], ["read", "record.json", "--part", "references"],
     ["update", "record.json", "--name", "new", "--unset", "name"], ["create", "new.json", "--definition-file", "-", "--check", "definition"],
     ["validate", "record.json", "--definition-file", "-", "--check", "definition", "--check-data"],
     ["validate", "record.json", "--definition-file", "-", "--store", "records"]

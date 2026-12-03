@@ -782,3 +782,23 @@ items:
   const content = "| Value |\n| --- |\n| 42 |\n| false |\n";
   assert.deepEqual(await runtime.businessValue(Buffer.from(content), "text/markdown"), [{ quantity: 42 }, { active: false }]);
 });
+
+test("every Schema write operation needs an open draft, before enter-schema and after the Step completes", async t => {
+  const { service } = await graphDomainFixture(t);
+  await service.withGraph(async g => {
+    const start = await g.start({ name: "Lifecycle", procedure: procedure() }), run = start.run.id, step = start.steps[0].id;
+    await g.enter(run, step);
+    const writes = [["report", '{"summary":"early"}'], ["repeat", 0], ["skip", undefined]] as const;
+    for (const [operation, value] of writes)
+      await assert.rejects(g.schemaWrite(run, step, operation, "unopened", value), { code: "STEP_NOT_RUNNING" }, operation);
+    assert.equal((await g.schemaShow(run, step)).phase, "not_started");
+    const initial = await g.enterSchema(run, step);
+    await g.schemaWrite(run, step, "report", initial.position!, '{"summary":"draft"}');
+    assert.equal((await g.report(run, step, { text: '{"summary":"draft"}' })).step.status, "done");
+    for (const [operation, value] of writes)
+      await assert.rejects(g.schemaWrite(run, step, operation, initial.position, value), { code: "STEP_NOT_RUNNING" }, operation);
+    const submitted = await g.schemaShow(run, step);
+    assert.equal(submitted.phase, "submitted");
+    assert.equal(Buffer.from((await g.readArtifact(run, initial.draft!.id)).bytes).toString(), '{"summary":"draft"}');
+  });
+});

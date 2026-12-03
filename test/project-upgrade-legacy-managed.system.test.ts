@@ -8,9 +8,13 @@ import { systemMemoryRemovalDigest } from "../src/reserved/store.js";
 type Historical = { path: string; reference: string; sha256: string; source: string };
 const root = join(process.cwd(), "test/fixtures/legacy-general-task");
 const historical = JSON.parse(await readFile(join(root, "manifest.json"), "utf8")) as Historical[];
-// Identity/digest variants are exhaustively checked by the removal planner test.
-// Exercise real publication once per distinct destination path and Store type.
-const upgradeRepresentatives = [...new Map(historical.map(entry => [entry.path, entry])).values()];
+// Identity/digest variants are exhaustively checked by the removal planner test
+// (legacy-general-task-upgrade.integration). Exercise real Managed publication once
+// per distinct destination path: the CRLF stock case below publishes the deletion of
+// memsphere-general-task-execution, so the loop covers the remaining paths.
+const crlfPublishedReference = "procedures/memsphere-general-task-execution";
+const crlfPublishedPath = historical.find(row => row.reference === crlfPublishedReference)!.path;
+const upgradeRepresentatives = [...new Map(historical.filter(entry => entry.path !== crlfPublishedPath).map(entry => [entry.path, entry])).values()];
 
 async function seedManaged(f: Awaited<ReturnType<typeof fixture>>, name: string, entry: Historical, content: Buffer) {
   const project = f.create(name);
@@ -47,7 +51,7 @@ test("Managed upgrade publishes deletion for each historical path", async () => 
 test("Managed upgrade preserves a same-path customized Procedure and accepts CRLF stock", async () => {
   const f = await fixture();
   try {
-    const entry = historical.find(row => row.reference === "procedures/memsphere-general-task-execution")!;
+    const entry = historical.find(row => row.reference === crlfPublishedReference)!;
     const original = await readFile(join(root, `${entry.sha256}.yaml`), "utf8");
     const customName = "customized";
     const { project, memory } = await seedManaged(f, customName, entry, Buffer.from(`${original}\n# user customization\n`));
@@ -59,10 +63,12 @@ test("Managed upgrade preserves a same-path customized Procedure and accepts CRL
     assert.deepEqual(await readdir(join(project, "changes")), changesBefore);
 
     const crlfName = "crlf-original";
-    await seedManaged(f, crlfName, entry, Buffer.from(original.replaceAll("\r\n", "\n").replaceAll("\n", "\r\n")));
+    const crlf = await seedManaged(f, crlfName, entry, Buffer.from(original.replaceAll("\r\n", "\n").replaceAll("\n", "\r\n")));
     const upgraded = f.upgrade(crlfName);
     assert.equal(upgraded.result.status, 0, JSON.stringify(upgraded.value));
     assert.equal(upgraded.value.memory.deleted, 1);
+    assert.equal(upgraded.value.memory.changeSet.validation, "passed");
+    assert(!((await readdir(join(crlf.memory, "procedures"))).includes(entry.path.split("/").at(-1)!)));
   } finally { await f.cleanup(); }
 });
 
