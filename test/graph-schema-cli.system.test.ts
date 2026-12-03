@@ -131,10 +131,11 @@ test("graph Schema CLI preserves draft identity and enforces position and lifecy
   const submitted = await call("run", "report", ...target, "--artifact-file", nativeCopy);
   assert.equal(submitted.artifactId, initial.artifactId);
   assert.equal(submitted.status, "done");
-  for (const operation of mutations) {
-    await assert.rejects(call("run", ...operation, ...target, "--position", initial.position), /STEP_NOT_RUNNING|RUN_FINISHED/);
-    await assert.rejects(call("continue", ...operation, "--position", initial.position), /RUN_FINISHED/);
-  }
+  // Every write operation's completed-Step rejection is covered by
+  // graph-schema-model.module; Continue rejects all writes before dispatch once
+  // its binding has no transitions, so one representative per entry remains.
+  await assert.rejects(call("run", "skip", ...target, "--position", initial.position), /STEP_NOT_RUNNING|RUN_FINISHED/);
+  await assert.rejects(call("continue", "schema", "report", "--artifact", "{}", "--position", initial.position), /RUN_FINISHED/);
   assert.equal((await call("run", "schema", "show", ...target)).phase, "submitted");
   assert.equal((await call("continue", "schema", "show")).phase, "submitted");
 });

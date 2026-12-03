@@ -69,3 +69,49 @@ test("a declared DataStore resolves the Project's existing DataStore", async () 
   assert.equal(binding.store.kind, "DataStore");
   assert.equal(binding.store.id, "files");
 });
+
+function valueBinding(fixture: ReturnType<typeof appStoreModuleFixture>, appId = "example.app", store = "records") {
+  const manifest = appManifestSchema.parse({ schemaVersion: 1, id: appId, name: "Example", version: "1.0.0", description: "Example", projectStores: [{ key: "expenses", model: "record.json", kind: "ValueStore", configKey: "store" }] });
+  const app = { manifest, config: { store } } as AppInstallation;
+  const project = { paths: { root: fixture.root }, memoryRoot: `${fixture.root}/memory` } as AppProject;
+  updateProjectStoreGenerations(app);
+  return { app, project, resolve: createProjectStoreBindingResolver(fixture.adapters) };
+}
+
+test("a binding token identifies the App that resolved it", async () => {
+  const fixture = appStoreModuleFixture();
+  fixture.createStore();
+  const first = valueBinding(fixture, "example.app");
+  const other = valueBinding(fixture, "example.other");
+  // Same Store and generation: only the App identity differs.
+  other.app.projectStoreGenerations = { ...first.app.projectStoreGenerations };
+  const token = (await first.resolve(first.project, first.app, "expenses")).token;
+  assert.notEqual((await other.resolve(other.project, other.app, "expenses")).token, token);
+  assert.equal((await first.resolve(first.project, first.app, "expenses")).token, token);
+});
+
+test("a binding token identifies the Project that resolved it", async () => {
+  const first = appStoreModuleFixture("/first-project"), second = appStoreModuleFixture("/second-project");
+  first.createStore(); second.createStore();
+  const a = valueBinding(first), b = valueBinding(second);
+  b.app.projectStoreGenerations = { ...a.app.projectStoreGenerations };
+  assert.notEqual((await b.resolve(b.project, b.app, "expenses")).token, (await a.resolve(a.project, a.app, "expenses")).token);
+});
+
+test("rebinding A to B and back to A issues a token that differs from the original A token", async () => {
+  const fixture = appStoreModuleFixture();
+  fixture.createStore("first"); fixture.createStore("second");
+  const { app, project, resolve } = valueBinding(fixture, "example.app", "first");
+  const original = (await resolve(project, app, "expenses")).token;
+  for (const store of ["second", "first"]) {
+    const prior = app.config;
+    app.config = { store };
+    updateProjectStoreGenerations(app, prior);
+  }
+  const returned = await resolve(project, app, "expenses");
+  assert.equal(returned.storeId, "first");
+  assert.notEqual(returned.token, original);
+  // An unchanged configuration keeps its generation and therefore its token.
+  updateProjectStoreGenerations(app, app.config);
+  assert.equal((await resolve(project, app, "expenses")).token, returned.token);
+});

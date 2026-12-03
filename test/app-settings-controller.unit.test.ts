@@ -155,3 +155,49 @@ for(const tuple of [false,true])test(`${tuple?"tuple":"homogeneous"} item readOn
     assert.throws(()=>c.removeValue(["rows","0"]),{code:"APP_SETTINGS_READ_ONLY"});assert.deepEqual(c.getState(),before);
     c.setValue(["rows"],[{name:"A",note:"new"}]);assert.deepEqual(c.getState().draft.rows,[{name:"A",note:"new"}]);c.dispose();
 });
+test("validate in flight rejects editing, reset and duplicate requests until its response arrives", async () => {
+    const done = deferred();
+    let requests = 0;
+    const c = fixture(async (action: string) => { requests++; assert.equal(action, "validate"); return done.promise; });
+    c.setValue(["name"], "B");
+    const validating = c.validate();
+    assert.equal(c.getState().status, "validating");
+    assert.equal(c.getState().busy, true);
+    for (const edit of [() => c.setValue(["name"], "C"), () => c.setText(["prefs"], "{}"), () => c.removeValue(["name"]), () => c.reset()])
+        assert.throws(edit, { code: "APP_SETTINGS_BUSY" });
+    await assert.rejects(c.save(), { code: "APP_SETTINGS_BUSY" });
+    await assert.rejects(c.validate(), { code: "APP_SETTINGS_BUSY" });
+    assert.equal(requests, 1);
+    done.resolve({ valid: true });
+    await validating;
+    const state = c.getState();
+    assert.deepEqual({ busy: state.busy, status: state.status, dirty: state.dirty, name: state.draft.name, saved: state.saved.name, revision: state.revision },
+        { busy: false, status: "editing", dirty: true, name: "B", saved: "A", revision: "old" });
+    c.setValue(["name"], "C");
+    c.dispose();
+});
+test("request issues are replaced rather than accumulated and clear after an edit, a successful save and reset", async () => {
+    let fail = true;
+    const c = fixture(async (_: unknown, body: any) => {
+        if (fail) throw Object.assign(new Error("App configuration does not match its Schema"), { code: "APP_CONFIG_INVALID", issues: [{ path: ["count"], message: "must be >= 1" }] });
+        return { config: body.config, revision: "new" };
+    });
+    const failSave = async () => { c.setValue(["count"], 0); await assert.rejects(c.save(), { code: "APP_CONFIG_INVALID" }); };
+    for (let attempt = 0; attempt < 2; attempt++) {
+        await failSave();
+        assert.deepEqual(c.getState().issues, [{ path: ["count"], message: "must be >= 1" }]);
+    }
+    c.setValue(["count"], 3);
+    assert.deepEqual(c.getState().issues, []);
+    await failSave();
+    fail = false;
+    await c.save();
+    assert.deepEqual(c.getState().issues, []);
+    assert.equal(c.getState().saved.count, 0);
+    fail = true;
+    await failSave();
+    c.reset();
+    assert.deepEqual(c.getState().issues, []);
+    assert.equal(c.getState().draft.count, 0);
+    c.dispose();
+});

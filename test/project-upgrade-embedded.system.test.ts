@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { chmod, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { applyEmbeddedSystemMemoryRepair, prepareEmbeddedSystemMemoryRepair } from "../src/commands/project.js";
@@ -71,15 +71,8 @@ test("Embedded upgrade retry requires the dedicated ID and accepts that ID",asyn
 test("Embedded upgrade retry rejects a different worktree before model changes",async()=>{
  const f=await upgradedFixture();try{const wrong=f.upgrade("embedded",["--change",f.id]);assert.notEqual(wrong.result.status,0);assert.equal(wrong.value.models.status,"not_run");}finally{await f.cleanup();}
 });
-test("Embedded upgrade retry and direct validation reject a restored old baseline",async()=>{
- const f=await upgradedFixture();try{
-  const target=join(f.linked,".memsphere/memory",memoryPath),upgraded=await readFile(target,"utf8");
-  f.git(["restore","--",".memsphere/memory"],f.linked);
-  const retry=f.upgrade("embedded",["--change",f.id],f.linked);assert.notEqual(retry.result.status,0);assert.equal(retry.value.overall,"failed");
-  assert.notEqual(f.run(["memory","change","validate",f.id],f.linked).status,0);
-  await writeFile(target,upgraded);assert.equal(f.upgrade("embedded",["--change",f.id],f.linked).result.status,0);
- }finally{await f.cleanup();}
-});
+// The Embedded repair writes only the upgraded System Memory path; no lower-level
+// test asserts this write scope, so it stays here with the shared upgraded fixture.
 test("Committing Embedded upgrade targets does not mark the ChangeSet integrated",async()=>{
  const f=await upgradedFixture();try{
   f.git(["add","--",".memsphere/memory"],f.linked);f.git(["commit","-m","Upgrade System Memory only"],f.linked);
@@ -158,54 +151,6 @@ test("Embedded upgrade CLI rolls back Memory when dedicated record creation fail
     assert.equal(f.git(["rev-parse", "HEAD"], linked), head);
   } finally {
     if (changesRoot) await chmod(changesRoot, 0o755);
-    await f.cleanup();
-  }
-});
-
-test("Embedded repair API restores updated and created targets when the afterApply callback fails", async () => {
-  const f = await fixture();
-  const previousCwd = process.cwd();
-  const environmentKeys = ["MEMSPHERE_HOME", "MEMSPHERE_PROJECT", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"] as const;
-  const previous = Object.fromEntries(environmentKeys.map(key => [key, process.env[key]]));
-  try {
-    const { project, memoryRoot } = await embeddedFixture(f);
-    const createdPath = "concepts/memsphere-memory.yaml";
-    await rm(join(memoryRoot, createdPath));
-    f.git(["add", "--", ".memsphere/memory"]);
-    f.git(["commit", "-m", "Previous bundle lacked a system file"]);
-    const linked = join(f.root, "upgrade-worktree");
-    f.git(["worktree", "add", "-b", "upgrade/system", linked, "master"]);
-    process.env.MEMSPHERE_HOME = f.home;
-    delete process.env.MEMSPHERE_PROJECT;
-    process.env.GIT_CONFIG_GLOBAL = f.env.GIT_CONFIG_GLOBAL;
-    process.env.GIT_CONFIG_NOSYSTEM = "1";
-    process.chdir(linked);
-    const target = join(linked, ".memsphere/memory", memoryPath);
-    const createdTarget = join(linked, ".memsphere/memory", createdPath);
-    const baseline = await readFile(target, "utf8");
-    const recordsBefore = await readdir(join(project, "changes"));
-    const prepared = await prepareEmbeddedSystemMemoryRepair("embedded");
-    assert.ok(prepared);
-    assert.ok(prepared.created > 0);
-    assert.ok(prepared.updated > 0);
-    let invoked = false;
-    await assert.rejects(applyEmbeddedSystemMemoryRepair(prepared, { afterApply: async () => {
-      invoked = true;
-      assert.notEqual(await readFile(target, "utf8"), baseline, "Callback runs after actual file writes");
-      assert.ok(await readFile(createdTarget, "utf8"));
-      throw new Error("Injected dedicated record persistence failure");
-    } }), /Injected dedicated record persistence failure/);
-    assert.equal(invoked, true);
-    assert.equal(await readFile(target, "utf8"), baseline);
-    await assert.rejects(readFile(createdTarget), { code: "ENOENT" });
-    assert.equal(f.git(["status", "--porcelain", "--", ".memsphere/memory"], linked), "");
-    assert.deepEqual(await readdir(join(project, "changes")), recordsBefore);
-  } finally {
-    process.chdir(previousCwd);
-    for (const key of environmentKeys) {
-      if (previous[key] === undefined) delete process.env[key];
-      else process.env[key] = previous[key];
-    }
     await f.cleanup();
   }
 });

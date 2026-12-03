@@ -4,8 +4,7 @@ import { MemoryValueStore } from "../support/memory-value-store.js";
 import { MemoryDataStore } from "../support/memory-data-store.js";
 
 /** App binding is real; external Project registry, Store and canonical paths are in memory. */
-export function appStoreModuleFixture() {
-  const root = "/module-project";
+export function appStoreModuleFixture(root = "/module-project") {
   type Binding = Awaited<ReturnType<ProjectStoreBindingAdapters["getBinding"]>>["binding"];
   const registry = new Map<string, Binding>();
   const stores = new Map<string, MemoryValueStore | MemoryDataStore>();

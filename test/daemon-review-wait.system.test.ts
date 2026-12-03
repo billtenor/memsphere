@@ -286,10 +286,13 @@ test("a delayed notification reads its original candidate while Continue follows
   await assertCandidate(current, second.round.id, second.round.submissionId);
 });
 
-test("Continue refuses missing, ambiguous, disabled and invalid session identities without creating state", { timeout: 30000 }, async t => {
+test("Continue refuses ambiguous and disabled session identities without creating state", { timeout: 30000 }, async t => {
   const f = await businessFixture(t, {});
   const { snapshotTree } = await import("./helpers/business-data.js");
-  for (const [enabled, code, trae] of [[true, "", ""], [true, "one", "two"], [false, "one", ""], [true, "../bad", ""]] as const) {
+  // Blank, ambiguous and unsafe session IDs are decided by detectIdentity
+  // (runner-identity.unit). Keep one detected-identity failure and the Home
+  // setting that disables an otherwise valid identity at the process entry.
+  for (const [enabled, code, trae] of [[true, "one", "two"], [false, "one", ""]] as const) {
     await writeFile(join(f.home, "config.json"), JSON.stringify({ runner_agents: { codex: { identity_enabled: enabled } } }));
     const before = await snapshotTree(f.home);
     await assert.rejects(exec(process.execPath, [cli, "continue", "report", "--artifact", "must not be written"], { cwd: f.cwd, env: { ...process.env, MEMSPHERE_HOME: f.home, CODEX_THREAD_ID: code, TRAECLI_THREAD_ID: trae } }));
@@ -325,7 +328,9 @@ test("unusable identity rejects Continue while native synchronous review remains
   await f.voteHuman("approve");
   const { requireCommandState } = await import("../src/home/command-state-store.js");
   const before = await requireCommandState("codex-origin-session", f.home);
-  for (const [codex, traex] of [["one", "two"], ["../unsafe", ""]]) {
+  // Each unusable-identity shape is covered by runner-identity.unit; one
+  // representative proves Continue fails while the native route stays usable.
+  for (const [codex, traex] of [["one", "two"]]) {
     const env = { ...f.env, CODEX_THREAD_ID: codex, TRAECLI_THREAD_ID: traex };
     const call = (...args: string[]) => exec(process.execPath, [cli, "--project", "test-project", ...args], { cwd: f.root, env });
     await assert.rejects(call("continue", "review", "wait"));

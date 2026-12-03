@@ -199,7 +199,10 @@ test("CLI isolates invalid ACP Providers and Actors until a Review Slot binds th
   assert.deepEqual(historical.run.permissionConfig, snapshot.run.permissionConfig);
 });
 
-for (const route of ["run", "continue"]) for (const format of ["text", "json"]) test(`CLI ${route} binds advisory resolution and Runner acceptance in ${format}`, { timeout: 120000 }, async t => {
+// Continue delegates review resolve/vote to the native handlers, and both
+// routes render through the same registered result renderer, so each route and
+// each output format is exercised once rather than as a cross product.
+for (const [route, format] of [["run", "text"], ["continue", "json"]] as const) test(`CLI ${route} binds advisory resolution and Runner acceptance in ${format}`, { timeout: 120000 }, async t => {
   const f = await fixture(t);
   const config = JSON.parse(await readFile(join(f.root, "config.json"), "utf8"));
   config.control_plane = { runner: { permissions: ["artifact.read", "artifact.submit", "decision.decide"] }, actors: { reviewer: { kind: "human", name: "Human", permissions: ["artifact.read", "decision.decide"] }, advisor: { kind: "human", name: "Advisor", permissions: ["artifact.read", "decision.assess"] } } };
@@ -313,53 +316,29 @@ test('CLI rewind preview is read only, preserves Continue, and requires explicit
  assert.equal(final.artifacts.find((a:any)=>a.id===fresh.artifactId).revisedFrom,completed.artifactId);
 });
 
-for (const path of ['status', 'branch-report', 'branch-review']) test(`CLI module ${path} preserves explicit enter for a pending rewind replacement`, { timeout: 120000 }, async t => {
-  const f = await fixture(t, path !== 'status');
-  const binding = join(f.directory, 'replacement-review.json');
-  if (path === 'branch-review') {
-    const config = JSON.parse(await readFile(join(f.root, 'config.json'), 'utf8'));
-    config.control_plane = { runner: { permissions: ['artifact.read', 'artifact.submit', 'decision.decide'] }, actors: { reviewer: { kind: 'human', name: 'Human', permissions: ['artifact.read', 'decision.decide'] } } };
-    await writeFile(join(f.root, 'config.json'), JSON.stringify(config));
-    await writeFile(f.procedure, (await readFile(f.procedure, 'utf8')).replace('      name: B output', '      review: [approval]\n      name: B output'));
-    await writeFile(binding, JSON.stringify({ reviews: { 'cli-graph#actions[B]': { policy: 'artifact_acceptance.unanimous' } }, slots: { 'cli-graph::approval': { actors: ['reviewer'] } } }));
-  }
-  const start = await f.call('run', 'start', '--file', f.procedure, '--name', 'explicit replacement', ...(path === 'branch-review' ? ['--review-config', binding] : []));
+// graphNext selects explicit enter for a pending rewind replacement for every
+// entry (report, Review wait/vote/submit, Store retry), covered by
+// procedure-graph-cli.unit. This keeps the status entry with its Continue binding.
+test('CLI module status preserves explicit enter for a pending rewind replacement', { timeout: 120000 }, async t => {
+  const f = await fixture(t);
+  const start = await f.call('run', 'start', '--file', f.procedure, '--name', 'explicit replacement');
   const initial = await f.call('run', 'show', '--run', start.runId);
   const a = initial.steps.find((s: any) => s.actionId === 'A');
   await f.invoke('run', 'step', 'enter', '--run', start.runId, '--step', a.id);
   const originalBinding = await requireCommandState('codex-graph-session', f.home);
   const rewind = await f.call('run', 'step', 'rewind', '--run', start.runId, '--step', a.id, '--reason', 'revise A');
   const target = rewind.replacementStepId;
-  let prompt: string;
-  if (path === 'status') {
-    await writeFile(join(f.home, 'config.json'), JSON.stringify({}));
-    prompt = (await f.invoke('run', 'status', '--run', start.runId)).stdout;
-    await writeFile(join(f.home, 'config.json'), JSON.stringify({ runner_agents: { codex: { identity_enabled: true, async_enabled: false } } }));
-  } else {
-    const b = initial.steps.find((s: any) => s.actionId === 'B');
-    await f.invoke('run', 'step', 'enter', '--run', start.runId, '--step', b.id);
-    const report = await f.call('continue', 'report', '--artifact', 'B candidate');
-    prompt = (report.nextAction?.args ?? []).join(" ");
-    if (path === 'branch-review') {
-      assert.equal(report.status, 'awaiting_review');
-      const comments = join(f.directory, 'replacement-comments.json'); await writeFile(comments, '[]');
-      await f.invoke('continue', 'review', 'submit-for-human', '--assignment', 'reviewer', '--vote', 'approve', '--comments-file', comments, '--authorization-note', 'Simulated authorized review in an isolated test fixture');
-      prompt = (await f.invoke('continue', 'review', 'vote', '--vote', 'approve')).stdout;
-    }
-  }
+  await writeFile(join(f.home, 'config.json'), JSON.stringify({}));
+  const prompt = (await f.invoke('run', 'status', '--run', start.runId)).stdout;
+  await writeFile(join(f.home, 'config.json'), JSON.stringify({ runner_agents: { codex: { identity_enabled: true, async_enabled: false } } }));
   assert.ok(prompt.includes(`run step enter --run ${start.runId} --step ${target}`), prompt);
   const before = await f.call('run', 'show', '--run', start.runId);
   assert.equal(before.steps.find((s: any) => s.id === target).status, 'pending');
-  if (path === 'status') {
-    assert.deepEqual(await requireCommandState('codex-graph-session', f.home), originalBinding);
-    await assert.rejects(f.invoke('continue', '--help'), error => {
-      const message = String(error); return message.includes(a.id) && message.includes('STEP_SUPERSEDED') && !message.includes(target);
-    });
-    await assert.rejects(f.invoke('continue', 'report', '--artifact', 'obsolete'), /STEP_SUPERSEDED/);
-  } else {
-    const help = (await f.invoke('continue', '--help')).stdout;
-    assert.ok(!help.includes(target), help);
-  }
+  assert.deepEqual(await requireCommandState('codex-graph-session', f.home), originalBinding);
+  await assert.rejects(f.invoke('continue', '--help'), error => {
+    const message = String(error); return message.includes(a.id) && message.includes('STEP_SUPERSEDED') && !message.includes(target);
+  });
+  await assert.rejects(f.invoke('continue', 'report', '--artifact', 'obsolete'), /STEP_SUPERSEDED/);
   await f.invoke('run', 'step', 'enter', '--run', start.runId, '--step', target);
   assert.ok((await f.invoke('continue', '--help')).stdout.includes(target));
   const accepted = await f.call('continue', 'report', '--artifact', 'new A');

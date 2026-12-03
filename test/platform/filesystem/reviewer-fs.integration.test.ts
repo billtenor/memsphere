@@ -71,3 +71,49 @@ test("Claude native Read authorizes only regular files inside its Attempt", asyn
     assert.deepEqual(await authorizeClaudeTool(request(path), workspace, "attempt"), { outcome: { outcome: "cancelled" } });
   }
 });
+
+// Restricted Reviewer exports authorize the canonical parent directory and
+// publish exclusively. Path identity, links and no-overwrite publication are
+// OS adapter contracts; the CLI entry keeps one existing-target failure.
+async function exportWorkspace(t: import("node:test").TestContext) {
+  const { realpath, readdir } = await import("node:fs/promises");
+  const root = await realpath(await mkdtemp(join(tmpdir(), "memsphere-reviewer-export-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const workspace = join(root, "attempt"), outside = join(root, "outside");
+  await mkdir(workspace); await mkdir(outside);
+  const previous = process.env.MEMSPHERE_WORKSPACE_ROOT;
+  process.env.MEMSPHERE_WORKSPACE_ROOT = workspace;
+  t.after(() => { if (previous === undefined) delete process.env.MEMSPHERE_WORKSPACE_ROOT; else process.env.MEMSPHERE_WORKSPACE_ROOT = previous; });
+  const { exportReviewerBody } = await import("../../../src/acp/reviewer-resources.js");
+  const staging = async () => (await readdir(workspace)).filter(name => name.startsWith(".memsphere-export-"));
+  return { root, workspace, outside, exportReviewerBody, staging };
+}
+
+test("restricted exports reject outside parents and directory links that leave the Attempt", async t => {
+  const w = await exportWorkspace(t);
+  await symlink(w.outside, join(w.workspace, "escape"), "junction");
+  for (const [target, landing] of [
+    [join(w.workspace, "..", "escape.txt"), join(w.root, "escape.txt")],
+    [join(w.workspace, "escape", "escape.txt"), join(w.outside, "escape.txt")]
+  ]) {
+    await assert.rejects(w.exportReviewerBody(target, Buffer.from("body")), { code: "REVIEW_RESOURCE_DENIED" });
+    await assert.rejects(readFile(landing), { code: "ENOENT" });
+  }
+  assert.deepEqual(await w.staging(), []);
+});
+
+test("restricted exports never replace an existing target", async t => {
+  const w = await exportWorkspace(t), target = join(w.workspace, "full.txt");
+  await writeFile(target, "existing");
+  await assert.rejects(w.exportReviewerBody(target, Buffer.from("replacement")), { code: "EEXIST" });
+  assert.equal(await readFile(target, "utf8"), "existing");
+  assert.deepEqual(await w.staging(), []);
+});
+
+test("restricted exports accept a canonical alias of the Attempt directory", async t => {
+  const w = await exportWorkspace(t), alias = join(w.root, "workspace-alias");
+  await symlink(w.workspace, alias, "junction");
+  assert.equal(await w.exportReviewerBody(join(alias, "candidate.json"), Buffer.from('{"version":2}')), "candidate.json");
+  assert.equal(await readFile(join(w.workspace, "candidate.json"), "utf8"), '{"version":2}');
+  assert.deepEqual(await w.staging(), []);
+});

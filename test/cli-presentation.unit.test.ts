@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { z } from "zod";
-import { CliOutputError, cliCommand, formatCliCommand, renderCliError, renderCliResult } from "../src/commands/output.js";
+import { CliOutputError, cliCommand, formatCliCommand, previewText, renderCliError, renderCliResult } from "../src/commands/output.js";
 import { unpackCliArgv } from "../src/prompts/cli-command.js";
 import { nextAction } from "../src/prompts/cli-output.js";
 
@@ -86,4 +86,16 @@ test("Windows receipt transport restores its vector exactly once before command 
   assert.deepEqual(unpackCliArgv(["node", ...line.split(" ")]).slice(2), args);
   assert.deepEqual(unpackCliArgv(["node", "cli", "data", "read", "--windows-argv"]),
     ["node", "cli", "data", "read", "--windows-argv"]);
+});
+
+test("previews count Unicode characters, including astral ones, and truncate only beyond the limit", () => {
+  const characters = Array.from("中a😀".repeat(67));
+  for (const length of [199, 200, 201]) {
+    const value = characters.slice(0, length).join("");
+    const preview = previewText(value, 200);
+    assert.equal(preview.truncated, length > 200, String(length));
+    assert.equal(preview.text, characters.slice(0, Math.min(length, 200)).join(""), String(length));
+    assert.equal(Array.from(preview.text).length, Math.min(length, 200));
+  }
+  assert.deepEqual(previewText("", 200), { text: "", truncated: false });
 });

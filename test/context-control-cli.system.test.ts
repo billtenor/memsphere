@@ -171,9 +171,13 @@ for (const entry of ["native", "continue"] as const) {
   });
 }
 
-for (const kind of ["artifact", "external"]) for (const length of [199, 200, 201]) {
-  test(`${length === 201 ? "CLI" : "CLI module"} ${kind} previews ${length} Unicode chars and exports original bytes`, { timeout: 30000 }, async t => {
-    const f = await fixture(t, length === 201); const run = await f.call("run", "start", "--name", "preview");
+// previewText's Unicode-character boundary (199/200/201) is covered by
+// cli-presentation.unit. Each show entry keeps the untruncated limit and the
+// truncated branch; one truncated show crosses the process boundary for stdout.
+for (const kind of ["artifact", "external"]) for (const length of [200, 201]) {
+  const native = kind === "artifact" && length === 201;
+  test(`${native ? "CLI" : "CLI module"} ${kind} previews ${length} Unicode chars and exports original bytes`, { timeout: 30000 }, async t => {
+    const f = await fixture(t, native); const run = await f.call("run", "start", "--name", "preview");
     const content = "中a😀".repeat(67).slice(0); const value = Array.from(content).slice(0, length).join("");
     const saved = kind === "artifact" ? await f.call("run", "report", "--run", run.runId, "--name", "正文", "--artifact", value) : await f.call("run", "external", "add", "--run", run.runId, "--source", "来源", "--content", value);
     const id = saved.artifactId ?? saved.externalId;
