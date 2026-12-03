@@ -26,6 +26,8 @@ export type ManifestItem = {
   stepId?: string; actionId?: string;
   contentType?: string; bytes?: number; sha256?: string;
   reason?: string;
+  /** Set for records the snapshot Run created itself rather than copied from the source. */
+  generated?: "scheduled" | "review_round";
 };
 /** One actual dependency or control edge, in the order the task received it. */
 export type ManifestEdge = { to: { kind: "step" | "artifact"; id: string }; from: { kind: "step" | "artifact" | "external"; id: string }; group: string; order: number; relation: "input" | "dependency" | "control" };
@@ -345,7 +347,8 @@ function selectExploration(source: SourceRecords, locator: SnapshotLocator, tier
  * Align the manifest with what the replay actually wrote. Selected objects the
  * Run did not materialize (a predecessor stayed pending, or the tier trimmed
  * them) are reported as trimmed with the reason; an Artifact or External in the
- * Run that the manifest does not list as included is a broken invariant.
+ * Run that the manifest does not list as included is a broken invariant; Steps
+ * and Reviews the runtime generated are listed with their origin.
  */
 export function reconcileManifest(items: ManifestItem[], records: { steps: Step[]; artifacts: Artifact[]; externals: External[]; reviews: Review[] }): Pick<SelectionPlan, "items" | "completeness"> {
   const present = {
@@ -357,6 +360,14 @@ export function reconcileManifest(items: ManifestItem[], records: { steps: Step[
     : item);
   for (const kind of ["artifact", "external"] as const) for (const id of present[kind])
     if (!out.some(item => item.kind === kind && item.id === id && item.status === "included")) throw failure("INVALID_STATE", `Snapshot ${kind} ${id} is not listed as included in the manifest`);
+  // Steps and Reviews the runtime created while taking the imported state over (new pending tasks
+  // scheduled from imported results, the new Round of a Reviewer start) are listed as generated, so
+  // the manifest and the Run's records name the same objects.
+  const listed = (kind: "step" | "review", id: string) => out.some(item => item.kind === kind && item.id === id);
+  for (const step of records.steps) if (!listed("step", step.id))
+    out.push({ kind: "step", id: step.id, status: "included", actionId: step.source?.actionId, generated: "scheduled", reason: "new task scheduled from imported results; it has no source content" });
+  for (const review of records.reviews) if (!listed("review", review.id))
+    out.push({ kind: "review", id: review.id, status: "included", generated: "review_round", reason: "assignment of the Round opened by the snapshot start" });
   return { items: out, completeness: completeness(out) };
 }
 

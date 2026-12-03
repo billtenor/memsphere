@@ -10,7 +10,7 @@ import { parseMemoryEntity } from "../src/memory/store.js";
 import { graphMemorySyntax } from "../src/memory/syntax.js";
 import type { GraphProcedureMemory } from "../src/memory/ast.js";
 import { ENTITIES, modelId, storeId } from "../src/context_control/model-assets.js";
-import { createSnapshot, exportSnapshot, openSnapshot, verifyPackage } from "../src/snapshot/service.js";
+import { createSnapshot, exportSnapshot, openSnapshot, snapshotContent, verifyPackage } from "../src/snapshot/service.js";
 import type { StoreGroup } from "../src/snapshot/stores.js";
 import type { Step } from "../src/context_control/types.js";
 
@@ -186,4 +186,34 @@ test("a TOS target group publishes, reopens and exports a snapshot, and a write 
   const dir = await mkdtemp(join(tmpdir(), "memsphere-snapshot-tos-")); t.after(() => rm(dir, { recursive: true, force: true }));
   await exportSnapshot(s.root, created.ref, join(dir, "pkg"));
   assert.equal((await verifyPackage(join(dir, "pkg"))).initialDigest, created.claim.initialDigest);
+});
+
+test("input group order survives the first publication, a retry after the claim and the initial export", async t => {
+  const p = await project(t);
+  const joined = parseMemoryEntity("procedures", { tag: "!procedure", syntax: graphMemorySyntax, mode: "graph", names: ["order"], defines: ["g"], actions: [
+    ...["Z", "A"].map(id => ({ tag: "!action", id, description: `Produce ${id}`, dependencies: [{ tag: "!dependency", from: "START" }],
+      artifact: { name: "Result", model: { definedBy: "json-schema/draft-07.json", definition: '{"type":"string"}' }, payload: { contentType: "application/json" } } })),
+    { tag: "!action", id: "C", description: "Join", dependencies: [{ tag: "!dependency", from: ["Z", "A"] }],
+      artifact: { name: "Result", model: { definedBy: "json-schema/draft-07.json", definition: '{"type":"string"}' }, payload: { contentType: "application/json" } } }
+  ] }) as GraphProcedureMemory;
+  const { runId, target } = await p.service.withGraph(async g => {
+    let snap = await g.start({ name: "order", procedure: joined });
+    for (const id of ["Z", "A"]) {
+      const step = snap.steps.find(s => s.source?.actionId === id && s.status !== "done")!;
+      await g.enter(snap.run.id, step.id); snap = (await g.report(snap.run.id, step.id, { text: JSON.stringify(id) })).snapshot;
+    }
+    return { runId: snap.run.id, target: snap.steps.find(s => s.source?.actionId === "C")! };
+  });
+  assert.deepEqual(Object.keys(target.inputs ?? {}), ["Z", "A"], "fixture: the join delivers Z before A");
+  await registerGroup(p.root, "snap", e => `data/snap/${e}`);
+  const request = { root: p.root, now: "2026-11-30T00:00:00.000Z", sourceStores: sourceGroup, targetStores: group("snap"), sourceRunId: runId,
+    locator: { kind: "step", stepId: target.id, attempt: "first" }, tier: "full", requestId: "order-1" };
+  // The first attempt claims and writes children, then stops before the Run record; the retry finishes from the claim.
+  await assert.rejects(createSnapshot({ ...request, beforePublish: async () => { throw Object.assign(new Error("stop"), { code: "INVALID_ARGUMENT" }); } }), /stop/);
+  const created = await createSnapshot(request);
+  const { content } = await snapshotContent(p.root, created.ref, "initial");
+  assert.deepEqual(Object.keys(content.records.steps.find(s => s.id === target.id)!.inputs ?? {}), ["Z", "A"], "initial content keeps the order");
+  const opened = await openSnapshot(p.root, created.ref);
+  const stored = (await opened.group.stores.step.get({}, `${created.runId}/${target.id}`))!.value as Step;
+  assert.deepEqual(Object.keys(stored.inputs ?? {}), ["Z", "A"], "the published Step keeps the order");
 });

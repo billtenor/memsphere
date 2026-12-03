@@ -106,6 +106,13 @@ test("a sibling branch outside the closure is scheduled as a new pending task wi
   assert.equal(c.length, 1); assert.equal(c[0].status, "pending");
   assert.notEqual(c[0].id, doneOf(src.steps, "C")[0].id, "the sibling is a new task, not the source Step");
   assert.ok(!snap.artifacts.some(a => a.stepId === doneOf(src.steps, "C")[0].id));
+  // The manifest names the new task as generated, so it and the Run's records list the same Steps.
+  const { plan, out } = await snapshot(src, { kind: "step", stepId: doneOf(src.steps, "B")[0].id, attempt: "first" });
+  const actual = reconcileManifest(plan.items, out);
+  const newC = out.steps.find(s => s.source?.actionId === "C")!;
+  const generated = actual.items.find(i => i.kind === "step" && i.id === newC.id);
+  assert.deepEqual([generated?.status, generated?.generated], ["included", "scheduled"]);
+  assert.deepEqual(new Set(actual.items.filter(i => i.kind === "step" && i.status === "included").map(i => i.id)), new Set(out.steps.map(s => s.id)));
 });
 
 test("a Reviewer start reopens review on the fixed candidate for the located Actor only", async t => {
@@ -246,6 +253,11 @@ test("a Reviewer start narrows only the new Round; a later Action sharing the Sl
   const round = a.reviewRounds!.at(-1)!;
   assert.deepEqual(Object.keys(round.reviewConfig.reviewers), ["bob"]);
   assert.deepEqual(snap.run.reviewConfig?.reviewBindings, src.run.reviewConfig?.reviewBindings, "the Run's Slot bindings are unchanged");
+  const replayed = await snapshot(src, { kind: "review", reviewId });
+  const fresh = reconcileManifest(replayed.plan.items, replayed.out).items.filter(i => i.kind === "review" && i.generated === "review_round");
+  const newRound = replayed.out.steps.find(s => s.source?.actionId === "A")!.reviewRounds!.at(-1)!;
+  assert.deepEqual(fresh.map(i => i.id), replayed.out.reviews.filter(r => r.roundId === newRound.id).map(r => r.id), "the new Round's assignment is listed as generated");
+  assert.equal(fresh.length, 1);
   const next = await service.withGraph(async g => {
     await g.submitReview("run-snapshot-1", a.id, round.id, "bob", "approve");
     await g.submitReview("run-snapshot-1", a.id, round.id, "runner", "approve");

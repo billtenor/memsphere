@@ -178,8 +178,9 @@ export async function exportSnapshot(root: string, ref: SnapshotRef, out: string
   await mkdir(dirname(target), { recursive: true });
   try { await mkdir(target); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === "EEXIST") throw failure("ALREADY_EXISTS", `Export directory already exists: ${out}`); throw error; }
-  const created = await lstat(target);
+  let created: Awaited<ReturnType<typeof lstat>> | undefined;
   try {
+    created = await lstat(target);
     await mkdir(join(target, "materials"));
     for (const m of materials) await writeFile(join(target, m.path), m.bytes, { flag: "wx" });
     await writeFile(join(target, STAGED_MANIFEST), JSON.stringify(manifest, null, 2) + "\n", { flag: "wx" });
@@ -187,7 +188,8 @@ export async function exportSnapshot(root: string, ref: SnapshotRef, out: string
     await rename(join(target, STAGED_MANIFEST), join(target, "manifest.json"));
   } catch (error) {
     const current = await lstat(target).catch(() => undefined);
-    if (current?.isDirectory() && current.dev === created.dev && current.ino === created.ino) await rm(target, { recursive: true, force: true });
+    if (created && current?.isDirectory() && current.dev === created.dev && current.ino === created.ino) await rm(target, { recursive: true, force: true });
+    else if (!created) throw Object.assign(failure("SNAPSHOT_PACKAGE_INVALID", `Export directory ${out} was created but could not be inspected; remove it and export again`), { cause: error });
     throw error;
   }
   return { runId: run.id, out: target, state, initialDigest: claim.initialDigest, materialCount: materials.length };

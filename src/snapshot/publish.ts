@@ -22,7 +22,12 @@ export type SnapshotManifest = {
   start: SelectionPlan["start"]; completeness: SelectionPlan["completeness"];
   items: ManifestItem[]; edges: ManifestEdge[];
 };
-/** Initial content: the manifest plus a full copy of every record written at publication. */
+/**
+ * Initial content: the manifest plus a full copy of every record written at publication.
+ * The claim stores this content in its original key order: object key order carries
+ * business meaning (Step input groups are delivered in that order), so only the digest
+ * preimage is canonicalized, never the stored copy.
+ */
 export type InitialContent = { manifest: SnapshotManifest; records: RunRecords };
 export type Claim = InitialContent & { initialDigest: string };
 
@@ -106,7 +111,7 @@ export async function publishSnapshot(stores: Stores, runId: string, request: Sn
     const content = await plan();
     claim = { ...content, initialDigest: initialDigest(content) };
     claim.records.run.origin!.snapshot!.initialDigest = claim.initialDigest;
-    const external: External = { id: claimId, runId, source: `memsphere run snapshot · ${request.sourceRunId}`, capturedAt: claim.manifest.claimedAt, content: textContent(canonicalJson(claim), "application/json") };
+    const external: External = { id: claimId, runId, source: `memsphere run snapshot · ${request.sourceRunId}`, capturedAt: claim.manifest.claimedAt, content: textContent(JSON.stringify(claim), "application/json") };
     try { await stores.external.create({}, key("external", runId, claimId), external); }
     catch (error) {
       // Read the key back: our own write that reported an error, or a concurrent identical request, both continue from the stored claim.
