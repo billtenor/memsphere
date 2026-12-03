@@ -69,6 +69,25 @@ async function terminateWindowsTrees(children, options) {
   throw new Error(`Cancelled test processes did not exit: ${remaining.map(child => child.pid).join(", ")}`, { cause: killFailure });
 }
 
+/**
+ * Signal each owned process group and return the first refusal. A refusal is
+ * not proof that anything survived: when a group's remaining members have all
+ * exited but are not yet reaped, macOS kill(-pgid) reports EPERM instead of
+ * ESRCH (its group walk skips zombies and reports EPERM when it found no live
+ * member to signal). The caller decides from the next process snapshot.
+ */
+export function signalGroups(groups, requested, kill = process.kill.bind(process)) {
+  let refused;
+  for (const group of groups) {
+    try { kill(-group, requested); }
+    catch (error) {
+      if (error.code === "EPERM") refused ??= error;
+      else if (error.code !== "ESRCH") throw error;
+    }
+  }
+  return refused;
+}
+
 export async function terminateTestProcesses(children, signal, options = {}) {
   if (process.platform === "win32") return terminateWindowsTrees(children, options);
   const roots = [...children].map(child => child.pid).filter(Boolean);
@@ -78,12 +97,8 @@ export async function terminateTestProcesses(children, signal, options = {}) {
   // A recorded group leader can already have exited while its children live.
   // Only groups led by recorded roots or their descendants are eligible.
   const groups = new Set(tree.filter(row => owned.has(row.group)).map(row => row.group));
-  const send = (requested, targets = groups) => {
-    for (const group of targets) {
-      try { process.kill(-group, requested); }
-      catch (error) { if (error.code !== "ESRCH") throw error; }
-    }
-  };
+  let killFailure;
+  const send = (requested, targets = groups) => { killFailure ??= signalGroups(targets, requested); };
   const identities = new Map(tree.map(row => [row.pid, row.started]));
   const survivors = async () => (await processTable(options)).filter(row => identities.get(row.pid) === row.started && owned.has(row.pid) && !row.zombie);
   send(signal);
@@ -102,5 +117,5 @@ export async function terminateTestProcesses(children, signal, options = {}) {
     if (!remaining.length) return;
     await delay(50, undefined, options);
   } while (performance.now() < forcedDeadline);
-  throw new Error(`Cancelled test processes did not exit: ${remaining.map(row => row.pid).join(", ")}`);
+  throw new Error(`Cancelled test processes did not exit: ${remaining.map(row => row.pid).join(", ")}`, { cause: killFailure });
 }

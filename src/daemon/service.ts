@@ -116,7 +116,10 @@ export async function stopDaemon(home = resolveMemsphereHome()) {
   const state = await readState(home);
   if (!state || !alive(state.pid)) return;
   await request(state, "stop");
-  for (let i = 0; i < 1200; i++) { if (!alive(state.pid) || !(await readState(home))) return; await delay(50); }
+  // The daemon removes its state file while still shutting down. Until the
+  // process exits it keeps its working directory and Home files open, which
+  // Windows refuses to delete, so only process exit means it has stopped.
+  for (let i = 0; i < 1200; i++) { if (!alive(state.pid)) return; await delay(50); }
   throw new Error("Daemon did not stop; process was not forcefully terminated");
 }
 
