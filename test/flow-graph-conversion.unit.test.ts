@@ -351,6 +351,7 @@ ${fields}`);
   assert.deepEqual(notice?.paths, ["step_1 <- flow[1].artifact: inline Schema with Schema references; the root and local Schema node types were checked"]);
   assert.match(notice!.message, /A named Schema \(schema: <name> or !ref\) is not read here, and the declared type is not carried into the graph file/);
   assert.match(notice!.message, /what the referenced Schemas contribute, required fields and layouts are checked by run start/);
+  assert.match(notice!.message, /compare the declared type and markdown layout listed here with the referenced Schema's root type and format\.layout yourself; a successful run start does not show that the original layout was kept/);
 });
 
 test("inside an inline Schema only real YAML tags declare references; a spelled-out tag field is rejected", () => {
