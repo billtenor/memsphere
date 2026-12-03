@@ -69,8 +69,9 @@ test("daemon stop returns only after the daemon process exits, so its working di
   });
   const stopping = stopDaemon(home);
   await gates.wait("state-removed");
-  // The first probe after removal is followed by a state read that finds no
-  // file. A second probe proves that read did not end the wait.
+  // A stop that trusted the missing state file would return right after its
+  // first probe here. Two probes while the process is still alive prove that
+  // the wait continues until the process exits.
   const polling = (async () => { await once(probes, "probe"); await once(probes, "probe"); return "polling"; })();
   assert.equal(await Promise.race([stopping.then(() => "stopped"), polling]), "polling");
   assert.equal(daemon.exitCode, null);
