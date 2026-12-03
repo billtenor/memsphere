@@ -12,9 +12,12 @@ export type WorkspaceIdentity = {
 export async function resolveWorkspaceIdentity(cwd = process.cwd()): Promise<WorkspaceIdentity> {
   const path = await realpath(resolve(cwd));
   try {
-    const topLevel = await gitOutput(["rev-parse", "--show-toplevel"], path);
-    const commonDirOutput = await gitOutput(["rev-parse", "--git-common-dir"], path);
-    const gitDirOutput = await gitOutput(["rev-parse", "--git-dir"], path);
+    // Most commands resolve the workspace, often more than once. One Git process
+    // answers all three questions in argument order; outside a work tree it fails
+    // as a whole, like the first of the separate calls did.
+    const output = await gitOutput(["rev-parse", "--show-toplevel", "--git-common-dir", "--git-dir"], path);
+    const [topLevel, commonDirOutput, gitDirOutput] = output.split(/\r?\n/).map((line) => line.trimEnd());
+    if (!topLevel || !commonDirOutput || !gitDirOutput) throw new Error(`git rev-parse returned an incomplete workspace identity: ${JSON.stringify(output)}`);
     const commonDir = await realpath(isAbsolute(commonDirOutput) ? commonDirOutput : resolve(path, commonDirOutput));
     const gitDir = await realpath(isAbsolute(gitDirOutput) ? gitDirOutput : resolve(path, gitDirOutput));
     return {
