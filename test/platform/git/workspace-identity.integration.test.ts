@@ -18,12 +18,14 @@ async function isolatedFixture(t: TestContext) {
   const fixture = await realpath(await mkdtemp(join(tmpdir(), "memsphere-workspace-identity-")));
   const isolated = { GIT_CEILING_DIRECTORIES: fixture, GIT_CONFIG_GLOBAL: join(fixture, "gitconfig"), GIT_CONFIG_NOSYSTEM: "1" };
   const previous = Object.fromEntries(Object.keys(isolated).map(name => [name, process.env[name]]));
-  await writeFile(isolated.GIT_CONFIG_GLOBAL, "");
-  Object.assign(process.env, isolated);
+  // Register cleanup before any further step can fail; restoring variables that
+  // were not changed yet is harmless.
   t.after(async () => {
     for (const [name, value] of Object.entries(previous)) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
     await rm(fixture, { recursive: true, force: true });
   });
+  await writeFile(isolated.GIT_CONFIG_GLOBAL, "");
+  Object.assign(process.env, isolated);
   return fixture;
 }
 
