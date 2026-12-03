@@ -27,6 +27,11 @@ beforeEach(async t => {
 });
 function preparedFixture(t: TestContext) { return fixtures.get(t.name)!; }
 
+// Holding this lock is what detects a regression: an operation that took it
+// would be rejected by the lock's own bounded wait. Test timeouts only bound a
+// hang of each test's whole serial path (Run setup, held-lock section,
+// recovery). On Windows CI that path normally takes under 1 s, but exceeded
+// 5 s on a slow runner where this file ran 2.7x slower (55 s vs 20 s).
 async function runLock(root: string, runId: string) {
   await mkdir(join(root, ".runtime", "context-control"), { recursive: true });
   return join(root, ".runtime", "context-control", `${createHash("sha256").update(runId).digest("hex")}.lock`);
@@ -128,7 +133,7 @@ test("concurrent recovery creates one missing Step and a retry reuses its identi
   assert.equal(recovered.artifacts[0].stepId, recovered.steps[0].id);
 });
 
-test("exploration finish bypasses the Run lock without recovering incomplete records and stays idempotent", { timeout: 5000 }, async t => {
+test("exploration finish bypasses the Run lock without recovering incomplete records and stays idempotent", { timeout: 10000 }, async t => {
   const { root } = preparedFixture(t);
   const service = preparedFixture(t).service;
   const run = await service.start("readonly finish");
@@ -185,7 +190,7 @@ test("finish accepts the same concurrent completion but rejects stale decisions 
   }
 });
 
-test("exploration abandonment bypasses the Run lock without recovery and retains Run CAS", { timeout: 5000 }, async t => {
+test("exploration abandonment bypasses the Run lock without recovery and retains Run CAS", { timeout: 10000 }, async t => {
   const { root } = preparedFixture(t);
   const service = preparedFixture(t).service, other = (await openContextControl(root))!;
   const run = await service.start("abandon CAS");
@@ -215,7 +220,7 @@ test("exploration abandonment bypasses the Run lock without recovery and retains
   assert.equal((await service.findRun(finishing.id))?.status, "done");
 });
 
-test("archive and restore bypass the Run lock and reject stale concurrent Run writes", { timeout: 5000 }, async t => {
+test("archive and restore bypass the Run lock and reject stale concurrent Run writes", { timeout: 10000 }, async t => {
   const { root } = preparedFixture(t);
   const service = preparedFixture(t).service;
   const other = (await openContextControl(root))!;
@@ -228,7 +233,7 @@ test("archive and restore bypass the Run lock and reject stale concurrent Run wr
   });
 });
 
-test("output updates bypass the Run lock, retain CAS and do not recover incomplete submissions", { timeout: 5000 }, async t => {
+test("output updates bypass the Run lock, retain CAS and do not recover incomplete submissions", { timeout: 10000 }, async t => {
   const { root } = preparedFixture(t);
   const service = preparedFixture(t).service;
   const other = (await openContextControl(root))!;
@@ -262,7 +267,7 @@ test("output updates bypass the Run lock, retain CAS and do not recover incomple
   await assert.rejects(service.updateOutputs(run.id, [b.id], []), { code: "RUN_FINISHED" });
 });
 
-test("draft creation writes only its own records without a Run lock or recovering other drafts", { timeout: 5000 }, async t => {
+test("draft creation writes only its own records without a Run lock or recovering other drafts", { timeout: 10000 }, async t => {
   const { root } = preparedFixture(t);
   const service = preparedFixture(t).service;
   const other = (await openContextControl(root))!;
@@ -303,7 +308,7 @@ test("draft creation writes only its own records without a Run lock or recoverin
   await assert.rejects(service.createArtifact(run.id, { name: "late" }), { code: "RUN_FINISHED" });
 });
 
-test("reports bypass the Run lock and resolve tag dependencies without recovering unrelated submissions", { timeout: 5000 }, async t => {
+test("reports bypass the Run lock and resolve tag dependencies without recovering unrelated submissions", { timeout: 10000 }, async t => {
   const { root } = preparedFixture(t);
   const service = preparedFixture(t).service, other = (await openContextControl(root))!;
   const run = await service.start("targeted report");
@@ -334,7 +339,7 @@ test("reports bypass the Run lock and resolve tag dependencies without recoverin
   assert.equal((await service.snapshot(run.id)).steps.find(s => s.id === incomplete.stepId)?.status, "done");
 });
 
-test("report preserves Artifact and Step CAS conflicts and recovers a durable submission without losing reads", { timeout: 5000 }, async t => {
+test("report preserves Artifact and Step CAS conflicts and recovers a durable submission without losing reads", { timeout: 10000 }, async t => {
   const { root } = preparedFixture(t);
   const service = preparedFixture(t).service, other = (await openContextControl(root))!;
   const run = await service.start("report CAS");

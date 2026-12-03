@@ -31,7 +31,10 @@ test("ordinary business CRUD completes while the Project settings lock is held",
   const { root, directory, createStore } = await businessFixture(t);
   await createStore();
   await createStore("files", "record.json", "data");
-  const context = { signal: AbortSignal.timeout(3000) };
+  // No shared time budget across these operations: CRUD that wrongly took the
+  // held settings lock is rejected by that lock's own bounded wait, however
+  // slowly the runner executes the uncontended operations below.
+  const context = { signal: t.signal };
   await withNativeFileLock(join(root, ".runtime", "settings.lock"), async () => {
     for (const [store, id] of [["records", "item"], ["files", "item.json"]]) {
       await writeData(context, root, store, id, "create", { kind: "value", value: { name: "first", count: 1 } });
