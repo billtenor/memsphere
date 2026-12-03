@@ -1145,7 +1145,22 @@ sections:
       - Artifact MIME 解码后由现有模型 Runtime 校验；raw.json 校验原始字节，JSON/文本/Markdown/YAML 使用已注册解码规则；未知编码或模型能力明确失败，Memsphere Schema 通过独立 payload 校验入口检查结构，调用其反射能力明确报不支持。
       - collect 是非空无重复的普通生产 Action ID 数组，不得指向 START 或另一个 collect；由 Memsphere 自动收集已完成且正式接纳的产物引用，按对应 Step 的持久创建顺序排列，不制造聚合 Artifact、不评审、不要求 Agent 执行。
       - graph 不提供 !if、!while、!call、动态 foreach、子图或启动业务参数；入口 Action 自行收集材料并产出 Artifact，循环由普通依赖表达。
-      - 旧版本到新版本的显式 syntax 迁移只更新版本标识，不把旧 flow 改为 graph，也不强制迁移现有 Memory。
+      - 旧版本到新版本的显式 syntax 迁移只更新版本标识，不把旧 flow 改为 graph，也不强制迁移现有 Memory；flow 转 graph 使用独立的 migrate procedure-flow-graph。
+  - !statement
+    names: [flow 转 graph 迁移]
+    defines:
+      - "memsphere migrate procedure-flow-graph <input> --out <file> 把单个 flow Procedure YAML 文件转换为新的 graph Procedure YAML 文件；不依赖 Project，不扫描 Memory Root，不备份，--out 已存在时拒绝且不覆盖，文件来源与去向由调用方负责。"
+    asserts:
+      - 结果 status 为 ready、blocked 或 skipped。ready 写出文件且只表示结构转换成功；blocked 不写任何文件并以非零退出码全量列出问题；输入已是 graph 时为 skipped，不写文件。回执按代码分组全量列出提示项，不设条数上限。
+      - 输出严格使用 graph 原生语法，graph 无法表达的结构阻塞并给出修改指引，不为保留 flow 行为改用其他模型。syntax 输出 memsphere-20261027-stable，含业务 Store 绑定时输出 memsphere-20261118-stable。
+      - 控制流按依赖展开：顺序依次依赖；!if 条件为 true 进入 then，elseif 只在前一条件为 false 时判断，else 或缺省 else 接 false 边；!while 条件同时依赖进入边与循环体出口，true 进入循环体、false 接续后继。Action ID 按结构路径生成，例如 step_3、step_3_then_1、step_3_elseif_1、step_3_else_1、step_4_do_2。
+      - 条件 Artifact 映射为 json-schema/draft-07 的 boolean 与 application/json，只接受 JSON true/false。无 schema 的 string 用 draft-07 string 与 text/plain 或 text/markdown；number 用 draft-07 number 与 application/json，拒绝 +42、0x1F、042 等非 JSON 写法；非条件位置的 boolean（原 flow 只允许条件使用，转换时放宽准入）用 draft-07 boolean 与 application/json，只接受 JSON true/false；无 schema 的 object 用 draft-07 object 与 json/yaml，拒绝 null；无 schema 的 array 因 draft-07 子集无法表达任意元素类型而阻塞；绑定 Store 的 array 按回执先在 flow 中去掉 store 并补带 item 的 schema，转换后在 graph 文件中补回 store_id 与 operation upsert，并把 syntax 改为 memsphere-20261118-stable。条件 Artifact 声明了 schema 时阻塞，graph 条件只能是 JSON boolean。无 schema 的 markdown outline/table 布局无法用 draft-07 表达而阻塞，需先在 flow 中补 schema。
+      - 内联 !schema 与命名 Schema 映射为 memsphere/schema.json，内联为带显式 syntax 的 definition，命名为 ref schemas/<name>，contentType 由原 format 决定；Artifact 的 markdown layout 移到内联 Schema 根 format.layout，与根上已声明的不同布局冲突时阻塞，graph 自身的布局规则（object 用 outline、array 用 table）照常适用；内联 Schema 规则（asserts、suggests）中的 Statement !ref 在本地按文本参与完整编译，引用目标由 run start 解析；fields、item、items 或 Repeat body 引用其他 Schema 时，无法本地编译完整契约，转换检查根 type、format 与每个本地写出的 Schema 节点类型（无 graph 校验器的类型阻塞并定位到该节点），被引用 Schema 带来的结构、必填与布局由 run start 冻结时检查；命名 Schema 在转换时不读取目标，原 type 不写入 graph 文件；run start 按引用目标自身的契约与原 format 对应的 contentType 冻结，原 type、原 markdown 布局与目标根 type、根 format.layout 由调用者自行对照（Human 确认只提示不阻塞），run start 成功不能证明原布局被保留；目标缺少布局时在该 Schema 根上补充，被其他 Procedure 共用时改为另建 Schema。提示 schema_reference_unchecked 列出这些位置。业务 Store 绑定转为 store_id 加 operation upsert；model 断言去掉并提示，graph 启动只核对根类型，不核对模型身份；未指定 data_id 时默认记录 ID 为 <runId>--<stepId>。
+      - artifact.final 删除并提示在结束 Run 前用 run outputs list 核对、run outputs update --add 补选。Review Slot 名称保留，但评审策略 scope 由 <procedure>#<flow 步骤 ID> 变为 <procedure>#actions[<Action ID>]，旧 --review-config 需按 run start 预检重新生成。
+      - 阻塞问题码：legacy_syntax 表示未声明 syntax，需先补 syntax 声明；invalid_flow_input 表示源文件结构或通用字段不合法，附源路径；empty_flow、empty_defines 表示 graph 必需内容缺失；call_unsupported 表示含 graph 不支持的 !call；contract_unmappable 表示产物契约无法用 graph 原生表达；conversion_defect 表示转换器缺陷，修改输入无效，此时不提供重跑动作。
+      - 每个提示项附 message 说明含义与处理方法。发布失败的公开错误附失败阶段 stage（inspect、create、write、sync、close、link）与系统错误码 cause；本次临时文件未能删除时另附 temporaryPath；INPUT_UNREADABLE 附系统错误码 cause。回执在发布后无法输出（OUTPUT_RENDER_FAILED）时，savedId 指向的文件已完整写出，直接读取即可核验。
+      - 提示码：structural_conversion_only、upstream_reference（逐个 Action 列出直接依赖，正文对非直接上游材料的引用需人工按 graph 方式定位）、condition_boolean_strict、json_number_strict、json_boolean_strict、final_removed、flow_command_reference、store_binding_unchecked、schema_reference_unchecked、review_scope_changed、graph_validation_skipped、already_graph、temporary_file_left。
+      - 源 Procedure 不得同时声明 name 与 names；节点显式写的 tag 字段必须与其真实 YAML 标签一致，冲突时阻塞而不替作者选择身份。所有 !ref（Procedure 与 Action 规则、Artifact schema、内联 Schema 内部）只接受 target，按真实 YAML 标签识别，普通 mapping 里写一个 tag 字段不算引用；内联 Schema 内任何 mapping 写 tag 字段都阻塞，节点种类只能用 YAML 标签声明。转换器独立实现，不依赖 flow 的解析、校验或执行代码；转换器只检查转换所需的结构，原 flow 因版本规则拒绝但转换后 graph 合法的输入允许转换成功。
   - !statement
     names: [graph 运行回溯]
     asserts:

@@ -1,0 +1,134 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import {
+  migrateProcedureFlowGraphCommand,
+  ProcedureFlowGraphError,
+  publishNewFile
+} from "../src/commands/migrate-procedure-flow-graph.js";
+
+/**
+ * Publish failures and their cleanup, injected through the publish function's test hooks (production callers pass
+ * none). The real operating-system publish semantics - exclusive create, non-replacing hard links, links, case
+ * folding and drive-relative paths - live in test/platform/filesystem/procedure-flow-graph-publish.integration.test.ts.
+ */
+
+async function directory(t: TestContext): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), "flow-graph-publish-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  return root;
+}
+
+async function entries(root: string): Promise<string[]> {
+  return (await readdir(root)).sort();
+}
+
+const flow = `!procedure
+syntax: memsphere-20261027-stable
+names: [sample-flow]
+defines: [A sample]
+flow:
+  - !action { action: Write, artifact: !artifact { name: note } }
+`;
+
+async function rejectsWith(promise: Promise<unknown>, code: string): Promise<ProcedureFlowGraphError> {
+  try {
+    await promise;
+  } catch (error) {
+    assert.ok(error instanceof ProcedureFlowGraphError, String(error));
+    assert.equal(error.code, code);
+    return error;
+  }
+  assert.fail(`expected ${code}`);
+}
+
+test("a missing parent directory fails at the create stage with ENOENT, before anything is created", async t => {
+  const root = await directory(t);
+  const error = await rejectsWith(publishNewFile(join(root, "missing", "graph.yaml"), "x", { signal: t.signal }), "OUTPUT_PUBLISH_FAILED");
+  assert.deepEqual({ stage: error.details?.stage, cause: error.details?.cause }, { stage: "create", cause: "ENOENT" });
+  assert.deepEqual(await entries(root), []);
+});
+
+const failing = (code: string) => () => { throw Object.assign(new Error(code), { code }); };
+
+for (const [label, hooks, stage, cause] of [
+  ["sync", { beforeSync: failing("EIO") }, "sync", "EIO"],
+  ["close", { beforeClose: failing("EBADF") }, "close", "EBADF"],
+  ["sync then close", { beforeSync: failing("EIO"), beforeClose: failing("EBADF") }, "sync", "EIO"]
+] as const) test(`a ${label} failure publishes nothing, removes the temporary file and reports the first failure`, async t => {
+  const root = await directory(t);
+  const error = await rejectsWith(publishNewFile(join(root, "graph.yaml"), "x", { signal: t.signal, hooks }), "OUTPUT_PUBLISH_FAILED");
+  assert.deepEqual({ stage: error.details?.stage, cause: error.details?.cause }, { stage, cause });
+  assert.deepEqual(await entries(root), []);
+});
+
+test("a write failure leaves no target and no temporary file, and a retry succeeds", async t => {
+  const root = await directory(t);
+  const out = join(root, "graph.yaml");
+  await rejectsWith(publishNewFile(out, "x", { signal: t.signal, hooks: { beforeWrite: () => { throw new Error("disk full"); } } }), "OUTPUT_PUBLISH_FAILED");
+  assert.deepEqual(await entries(root), []);
+  await publishNewFile(out, "x", { signal: t.signal });
+  assert.deepEqual(await entries(root), ["graph.yaml"]);
+});
+
+test("a file system without hard links is reported as unsupported and nothing is published", async t => {
+  const root = await directory(t);
+  const out = join(root, "graph.yaml");
+  const unsupported = () => Promise.reject(Object.assign(new Error("not supported"), { code: "ENOTSUP" }));
+  await rejectsWith(publishNewFile(out, "x", { signal: t.signal, hooks: { link: unsupported } }), "OUTPUT_PUBLISH_UNSUPPORTED");
+  assert.deepEqual(await entries(root), []);
+});
+
+test("a permission refusal keeps its real cause instead of claiming missing hard-link support", async t => {
+  const root = await directory(t);
+  const denied = () => Promise.reject(Object.assign(new Error("operation not permitted"), { code: "EPERM" }));
+  const error = await rejectsWith(publishNewFile(join(root, "graph.yaml"), "x", { signal: t.signal, hooks: { link: denied } }), "OUTPUT_PUBLISH_FAILED");
+  assert.deepEqual({ stage: error.details?.stage, cause: error.details?.cause }, { stage: "link", cause: "EPERM" });
+});
+
+test("when the temporary file cannot be removed after a failure, the primary error is kept and the path is reported", async t => {
+  const root = await directory(t);
+  const failing = () => Promise.reject(Object.assign(new Error("I/O"), { code: "EIO" }));
+  const stuck = () => Promise.reject(Object.assign(new Error("busy"), { code: "EBUSY" }));
+  const error = await rejectsWith(publishNewFile(join(root, "graph.yaml"), "x", { signal: t.signal, hooks: { link: failing, unlink: stuck } }), "OUTPUT_PUBLISH_FAILED");
+  assert.match(error.details?.temporaryPath ?? "", /\.migrate-[0-9a-f-]{36}\.tmp$/);
+  assert.deepEqual((await entries(root)).filter(name => name === "graph.yaml"), []);
+});
+
+test("a cleanup failure after the commit keeps the result ready and reports the leftover", async t => {
+  const root = await directory(t);
+  const out = join(root, "graph.yaml");
+  const stuck = () => Promise.reject(Object.assign(new Error("busy"), { code: "EBUSY" }));
+  const leftover = await publishNewFile(out, "complete\n", { signal: t.signal, hooks: { unlink: stuck } });
+  assert.match(leftover ?? "", /\.migrate-[0-9a-f-]{36}\.tmp$/);
+  assert.equal(await readFile(out, "utf8"), "complete\n");
+});
+
+test("cancellation before the link publishes nothing; it has no effect after the commit", async t => {
+  const root = await directory(t);
+  const out = join(root, "graph.yaml");
+  const controller = new AbortController();
+  await assert.rejects(publishNewFile(out, "x", { signal: controller.signal, hooks: { beforeLink: () => controller.abort() } }));
+  assert.deepEqual(await entries(root), []);
+  const late = new AbortController();
+  await publishNewFile(out, "x", { signal: late.signal, hooks: { unlink: async path => { late.abort(); await rm(path); } } });
+  assert.deepEqual(await entries(root), ["graph.yaml"]);
+});
+
+test("blocked and skipped inputs never create --out", async t => {
+  const root = await directory(t);
+  const blocked = join(root, "blocked.yaml");
+  const graph = join(root, "graph-input.yaml");
+  await writeFile(blocked, flow.replace("defines: [A sample]\n", ""));
+  await writeFile(graph, "!procedure\nsyntax: memsphere-20261027-stable\nmode: graph\nnames: [g]\ndefines: [G]\nactions: []\n");
+  const previous = process.exitCode;
+  try {
+    await migrateProcedureFlowGraphCommand(blocked, { out: join(root, "out-1.yaml") });
+    await migrateProcedureFlowGraphCommand(graph, { out: join(root, "out-2.yaml") });
+  } finally {
+    process.exitCode = previous;
+  }
+  assert.deepEqual(await entries(root), ["blocked.yaml", "graph-input.yaml"]);
+});

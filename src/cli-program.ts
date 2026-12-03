@@ -56,6 +56,7 @@ import {
   migrateMemorySyntaxCommand,
   migrateSchemaContractV2Command
 } from "./commands/migrate.js";
+import { migrateProcedureFlowGraphCommand } from "./commands/migrate-procedure-flow-graph.js";
 import { memoryKinds } from "./memory/kinds.js";
 import {
   runAbandonCommand,
@@ -631,6 +632,16 @@ registerResultAction(addCliOutput(migrate
   .option("--check", "scan and print a read-only migration manifest")
   .option("--write", "stage, validate, back up, and apply the migration")
   .option("--to <syntax>", "target syntax; defaults to the current stable syntax")), migrateMemorySyntaxCommand);
+
+registerResultAction(addCliOutput(migrate
+  .command("procedure-flow-graph")
+  .description("Convert one mode: flow Procedure YAML file into a new mode: graph YAML file. Needs no Project; never overwrites --out. "
+    + "ready only means the structure converted: review the listed notices (references to upstream materials, final, review scopes, "
+    + "strict JSON booleans and numbers, Store bindings, Schema references) before using the result. "
+    + "If the receipt cannot be printed after publishing (OUTPUT_RENDER_FAILED), the file named by savedId is complete; read it directly.")
+  .argument("<input>", "flow Procedure YAML file to read")
+  .requiredOption("--out <file>", "new graph Procedure YAML file to create; refused when the path exists")),
+  (input: string, options: { out?: string }) => migrateProcedureFlowGraphCommand(input, options));
 
 registerResultAction(addCliOutput(migrate
   .command("artifact-contract-v2")

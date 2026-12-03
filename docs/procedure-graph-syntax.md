@@ -473,6 +473,30 @@ START → prepare → check
 
 该例不承诺任意并行图都能用退出判断证明集合完整；若另有路径还会生产 analyze，必须另行建立正确的完成依赖，不能靠 collect 猜测。
 
+## 从 flow 迁移
+
+`memsphere migrate procedure-flow-graph <input> --out <file>` 把单个 flow Procedure YAML 文件转换为新的 graph Procedure YAML 文件。命令不依赖 Project、不扫描 Memory Root、不备份；`--out` 已存在时拒绝且不覆盖。转换严格使用 graph 原生语法，graph 无法表达的结构直接阻塞并给出修改指引。
+
+| flow | graph |
+| --- | --- |
+| 顺序 Action | 依次依赖上一个 Action，首个依赖 `START` |
+| `!if` / `elseif` / `else` | 条件 Action 加 `when: 'artifacts.<id> = true/false'`；elseif 只在前一条件为 false 时判断；没有 else 时 false 边直接接后继 |
+| `!while` | 条件 Action 同时依赖进入边与循环体出口；true 进入循环体，false 接后继 |
+| `!call` | 阻塞（`call_unsupported`） |
+| 条件 boolean | draft-07 `{"type":"boolean"}` + `application/json`，只接受 JSON `true`/`false` |
+| 无 schema 的 string / number / object | draft-07 对应类型；number 改用 `application/json`，`+42`、`0x1F` 等非 JSON 写法被拒；object 拒绝 `null` |
+| 非条件位置的 boolean（flow 原本只允许条件使用，转换时放宽） | draft-07 `{"type":"boolean"}` + `application/json`，只接受 JSON `true`/`false` |
+| 无 schema 的 markdown `outline` / `table` 布局 | 阻塞（`contract_unmappable`），先在 flow 中补 schema |
+| 无 schema 的 array | 阻塞（`contract_unmappable`），先补带 `item` 的 schema；绑定 Store 的 array 先去掉 store、补 schema 转换，再在 graph 文件中补回 `store` 并把 syntax 改为 `memsphere-20261118-stable` |
+| 条件 Artifact 带 schema | 阻塞（`contract_unmappable`），graph 条件只能是 JSON boolean |
+| 内联 / 命名 Schema | `memsphere/schema.json` 的 `definition` / `ref`，contentType 由原 format 决定；markdown layout 移到内联 Schema 根的 `format.layout`；规则中的 Statement `!ref` 在本地按文本完整编译；fields、item、items 或 Repeat body 引用其他 Schema 时检查根 type、format 与每个本地 Schema 节点的类型，被引用 Schema 带来的部分由 `run start` 冻结时检查。命名 Schema 不读取目标，原 type 与原 markdown 布局不写入 graph 文件：按回执 `schema_reference_unchecked` 列出的位置，对照被引用 Schema 的根 type 与根 `format.layout`（`run start` 成功不能证明原布局被保留），目标缺少布局时在其根上补 `format: {name: markdown, layout: …}`，被其他 Procedure 共用时另建 Schema |
+| `store` / `model` | `store: {store_id, operation: upsert}`；model 断言去掉并提示；默认记录 ID 变为 `<runId>--<stepId>` |
+| `final: true` | 删除并提示结束前用 `run outputs update --add` 补选 |
+
+Action ID 按结构路径生成（`step_3`、`step_3_then_1`、`step_3_elseif_1`、`step_4_do_2`）。评审策略的 scope 由 `<procedure>#<flow 步骤 ID>` 变为 `<procedure>#actions[<Action ID>]`，旧的 `--review-config` 需要重新生成。
+
+`ready` 只表示结构转换成功。回执按代码分组全量列出提示项，其中 `upstream_reference` 逐个 Action 列出直接依赖：graph 的 Step 只直接展示依赖产物，正文中对更早材料的引用（如"按已批准方案"）需要人工确认能按 graph 方式定位。问题码与提示码的完整说明见 System Memory `memsphere-yaml-syntax-rules` 的「flow 转 graph 迁移」。
+
 # Syntax 关键字变更
 
 本节列出新版流程语法的变更清单。它不表示当前稳定语法已经支持这些字段，也不授权顺带实现本版范围之外的语法。

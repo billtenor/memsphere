@@ -126,6 +126,7 @@ export const nativeProtocols = {
   "run external show": "result",
   "run finish": "result",
   "continue": "router",
+  "migrate procedure-flow-graph": "result",
   "migrate syntax": "result",
   "migrate artifact-contract-v2": "result",
   "migrate schema-contract-v2": "result",
