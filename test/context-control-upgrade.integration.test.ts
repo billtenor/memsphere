@@ -21,7 +21,13 @@ function removeGraphBusinessFields(entity: string, model: any) {
   }
 }
 
+/** Run purpose metadata (purpose, tags, origin, purposeAudit) is the newest additive Run change. */
+function removePurposeFields(entity: string, model: any) {
+  if (entity === "run") for (const field of ["purpose", "tags", "origin", "purposeAudit"]) delete model.properties[field];
+}
+
 function removeExplorationFields(entity: string, model: any) {
+  removePurposeFields(entity, model);
   if (entity === "artifact") { delete model.properties.schemaContract; delete model.properties.initialStepReviewConfiguration; }
   if (entity === "step") delete model.properties.reviewConfiguration;
   if (entity === "review") delete model.properties.exploration;

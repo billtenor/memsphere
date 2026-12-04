@@ -1,0 +1,156 @@
+import { createHash } from "node:crypto";
+import { failure } from "../context_control/errors.js";
+import { ENTITIES, type Entity } from "../context_control/model-assets.js";
+import { textContent, type External, type Run } from "../context_control/types.js";
+import type { ValueStore } from "../data/api/value-store.js";
+import type { RunRecords } from "./replay.js";
+import type { ManifestEdge, ManifestItem, SelectionPlan, SnapshotLocator, SnapshotTier } from "./select.js";
+
+export const CLAIM_EXTERNAL_PREFIX = "external-snapshot-initial";
+export const claimExternalId = (runId: string) => `${CLAIM_EXTERNAL_PREFIX}-${runId.replace(/^run-/, "")}`;
+
+/** Normalized request: what makes two create calls "the same request". */
+export type SnapshotRequest = {
+  sourceRunId: string; sourceStores: Record<Entity, string>; locator: SnapshotLocator; tier: SnapshotTier;
+  name?: string; purpose?: string; tags?: string[]; origin?: { batchId?: string; taskId?: string; parentRunId?: string };
+};
+
+export type SnapshotManifest = {
+  format: "memsphere-run-snapshot"; formatVersion: 1;
+  request: SnapshotRequest; requestDigest: string; claimedAt: string;
+  start: SelectionPlan["start"]; completeness: SelectionPlan["completeness"];
+  items: ManifestItem[]; edges: ManifestEdge[];
+};
+/**
+ * Initial content: the manifest plus a full copy of every record written at publication.
+ * The claim stores this content in its original key order, and the digest, retry
+ * equality and offline verification all use that same ordered representation.
+ */
+export type InitialContent = { manifest: SnapshotManifest; records: RunRecords };
+export type Claim = InitialContent & { initialDigest: string };
+
+export function canonicalJson(value: unknown): string {
+  const normalize = (v: unknown): unknown => Array.isArray(v) ? v.map(normalize)
+    : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().filter(k => (v as Record<string, unknown>)[k] !== undefined).map(k => [k, normalize((v as Record<string, unknown>)[k])])) : v;
+  return JSON.stringify(normalize(value));
+}
+/**
+ * Content JSON keeps key order: Step input groups and other maps are delivered in
+ * that order, so two contents that differ only in order are different contents.
+ * Only the request digest is order-free (its fields carry no order meaning).
+ */
+export function orderedJson(value: unknown): string { return JSON.stringify(value); }
+export const sha256 = (text: string) => "sha256:" + createHash("sha256").update(text, "utf8").digest("hex");
+export const requestDigest = (request: SnapshotRequest) => sha256(canonicalJson(request));
+
+/** The Run record carries initialDigest itself, so the digest preimage leaves that one field out. */
+function withoutRunDigest(content: InitialContent): InitialContent {
+  const records = structuredClone(content.records);
+  if (records.run.origin?.snapshot) delete (records.run.origin.snapshot as Partial<NonNullable<NonNullable<Run["origin"]>["snapshot"]>>).initialDigest;
+  return { manifest: content.manifest, records };
+}
+export const initialDigest = (content: InitialContent) => sha256(orderedJson(withoutRunDigest(content)));
+
+/** Verify a claim read back from a Store; any change is reported, never repaired. */
+export function verifyClaim(external: External, expected?: { runId: string; initialDigest?: string }): Claim {
+  let claim: Claim;
+  try { claim = JSON.parse(external.content!.payload.content) as Claim; }
+  catch { throw failure("SNAPSHOT_CLAIM_CORRUPTED", `Snapshot claim ${external.id} is not readable JSON`); }
+  if (claim?.manifest?.format !== "memsphere-run-snapshot" || !claim.records?.run) throw failure("SNAPSHOT_CLAIM_CORRUPTED", `Snapshot claim ${external.id} has an unknown format`);
+  const digest = initialDigest(claim);
+  // The Run record inside the claim repeats the digest; both copies must agree or a resumed publish would write an unreadable Run.
+  if (digest !== claim.initialDigest || claim.records.run.origin?.snapshot?.initialDigest !== digest) throw failure("SNAPSHOT_CLAIM_CORRUPTED", `Snapshot claim ${external.id} does not match its digest`);
+  if (expected && (claim.records.run.id !== expected.runId || (expected.initialDigest !== undefined && expected.initialDigest !== digest))) throw failure("SNAPSHOT_CLAIM_CORRUPTED", `Snapshot claim ${external.id} does not belong to Run ${expected.runId}`);
+  return claim;
+}
+
+type Stores = Record<Entity, ValueStore>;
+const key = (entity: Entity, runId: string, id: string) => entity === "run" ? id : `${runId}/${id}`;
+const errorCode = (error: unknown) => (error as { code?: string }).code;
+
+/** create, treating "already exists with identical value" as done; anything else is a conflict. */
+async function ensure(stores: Stores, entity: Entity, runId: string, value: { id: string }) {
+  const k = key(entity, runId, value.id);
+  let failed: unknown;
+  try { await stores[entity].create({}, k, value); return; }
+  catch (error) { failed = error; }
+  // Whatever the error said, the key is read back: an identical value means the write happened.
+  const existing = await stores[entity].get({}, k).catch(() => undefined);
+  if (existing && orderedJson(existing.value) === orderedJson(value)) return;
+  if (!["ALREADY_EXISTS", "EEXIST"].includes(errorCode(failed) ?? "")) throw unknownOutcome(failed, `writing ${entity} ${value.id}`);
+  if (!existing || orderedJson(existing.value) !== orderedJson(value)) throw failure("SNAPSHOT_REQUEST_CONFLICT", `Target already holds a different ${entity} ${value.id}`);
+}
+
+function unknownOutcome(error: unknown, stage: string) {
+  const code = errorCode(error);
+  if (code && ["REVISION_CONFLICT", "INVALID_ARGUMENT", "STORE_INCOMPATIBLE", "PERMISSION_DENIED", "EACCES"].includes(code)) return error;
+  return Object.assign(failure("SNAPSHOT_RESULT_UNKNOWN", `Write result unknown while ${stage}; retry with the same --request-id`), { cause: error });
+}
+
+export type PublishResult = { runId: string; reused: boolean; claim: Claim };
+
+/**
+ * Publish one snapshot into the target Stores. The claim (an immutable External)
+ * binds the request and the planned records first; the Run record is created last
+ * and is the publication point. A retry with the same request reuses the claim
+ * and never re-reads the source.
+ */
+export async function publishSnapshot(stores: Stores, runId: string, request: SnapshotRequest, plan: () => Promise<InitialContent>, beforePublish: () => Promise<void> = async () => {}): Promise<PublishResult> {
+  const digest = requestDigest(request);
+  const published = async (): Promise<PublishResult | undefined> => {
+    const run = (await stores.run.get({}, runId))?.value as Run | undefined;
+    if (!run) return undefined;
+    if (run.origin?.snapshot?.requestDigest !== digest) throw failure("SNAPSHOT_REQUEST_CONFLICT", `Run ${runId} was published for a different request with this --request-id`);
+    return { runId, reused: true, claim: await readClaim(stores, run) };
+  };
+  const done = await published(); if (done) return done;
+
+  const claimId = claimExternalId(runId);
+  let claim: Claim;
+  const existing = (await stores.external.get({}, key("external", runId, claimId)))?.value as External | undefined;
+  if (existing) {
+    claim = verifyClaim(existing, { runId });
+    if (claim.manifest.requestDigest !== digest) throw failure("SNAPSHOT_REQUEST_CONFLICT", `--request-id already claimed for a different request`);
+  } else {
+    const content = await plan();
+    claim = { ...content, initialDigest: initialDigest(content) };
+    claim.records.run.origin!.snapshot!.initialDigest = claim.initialDigest;
+    const external: External = { id: claimId, runId, source: `memsphere run snapshot · ${request.sourceRunId}`, capturedAt: claim.manifest.claimedAt, content: textContent(JSON.stringify(claim), "application/json") };
+    try { await stores.external.create({}, key("external", runId, claimId), external); }
+    catch (error) {
+      // Read the key back: our own write that reported an error, or a concurrent identical request, both continue from the stored claim.
+      const raced = (await stores.external.get({}, key("external", runId, claimId)).catch(() => undefined))?.value as External | undefined;
+      if (!raced) throw unknownOutcome(error, "claiming the request");
+      claim = verifyClaim(raced, { runId });
+      if (claim.manifest.requestDigest !== digest) throw failure("SNAPSHOT_REQUEST_CONFLICT", `--request-id already claimed for a different request`);
+    }
+  }
+
+  const { records } = claim;
+  try {
+    for (const external of records.externals) await ensure(stores, "external", runId, external);
+    for (const step of records.steps) await ensure(stores, "step", runId, step);
+    for (const artifact of records.artifacts) await ensure(stores, "artifact", runId, artifact);
+    for (const review of records.reviews) await ensure(stores, "review", runId, review);
+  } catch (error) {
+    const raced = await published(); if (raced) return raced;
+    throw error;
+  }
+  await beforePublish();
+  try { await stores.run.create({}, key("run", runId, runId), records.run); }
+  catch (error) {
+    const raced = await published(); if (raced) return raced;
+    throw unknownOutcome(error, "publishing the Run record");
+  }
+  return { runId, reused: false, claim };
+}
+
+export async function readClaim(stores: Stores, run: Run): Promise<Claim> {
+  const id = run.origin?.snapshot?.claimExternalId;
+  if (!id) throw failure("SNAPSHOT_NOT_A_SNAPSHOT", `Run ${run.id} was not created by run snapshot`);
+  const external = (await stores.external.get({}, key("external", run.id, id)))?.value as External | undefined;
+  if (!external) throw failure("SNAPSHOT_CLAIM_CORRUPTED", `Snapshot claim ${id} is missing`);
+  return verifyClaim(external, { runId: run.id, initialDigest: run.origin!.snapshot!.initialDigest });
+}
+
+export { ENTITIES };

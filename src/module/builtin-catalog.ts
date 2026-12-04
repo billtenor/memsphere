@@ -44,9 +44,9 @@ export const builtinModuleCatalog: readonly BuiltinModuleCatalogEntry[] = deepFr
     icon: "play-circle",
     homeRouteId: "index",
     routes: [
-      { id: "index", path: "/tasks", query: ["status"] },
-      { id: "detail", path: "/tasks/:runId", query: ["status"] },
-      { id: "artifact-review", path: "/tasks/:runId/artifact-reviews/:reviewId", query: ["status", "round", "material"] }
+      { id: "index", path: "/tasks", query: ["status", "purpose", "q"] },
+      { id: "detail", path: "/tasks/:runId", query: ["status", "purpose", "q"] },
+      { id: "artifact-review", path: "/tasks/:runId/artifact-reviews/:reviewId", query: ["status", "purpose", "q", "round", "material"] }
     ]
   },
   {

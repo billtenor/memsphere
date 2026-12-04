@@ -182,6 +182,12 @@ Agent Reviewer 收到节点提示时，系统已冻结材料并建树，按当�
 - 代提交前核对当前 Run/Round/Assignment 与 Human Draft 无冲突；意见写为严格 JSON array（无意见用 `[]`），使用返回的 `run review submit-for-human`，提供 `--comments-file` 与 `--authorization-note-file`。不覆盖 Human 草稿或已有票；成功后继续 wait，并在需要时另投 Runner 票。具体参数查该命令 Help。
 - 后续轮次需换参与者时，先 `run binding show --run <id>`，再 `run binding update --run <id> --slot <procedure::slot> --actor <id>` 或 `--skip`。只选 Run 已冻结 Actor；不改当前/历史轮次。正式 Artifact 意见绑定当时 Submission；Memory 修改意见另走 ChangeSet。
 
+### 用途分类与 Run 快照
+
+`run start` 可用 `--purpose business|eval-authoring|eval-replay|eval-judging`、可重复的 `--tag` 及 `--origin-batch/--origin-task/--parent-run` 记录用途与来源；省略用途即未分类，未知取值拒绝。`run status` 列表用 `--purpose business|eval|uncategorized|all|<用途>`、`--tag`、`--search`、`--archived` 筛选，返回筛选范围的 `total`。已有 Run 只能经 `run purpose set --run R --purpose P --reason <依据>` 显式补标，不批量猜测。
+
+`run snapshot create` 以五个 `--source-store entity=id` 和五个 `--target-store entity=id`、`--source-run`、`--at-file`（step 首次或返工、review、artifact 定位）、`--tier full|no-review|structure` 及调用方保存的 `--request-id` 生成快照；同一请求标识重试返回原交付，换参数报冲突。用 `--ref-out` 保存交付引用，之后 `run snapshot show/export --ref-file` 查看或导出初始题面（`--state current` 导出当前状态），`run snapshot verify --dir` 离线核验（材料清单须与记录中的正文逐项一致）。快照名称与 `--origin-batch`、`--origin-task`、`--parent-run` 来源参数也属于请求参数。View API 使用同一请求结构，导出结果为离线包清单，每项材料附读取地址。快照按依赖闭包原样导出当前记录，不判断摘录能否投喂；目标 Store 的放置、隔离和接入由调用方负责。使用方接入时，在自己的 Project 用 `data store create` 把源五个 Store 登记为普通 Store，以本 Project 的 `context_control/*` 为目标生成快照，快照即成为本 Project 的普通 Run，可按普通入口继续。快照 Run 需要业务写入时先 `run business bind --run R --action A`。
+
 ### 废弃与归档
 
 只有 Human 明确决定停止时才 `run abandon --run <id> --reason <text>`（多行用 `--reason-file`）。终态只读，不能恢复执行；done/abandoned 可 `archive run <id>`，用 `archive list runs` 查找、`archive restore run <id>` 恢复展示，归档与废弃分别决定。缺 Memory manifest 导致无法读取或归档时，按“修复历史 Run 的 Memory 清单”处理。

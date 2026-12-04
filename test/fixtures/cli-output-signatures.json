@@ -1619,6 +1619,36 @@
       "native",
       "run step show",
       "cli-run-step-show-4"
+    ],
+    "cli-run-purpose-set-1": [
+      "native",
+      "run purpose set",
+      "cli-run-purpose-set-1"
+    ],
+    "cli-run-snapshot-create-1": [
+      "native",
+      "run snapshot create",
+      "cli-run-snapshot-create-1"
+    ],
+    "cli-run-snapshot-show-1": [
+      "native",
+      "run snapshot show",
+      "cli-run-snapshot-show-1"
+    ],
+    "cli-run-snapshot-export-1": [
+      "native",
+      "run snapshot export",
+      "cli-run-snapshot-export-1"
+    ],
+    "cli-run-snapshot-verify-1": [
+      "native",
+      "run snapshot verify",
+      "cli-run-snapshot-verify-1"
+    ],
+    "cli-run-business-bind-1": [
+      "native",
+      "run business bind",
+      "cli-run-business-bind-1"
     ]
   },
   "fields": {
@@ -2882,8 +2912,9 @@
       "nextAction?": "Action"
     },
     "cli-run-status-7": {
-      "runs": "[{name:string,runId:string,status:string}]",
-      "nextCursor?": "string"
+      "runs": "[{name:string,purpose?:string,runId:string,status:string}]",
+      "nextCursor?": "string",
+      "total?": "int"
     },
     "cli-run-enter-1": {
       "runId": "string",
@@ -3057,6 +3088,51 @@
       "comments": "[{body:string,commentId:string}]",
       "runId": "string",
       "source?": "\"agent\"|\"human\""
+    },
+    "cli-run-purpose-set-1": {
+      "runId": "string",
+      "purpose": "string",
+      "previousPurpose?": "string",
+      "changed": "boolean"
+    },
+    "cli-run-snapshot-create-1": {
+      "runId": "string",
+      "reused": "boolean",
+      "tier": "string",
+      "completeness": "string",
+      "initialDigest": "string",
+      "ref": "{format:\"memsphere-run-snapshot-ref\",formatVersion:int,runId:string,stores:{artifact:{identity:string,storeId:string},external:{identity:string,storeId:string},review:{identity:string,storeId:string},run:{identity:string,storeId:string},step:{identity:string,storeId:string}}}",
+      "nextAction?": "Action"
+    },
+    "cli-run-snapshot-show-1": {
+      "runId": "string",
+      "sourceRunId": "string",
+      "tier": "string",
+      "start": "string",
+      "completeness": "string",
+      "initialDigest": "string",
+      "included": "int",
+      "trimmed": "int",
+      "skipped": "int",
+      "missing": "int"
+    },
+    "cli-run-snapshot-export-1": {
+      "runId": "string",
+      "state": "string",
+      "materialCount": "int",
+      "initialDigest": "string"
+    },
+    "cli-run-snapshot-verify-1": {
+      "runId": "string",
+      "state": "string",
+      "materialCount": "int",
+      "initialDigest": "string",
+      "valid": "boolean"
+    },
+    "cli-run-business-bind-1": {
+      "runId": "string",
+      "actionId": "string",
+      "storeId": "string"
     }
   },
   "outputOverrides": [

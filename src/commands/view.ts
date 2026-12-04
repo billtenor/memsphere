@@ -1,4 +1,5 @@
 import { canonicalAppConfig } from "../app/state.js";
+import { decodeRunListCursor, encodeRunListCursor, filterRuns, parseRunListFilter, type RunListFilter } from "../context_control/run-query.js";
 import { appSettingsCompositions } from "../app/settings-composition.js";
 import { VIEW_SDK_VERSION } from "../view/view-sdk.js";
 import { listAppSettings, readAppSettings, previewAppSettings } from "../app/settings.js";
@@ -1442,26 +1443,36 @@ async function handleRequest(
 
   if (request.method === "GET" && url.pathname === "/api/runs") {
     if (url.searchParams.get("representation") === "summary") {
-      const status = url.searchParams.get("status")?.trim();
-      if (status && !["running", "done", "abandoned"].includes(status)) {
-        sendJson(response, 400, { error: "unsupported Run status" });
-        return;
-      }
-      const archived = url.searchParams.get("archived") === "true";
+      let filter: RunListFilter;
+      try {
+        filter = parseRunListFilter({
+          status: url.searchParams.get("status")?.trim() || undefined,
+          archived: url.searchParams.get("archived") === "true",
+          purpose: url.searchParams.get("purpose")?.trim() || undefined,
+          tags: url.searchParams.getAll("tag").filter(Boolean),
+          search: url.searchParams.get("q") ?? undefined
+        });
+      } catch (error) { sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) }); return; }
       const activeLegacy = await listRunSummaries(config.runsRoot);
       const archivedLegacy = (await listRunSummaries(join(config.archiveRoot, "runs"))).map(run => ({ ...run, archived: true, readOnly: true }));
-      const legacyRuns = [...activeLegacy, ...archivedLegacy];
+      // Legacy flow Runs have no purpose metadata and read as uncategorized.
+      const legacyRuns = [...activeLegacy, ...archivedLegacy].map(run => ({ ...run, purpose: "uncategorized" as const }));
       const contextRuns = await viewCache.contextRunSummaries(config);
       assertUniqueRunSources(legacyRuns, contextRuns);
       const runs = [...legacyRuns, ...contextRuns].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-      const filtered=runs.filter(run => Boolean("archived" in run && run.archived) === archived && (!status || run.status === status));
+      // Context summaries already carry the resolved purpose; filter on that resolved value.
+      const filtered = filterRuns(runs.map(run => ({ ...run, name: run.name ?? run.id, archived: Boolean("archived" in run && run.archived) })), filter);
+      const total = filtered.length;
       const rawLimit=url.searchParams.get("limit");
       if(rawLimit!==null){
         const limit=Number(rawLimit);if(!Number.isInteger(limit)||limit<1||limit>100){sendJson(response,400,{error:"limit must be 1–100"});return;}
-        const cursor=url.searchParams.get("cursor");const offset=cursor?filtered.findIndex(run=>run.id===cursor)+1:0;
-        if(cursor&&!offset){sendJson(response,400,{error:"Run list changed; refresh the list"});return;}
-        const page=filtered.slice(offset,offset+limit);sendJson(response,200,{runs:page,...(offset+limit<filtered.length?{nextCursor:page.at(-1)!.id}:{})});
-      }else sendJson(response,200,{runs:filtered});
+        // The cursor is bound to the filter it was issued for; another filter rejects it instead of skipping rows.
+        const cursor=url.searchParams.get("cursor");let after:string|undefined;
+        if(cursor){try{after=decodeRunListCursor(cursor,filter);}catch(error){sendJson(response,400,{error:error instanceof Error?error.message:String(error),code:"INVALID_ARGUMENT"});return;}}
+        const offset=after?filtered.findIndex(run=>run.id===after)+1:0;
+        if(after&&!offset){sendJson(response,400,{error:"Run list changed; refresh the list"});return;}
+        const page=filtered.slice(offset,offset+limit);sendJson(response,200,{runs:page,total,...(offset+limit<filtered.length?{nextCursor:encodeRunListCursor(page.at(-1)!.id,filter)}:{})});
+      }else sendJson(response,200,{runs:filtered,total});
       return;
     }
     sendJson(response, 200, { runs: await loadRunPayload(config) });
@@ -1485,6 +1496,67 @@ async function handleRequest(
       const content = previewable ? Buffer.from(value.bytes).toString("utf8") : "";
       sendJson(response, 200, { contentType: value.contentType, content, previewable, ...(value.contentType === "text/markdown" ? { renderedContent: renderMarkdownContent(content) } : {}) });
     } catch (error) { sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) }); }
+    return;
+  }
+
+  const runPurposeMatch = url.pathname.match(/^\/api\/runs\/([^/]+)\/purpose$/);
+  if (request.method === "POST" && runPurposeMatch) {
+    // Same write gate as Settings: loopback, or a valid operator token off loopback.
+    if (!authorizeSettingsRequest(request, response, config, options, true)) return;
+    if (!contextLocation) { sendJson(response, 404, { error: "Only Store-backed Runs carry a purpose" }); return; }
+    try {
+      const body = await readJsonBody<{ purpose?: unknown; reason?: unknown; note?: unknown }>(request);
+      if (typeof body.purpose !== "string" || typeof body.reason !== "string" || (body.note !== undefined && typeof body.note !== "string")) throw new Error("purpose and reason must be strings");
+      const viaToken = !isLoopbackHost(config.view.host);
+      const result = await contextLocation.service.setPurpose(contextLocation.run.id, { purpose: body.purpose, reason: body.reason, entry: "view", auth: viaToken ? "operator-token" : "loopback", operator: viaToken ? "view-operator" : "view-local", ...(body.note !== undefined ? { note: body.note } : {}) });
+      sendJson(response, 200, { runId: result.run.id, purpose: result.run.purpose, changed: result.changed, ...(result.previous !== undefined && result.changed ? { previousPurpose: result.previous } : {}) });
+    } catch (error) { sendJson(response, 400, { error: error instanceof Error ? error.message : String(error), code: (error as { code?: string }).code }); }
+    return;
+  }
+
+  const materialMatch = url.pathname.match(/^\/api\/run-snapshots\/materials\/([^/]+)$/);
+  if (request.method === "GET" && materialMatch) {
+    try {
+      const snapshots = await import("../snapshot/service.js");
+      const stores = await import("../snapshot/stores.js");
+      let refValue: unknown;
+      try { refValue = JSON.parse(url.searchParams.get("ref") ?? ""); } catch { throw Object.assign(new Error("ref must be the snapshot reference JSON"), { code: "INVALID_ARGUMENT" }); }
+      const material = await snapshots.snapshotMaterial(config.scopeRoot, stores.parseSnapshotRef(refValue), snapshots.parseExportState(url.searchParams.get("state") ?? undefined), materialMatch[1], url.searchParams.get("type") ?? undefined);
+      response.writeHead(200, { "content-type": material.contentType, "content-length": material.bytes.length, "x-content-sha256": material.sha256, "x-content-type-options": "nosniff", "content-disposition": "attachment" });
+      response.end(material.bytes);
+    } catch (error) { const code = (error as { code?: string }).code; sendJson(response, code === "NOT_FOUND" ? 404 : 400, { error: error instanceof Error ? error.message : String(error), code }); }
+    return;
+  }
+
+  if (request.method === "POST" && ["/api/run-snapshots", "/api/run-snapshots/show", "/api/run-snapshots/export"].includes(url.pathname)) {
+    if (url.pathname === "/api/run-snapshots" && !authorizeSettingsRequest(request, response, config, options, true)) return;
+    try {
+      const body = await readJsonBody<Record<string, unknown>>(request);
+      const snapshots = await import("../snapshot/service.js");
+      const stores = await import("../snapshot/stores.js");
+      if (url.pathname === "/api/run-snapshots") {
+        // Same request schema and service function as the CLI.
+        const created = await snapshots.createSnapshot({ root: config.scopeRoot, now: new Date().toISOString(), ...snapshots.parseSnapshotCreateRequest(body) });
+        const summary = snapshots.summarizeClaim(created.claim);
+        sendJson(response, 200, { runId: created.runId, reused: created.reused, tier: summary.tier, completeness: summary.completeness, initialDigest: summary.initialDigest, ref: created.ref });
+        return;
+      }
+      const extra = Object.keys(body).filter(key => !["ref", ...(url.pathname.endsWith("/export") ? ["state"] : [])].includes(key));
+      if (extra.length) throw Object.assign(new Error(`Unknown request fields: ${extra.join(", ")}`), { code: "INVALID_ARGUMENT" });
+      const ref = stores.parseSnapshotRef(body.ref);
+      const state = url.pathname.endsWith("/export") ? snapshots.parseExportState(body.state) : "initial";
+      const { run, claim, content } = await snapshots.snapshotContent(config.scopeRoot, ref, state);
+      if (url.pathname === "/api/run-snapshots/show") {
+        const summary = snapshots.summarizeClaim(claim);
+        sendJson(response, 200, { runId: run.id, sourceRunId: summary.sourceRunId, tier: summary.tier, start: summary.start.mode, completeness: summary.completeness, counts: summary.counts, initialDigest: summary.initialDigest });
+        return;
+      }
+      // Export returns the offline package manifest; each material entry gets its read address.
+      const manifest = snapshots.packageManifest(run, claim, content, state);
+      const query = new URLSearchParams({ ref: JSON.stringify(ref), state });
+      const base = requestedPathname.slice(0, -"/export".length);
+      sendJson(response, 200, { ...manifest, bodies: manifest.bodies.map(body => ({ ...body, url: `${base}/materials/${body.sha256}?${new URLSearchParams({ ...Object.fromEntries(query), type: body.contentType })}` })) });
+    } catch (error) { sendJson(response, 400, { error: error instanceof Error ? error.message : String(error), code: (error as { code?: string }).code }); }
     return;
   }
 

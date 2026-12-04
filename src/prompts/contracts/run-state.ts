@@ -453,6 +453,7 @@ export const runStateContracts = {
     receipt("cli-run-status-7", "不指定 Run · 列表页",
       { rule: "无 --run 返回 Run 列表页。指定 Run 按下文状态规则选择当前事实。" }, {
       runs: list(publicRunStatusRunsItem),
+      total: integer.optional(),
       nextCursor: text.optional(),
     }),
   ],

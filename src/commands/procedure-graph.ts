@@ -1,4 +1,5 @@
 import { graphArtifactCollection, graphBindingResult, graphContractDetail, graphRewindResult, graphStepDetail, publicBindings } from "./graph-output.js";
+import type { RunClassification } from "../context_control/purpose.js";
 import { emitSchemaExport, emitSchemaWriting } from "./schema-output.js";
 import { reviewReceipt } from "./review-output.js";
 import { exportArtifactBytes } from "./run.js";
@@ -31,7 +32,7 @@ import { readRun as readLegacyRun } from "../run/store.js";
 import { flattenEffectiveRules } from "../memory/rules.js";
 
 const needed = (v: string | undefined, key: string) => { if (!v?.trim()) throw failure("INVALID_ARGUMENT", `${key} is required`); return v; };
-export async function startGraphIfApplicable(input: { catalog: MemoryCatalog; projectCatalogs?: Record<string, MemoryCatalog>; memoryRoot: string; procedure?: string; file?: string; root: string; name: string; language: Run["language"]; controlPlane?: ControlPlaneConfig; reviewConfiguration?: RunReviewConfiguration; memorySource?: Run["memorySource"] }): Promise<Snapshot | undefined> {
+export async function startGraphIfApplicable(input: { catalog: MemoryCatalog; projectCatalogs?: Record<string, MemoryCatalog>; memoryRoot: string; procedure?: string; file?: string; root: string; name: string; language: Run["language"]; controlPlane?: ControlPlaneConfig; reviewConfiguration?: RunReviewConfiguration; memorySource?: Run["memorySource"]; classification?: RunClassification }): Promise<Snapshot | undefined> {
   let p = input.file ? parseMemoryEntity("procedures", parseMemoryYaml(await readFile(input.file, "utf8"))) : await input.catalog.read(input.procedure!, { kind: "procedures" });
   if (p.tag !== "!procedure" || p.mode !== "graph") return undefined;
   const selected = input.file ? undefined : await input.catalog.resolve(input.procedure!, { kind: "procedures" });
@@ -61,7 +62,7 @@ export async function startGraphIfApplicable(input: { catalog: MemoryCatalog; pr
     controlPlane = { ...controlPlane, actors, actorErrors };
   }
   const service = (await openContextControl(input.root, true))!;
-  return service.withGraph(g => g.start({ name: input.name, language: input.language, procedure: p, memorySnapshot: { memories }, controlPlane, reviewConfiguration: input.reviewConfiguration, ...(input.memorySource ? { memorySource: input.memorySource } : {}) }));
+  return service.withGraph(g => g.start({ name: input.name, language: input.language, procedure: p, memorySnapshot: { memories }, controlPlane, reviewConfiguration: input.reviewConfiguration, ...(input.memorySource ? { memorySource: input.memorySource } : {}), ...(input.classification ? { classification: input.classification } : {}) }));
 }
 async function context(project: string, run: string, step: string) {
   let row; try { row = await currentCommandState(); } catch { return undefined; }
