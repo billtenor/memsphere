@@ -21,7 +21,7 @@ export type SourceRecords = { run: Run; steps: Step[]; artifacts: Artifact[]; ex
 
 export type ItemStatus = "included" | "trimmed" | "skipped_content_ref" | "missing" | "confirmed_empty" | "not_frozen_by_source";
 export type ManifestItem = {
-  kind: "step" | "artifact" | "external" | "review" | "memory";
+  kind: "step" | "artifact" | "external" | "review" | "memory" | "trigger";
   id: string; status: ItemStatus;
   stepId?: string; actionId?: string;
   contentType?: string; bytes?: number; sha256?: string;
@@ -149,6 +149,7 @@ function selectGraph(source: SourceRecords, locator: SnapshotLocator, tier: Snap
   const target = idx.requireStep(start.stepId, "Start point");
   const frame = source.run.frames!.find(f => f.type === "graph")!.graphFrame;
   const triggerOf = new Map(frame.triggers.filter(t => t.stepId).map(t => [t.stepId!, t]));
+  const controlGaps: Array<{ collect: string; triggerId: string; actionId?: string }> = [];
 
   const closureSteps = new Set<string>();
   const accepted: Record<string, string> = {};
@@ -199,6 +200,12 @@ function selectGraph(source: SourceRecords, locator: SnapshotLocator, tier: Snap
     Object.entries(trigger?.arrivals ?? {}).forEach(([group, arrival], order) => {
       if (arrival.kind !== "start" && arrival.stepId) edges.push({ to: { kind: "step", id: collect.id }, from: { kind: "step", id: arrival.stepId }, group, order, relation: "control" });
     });
+    // Control triggers that never became a Step (a dependency whose condition was false) are evidence the
+    // collect relied on; the snapshot cannot rebuild them, so each one is reported as a gap.
+    for (const triggerId of trigger?.collection?.triggerIds ?? []) {
+      const member = frame.triggers.find(t => t.id === triggerId);
+      if (!member?.stepId) controlGaps.push({ collect: collect.id, triggerId, actionId: member?.actionId });
+    }
     for (const arrival of Object.values(trigger?.arrivals ?? {})) if (arrival.kind !== "start" && arrival.stepId) {
       const sourceStep = idx.requireStep(arrival.stepId, `Trigger of ${collect.id}`);
       if (sourceStep.artifact?.mode === "collect") { if (!closureSteps.has(sourceStep.id)) { closureSteps.add(sourceStep.id); visitControl(sourceStep); } }
@@ -272,6 +279,8 @@ function selectGraph(source: SourceRecords, locator: SnapshotLocator, tier: Snap
   }
   for (const review of source.reviews.filter(r => artifactIds.has(r.artifactId) && reviewKeep(r)))
     items.push({ kind: "review", id: review.id, status: keptReviews.includes(review) ? "included" : "trimmed" });
+  for (const gap of controlGaps) items.push({ kind: "trigger", id: gap.triggerId, stepId: gap.collect, ...(gap.actionId ? { actionId: gap.actionId } : {}), status: "missing",
+    reason: `collect ${gap.collect} relied on a control trigger${gap.actionId ? ` of ${gap.actionId}` : ""} that has no Step instance; the snapshot cannot rebuild it` });
   // Each exported Round froze its assignments; a Review row the source lost is a gap, named per assignment.
   const present = new Set(source.reviews.map(r => r.id));
   for (const step of [...ordered, target]) for (const round of step.reviewRounds ?? []) {
@@ -362,7 +371,7 @@ export function reconcileManifest(items: ManifestItem[], records: { steps: Step[
     step: new Set(records.steps.map(s => s.id)), artifact: new Set(records.artifacts.map(a => a.id)),
     external: new Set(records.externals.map(e => e.id)), review: new Set(records.reviews.map(r => r.id))
   };
-  const out = items.map(item => item.kind !== "memory" && item.id !== "*" && item.status === "included" && !present[item.kind].has(item.id)
+  const out = items.map(item => item.kind !== "memory" && item.kind !== "trigger" && item.id !== "*" && item.status === "included" && !present[item.kind].has(item.id)
     ? { ...item, status: "trimmed" as const, reason: item.kind === "step" ? "not materialized: a predecessor result was trimmed or skipped" : "not materialized in the snapshot Run" }
     : item);
   for (const kind of ["artifact", "external"] as const) for (const id of present[kind])

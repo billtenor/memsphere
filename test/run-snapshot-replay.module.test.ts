@@ -352,3 +352,22 @@ test("a Round whose frozen assignment lost its Review record reports that assign
   assert.equal(plan.completeness.result, "incomplete");
   assert.equal(selectSnapshot(src, { kind: "review", reviewId: aliceReview }, "full").items.some(i => i.status === "missing" && i.kind === "review"), false);
 });
+
+test("an empty collect whose control trigger never became a Step reports that evidence as a gap instead of complete", async t => {
+  const f = await source(t);
+  const runId = await f.use(async g => {
+    const conditional: GraphAction = { ...action("B", "X"), dependencies: [{ tag: "!dependency", from: "X", when: "false" } as GraphAction["dependencies"][number]] };
+    const gather: GraphAction = { tag: "!action", id: "gather", description: "Gather", dependencies: [{ tag: "!dependency", from: "stop" }], collect: ["B"] };
+    let snap = await g.start({ name: "empty collect", procedure: procedure([action("X"), conditional, action("stop"), gather, action("summary", "gather")]) });
+    for (const id of ["X", "stop"]) snap = (await produce(g, snap.run.id, pendingOf(snap.steps, id)[0].id, id)).snapshot;
+    return snap.run.id;
+  });
+  const src = await records(f.service, runId);
+  const summary = pendingOf(src.steps, "summary")[0];
+  assert.ok(summary, "fixture: summary is scheduled after the empty collect");
+  const plan = selectSnapshot(src, { kind: "step", stepId: summary.id, attempt: "first" }, "full");
+  const gaps = plan.items.filter(i => i.kind === "trigger" && i.status === "missing");
+  assert.ok(gaps.length >= 1, "the false-condition control trigger is reported");
+  assert.match(gaps[0].reason!, /no Step instance/);
+  assert.equal(plan.completeness.result, "incomplete");
+});
