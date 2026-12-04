@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
 import { failure } from "../context_control/errors.js";
 import { ENTITIES, type Entity } from "../context_control/model-assets.js";
 import { textContent, type External, type Run } from "../context_control/types.js";
@@ -24,9 +23,8 @@ export type SnapshotManifest = {
 };
 /**
  * Initial content: the manifest plus a full copy of every record written at publication.
- * The claim stores this content in its original key order: object key order carries
- * business meaning (Step input groups are delivered in that order), so only the digest
- * preimage is canonicalized, never the stored copy.
+ * The claim stores this content in its original key order, and the digest, retry
+ * equality and offline verification all use that same ordered representation.
  */
 export type InitialContent = { manifest: SnapshotManifest; records: RunRecords };
 export type Claim = InitialContent & { initialDigest: string };
@@ -36,6 +34,12 @@ export function canonicalJson(value: unknown): string {
     : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().filter(k => (v as Record<string, unknown>)[k] !== undefined).map(k => [k, normalize((v as Record<string, unknown>)[k])])) : v;
   return JSON.stringify(normalize(value));
 }
+/**
+ * Content JSON keeps key order: Step input groups and other maps are delivered in
+ * that order, so two contents that differ only in order are different contents.
+ * Only the request digest is order-free (its fields carry no order meaning).
+ */
+export function orderedJson(value: unknown): string { return JSON.stringify(value); }
 export const sha256 = (text: string) => "sha256:" + createHash("sha256").update(text, "utf8").digest("hex");
 export const requestDigest = (request: SnapshotRequest) => sha256(canonicalJson(request));
 
@@ -45,7 +49,7 @@ function withoutRunDigest(content: InitialContent): InitialContent {
   if (records.run.origin?.snapshot) delete (records.run.origin.snapshot as Partial<NonNullable<NonNullable<Run["origin"]>["snapshot"]>>).initialDigest;
   return { manifest: content.manifest, records };
 }
-export const initialDigest = (content: InitialContent) => sha256(canonicalJson(withoutRunDigest(content)));
+export const initialDigest = (content: InitialContent) => sha256(orderedJson(withoutRunDigest(content)));
 
 /** Verify a claim read back from a Store; any change is reported, never repaired. */
 export function verifyClaim(external: External, expected?: { runId: string; initialDigest?: string }): Claim {
@@ -72,9 +76,9 @@ async function ensure(stores: Stores, entity: Entity, runId: string, value: { id
   catch (error) { failed = error; }
   // Whatever the error said, the key is read back: an identical value means the write happened.
   const existing = await stores[entity].get({}, k).catch(() => undefined);
-  if (existing && isDeepStrictEqual(existing.value, value)) return;
+  if (existing && orderedJson(existing.value) === orderedJson(value)) return;
   if (!["ALREADY_EXISTS", "EEXIST"].includes(errorCode(failed) ?? "")) throw unknownOutcome(failed, `writing ${entity} ${value.id}`);
-  if (!existing || !isDeepStrictEqual(existing.value, value)) throw failure("SNAPSHOT_REQUEST_CONFLICT", `Target already holds a different ${entity} ${value.id}`);
+  if (!existing || orderedJson(existing.value) !== orderedJson(value)) throw failure("SNAPSHOT_REQUEST_CONFLICT", `Target already holds a different ${entity} ${value.id}`);
 }
 
 function unknownOutcome(error: unknown, stage: string) {

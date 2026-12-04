@@ -190,8 +190,15 @@ function selectGraph(source: SourceRecords, locator: SnapshotLocator, tier: Snap
     });
   };
   const visitControl = (collect: Step) => {
-    for (const ids of Object.values(collect.artifact?.mode === "collect" ? collect.artifact.items : {})) for (const id of ids) visitArtifact(id, `Collect ${collect.id}`);
+    // A collect's members and its own arrivals are recorded as edges, in their groups and order.
+    for (const [group, ids] of Object.entries(collect.artifact?.mode === "collect" ? collect.artifact.items : {})) ids.forEach((id, order) => {
+      edges.push({ to: { kind: "step", id: collect.id }, from: { kind: "artifact", id }, group: `collect:${group}`, order, relation: "input" });
+      visitArtifact(id, `Collect ${collect.id}`);
+    });
     const trigger = triggerOf.get(collect.id);
+    Object.entries(trigger?.arrivals ?? {}).forEach(([group, arrival], order) => {
+      if (arrival.kind !== "start" && arrival.stepId) edges.push({ to: { kind: "step", id: collect.id }, from: { kind: "step", id: arrival.stepId }, group, order, relation: "control" });
+    });
     for (const arrival of Object.values(trigger?.arrivals ?? {})) if (arrival.kind !== "start" && arrival.stepId) {
       const sourceStep = idx.requireStep(arrival.stepId, `Trigger of ${collect.id}`);
       if (sourceStep.artifact?.mode === "collect") { if (!closureSteps.has(sourceStep.id)) { closureSteps.add(sourceStep.id); visitControl(sourceStep); } }

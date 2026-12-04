@@ -8,7 +8,7 @@ import { Records } from "../context_control/records.js";
 import { parseRunClassification } from "../context_control/purpose.js";
 import type { Artifact, External, Review, Run, Step } from "../context_control/types.js";
 import type { ValueStore } from "../data/api/value-store.js";
-import { claimExternalId, canonicalJson, initialDigest, publishSnapshot, readClaim, requestDigest, sha256, type Claim, type InitialContent, type SnapshotManifest, type SnapshotRequest } from "./publish.js";
+import { claimExternalId, canonicalJson, initialDigest, orderedJson, publishSnapshot, readClaim, requestDigest, sha256, type Claim, type InitialContent, type SnapshotManifest, type SnapshotRequest } from "./publish.js";
 import { replaySnapshot } from "./replay.js";
 import { parseLocator, reconcileManifest, selectSnapshot, SNAPSHOT_TIERS, type SnapshotTier, type SourceRecords } from "./select.js";
 import { currentConfigFingerprint, groupIdentity, openStoreGroups, parseStoreGroup, resolveSnapshotRef, snapshotRef, type OpenedGroup, type SnapshotRef, type StoreGroup } from "./stores.js";
@@ -65,13 +65,13 @@ async function readSource(stores: Record<Entity, ValueStore>, runId: string): Pr
 }
 
 /** Read every source record twice; only two identical reads are used, so records of different moments are never mixed. */
-async function readStableSource(stores: Record<Entity, ValueStore>, runId: string): Promise<SourceRecords> {
+async function readStableSource(stores: Record<Entity, ValueStore>, runId: string, label = "Source Run"): Promise<SourceRecords> {
   for (let attempt = 0; attempt < 2; attempt++) {
     const first = await readSource(stores, runId);
     const second = await readSource(stores, runId);
     if (first.revisions === second.revisions) return first.records;
   }
-  throw failure("SNAPSHOT_SOURCE_CHANGING", `Source Run ${runId} kept changing while it was read; retry when it is idle`);
+  throw failure("SNAPSHOT_SOURCE_CHANGING", `${label} ${runId} kept changing while it was read; retry when it is idle`);
 }
 
 export async function createSnapshot(input: CreateSnapshotInput) {
@@ -134,16 +134,16 @@ function packageMaterials(content: InitialContent): Material[] {
 export async function snapshotContent(root: string, ref: SnapshotRef, state: "initial" | "current" = "initial") {
   const { group, run, claim } = await openSnapshot(root, ref);
   if (state === "initial") return { run, claim, content: claim as InitialContent };
-  const records = new Records(group.stores);
-  const [steps, artifacts, externals, reviews] = await Promise.all([records.list<Step>("step", run.id), records.list<Artifact>("artifact", run.id), records.list<External>("external", run.id), records.list<Review>("review", run.id)]);
-  const content: InitialContent = { manifest: claim.manifest, records: { run, steps, artifacts, externals: externals.filter(e => e.id !== claimExternalId(run.id)), reviews } };
-  return { run, claim, content, currentDigest: sha256(canonicalJson(content)) };
+  // The current state is one consistent read of the Run and its records: two identical reads, or a retryable error.
+  const now = await readStableSource(group.stores, run.id, "Snapshot Run");
+  const content: InitialContent = { manifest: claim.manifest, records: { run: now.run, steps: now.steps, artifacts: now.artifacts, externals: now.externals.filter(e => e.id !== claimExternalId(run.id)), reviews: now.reviews } };
+  return { run: now.run, claim, content, currentDigest: sha256(orderedJson(content)) };
 }
 
 /** One package's manifest: records, the derived material index and digests. */
 export function packageManifest(run: Run, claim: Claim, content: InitialContent, state: "initial" | "current") {
   return { format: "memsphere-run-snapshot-package", formatVersion: 1, state, runId: run.id, initialDigest: claim.initialDigest,
-    ...(state === "current" ? { currentDigest: sha256(canonicalJson(content)) } : {}),
+    ...(state === "current" ? { currentDigest: sha256(orderedJson(content)) } : {}),
     // The snapshot manifest (items, edges, completeness) always describes the initial content; current records may hold later objects.
     snapshot: content.manifest, records: content.records, bodies: bodyIndex(content.records) };
 }
@@ -216,7 +216,7 @@ export async function verifyPackage(dir: string, manifestName = "manifest.json")
   if (manifest.runId !== records.run.id) problems.push("runId does not match the digested Run record");
   const content = { manifest: manifest.snapshot, records } as InitialContent;
   if (manifest.state === "initial" && initialDigest(content) !== manifest.initialDigest) problems.push("initialDigest mismatch");
-  if (manifest.state === "current" && sha256(canonicalJson(content)) !== manifest.currentDigest) problems.push("currentDigest mismatch");
+  if (manifest.state === "current" && sha256(orderedJson(content)) !== manifest.currentDigest) problems.push("currentDigest mismatch");
   if (records.run.origin?.snapshot?.initialDigest !== manifest.initialDigest) problems.push("initialDigest does not match the Run record");
   let expected: BodyEntry[];
   try { expected = bodyIndex(records); } catch { throw invalid("Package records hold a malformed Artifact or External body"); }

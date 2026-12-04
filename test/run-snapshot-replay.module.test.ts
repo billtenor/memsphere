@@ -190,9 +190,14 @@ test("a collect on the dependency path is imported with its membership", async t
   });
   const src = await records(f.service, runId);
   const d = pendingOf(src.steps, "D")[0];
-  const { snap } = await snapshot(src, { kind: "step", stepId: d.id, attempt: "first" });
+  const { snap, plan } = await snapshot(src, { kind: "step", stepId: d.id, attempt: "first" });
   const gather = snap.steps.find(s => s.source?.actionId === "gather")!;
   assert.equal(gather.status, "done");
+  // The manifest keeps the collect's own membership and control arrival, not only the edge into D.
+  const sourceGather = src.steps.find(s => s.source?.actionId === "gather")!, a = doneOf(src.steps, "A")[0];
+  const memberId = Object.values(sourceGather.artifact!.mode === "collect" ? sourceGather.artifact!.items : {}).flat()[0];
+  assert.ok(plan.edges.some(e => e.to.id === sourceGather.id && e.from.kind === "artifact" && e.from.id === memberId && e.group.startsWith("collect:")), "member edge");
+  assert.ok(plan.edges.some(e => e.to.id === sourceGather.id && e.from.kind === "step" && e.from.id === a.id && e.relation === "control"), "control edge");
   assert.deepEqual(gather.artifact, src.steps.find(s => s.source?.actionId === "gather")!.artifact);
   assert.equal(snap.steps.find(s => s.id === d.id)?.status, "pending");
 });

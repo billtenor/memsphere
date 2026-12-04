@@ -12,6 +12,7 @@ import type { GraphProcedureMemory } from "../src/memory/ast.js";
 import { ENTITIES, modelId, storeId } from "../src/context_control/model-assets.js";
 import { createSnapshot, exportSnapshot, openSnapshot, snapshotContent, verifyPackage } from "../src/snapshot/service.js";
 import type { StoreGroup } from "../src/snapshot/stores.js";
+import { initialDigest } from "../src/snapshot/publish.js";
 import type { Step } from "../src/context_control/types.js";
 
 const procedure = parseMemoryEntity("procedures", { tag: "!procedure", syntax: graphMemorySyntax, mode: "graph", names: ["snap"], defines: ["g"], actions: ["A", "B", "C"].map((id, i) => ({
@@ -216,4 +217,9 @@ test("input group order survives the first publication, a retry after the claim 
   const opened = await openSnapshot(p.root, created.ref);
   const stored = (await opened.group.stores.step.get({}, `${created.runId}/${target.id}`))!.value as Step;
   assert.deepEqual(Object.keys(stored.inputs ?? {}), ["Z", "A"], "the published Step keeps the order");
+  // Order is part of the content: the same records with the groups reversed have another digest.
+  const reversed = structuredClone(content);
+  const c = reversed.records.steps.find(x => x.id === target.id)!;
+  c.inputs = Object.fromEntries(Object.entries(c.inputs!).reverse());
+  assert.notEqual(initialDigest(reversed), initialDigest(content));
 });
