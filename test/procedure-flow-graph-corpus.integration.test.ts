@@ -15,29 +15,7 @@ const roots = ["reserved-memory", ".memsphere", "test/fixtures", "examples", "ev
 const legacy = (hash: string) => `test/fixtures/legacy-general-task/${hash}.yaml`;
 
 const ready = [
-  ".memsphere/memory/procedures/agent-evaluation-and-collaborative-remediation.yaml",
-  ".memsphere/memory/procedures/agent-evaluation-case-construction.yaml",
-  ".memsphere/memory/procedures/code-branch-review-and-remediation.yaml",
-  ".memsphere/memory/procedures/github-pr-continuous-review.yaml",
-  ".memsphere/memory/procedures/memsphere-bug-fix.yaml",
-  ".memsphere/memory/procedures/memsphere-changeset-comment-processing.yaml",
-  ".memsphere/memory/procedures/memsphere-procedure-construction.yaml",
-  ".memsphere/memory/procedures/memsphere-tutorial-chapter-01.yaml",
-  ".memsphere/memory/procedures/memsphere-tutorial-chapter-02.yaml",
-  ".memsphere/memory/procedures/memsphere-tutorial-chapter-03-review-experience.yaml",
-  ".memsphere/memory/procedures/memsphere-tutorial-chapter-03.yaml",
-  ".memsphere/memory/procedures/memsphere-usage-issue-reporting.yaml",
   "evals/procedure-writing-quality/cases/002-seeded-review/fixtures/memories/procedures/release-candidate.yaml",
-  "reserved-memory/official-memory/procedures/generic-bug-fix.yaml",
-  "reserved-memory/official-memory/procedures/generic-requirement-management.yaml",
-  "reserved-memory/official-memory/procedures/memsphere-code-branch-review-and-remediation.yaml",
-  "reserved-memory/system-memory/procedures/memsphere-changeset-comment-processing.yaml",
-  "reserved-memory/system-memory/procedures/memsphere-procedure-construction.yaml",
-  "reserved-memory/system-memory/procedures/memsphere-tutorial-chapter-01.yaml",
-  "reserved-memory/system-memory/procedures/memsphere-tutorial-chapter-02.yaml",
-  "reserved-memory/system-memory/procedures/memsphere-tutorial-chapter-03-review-experience.yaml",
-  "reserved-memory/system-memory/procedures/memsphere-tutorial-chapter-03.yaml",
-  "reserved-memory/system-memory/procedures/memsphere-usage-issue-reporting.yaml",
   "test/fixtures/agent-review/.memsphere/memory/procedures/traex-artifact-review-smoke.yaml",
   "test/fixtures/agent-review/.memsphere/memory/procedures/traex-code-fact-review-smoke.yaml",
   "test/fixtures/run-harness/procedures/memsphere-harness-child.yaml",
@@ -97,9 +75,9 @@ function converted(file: string): Promise<ProcedureFlowGraphResult> {
   return results.get(file)!;
 }
 
-test("the repository's flow Procedures are exactly the classified corpus of 44 files", async () => {
+test("the repository's flow Procedures are exactly the classified corpus of 22 files", async () => {
   const classified = [...ready, ...legacySyntax, ...invalidInput, ...emptyDefines, ...callUnsupported].sort();
-  assert.equal(new Set(classified).size, 44);
+  assert.equal(new Set(classified).size, 22);
   assert.deepEqual(await flowCorpus(), classified);
 });
 
@@ -139,15 +117,22 @@ test("a file with several blocking problems reports all of them", async () => {
   assert.deepEqual(result.issues.map(issue => issue.code).sort(), ["call_unsupported", "empty_defines"]);
 });
 
-test("every final Artifact of the comment-processing Procedure gets a final_removed notice with the recovery commands", async () => {
-  const file = "reserved-memory/system-memory/procedures/memsphere-changeset-comment-processing.yaml";
-  const finals = ((await readFile(file, "utf8")).match(/^\s+final: true$/gm) ?? []).length;
-  const result = await converted(file);
+test("every final Artifact gets a final_removed notice with the recovery commands", async () => {
+  // The repository's own Procedures are graph now, so the multi-final case is written inline.
+  const result = convertFlowProcedureToGraph(`!procedure
+syntax: memsphere-20261027-stable
+names: [multi-final]
+defines: [Several deliverables]
+flow:
+  - !action { action: Draft, artifact: !artifact { name: draft, final: true } }
+  - !action { action: Summarise, artifact: !artifact { name: summary } }
+  - !action { action: Publish, artifact: !artifact { name: release-note, final: true } }
+`);
   const notice = result.notices.find(entry => entry.code === "final_removed");
-  assert.ok(finals > 1);
-  assert.equal(notice?.paths.length, finals);
+  assert.equal(notice?.paths.length, 2);
   for (const path of notice!.paths) assert.match(path, /^step_\S+ <- flow\[\d+\][^:]*\.artifact\.final: check with run outputs list; add with run outputs update --add <artifact>$/);
 });
+
 
 test("release-candidate Actions that refer to earlier material are flagged for manual review", async () => {
   const result = await converted("evals/procedure-writing-quality/cases/002-seeded-review/fixtures/memories/procedures/release-candidate.yaml");
