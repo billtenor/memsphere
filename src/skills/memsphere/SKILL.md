@@ -330,6 +330,8 @@ Managed 系统升级使用专用 ChangeSet，校验后发布，无差异不创�
 
 旧格式先分别 `migrate syntax --check`、`migrate artifact-contract-v2 --check`、`migrate schema-contract-v2 --check` 诊断实际需要的迁移。真实 Store 写迁移需 Human 明确确认；`--write` 只用于 Embedded，Managed 通过候选和正常 publish。迁移不是每次升级必做步骤；旧 running Run 不跨契约版本续跑，历史终态与 Review snapshot 保持只读。
 
+flow Procedure 转 graph 用 `memsphere migrate procedure-flow-graph <input> --out <file>`，转换结果、提示项与阻塞问题的处理见 `memsphere migrate procedure-flow-graph --help`。
+
 ### 修复历史 Run 的 Memory 清单
 
 旧 Run 因缺 Memory manifest 无法读取/归档时，按诊断先检查 `scripts/backfill-run-memory-manifest.mjs --run-file <json>`，明确需要修复的记录才加 `--write`，不批量改历史。已有 Worker 未确认退出或归档失败时，先处理诊断再重试。

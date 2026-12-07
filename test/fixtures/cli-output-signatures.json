@@ -1150,6 +1150,11 @@
       "continue",
       "cli-continue-1"
     ],
+    "cli-migrate-procedure-flow-graph-1": [
+      "native",
+      "migrate procedure-flow-graph",
+      "cli-migrate-procedure-flow-graph-1"
+    ],
     "cli-migrate-syntax-1": [
       "native",
       "migrate syntax",
@@ -2942,6 +2947,17 @@
       "reviewId?": "string",
       "usage?": "string"
     },
+    "cli-migrate-procedure-flow-graph-1": {
+      "status": "\"blocked\"|\"ready\"|\"skipped\"",
+      "input": "string",
+      "out?": "string",
+      "syntax?": "string",
+      "issueCount": "int",
+      "issues": "[{code:string,detail?:string,path:string}]",
+      "noticeCount": "int",
+      "notices": "[{code:string,message:string,paths:[string]}]",
+      "nextAction?": "Action"
+    },
     "cli-migrate-syntax-1": {
       "mode": "\"check\"|\"write\"",
       "migration": "\"artifact-contract-v2\"|\"memory-syntax\"|\"schema-contract-v2\"",
@@ -3389,6 +3405,14 @@
       ],
       "fields": {
         "nodes": "[{applicable?:boolean,assertCount?:int,asserts?:[{rulePath:string,text:string}],commentIds?:[string],comments?:[{anchor?:{context?:string,location?:string,sourceHash?:string,submissionId?:string,target?:string,targetRef?:{id:string,kind:\"artifact\"|\"external\"}},body:string,commentId?:string,createdAt?:string,id?:string,severity?:string,updatedAt?:string}],complete:boolean,defines?:[string],hasContent:boolean,isCurrent:boolean,kind?:\"open_review\",name:string,nodeId:string,path?:[string],reasonCommentId?:string,reported:boolean,requiresReport:boolean,ruleResults?:[{commentIds:[string],result:\"not_satisfied\"|\"undetermined\",rulePath:string}],source?:{kind:\"procedure\"|\"schema\"|\"statement\"|\"step\",memoryRef?:string,path:string},suggestCount?:int,suggests?:[{rulePath:string,text:string}]}]"
+      }
+    },
+    {
+      "cases": [
+        "cli-migrate-procedure-flow-graph-1"
+      ],
+      "fields": {
+        "issues": "?[{code:string,detail?:string,path:string}]"
       }
     },
     {

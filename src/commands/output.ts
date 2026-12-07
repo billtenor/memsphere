@@ -373,6 +373,9 @@ export type PublicCliError = {
     changeId?: string;
     checkpointDigest?: string;
     savedId?: string;
+    temporaryPath?: string;
+    stage?: string;
+    cause?: string;
     candidateIds?: string[];
     candidateReferences?: string[];
     id?: string;
