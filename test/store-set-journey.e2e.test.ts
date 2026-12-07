@@ -19,7 +19,6 @@ test("Runs stay with their location group: switch away, start another Run, switc
   const b = ok(await cli(t, f, ["run", "start", "--name", "run-b", "--output", "json"]));
   ok(await cli(t, f, ["run", "status", "--run", b.runId, "--output", "json"]));
   const back = ok(await cli(t, f, ["data", "store-set", "activate", "context_control-local", "--replace", "group-b", "--dry-run", "--output", "json"]));
-  assert.equal(back.newGroupRecords, undefined, "switching back to a known group needs no adoption");
   ok(await runAction(t, f, back.nextAction));
   assert.equal(ok(await cli(t, f, ["run", "status", "--run", a.runId, "--output", "json"])).runId, a.runId);
   // A set that keeps local runs but moves steps is a partial relocation.

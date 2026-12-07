@@ -1,7 +1,7 @@
 import type { Context } from "../../data/api/context.js";
 import type { ValueStore } from "../../data/api/value-store.js";
 import type { AppProject } from "../../app/state.js";
-import { countCandidateRecords, openBusinessStore, preflightBusinessBinding } from "../business-stores.js";
+import { openBusinessStore, preflightBusinessBinding } from "../business-stores.js";
 import { createProjectModelHost } from "../models.js";
 import type { ProjectConfigFile } from "../model.js";
 import { isReservedContextControlId } from "./definitions.js";
@@ -28,7 +28,6 @@ async function scan(context: Context, store: ValueStore, visit: (id: string, val
 
 export function createActivationDeps(appProject?: Pick<AppProject, "paths" | "memoryRoot">): ActivationDeps {
   return {
-    countRecords: countCandidateRecords,
     async preflight(context, root, id, binding, directory) {
       const host = await createProjectModelHost(context, { root, ...(await import("../business-stores.js").then(m => m.readBusinessProject(root))) });
       await preflightBusinessBinding(context, root, id, binding, await host.runtime(binding.model), directory);

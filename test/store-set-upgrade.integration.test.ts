@@ -75,15 +75,10 @@ test("restoring a missing legacy entry is enough for the upgrade to succeed", as
   assert.deepEqual(await upgradeStoreBindings(f.root), { status: "upgraded", case: "legacy-default" });
 });
 
-test("zero-binding projects activate local; existing default data needs --adopt-existing", async t => {
+test("zero-binding projects activate local", async t => {
   const f = await businessFixture(t);
   assert.deepEqual(await upgradeStoreBindings(f.root), { status: "upgraded", case: "zero-binding" });
   assert.ok(await openContextControl(f.root));
-  const g = await businessFixture(t);
-  await mkdir(join(g.root, "data", "context_control", "runs"), { recursive: true });
-  await writeFile(join(g.root, "data", "context_control", "runs", "run-x.json"), "{}");
-  await assert.rejects(upgradeStoreBindings(g.root), { code: "CONTEXT_CONTROL_DEFAULT_NOT_EMPTY" });
-  assert.equal((await readConfig(g.root)).storeSetsMigration, undefined);
 });
 
 test("business Store fingerprints are byte-identical before and after upgrade, with or without registrationId", async t => {
@@ -128,18 +123,17 @@ test("an unfinished Run from before the upgrade continues with its existing Arti
   assert.ok(await service.start("after upgrade"), "new Runs start in the same location");
 });
 
-test("zero-binding Projects with data in the default directories adopt it explicitly and keep their Runs", async t => {
+test("zero-binding Projects with Runs in the default directories upgrade directly and keep their Runs", async t => {
   const f = await businessFixture(t);
   const { activateDefaultContextControl } = await import("../src/project/store-sets/bootstrap.js");
   await activateDefaultContextControl(f.root, { writer: "project-create" });
-  const run = await (await openContextControl(f.root))!.start("kept by adoption");
+  const run = await (await openContextControl(f.root))!.start("kept");
   // A pre-StoreSet Project whose Runs sit in the default directories without any configuration entries.
   const config = await readConfig(f.root);
   for (const key of ["storeSets", "activeStoreSets", "storeBindings", "lastBindingOperation", "contextControlLocationHistory", "storeSetsMigration"]) delete config[key];
   await writeConfig(f.root, config);
-  await assert.rejects(upgradeStoreBindings(f.root), { code: "CONTEXT_CONTROL_DEFAULT_NOT_EMPTY" });
-  assert.deepEqual(await upgradeStoreBindings(f.root, { adoptExisting: true }), { status: "upgraded", case: "zero-binding" });
-  assert.equal((await (await openContextControl(f.root))!.inspect(run.id)).run.name, "kept by adoption");
+  assert.deepEqual(await upgradeStoreBindings(f.root), { status: "upgraded", case: "zero-binding" });
+  assert.equal((await (await openContextControl(f.root))!.inspect(run.id)).run.name, "kept");
 });
 
 test("an earlier completed model operation does not block the upgrade", async t => {

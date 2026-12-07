@@ -127,19 +127,14 @@ test("a configuration change after the preview refreshes it and asks for confirm
   });
 });
 
-test("a non-empty new context_control group shows its records before the operator adopts it", { timeout: 60000 }, async t => {
+test("switching context_control to a group that already holds Runs uses them after preview and confirmation", { timeout: 60000 }, async t => {
   await withStoreSetPage(t, async (page, root) => {
     await card(page, "cc2").getByRole("button", { name: "生效", exact: true }).click();
     assert.equal(await page.locator('[data-storeset-replace="context_control-local"]').isChecked(), true);
     assert.equal(await page.locator('[data-storeset-replace="ab"]').count(), 0, "ab provides no context_control Store and stays active");
-    await page.locator('[data-action="storeset-preview"]').click();
-    const records = page.locator("[data-storeset-new-group]");
-    await records.getByText("context_control/runs: 1").waitFor();
-    assert.equal(await page.locator('[data-action="storeset-confirm"]').isDisabled(), true, "nothing can be confirmed before adopting");
-    await page.locator("#storeset-adopt").check();
+    assert.equal(await page.locator('[data-action="storeset-confirm"]').isDisabled(), true, "confirmation needs a preview");
     await page.locator('[data-action="storeset-preview"]').click();
     await panel(page).getByText("影响预览").waitFor();
-    await records.getByText("context_control/runs: 1").waitFor();
     assert.deepEqual(await active(root), ["ab", "context_control-local"], "previews write nothing");
     await page.locator('[data-action="storeset-confirm"]').click();
     await card(page, "cc2").getByText("生效中").waitFor();

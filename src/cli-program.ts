@@ -171,7 +171,6 @@ registerResultAction(project.command("upgrade")
   .description("Upgrade System Memory and system models/registrations for one Project.")
   .argument("[name]", "Project name; defaults to --project or the current Primary")
   .option("--change <id>", "retry the dedicated system upgrade ChangeSet in its worktree")
-  .option("--adopt-existing", "take over records already present in the default context_control directories")
   .addOption(new Option("--output <format>", "output format").choices(["text", "json"]).default("text")), projectUpgradeCommand);
 
 registerResultAction(addCliOutput(project.command("repair")

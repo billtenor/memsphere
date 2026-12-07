@@ -286,22 +286,3 @@ export async function removeBusinessStore(context: Context, root: string, id: st
   return result;
 }
 
-/**
- * Best-effort, read-only record count for a location that is not bound yet.
- * Returns 0 for a missing directory; for TOS it only distinguishes empty from non-empty.
- */
-export async function countCandidateRecords(context: Context, root: string, id: string, binding: BusinessStoreBinding): Promise<{ count: number; exact: boolean }> {
-  if (binding.factory === "memsphere/tos" || binding.factory === "memsphere/tos-json") {
-    const host = await createProjectModelHost(context, { root, ...await readBusinessProject(root) });
-    const store = binding.factory === "memsphere/tos-json"
-      ? await new TosJsonValueStoreFactory(resolveTosCredentials).createStore(context, id, await host.runtime(binding.model), new Config(binding.config))
-      : await new TosDataStoreFactory(resolveTosCredentials).createStore(context, id, binding.model, new Config(binding.config));
-    const page = await store.list(context, { limit: 1 });
-    return { count: page.items.length, exact: page.items.length === 0 };
-  }
-  const directory = resolve(root, binding.config.directory);
-  try { if (!(await stat(directory)).isDirectory()) return { count: 1, exact: false }; }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return { count: 0, exact: true }; throw error; }
-  const names = (await listRelativeFilenames(context, directory)).filter(name => !name.startsWith(`${FILESYSTEM_JSON_METADATA_DIRECTORY}/`) && !/(^|\/)\.memsphere-/.test(name));
-  return { count: names.length, exact: true };
-}

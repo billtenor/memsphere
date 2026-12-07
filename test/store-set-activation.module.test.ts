@@ -13,7 +13,6 @@ function fakeDeps(overrides: Partial<ActivationDeps> = {}): ActivationDeps & { p
   const preflights: string[] = [];
   return {
     preflights,
-    countRecords: async () => ({ count: 0, exact: true }),
     preflight: async (_c, _r, id) => { preflights.push(id); },
     runtimeImpact: async () => ({ runs: { status: "unknown", ids: [], reason: "fake" }, apps: { status: "known", ids: [] }, procedures: { status: "known", ids: [] } }),
     credentialRevision: async () => "r1",
@@ -65,16 +64,19 @@ test("switching requires --replace and moves all five Stores with new generation
   } finally { await p.done(); }
 });
 
-test("a non-empty new context_control group needs --adopt-existing", async () => {
+test("switching to a new location group uses whatever records are there without inspecting them", async () => {
   const p = await project({ storeSets: { a: ccSet("A"), b: ccSet("B") } });
   try {
     const deps = fakeDeps();
     const a = (await previewStoreSet({}, p.root, { kind: "activate", storeSetId: "a" }, deps)).preview;
     await executeStoreSet({}, p.root, { kind: "activate", storeSetId: "a" }, a.digest, deps);
-    const busy = fakeDeps({ countRecords: async (_c, _r, id) => ({ count: id.endsWith("runs") ? 3 : 0, exact: true }) });
-    await assert.rejects(previewStoreSet({}, p.root, { kind: "activate", storeSetId: "b", replace: ["a"] }, busy), { code: "CONTEXT_CONTROL_NEW_GROUP_NOT_EMPTY" });
-    const adopt = (await previewStoreSet({}, p.root, { kind: "activate", storeSetId: "b", replace: ["a"], adoptExisting: true }, busy)).preview;
-    assert.equal(adopt.newContextControlGroup?.records["context_control/runs"].count, 3);
+    // Records already in the new group are neither counted nor a reason to refuse.
+    await mkdir(join(p.root, "B", "runs"), { recursive: true });
+    await writeFile(join(p.root, "B", "runs", "run-existing.json"), "{}");
+    const request = { kind: "activate" as const, storeSetId: "b", replace: ["a"] };
+    const b = (await previewStoreSet({}, p.root, request, deps)).preview;
+    await executeStoreSet({}, p.root, request, b.digest, deps);
+    assert.deepEqual(Object.keys((await p.read()).activeStoreSets), ["b"]);
   } finally { await p.done(); }
 });
 
@@ -90,7 +92,6 @@ test("re-activating with the same parameters changes nothing; deactivate then ac
     const off = (await previewStoreSet({}, p.root, { kind: "deactivate", storeSetId: "a" }, deps)).preview;
     await executeStoreSet({}, p.root, { kind: "deactivate", storeSetId: "a" }, off.digest, deps);
     const on = (await previewStoreSet({}, p.root, { kind: "activate", storeSetId: "a" }, deps)).preview;
-    assert.equal(on.newContextControlGroup, undefined, "switching back to a historical group needs no emptiness check");
     await executeStoreSet({}, p.root, { kind: "activate", storeSetId: "a" }, on.digest, deps);
     assert.notEqual((await p.read()).storeBindings["context_control/runs"].generation, gens["context_control/runs"].generation);
   } finally { await p.done(); }

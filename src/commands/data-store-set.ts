@@ -34,7 +34,6 @@ export const storeSetWriteResult = z.object({
   dryRun: z.boolean().optional(), noChange: z.boolean().optional(), replayed: z.boolean().optional(),
   needsConfirmation: z.boolean().optional(), digest: text.optional(),
   changes: z.array(change).optional(), deactivated: z.array(text).optional(),
-  newGroupRecords: z.record(z.object({ count: z.number(), exact: z.boolean() }).strict()).optional(),
   warnings: z.object({ runs: impactEntry, apps: impactEntry, procedures: impactEntry }).strict().optional(),
   opId: text.optional(), durability: z.enum(["confirmed", "unconfirmed"]).optional(),
   nextAction
@@ -68,7 +67,6 @@ function confirmAction(project: string | undefined, request: StoreSetRequest, di
   if (request.kind === "activate") {
     for (const [name, value] of Object.entries(request.parameters ?? {})) args.push("--var-json", `${name}=${JSON.stringify(value)}`);
     for (const replaced of request.replace ?? []) args.push("--replace", replaced);
-    if (request.adoptExisting) args.push("--adopt-existing");
   }
   if (request.kind === "update" && file) args.push("--file", file);
   args.push("--confirm", digest);
@@ -85,7 +83,6 @@ async function runWrite(request: StoreSetRequest, options: { dryRun?: boolean; c
       project, operation: `store-set.${request.kind}`, storeSetId: request.storeSetId, dryRun: true,
       noChange: preview.noChange || undefined, needsConfirmation: preview.needsConfirmation, digest: preview.digest,
       changes: preview.changes, deactivated: preview.deactivated,
-      ...(preview.newContextControlGroup ? { newGroupRecords: preview.newContextControlGroup.records } : {}),
       warnings: preview.runtime,
       ...(preview.needsConfirmation ? { nextAction: confirmAction(project, request, preview.digest, file) } : {})
     }));
@@ -146,10 +143,10 @@ export function registerDataStoreSetCommands(data: Command) {
   registerResultAction(addCliOutput(sets.command("activate <store-set-id>").description("Activate a StoreSet: preview with --dry-run, then confirm with --confirm <digest>")
     .option("--var <name=value>", "activation parameter (string)", collect).option("--var-json <name=json>", "activation parameter (JSON)", collect)
     .option("--vars-file <path>", "JSON object of activation parameters").option("--replace <store-set-id>", "deactivate a conflicting StoreSet in the same switch", collect)
-    .option("--adopt-existing", "take over records already present in a brand-new context_control location group")
+
     .option("--dry-run").option("--confirm <digest>")), async (id, options) => {
     const file = options.varsFile ? parseJsonInput(await readInputText(options.varsFile)) : undefined;
-    return runWrite({ kind: "activate", storeSetId: id, parameters: parseVars(options, file), replace: options.replace ?? [], adoptExisting: Boolean(options.adoptExisting) }, options);
+    return runWrite({ kind: "activate", storeSetId: id, parameters: parseVars(options, file), replace: options.replace ?? [] }, options);
   });
   registerResultAction(addCliOutput(sets.command("deactivate <store-set-id>").description("Deactivate a StoreSet: preview with --dry-run, then confirm with --confirm <digest>")
     .option("--dry-run").option("--confirm <digest>")), async (id, options) => runWrite({ kind: "deactivate", storeSetId: id }, options));

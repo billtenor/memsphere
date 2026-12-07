@@ -16,7 +16,7 @@ export type StoreSetRequest =
   | { kind: "create"; storeSetId: string; definition: unknown }
   | { kind: "update"; storeSetId: string; definition: unknown }
   | { kind: "remove"; storeSetId: string }
-  | { kind: "activate"; storeSetId: string; parameters?: Vars; replace?: string[]; adoptExisting?: boolean }
+  | { kind: "activate"; storeSetId: string; parameters?: Vars; replace?: string[] }
   | { kind: "deactivate"; storeSetId: string };
 
 export type StoreChange = {
@@ -37,14 +37,12 @@ export type StoreSetPreview = {
   noChange: boolean;
   changes: StoreChange[];
   deactivated: string[];
-  newContextControlGroup?: { records: Record<string, { count: number; exact: boolean }> };
   runtime: RuntimeImpact;
   digest: string;
 };
 
 /** Dependencies with real defaults; tests replace the remote/runtime parts. */
 export type ActivationDeps = {
-  countRecords: (context: Context, root: string, id: string, binding: BusinessStoreBinding) => Promise<{ count: number; exact: boolean }>;
   preflight: (context: Context, root: string, id: string, binding: BusinessStoreBinding, directory?: string) => Promise<void>;
   runtimeImpact: (context: Context, root: string, project: ProjectConfigFile, affected: string[]) => Promise<RuntimeImpact>;
   credentialRevision: (id: string) => Promise<string>;
@@ -54,7 +52,7 @@ const migrationRequired = () => serviceError("STORE_SET_MIGRATION_REQUIRED", "Th
 
 function normalizedRequest(request: StoreSetRequest) {
   switch (request.kind) {
-    case "activate": return { kind: "activate", storeSetId: request.storeSetId, parameters: JSON.parse(canonicalJson(request.parameters ?? {})), replace: [...new Set(request.replace ?? [])].sort(), adoptExisting: Boolean(request.adoptExisting) };
+    case "activate": return { kind: "activate", storeSetId: request.storeSetId, parameters: JSON.parse(canonicalJson(request.parameters ?? {})), replace: [...new Set(request.replace ?? [])].sort() };
     case "create": case "update": return { kind: request.kind, storeSetId: request.storeSetId, definitionDigest: sha256(request.definition ?? null) };
     default: return { kind: request.kind, storeSetId: request.storeSetId };
   }
@@ -148,28 +146,16 @@ export async function previewStoreSet(context: Context, root: string, request: S
     const describedAfter = await describe(root, a);
     changes.push({ storeId: id, ...(b ? { before: (await describe(root, b))! } : {}), ...(describedAfter ? { after: { source: describedAfter.source, location: describedAfter.location } } : {}), generationChanges: !b || !a || b.generation !== a.generation });
   }
-  // A brand-new context_control group must be empty unless the operator adopts existing data.
-  let newContextControlGroup: StoreSetPreview["newContextControlGroup"];
-  const coverage = contextControlCoverage(resolveEffectiveBindings(planned.config));
-  const historyBefore = project.contextControlLocationHistory ?? [];
-  if (coverage.state === "complete" && (planned.config.contextControlLocationHistory?.length ?? 0) > historyBefore.length && historyBefore.length > 0) {
-    const records: Record<string, { count: number; exact: boolean }> = {};
-    for (const id of CONTEXT_CONTROL_STORE_IDS) records[id] = await deps.countRecords(context, root, id, after.get(id)!.binding);
-    newContextControlGroup = { records };
-    const nonEmpty = Object.entries(records).filter(([, r]) => r.count > 0).map(([id]) => id);
-    if (nonEmpty.length && !(request.kind === "activate" && request.adoptExisting))
-      throw serviceError("CONTEXT_CONTROL_NEW_GROUP_NOT_EMPTY", "The new context_control location group already contains records; confirm with --adopt-existing if the five locations belong together", { nonEmpty, records });
-  }
   const runtime = await deps.runtimeImpact(context, root, project, changes.map(change => change.storeId));
   const request_ = normalizedRequest(request);
   const baselineRevision = configRevision(source);
   // Runtime impacts stay warnings, but a change in them (e.g. another running Run) makes the confirmation stale.
   const runtimeFacts = Object.fromEntries((["runs", "apps", "procedures"] as const).map(key => [key, { status: runtime[key].status, ids: [...runtime[key].ids].sort() }]));
-  const digest = sha256({ request: request_, baselineRevision, changes, deactivated: built.deactivated, newContextControlGroup: newContextControlGroup ?? null, runtime: runtimeFacts });
+  const digest = sha256({ request: request_, baselineRevision, changes, deactivated: built.deactivated, runtime: runtimeFacts });
   const preview: StoreSetPreview = {
     request: request_, baselineRevision, needsConfirmation: built.confirmable && changes.length > 0,
     noChange: built.noChange || (!changes.length && request.kind !== "create" && request.kind !== "update" && request.kind !== "remove"),
-    changes, deactivated: built.deactivated, ...(newContextControlGroup ? { newContextControlGroup } : {}), runtime, digest
+    changes, deactivated: built.deactivated, runtime, digest
   };
   return { preview, project, built, planned };
 }

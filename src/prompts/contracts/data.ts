@@ -17,7 +17,7 @@ const storeSetWrite = (route: string, extra: Record<string, import("zod").ZodTyp
   receipt(`cli-data-store-set-${route}-2`, "预演", { remove: ["operation"], rule: storeSetRule }, {
     operation: text, storeSetId: text, dryRun: bool, project: text.optional(), needsConfirmation: bool, digest: text,
     changes: list(storeSetChange), deactivated: list(text), warnings: storeSetWarnings, noChange: bool.optional(),
-    newGroupRecords: map(object({ count: number, exact: bool })).optional(), nextAction: action.optional()
+    nextAction: action.optional()
   })
 ];
 
