@@ -5,37 +5,29 @@ names:
   - generic-bug-fix
   - 通用 bug 修复流程
 defines:
-  - 当软件项目在使用、测试或维护过程中暴露 bug 时，引导 human 和 agent 共同完成 bug 理解确认、根因定位、修复方案确认、代码修复、测试补充、验证、PR 提交、全部适用 CI 通过、human 合入确认及本地开发分支清理。
+  - 当软件项目在使用、测试或维护过程中暴露 bug 时，通过 human 与 agent 协作完成 bug 分析确认、测试遗漏分析与复现、修复与验证、PR 提交、全部适用 CI 通过、技术与产品验收、human 操作合入、agent 核验合入结果及本地开发分支清理。
+  - 通过统一准出核验选择进入点，顺序完成同步 master、CI 跟进、技术验收和产品验收，再核验当前 HEAD 是否可交由 human 合入。
+asserts:
+  - 各阶段产物须符合已确认的 bug 分析、复现记录和适用仓库规范；范围或方案变更须有 human 确认依据。
+  - master full 检查已合入代码，不作为当前 PR 的验收依据。本流程的“全部适用 CI”仅指实际验证当前 PR 候选版本的检查；master 分支健康门禁单独记录。
 goals:
-  - 完成针对已确认 bug 的代码修复。
-  - 补充能够覆盖该 bug 的测试 case；自动化不可行时，将手工验证 case 整理到测试文档或测试文档集合。
-  - 给出验证摘要，说明已执行验证、结果、未执行项及原因。
-  - 自主提交修复 commit 和 GitHub PR，并跟进和修复直到最新提交的全部适用 CI 通过。
-  - 等待 human 合入并确认结果无问题，清理本轮本地开发分支后结束运行。
+  - 确认 bug 的实际行为、期望行为和根因，并单独查明现有测试遗漏该 bug 的原因。
+  - 优先先补充能复现该 bug 的测试并确认其在修复前失败，再完成修复并确认其通过；完整复现成本过高时，按评审确认的替代方式在根因层测试或在真实环境中验证。
+  - 提交 PR，确保当前 HEAD 已同步最新 master、全部适用 CI 通过，并取得对应版本的技术与产品验收。
+  - 等待 human 操作合入，由 agent 核验合入结果；正常则清理本轮本地开发分支并结束运行，有问题或无法判断时再联系 human。
 actions:
   - !action
-    id: step_1
-    description: 接收 bug 初始描述。
-    actor: human
+    id: diagnosis
+    description: 根据 human 提供的 bug 描述和现场证据分析 bug，形成 bug 分析；正式复现在测试遗漏分析中完成。
+    actor: agent
+    asserts:
+      - bug 分析须包含实际行为、期望行为、影响范围、复现方式与已知证据，以及代码或流程根因。
+      - 无法复现或根因尚不确定时，须写明已排除的可能和仍需 human 确认的问题。
     dependencies:
       - !dependency
         from: START
     artifact:
-      name: bug 初始描述
-      model:
-        definedBy: json-schema/draft-07.json
-        definition: '{"type":"string"}'
-      payload:
-        contentType: text/markdown
-  - !action
-    id: step_2
-    description: 整理 agent 对 bug 的理解，包含实际行为、期望行为、影响范围和已知证据。
-    actor: agent
-    dependencies:
-      - !dependency
-        from: step_1
-    artifact:
-      name: bug 理解摘要
+      name: bug 分析
       model:
         definedBy: json-schema/draft-07.json
         definition: '{"type":"string"}'
@@ -44,138 +36,59 @@ actions:
       review:
         - 需求负责人
   - !action
-    id: step_3
-    description: 分析 bug 的代码原因或流程原因。
+    id: test_gap
+    description: 基于已确认的 bug 分析查明现有测试遗漏该 bug 的原因，并在修复前复现该 bug。
     actor: agent
+    asserts:
+      - 须说明与该 bug 相关的现有测试及其所在层级、未能发现该 bug 的具体原因（未覆盖的场景、错误的断言、被模拟掉的依赖或缺失的层级等），以及同一原因是否还遗漏了其他同类场景。
+      - 复现方式按以下顺序选择第一个能以合理成本做到的：完整复现该 bug 的自动化测试；不还原完整环境、直接构造根因条件的较低层自动化测试；在出现问题的真实环境中验证。未选择前一种时须说明其不可行或代价过高的具体理由。
+      - 采用自动化测试时，须记录新增或修改的测试、运行命令、所基于的未修复提交和失败输出；失败原因须对应 bug 分析中的实际行为或根因，不能是测试自身错误或环境问题。
+      - 采用真实环境验证时，须记录环境说明、操作步骤和出现 bug 的证据（日志、输出或截图等），以及修复后的确认方式；步骤可重复且有保留价值时写入测试文档。
+      - 本步骤不修改产品代码；未能复现时须回到 bug 分析修正根因判断，不得带着未证实的根因进入修复。
     dependencies:
       - !dependency
-        from: step_2
+        from: diagnosis
     artifact:
-      name: bug 根因分析
-      model:
-        definedBy: json-schema/draft-07.json
-        definition: '{"type":"string"}'
-      payload:
-        contentType: text/markdown
-  - !action
-    id: step_4
-    description: 分析现有自动化测试为什么没有覆盖该 bug。
-    actor: agent
-    dependencies:
-      - !dependency
-        from: step_3
-    artifact:
-      name: 测试缺口分析
-      model:
-        definedBy: json-schema/draft-07.json
-        definition: '{"type":"string"}'
-      payload:
-        contentType: text/markdown
-  - !action
-    id: step_5
-    description: 形成代码与测试修复方案；测试优先自动化，自动化不可行时说明手工验证 case 及测试文档沉淀方式。
-    actor: agent
-    dependencies:
-      - !dependency
-        from: step_4
-    artifact:
-      name: Bug 修复方案
+      name: 测试遗漏分析与复现记录
       model:
         definedBy: json-schema/draft-07.json
         definition: '{"type":"string"}'
       payload:
         contentType: text/markdown
       review:
-        - 研发工程师
         - 测试工程师
   - !action
-    id: step_6
-    description: 实施代码修复。
+    id: implement
+    description: 基于已确认的 bug 分析和已证实的复现修复代码，补充同类场景测试，使复现由失败转为通过，并完成本地验证。
     actor: agent
-    dependencies:
-      - !dependency
-        from: step_5
-    artifact:
-      name: 代码修复结果
-      model:
-        definedBy: json-schema/draft-07.json
-        definition: '{"type":"string"}'
-      payload:
-        contentType: text/markdown
-  - !action
-    id: step_7
-    description: 补充或更新测试 case；自动化不可行时，将手工验证 case 整理到测试文档或测试文档集合。
-    actor: agent
-    dependencies:
-      - !dependency
-        from: step_6
-    artifact:
-      name: 补充测试 case
-      model:
-        definedBy: json-schema/draft-07.json
-        definition: '{"type":"string"}'
-      payload:
-        contentType: text/markdown
-  - !action
-    id: step_8
-    description: 执行验证命令或手工验证步骤。
-    actor: agent
-    dependencies:
-      - !dependency
-        from: step_7
-    artifact:
-      name: 验证执行记录
-      model:
-        definedBy: json-schema/draft-07.json
-        definition: '{"type":"string"}'
-      payload:
-        contentType: text/markdown
-  - !action
-    id: step_9
-    description: 整理本地验证摘要，说明已执行验证、结果、未执行项及原因。
-    actor: agent
-    dependencies:
-      - !dependency
-        from: step_8
-    artifact:
-      name: 验证摘要
-      model:
-        definedBy: json-schema/draft-07.json
-        definition: '{"type":"string"}'
-      payload:
-        contentType: text/markdown
-      review:
-        - 研发工程师
-        - 测试工程师
-        - 需求负责人
-  - !action
-    id: step_10
-    description: 按已确认的 bug 修复范围检查改动并创建 Git commit。
-    actor: agent
-    dependencies:
-      - !dependency
-        from: step_9
     asserts:
-      - 读取适用的 Git 和交付规范；只提交本轮修复、测试和相关文档，不得暂存或提交其他工作区内容，并记录 commit SHA。
-      - 必须确认修复方案、补充测试和验证摘要已通过既有 Review，且不存在阻塞交付的验证失败。
-      - 本轮存在 Memory 差异时，commit 前必须对最终内容执行 memsphere memory change validate [--change <id>] 并记录 ChangeSet ID、校验状态和 View 入口。
+      - 修复后的行为须符合 bug 分析中的期望行为；复现测试与测试遗漏分析列出的同类场景测试须在修复后通过且断言未被放宽；采用真实环境验证时，须在同一环境按相同步骤确认 bug 不再出现并记录证据。
+      - 修复范围超出 bug 本身或影响修复方向的待决问题须有 human 确认结论。
+      - 摘要须说明修复方式及其与根因的对应、影响范围和兼容性影响、补充的测试、复现结果由失败转为通过（或真实环境中不再复现）的证据、实际检查及结果、未执行项和残留问题；未补自动化测试时须将其列为残留风险。
+      - 适用本地检查须全部通过，未执行项须有不适用依据。
+      - 本轮存在 Memory 差异时，摘要须引用匹配交付版本且通过 Store 与 ChangeSet 校验的结果，包含 ChangeSet ID 和 View 入口。
+    dependencies:
+      - !dependency
+        from: test_gap
     artifact:
-      name: Bug 修复 Commit 结果
+      name: 修复与验证摘要
       model:
         definedBy: json-schema/draft-07.json
         definition: '{"type":"string"}'
       payload:
         contentType: text/markdown
   - !action
-    id: step_11
-    description: 推送本轮 commit，创建 GitHub Pull Request；当前分支已有对应 PR 时更新该 PR。
+    id: pr
+    description: 按适用 Git 规范检查交付内容，创建 commit 并推送，创建或更新本轮 GitHub PR。
     actor: agent
+    asserts:
+      - 提交内容须完整覆盖本轮修复、测试和必要文档，且不包含其他任务的改动。
+      - 提交结果须记录 PR URL、远端、开发分支、master 分支和 head SHA；本地 HEAD 与 PR head 一致，交付内容无未提交改动。
+      - PR 标题和描述须说明 bug、根因、修复范围、验证结果及残留问题；同一交付使用同一 PR。
+      - 本轮存在 Memory 差异时，报告须引用匹配交付版本且通过 Store 与 ChangeSet 校验的结果，包含 ChangeSet ID 和 View 入口。
     dependencies:
       - !dependency
-        from: step_10
-    asserts:
-      - 创建前核对远端、当前分支和目标分支，遵循适用的仓库交付规范；不得重复创建同一交付的 PR。
-      - PR 标题和描述必须概括本轮交付范围、验证结果和残留问题；记录 PR URL、目标分支和远端 head SHA。
+        from: implement
     artifact:
       name: GitHub PR 提交结果
       model:
@@ -184,18 +97,61 @@ actions:
       payload:
         contentType: text/markdown
   - !action
-    id: step_12
-    description: 查询 PR 最新 head SHA 对应的全部适用 CI，判断是否仍需等待、修复或重新验证。
+    id: release_gate
+    description: 更新远端引用，核对当前 HEAD 的 master 同步、CI、技术验收与产品验收结果，选择下一入口。
     actor: agent
+    asserts:
+      - 核验对象须为无未提交交付改动且本地 HEAD 与 PR head 一致的候选；masterSha 表示本次查询的最新远端 master 提交。
+      - route 按优先级取值：最新 master 提交不是 HEAD 的祖先时为 sync_master；否则当前 HEAD 的全部适用 CI 未通过时为 follow_ci；否则缺少当前 HEAD 的技术验收时为 technical_acceptance；否则缺少当前 HEAD 的产品验收时为 product_acceptance；四项均通过时为 ready。
+      - evidence 须包含四项门禁的结论和依据；CI 结果须属于当前 HEAD，覆盖全部适用检查且成功，不适用项须有依据。
+      - 验收依据须引用同一 Run 中正式接纳的 Artifact、Review 和通过轮次，且候选 head SHA 与当前 HEAD 一致；缺失或无法确认的证据不能计为通过。
     dependencies:
       - !dependency
-        from: step_11
+        from: pr
       - !dependency
-        from: step_12_do_1
+        from: delivery
+    artifact:
+      name: 准出核验结果
+      model:
+        definedBy: json-schema/draft-07.json
+        definition: '{"type":"object","additionalProperties":false,"required":["route","headSha","masterSha","prUrl","evidence"],"properties":{"route":{"type":"string","enum":["sync_master","follow_ci","technical_acceptance","product_acceptance","ready"]},"headSha":{"type":"string","minLength":1},"masterSha":{"type":"string","minLength":1},"prUrl":{"type":"string","minLength":1},"evidence":{"type":"string","minLength":1}}}'
+      payload:
+        contentType: application/json
+  - !action
+    id: sync_master
+    description: 将最新远端 master 合入开发分支，解决冲突，执行适用本地验证并提交、推送到本轮 PR。
+    actor: agent
     asserts:
-      - 每轮重新读取远端 head SHA，并核对检查所属提交；head 变化后必须以新提交为准，不能复用旧提交的通过结果。
-      - 只有最新 head 的全部适用 CI 已执行完毕且成功时才返回 false；排队、运行中、失败、取消、超时、预期检查缺失或尚未触发时均返回 true。
-      - 不得把无检查、只通过部分检查或 skipped、neutral 当作全部通过；仓库明确不适用的检查须记录依据，其余预期检查必须实际执行成功。
+      - 同步后的 HEAD 须包含最新远端 master 提交，集成结果的适用本地检查须全部通过。
+      - 同步记录须包含 PR URL、master 分支及 SHA、同步前后 HEAD、冲突解决摘要和验证结果。
+      - 本轮存在 Memory 差异时，报告须引用匹配交付版本且通过 Store 与 ChangeSet 校验的结果，包含 ChangeSet ID 和 View 入口。
+    dependencies:
+      - !dependency
+        from: release_gate
+        when: artifacts.release_gate.route = "sync_master"
+    artifact:
+      name: master 同步与集成验证记录
+      model:
+        definedBy: json-schema/draft-07.json
+        definition: '{"type":"string"}'
+      payload:
+        contentType: text/markdown
+  - !action
+    id: check_ci
+    description: 查询 PR 当前 head 对应的全部适用 CI，判断是否需要继续跟进。
+    actor: agent
+    asserts:
+      - 仅当当前 head 的全部适用 CI 均已成功时，结果为 false；等待中、失败、取消、超时或预期检查缺失时为 true。
+      - 无检查、仅部分成功、skipped 或 neutral 不能作为全部通过的依据；不适用项须有仓库依据。
+      - master full 及其对应的 master 分支健康门禁不参与本步骤判断；不得因这些检查排队、运行中、尚未触发或失败而返回 true 或持续等待。当前 PR 自身适用的 full 检查仍须跟进。
+    dependencies:
+      - !dependency
+        from: sync_master
+      - !dependency
+        from: release_gate
+        when: artifacts.release_gate.route = "follow_ci"
+      - !dependency
+        from: follow_ci
     artifact:
       name: CI 是否仍需跟进
       model:
@@ -204,19 +160,17 @@ actions:
       payload:
         contentType: application/json
   - !action
-    id: step_12_do_1
-    description: 根据当前检查状态继续等待，或定位失败原因、完成修复和本地验证，再提交并推送修复，更新 PR 后继续跟进 CI。
+    id: follow_ci
+    description: 跟进未完成的 CI；定位失败原因，修复并执行受影响本地验证，提交、推送到本轮 PR；临时环境故障可有依据地重跑。
     actor: agent
+    asserts:
+      - 跟进记录须包含 PR URL、head SHA、检查状态及链接、失败原因、修复内容和本地验证结果。
+      - 修复后的交付须保持已确认的修复范围，不得以削弱测试或关闭适用检查取得通过结果。
+      - 本轮存在 Memory 差异时，报告须引用匹配交付版本且通过 Store 与 ChangeSet 校验的结果，包含 ChangeSet ID 和 View 入口。
     dependencies:
       - !dependency
-        from: step_12
-        when: artifacts.step_12 = true
-    asserts:
-      - 排队或运行中时使用有界等待或合理查询间隔后继续循环；检查未触发、被取消或超时时查明原因并触发适用检查，不得仅因等待而要求 human 提醒继续。
-      - 失败时读取具体检查日志，区分本轮问题、历史问题和环境阻塞；可自行修复时修复后运行受影响验证，环境暂时性故障可有依据地重跑，不得用反复重跑掩盖确定性失败。
-      - 不得通过删除、跳过或弱化测试、关闭检查或降低验收标准使 CI 通过；修复涉及范围或方案变化时仍须完成既有确认。
-      - 修复产生 Memory 差异时，commit 前必须对最终内容执行 memsphere memory change validate [--change <id>] 并记录 ChangeSet ID、校验状态和 View 入口。
-      - 每次只提交本轮相关修复；推送后重新核对远端 head 和全部适用 CI，不得只重查此前失败的一项。
+        from: check_ci
+        when: artifacts.check_ci = true
     artifact:
       name: CI 跟进与修复记录
       model:
@@ -225,17 +179,70 @@ actions:
       payload:
         contentType: text/markdown
   - !action
-    id: step_13
-    description: 汇总 PR 和 CI 最终结果，将全部适用 CI 已通过的 PR 交付给 human 审核并由 human 操作合入。
+    id: acceptance
+    description: 按 bug 分析和复现记录验收当前 PR 的修复与验证成果；修正问题后完成 master 同步、本地验证、PR 更新及 CI 验证，提交技术评审。
     actor: agent
+    asserts:
+      - "验收候选 Artifact 必须用 --depends-on artifact:ID 显式声明本执行链已接纳的 bug 分析、测试遗漏分析与复现记录、修复与验证摘要及必要确认依据；存在 Memory 交付差异时登记固定 ChangeSet External 并以 external:ID 声明。提供对象读取入口，不能只引用 CI 布尔结果或同 Action 最新产物。"
+      - 验收对象须覆盖当前候选的完整代码、测试、文档及 Memory 改动；bug 已按期望行为修复，复现结果在修复前失败、修复后通过（或真实环境中修复前复现、修复后不再出现），测试遗漏分析列出的同类场景已按确认的方式补齐，且无阻塞交付的问题或风险。
+      - 验收材料须固定 PR URL、head SHA、master 分支 SHA 和实际 diff；该 HEAD 须包含最新 master 提交，全部适用本地检查和 CI 已通过。
+      - 评审结论须体现各角色的审查依据，区分亲自检查或执行的内容与引用的证据，并记录问题、修正结果及残余风险。
+      - 本轮存在 Memory 差异时，报告须引用匹配交付版本且通过 Store 与 ChangeSet 校验的结果，包含 ChangeSet ID 和 View 入口。
     dependencies:
       - !dependency
-        from: step_12
-        when: artifacts.step_12 = false
+        from: check_ci
+        when: artifacts.check_ci = false
+      - !dependency
+        from: release_gate
+        when: artifacts.release_gate.route = "technical_acceptance"
+    artifact:
+      name: 修复与验证验收材料
+      model:
+        definedBy: json-schema/draft-07.json
+        definition: '{"type":"string"}'
+      payload:
+        contentType: text/markdown
+      review:
+        - 研发工程师
+        - 测试工程师
+  - !action
+    id: delivery
+    description: 验收当前 PR 修复后的产品行为并形成交付报告；修正问题后完成受影响验证、commit 和推送，提交产品评审。
+    actor: agent
     asserts:
-      - 最终审核和合入由 human 完成；agent 不得自行合入或启用自动合入，交付待审核 PR 后继续等待 human 的合入及结果确认。
-      - 报告必须记录 PR URL、最终远端 head SHA、全部适用检查的名称、成功状态和结果链接，以及修复摘要与残留问题；提交报告前再次确认 head 未变化且检查仍全部通过。
-      - 本轮存在 Memory 差异时，报告必须包含与最终内容匹配且校验通过的 ChangeSet ID、校验状态和 View 入口。
+      - "产品验收候选 Artifact 必须显式声明本执行链已接纳的 bug 分析、对应技术验收及其必要确认依据；External 由 Artifact 依赖，不新增 Step 引用或调度边。循环及回溯使用实际固定来源，旧评审保持旧版本。"
+      - 交付报告须固定 PR URL 和最终 head SHA，说明 bug、根因、修复内容、修复后的实际行为、验证结果及残留问题，并给出 human 可自行复现确认的步骤。
+      - 产品验收结论须以已确认的 bug 分析和实际产品行为为依据，并覆盖报告固定的候选版本。
+      - 本轮存在 Memory 差异时，报告须引用匹配交付版本且通过 Store 与 ChangeSet 校验的结果，包含 ChangeSet ID 和 View 入口。
+    dependencies:
+      - !dependency
+        from: acceptance
+      - !dependency
+        from: release_gate
+        when: artifacts.release_gate.route = "product_acceptance"
+    artifact:
+      name: bug 修复交付报告
+      model:
+        definedBy: json-schema/draft-07.json
+        definition: '{"type":"string"}'
+      payload:
+        contentType: text/markdown
+      review:
+        - 需求负责人
+  - !action
+    id: ci_final
+    description: 核对当前 PR 的准出结果与 master 分支健康门禁，形成合入交接报告；准出结果过期时通过 CLI 回溯准出核验。
+    actor: agent
+    asserts:
+      - 交接报告须引用当前候选的 ready 核验结果、PR URL、head SHA、master SHA、四项门禁证据和残留问题。
+      - 交接版本须与准出核验一致，包含最新 master 提交且全部适用 CI 成功。
+      - 交接须说明 master full 和合入门禁的状态与证据。master full 未完成时，注明“本轮验收完成，等待 master full 通过后合入”；失败或查询异常时，说明不能合入的原因。
+      - master 分支健康门禁未通过时，保留已完成的验收并交接给 Human；不持续轮询 master full，不因此修复本分支或重复验收。
+      - 本轮存在 Memory 差异时，报告须引用匹配交付版本且通过 Store 与 ChangeSet 校验的结果，包含 ChangeSet ID 和 View 入口。
+    dependencies:
+      - !dependency
+        from: release_gate
+        when: artifacts.release_gate.route = "ready"
     artifact:
       name: PR 与 CI 最终交付报告
       model:
@@ -244,36 +251,36 @@ actions:
       payload:
         contentType: text/markdown
   - !action
-    id: step_14
-    description: 审核并合入 PR，确认合入后结果没有问题。
+    id: human_merge
+    description: 操作合入已通过准出核验的 PR。
     actor: human
+    asserts:
+      - master full 失败时暂停合入，防止已有问题扩散；实际合入须满足仓库的全部合入门禁，以 GitHub 当时的检查状态为准，pending 仍阻止合入。
+      - 合入记录须包含 PR URL、实际 merged 状态、合入提交和 master 分支。
     dependencies:
       - !dependency
-        from: step_13
-    asserts:
-      - 必须取得 human 对本轮 PR 已合入且结果无问题的明确确认；CI 通过、交付 PR、仅通知合入或未回复均不能替代该确认，agent 不得代填。
-      - 确认尚未给出或仍有问题时不得推进本地分支清理；先处理问题并重新取得确认。
+        from: ci_final
     artifact:
-      name: Human 合入与结果确认
+      name: Human 合入记录
       model:
         definedBy: json-schema/draft-07.json
         definition: '{"type":"string"}'
       payload:
         contentType: text/markdown
   - !action
-    id: step_15
-    description: 根据 human 的合入确认清理本轮本地开发分支，并汇总流程收尾结果。
+    id: cleanup
+    description: 核验 PR 的实际合入结果；正常则清理本轮本地分支并收尾，有问题或无法判断时保留现场并联系 human。
     actor: agent
+    asserts:
+      - 核验结果须证明 PR 已合入 master 分支、本轮改动完整纳入，且合入结果满足适用验证与验收标准；支持 merge、squash 和 rebase 合入。
+      - 本步骤不查询、等待或重跑合入后的 master full，也不以其状态决定核验是否通过或是否清理本地分支。
+      - 清理范围仅限本轮本地开发分支，不得丢失未提交内容、未合入改动或影响其他 worktree。
+      - 收尾报告须包含 PR URL、合入提交、结果核验结论及证据、原本地分支名和清理结果；准出时合入结果正常且该本地分支已不存在。
     dependencies:
       - !dependency
-        from: step_14
-    asserts:
-      - 删除前核对 PR 实际为 merged、合入提交已进入目标分支，并确认本轮开发分支的改动已完整纳入；支持 merge、squash 和 rebase 合入，不得仅凭原 head 的祖先关系判断。
-      - 仅清理本轮本地开发分支；不得删除目标分支、其他任务分支或远端分支。存在未提交内容、未合入改动或其他 worktree 占用时先解决阻碍，不得强制丢弃内容或删除工作树。
-      - 分支在当前工作树检出时，先在干净状态下切换到已合入的目标提交或其他安全位置；已不存在时核对并记录，无需重新创建。
-      - 最终报告必须记录 PR URL、human 确认依据、合入提交、原本地分支名及删除后的核验结果；只有确认本轮本地开发分支已不存在，才能上报最终产物并结束 Run。
+        from: human_merge
     artifact:
-      name: 合入确认与本地分支清理结果
+      name: 合入结果核验与本地分支清理结果
       model:
         definedBy: json-schema/draft-07.json
         definition: '{"type":"string"}'
