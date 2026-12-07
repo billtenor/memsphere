@@ -173,7 +173,7 @@ sections:
         defines:
           - 规定流程执行与产物行为变更对应的 Memory 同步范围。
         asserts:
-          - 修改 run start、report、status、Schema 填写、Repeat、Artifact 校验或人机步骤行为时，必须更新 memsphere-procedure、memsphere-procedure-schema、memsphere-schema-schema、memsphere-yaml-syntax-rules 和 skill 的 Run 说明。
+          - 修改 run start、report、status、Schema 填写、Repeat、Artifact 校验或人机步骤行为时，必须更新 memsphere-run、memsphere-procedure-schema、memsphere-schema-schema、memsphere-yaml-syntax-rules 和 skill 的 Run 说明；memsphere-procedure 只解释 Procedure 概念本身，不记录运行行为。
           - 修改通用任务执行方式或 Procedure 编写与验收要求时，必须检查当前 Skill 的自由探索路由及 memsphere-procedure-construction。
       - !statement
         names:
@@ -181,7 +181,7 @@ sections:
         defines:
           - 规定 Artifact 与 Memory 评审行为变更对应的 Memory 同步范围。
         asserts:
-          - 修改 Artifact Review 数据模型、状态流转、snapshot、comment 定位或 View 操作时，必须更新 memsphere-procedure，并检查 memsphere-framework、相关教程与 skill；不得引用已经移除的 memsphere-review Memory。
+          - 修改 Artifact Review 数据模型、状态流转、snapshot、comment 定位或 View 操作时，必须更新 memsphere-artifact-review，并检查 memsphere-framework、相关教程与 skill；不得引用已经移除的 memsphere-review Memory。
           - 修改独立 Memory Review 的数据模型、状态流转或 View 操作时，必须检查 memsphere-memory-review-process、相关教程与 skill。
       - !statement
         names:

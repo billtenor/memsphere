@@ -20,7 +20,7 @@ goals:
 actions:
   - !action
     id: diagnosis
-    description: 根据 human 提供的 bug 描述和现场证据复现并分析 bug，形成 bug 分析。
+    description: 根据 human 提供的 bug 描述和现场证据分析 bug，形成 bug 分析；正式复现在测试遗漏分析中完成。
     actor: agent
     asserts:
       - bug 分析须包含实际行为、期望行为、影响范围、复现方式与已知证据，以及代码或流程根因。

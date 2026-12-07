@@ -137,7 +137,7 @@ actions:
       - actions 只保留必要步骤；每个 Action 必须职责单一，并产出后续步骤或 human 实际使用的 Artifact。
       - !ref
         target: statements/memsphere-procedure-writing-rules
-      - 撰写时先将信息归属到四个字段及最小适用范围，再落笔和去重；不得以删掉业务要求或必要控制流的方式避免混写。
+      - 撰写时先将信息按撰写规范归属到对应字段及最小适用范围，再落笔和去重；不得以删掉业务要求或必要控制流的方式避免混写。
       - 只有真正改变调度时才使用带 when 的条件依赖或回指形成的循环；等待多个来源时使用 from 数组汇合，不为传递材料增加依赖。
       - Artifact 的评审修改必须使用当前 revision round；只有 human 新增修改要求才进入下一次外层循环。
       - 相关 Memory 必须遵循各自类型契约。
