@@ -4,40 +4,6 @@ names:
   - memsphere-procedure
   - Procedure
 defines:
-  - Run 的 start、status 和 report 回执使用同一公开业务投影。渐进式填写只使用当前动作及有效 position，完整冻结 Artifact 契约从授权的详情入口读取。
-  - Graph 生产 Artifact 可通过 artifact.store 绑定业务 Store；评审通过后完成原子 upsert 或 create，先持久化回执再推进。产物历史和评审使用独立固定正文。结果未确认时可查业务记录和候选，再显式重做同一 Step。
-  - "graph 的调度来源与验收依据分开：Action.dependencies 和 Step.inputs 决定执行实例；Runner 可在 report 中为候选 Artifact 显式声明本实例合法祖先 Artifact 及 External，供后续固定评审读取。该声明不新增调度边，也不默认递归公开全部上游。修订与回溯后的新候选固定新依赖，历史轮次继续按旧候选引用读取。"
-  - "Continue 仅在开启 Agent 身份并识别当前会话时可用，命令为 memsphere continue report 或 review wait，不接收独立 context ID；状态通过 agentType-sessionId 定位，保留具体 Run、Step 或自由探索 Review 绑定。"
-  - "身份模式下的 Procedure review wait 与 status 不 enter 后继或修改会话绑定，前台 report/vote 接纳后可正式进入唯一后继。后台通知提供显式回读命令。Claude Code 通知固定任务和轮次，原会话通过身份与上下文校验后回读。"
-  - memsphere 中用于描述一个任务从开始到结束如何执行的 Memory。
-  - 在个性化软件的语义资产中，Procedure 把反复出现的工作组织为可执行、可检查、可复用的运行入口，并通过 Run 与 Artifact 留下过程和结果。
-  - Procedure 通过 goals 描述目标，通过 asserts 声明全局约束，并通过 flow 安排有序 Action、分支、循环和对子流程的调用。
-  - Action 的 action 描述步骤动作，artifact 定义步骤产物，asserts 补充强制语义与执行约束，suggests 提供非强制建议；字段职责、语义去重、全局/步骤/字段作用域与正反例由 memsphere-procedure-writing-rules 统一定义。
-  - 同一个 Procedure 可以多次执行，每次执行形成相互独立的 Run；Run 的执行角色、状态和终态由 memsphere-run 定义。
-  - Artifact Review 使用 Procedure 本地 Slot 表达评审视角；Actor、Binding、Reviewer 和 Runner 的关系分别由 memsphere-actor 与 memsphere-artifact-review 定义。View 中由 Run Module 把 Artifact Review 注册到 Host overlay，浮层展示不改变其稳定 URL、Round、Submission、Comment、Vote 与结算语义。
-  - 创建 Run 时必须为全部可达 Review scope 选择 Decision Policy，并把每个 Slot 绑定到 Actor 或显式跳过；所有 Slot 均显式跳过时不发起 Artifact Review，也不要求 Project 配置 Control Plane，任一 Slot 实际绑定 Actor 时仍必须具备 Control Plane。
-  - Procedure 的 Review Slot、Binding 和 Assignment 不因 Runner 受 Human 授权代提交而改变；受托提交只是当前 Human Assignment 的一种执行方式，仍遵守同一 Review Round 和结算流程。
-  - Run 可以正常完成为 done，也可以由 Human 显式废弃为 abandoned；废弃保留已有 Artifact、Schema 草稿和 Review 证据。
-  - Schema 逐字段上报合成的中间 Artifact 与正式文件同由 Memsphere 管理；Agent 用 run artifact export 导出本地副本后编辑，再通过统一 run report 上报，不直接编辑托管内容。
-  - export 默认选择该步骤的中间 Artifact、当前 Review Submission 或最近已上报 Artifact；不提供历史版本选择参数，不改变 Procedure YAML 的 Artifact 契约。
-  - Procedure 的合法 YAML 结构由 memsphere-procedure-schema 定义。
-  - flow 与 graph 复用公共列表、下拉控件与评审会话；公共修复同时作用于两种模式。flow 的产物正文同样在展开产物时读取，首屏只返回产物摘要；重复展开已加载的产物不重新请求正文，隐藏的评审活动不轮询。
-  - flow 与 graph 公共评审默认按正文 70%、评审栏 30% 分配宽度，拖动后按比例保持；评审标题与关闭按钮固定，内容区域独立滚动。参与进度与评审记录合并为评审结果，每人只显示投票结论，详细意见默认折叠、展开时读取并复用，Agent 运行记录单独按需展开；不生成或展示推断式实现证据引用标记。
-  - flow 与 graph 的公共评审浮窗先展示加载状态，正文与评审并行读取；直接打开 flow 评审不读取隐藏的背景 Run。评审首屏只读取所选轮次的参与摘要和所选材料正文，个人详细意见、其余轮次与材料按需读取；唯一 Human 身份在同一请求中确定，多 Human 保留显式选择。graph 评审只定向读取所选 Step 及必要输入，不枚举无关 Step 和评审。
-  - graph Run View 按当前可见界面渐进读取：首屏仅加载流程定义和节点执行状态，侧栏摘要独立加载并分页；打开节点后读取该 Action 的实例与产物摘要，正文、评审和 Agent 活动按对应面板的可见状态读取，隐藏评审栏时停止轮询。执行信息只展示统一的状态、时间与产物 ID，上游跳转集中在上游步骤区。
-  - graph Run 的步骤产物在弹窗内复用 flow 的完整评审会话与材料渲染，流程视角和产物视角按产物所属 Step 和轮次关联评审；无对应轮次时保留产物正文并显示评审空态。评审权限和结算语义不变。
-  - Artifact Review 浮窗按所选材料展示对应的评审内容；当前待评审产物可编辑本人当前 Assignment，前序产物只读展示接受该冻结快照的评审，无法确认对应记录的材料显示无独立评审记录。切回当前待评审产物保留未提交的本地意见。
-  - 模型数据 Artifact 可声明 store 和可选 model；模型从业务 Store 推导，model 显式指定时须一致。目标支持具备原子 upsert 的 filesystem 或 TOS JSON ValueStore，schema 与 store/model 互斥；object/array 使用 json/yaml，string/number/boolean 使用 json/yaml 或 plain，普通 Action 的模型 boolean 是业务数据而非控制条件。
-  - 模型 Artifact 仍完整保存不可变提交快照，用于 Review、历史查看和追溯；接受后另行将同一模型值整条 upsert 到业务 Store，成功才推进。业务记录后续更新不改变历史快照；Store revision 不是历史内容读取能力，Artifact 不仅保存业务引用。写入后 Run 保存失败时同 ID redo，允许 revision 增长；取消、删除、归档或恢复 Run 不联动删除或重写业务数据。
-  - 模型 Artifact 可通过 run report --write-options 内联 JSON 对象（可选 data_id 字段） 选择稳定业务 ID，仅适用于绑定业务 Store 的普通模型产物（空对象也受此限制）；仅接受 JSON 对象与当前支持的 data_id 字段，不支持文件引用，未知字段或非字符串值拒绝；ID 必须非空白并符合 JSON ValueStore 通用的可移植文件名规则（含 .json 后缀长度），不修剪或编码。省略时按 Run ID 与 stepExecutionId 生成。首个通过格式及模型校验的候选在评审或业务写入前持久化目标，重试/评审修订省略时继承、同 ID 可重交、不同 ID 拒绝；校验失败尚未冻结目标。不同步骤、循环或 Run 可显式选择同一 ID，执行身份和历史快照仍独立。候选 modelTarget、评审材料和接受 modelData 回执记录业务 ID，接受只写已评审目标；旧记录未含目标字段时按原生成规则处理。写入为无条件整条原子 upsert，最后成功写入覆盖，不合并字段，无 expected-revision 或 CAS，写入后 Run 保存失败以同 ID redo。
-  - 不指定 Procedure 的 run start 是自由探索入口，使用上下文控制模型和产物依赖图，不执行本 Memory 的 flow，也不改变旧流程执行的 Artifact、Schema 或正式 Review 协议；具体动线见 memsphere-run。
-  - "新 syntax memsphere-20261027-stable 支持 mode: graph，以 actions 定义带依赖的生产图；mode 缺省为 flow。两种执行实现并行保留，完整 graph 关键字规则见 memsphere-yaml-syntax-rules。"
-  - graph Action 的 description 描述工作，dependencies 决定触发；普通 artifact 使用 model/payload 契约，collect 是 Runtime 自动收集引用的节点。启动没有结构化业务 input，入口 Action 自行准备业务材料。
-  - graph Run 使用上下文控制模型 Store；旧 flow 的存储和执行保持原协议，自由探索在 report 完整成果或 enter-schema 开始撰写时创建 Step。自由探索的 Step 可保存独立的渐进评审配置。
-  - "新建流程默认推荐显式使用 mode: graph，以 dependencies 组织生产和返工；省略 mode 的解析默认值仍为 flow。项目与市场的敏捷需求开发流程使用 graph。"
-  - graph 通过 run step rewind 对已经开始的当前普通生产 Step 发起回溯。dry-run 只读预览；执行必须填写 reason 或 reason-file，生成新的 pending Step，并返回显式 step enter 命令。目标输入保持原上游版本，受影响后继按实际依赖重建，独立分支保留。
-  - 回溯保留旧 Step 的状态、产物、依赖与评审记录；旧 Step 退出当前有效执行链，迟到上报、投票和评审修改不能推进流程。新目标首次产物关联旧目标候选 revisedFrom；没有旧候选时只记录步骤替代关系。回溯不撤销代码、Git 或外部业务副作用。
-  - Agent Reviewer 的 Continue 是绑定个人审查和固定 Attempt 的可选入口，与 Runner 的 Run/Step CommandState 独立；原生 run review 命令同时保留。节点编辑不推进，report 自动进入下一个规则或开放审查节点，submit 在最终复核后完成个人审查；具体审查语义由 memsphere-artifact-review 定义。
-  - graph 的 Memsphere Schema 产物可引用 Memory 或内联定义，启动时固定结构、格式和规则；字段保存与完整提交分开，草稿不进入下游、collect 或最终成果。
-  - graph 渐进撰写通过 run enter-schema、run schema show/report、run skip/repeat 操作当前 Step；Runner Continue 提供对应入口，保存、跳过与 Repeat 必须携带回执中的 position token，过期请求拒绝。
-  - Schema 规则随正式提交进入按字段或章节组织的节点评审，包含实际 Repeat 实例、对应内容和来源；开放审查、最终复核与投票规则不变，中间草稿保存不发起正式评审。
+  - memsphere 中用于描述一个任务从开始到结束如何执行的 Memory，把反复出现的工作组织为可执行、可检查、可复用的运行入口。
+  - Procedure 由 goals 描述目标、asserts 声明全局约束、actions 组织步骤；每个 Action 说明要做的工作、何时触发和产出什么，步骤之间的依赖表达顺序、条件分支、循环与汇合。
+  - 同一个 Procedure 可以多次执行，每次执行是一个独立的 Run。

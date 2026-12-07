@@ -64,6 +64,7 @@ test("bundled memory contains a valid self-bootstrap chain and manifest", async 
     "Memsphere YAML 语法规则",
     "memsphere-yaml-syntax-rules",
     "memsphere-concept-writing-rules",
+    "memsphere-statement-writing-rules",
     "memsphere-procedure-writing-rules",
     "通用敏捷需求开发流程",
     "generic-agile-requirement-development",
@@ -130,7 +131,7 @@ test("bundled memory contains a valid self-bootstrap chain and manifest", async 
   assert(files.every((file) => file.entity.defines.every((definition) => typeof definition === "string")));
   assert.equal(manifest.version, 5);
   assert.equal("memory_syntax" in manifest ? manifest.memory_syntax : undefined, currentMemorySyntax);
-  assert.equal(manifest.system_memory.install.length, 32);
+  assert.equal(manifest.system_memory.install.length, 33);
   assert(manifest.system_memory.install.includes("statements/memsphere-cli-output-rules.yaml"));
   assert(manifest.system_memory.install.includes("concepts/memsphere-runner.yaml"));
   assert(manifest.system_memory.install.includes("concepts/memsphere-data-store.yaml"));

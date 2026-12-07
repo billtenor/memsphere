@@ -22,6 +22,7 @@
       "statements/memsphere-cli-output-rules.yaml",
       "statements/memsphere-yaml-syntax-rules.yaml",
       "statements/memsphere-concept-writing-rules.yaml",
+      "statements/memsphere-statement-writing-rules.yaml",
       "statements/memsphere-procedure-writing-rules.yaml",
       "procedures/memsphere-procedure-construction.yaml",
       "procedures/memsphere-changeset-comment-processing.yaml",

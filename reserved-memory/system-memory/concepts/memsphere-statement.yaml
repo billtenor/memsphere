@@ -8,7 +8,6 @@ defines:
   - 在个性化软件的语义资产中，Statement 保存必须长期成立的事实与约束，使 Agent 的判断不会只依赖当前对话中的临时提示。
   - Statement 通过 asserts 列出必须遵守的规则，通过 suggests 列出可以参考但不强制满足的建议，并通过 sections 按树状层级组织较大的规则集合。
   - asserts 与 suggests 中都可以引用具名 Statement，引用所在字段决定引入目标的规则通道或建议通道。
-  - sections 的树状层级用于组织和呈现规则，不改变规则的强制程度。
+  - sections 的树状层级用于组织和呈现规则，不改变规则的强制程度。同一节点内的规则应适用于同一范围；父子节点可以有不同的适用范围，父节点不适用不代表子节点不适用。
   - Statement 不用于解释领域术语，也不用于定义文档或数据结构；这些内容分别由 Concept 和 Schema 表达。
   - Statement 的合法 YAML 结构由 memsphere-statement-schema 定义。
-  - Statement 在渐进 Artifact Review 中保留来源和原始索引：节点记录来源 Memory 与 path，asserts/suggests 使用原始 rulePath，不通过规则文字匹配身份。节点自身的一批规则应保持一致作用域；父子节点可以有不同作用域，父节点不适用不代表子节点不适用。

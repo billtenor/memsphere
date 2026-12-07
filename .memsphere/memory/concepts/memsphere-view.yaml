@@ -4,57 +4,10 @@ names:
   - memsphere-view
   - View
 defines:
-  - "view start/restart 设置持久化 running 意图并请求 daemon 启动或重启 View，view stop 设置 stopped，仅停止 View；daemon stop 保留意图，start/restart 恢复此前选择。"
-  - 每个 Project 提供与记忆、运行并列的模型模块，稳定地址为 /projects/<project>/models，model 查询参数选择包含路径的模型 ID。默认用字段 / 结构、类型、格式、规则、说明五列的紧凑树形表格逐级展示对象和数组；最外层对象容器不占行，数组根以 [根结构] 结构行明确整体的数组类型，标量根以 [根结构] 展示其类型。固定缩进与展开按钮占位对齐同层字段，以小方框 + / − 展开或收起，不显示层级连线。数组元素显示为 [元素结构]，方括号与独立行样式表示其不是实际字段，不再重复显示数组元素名称及标签，规则列的必填相对于所属对象，可选不重复标注；支持全部展开或收起，完整原始定义可独立查看，不提供单独的复制定义按钮。 格式列展示当前 Schema 节点的 format 标识及 enum 可选值，没有两者时为 —；可选值自动从 enum 提取，不依赖 description，并与 format 分别保留。支持自定义格式，不从编码、正则或组合分支推断格式；本地引用解析后展示目标节点声明的格式，不改变原始定义或校验行为。
-  - 模型树表将显式 additionalProperties 定义展示为 [动态字段]，表示名称由使用者指定的一类字段，与固定名称字段同层展示；类型列描述其值类型，值为对象或数组时可展开内部结构。方括号不是实际字段名，不伪造具体名称，不标注必填；自身规则仍可展示。动态字段适用于未声明且未匹配 patternProperties 的名称；未显式定义 additionalProperties 时不推造节点。允许任意值和禁止未声明字段的规则在规则列展示，patternProperties、跨模型引用及未支持的组合条件仍查阅原始定义。
-  - 模型树表将 anyOf / oneOf 的候选类型以 | 展示，类型列只显示候选类型摘要，不重复展示组合标记；组合方式仅在规则列显示至少满足一个 / 恰好满足一个分支，并随界面语言切换。展开分支统一命名 [类型1]、[类型2]（[Type 1]、[Type 2]），title 作为补充名称；父行对象候选优先使用 title，否则用类型1、类型2。各分支独立展示字段、局部必填和格式，不合并字段或继承父字段的必填状态。父节点显式 type 仍作为本层类型限制展示；同时存在 anyOf 和 oneOf 时分组保留，不将两组误合并为一个或。同一份定义内的引用解析并展示目标类型和内部结构，规则列保留引用来源；allOf、条件等未支持部分继续查看原始定义。
-  - 布尔 Schema true / false 是允许规则而不是数据类型，类型列为 —，规则列的 true 显示无限制，false 字段显示不允许存在，非字段子模式显示不允许任何值，避免把不接受某个分支误解为禁止整个字段。必填与允许规则独立保留，可选不显示；普通可选且无其他规则时显示 —。说明列只保留作者的 description，生成的固定值、范围、组合及引用来源在规则列；type 为 boolean 的字段仍是布尔类型。enum 字段按显式类型展示文本枚举、数字枚举、整数枚举等，未指定 type 时仅称枚举，不推断数据转换。枚举候选值在格式列独立展示，保留原有 description；if / then / else 不新增可视化解析，完整定义仍可查阅。
-  - 模型树表解析同一份定义内的本地引用，包含连续引用、JSON Pointer 转义、URI 片段编码和由根绝对 $id 标识的同文档引用。直接展示目标类型、字段、格式和枚举，不增加引用结果包装行；规则列保留引用来源。引用字段的必填来自原父对象，目标内部字段按目标 required 展示；引用节点作者 title/description 优先作为展示注解，无注解时使用目标注解，不合并 Draft-07 中 $ref 的同层校验关键字，不修改原始定义和 Runtime。递归结构显示可继续展开，手动每次展开有限一层；全部展开不越过递归边界。目标缺失、地址无效、无具体结构的循环引用、跨模型引用和嵌套 $id 作用域显示明确的无法解析提示，不伪造字段、不自动联网加载，其他节点仍可阅读。
-  - 模型树表的“全部展开 / 全部收起”是表格右上方的轻量文本按钮，保留键盘操作与焦点提示，不跳转页面；不展示通用操作说明、整体定义摘要或详见原始定义等自动阅读提示；模型和字段作者的 description、可准确展示的字段规则及引用诊断保留。
-  - 模型界面只读，列出持久化 JSON Schema 定义与已安装的 raw 系统业务模型；系统模型的模型信息显示持久化存储及实际 Store ID，未安装模型不以虚拟条目展示，市场示例只有显式导入后才进入 Project；普通业务模型单条不合法定义显示不可用，不阻塞其他定义；登记自举定义缺失或损坏时阻止模型加载并报错。raw 模型只声明整体内容，不伪造内部字段。结构视图不宣称解释所有 Schema 特性，不支持部分仍可查阅原始定义。
-  - 模型模块提供 org.memsphere.models.page.presentation@1:page 和 org.memsphere.models.definition.renderer@1:definition 两层 Slot，分别替换详情页整体展示和模型结构/原文正文。页面扩展通过 presentation.modelsPage() 读取冻结的当前 Project 模型摘要、选择与模型定义，调用 refresh、openModel、getDefinition，不接管 Route 或持久化 API。定义 renderer 同步接收冻结 model、view 为 structure 或 source 及 defaultRender()，可包装内置展示；失败时沿用官方 priority 1000 候选回退。两层独立配置于全局界面与主题，替换详情页后内置模型列表仍独立加载；样式沿用 scoped/global CSS 与 Theme，不改变模型数据。
-  - Project 模型存储目录配置统一位于设置的模型存储分组，不在每个模型详情暴露 Project 级配置入口。配置值、Project 根目录基准与当前生效的绝对路径可见；沿用配置中心的校验、确认保存和草稿，保存后刷新模型页生效，不搬运原文件，不需要重启 View。
-  - Memsphere 提供给 Human 的本地操作界面，用于查看和操作当前 Project 中的 Memory、Run、Artifact Review 和 ChangeSet。
-  - 一个 Memsphere Home 运行一个 View 服务；View 同一时刻展示一个 Project，切换 Project 后页面内容随之切换。
-  - View 使用稳定 Shell 组合 Home、Memory、Run 和启用的用户 Module 视图；Home 通过待处理、继续工作与我的模块三个区域汇总当前 Project 状态，ChangeSet 从 Memory 相关入口进入。
-  - Shell 提供 navigation.primary、navigation.secondary、content.list、side.panel、search.providers、header.title、header.actions、header.account、sidebar.footer、home.attention、home.continue、home.modules、main.view 与 overlay 十四个根 Slot；Module 只管理 Host 分配的列表、Page、右侧上下文栏或 Overlay 容器。side.panel 默认隐藏，Host 提供 Header 开关、关闭与焦点返回；桌面展开时压缩正文，窄屏以覆盖面板呈现。主导航、二级导航、对象列表和详情形成四栏结构，二级导航栏与对象列表栏支持由用户拖动并在浏览器本地保存宽度；全局搜索由 Host 提供统一浮层并聚合各 Module 的 search Provider。
-  - View Framework 分为五层：Shell 管公共区域、尺寸、滚动和响应式；Theme 管共享视觉 Token；UI Primitives 管跨 Module 通用 DOM、状态和交互；Slot 管带类型、可验证的组合关系；Feature/Module 管领域数据、行为和 main.view 内的自由正文。Module 不依赖 Shell 私有 DOM 或 CSS。
-  - ViewHost 向 Module 提供 slots、router、版本化 Theme v1 与 UI v1；Plugin 只有同时声明服务与对应 version 才获得 context.theme 或 context.ui。Theme 把公开 --mem-view-* Token 安装到 Shell、element 与 portal root；UI v1 提供动作与确认、Badge 与反馈、Tabs/Segmented、Disclosure、受控表单、Select/Combobox、Progress、Card/Section 和标准内容列表 Mount。常规列表由 ctx.ui.contentList(descriptorOrProvider) 生成后注册到原 content.list，可表达分组、三行信息、多 Badge、尾部操作、展开详情和 loading/empty/error 重试态；复杂领域仍可使用自定义 Mount。
-  - 可信本地界面扩展包沿用 Module 的稳定 id、SemVer、View SDK range 与入口协议：Home 全局配置统一保存已安装绝对路径、Slot 及所需实例；同一套界面配置应用到所有 Project。安装建立对本地包的信任，Manifest capability 只声明包提供的内容类型；主题单独选择，页面、组件和全局样式通过 Slot 选择，选择本身即启用对应内容，不再设置重复的 Package 权限。“一键应用全部”只批量填充主题与 Slot。入口、CSS、Theme 与资源受包根 realpath、内容摘要、MIME allowlist 和 Project 隔离 URL 约束。View 服务启动时冻结全局 composition 和规范化 digest，并为全部已注册 Project 构建一致实例；这些实现诊断不在普通设置界面展示，用户只看到已保存、未保存和保存后需重启。
-  - ViewHost 的 14 个根 Slot 中，除 Core 保留的 header.account 与运行时生成的 home.modules 外，其余 12 类公开 Slot 均可由界面扩展包声明并在全局“界面配置”表中选择；list Slot 可多选，single/keyed Slot 单选。Memory、Run 与 Models 另提供 page presentation 与 detail/artifact/definition renderer 六个稳定 portable cell，并保留 Route 和业务 API 所有权。外部注册必须与 Manifest 的 cell+id 完全匹配，已显式配置的 Slot 会安全忽略所有未选 contribution；失败候选会 abdicate 并回退到官方 priority 1000 实现。
-  - Theme Registry 支持完整 light/dark Theme 和成对的部分 Token override；Theme 与 light/dark/system 模式随整套界面配置应用到所有 Project，历史 Project Theme 字段仍可解析但不参与当前展示。被选中的扩展包 Theme 会创建仅加载主题的受限实例。Package scoped CSS 随实例自动加载且只进入实例 root/portal；global CSS 作为 styles.global@1 多选 Slot 候选，必须在 Manifest 声明并由用户在该 Slot 中选择，且拒绝 @import、远程资源、Host 私有 selector、!important、公共 Token 声明和不可检查的动态 CSS。历史 view_composition.styles 只保留解析兼容，新保存统一写入 Slot。
-  - View 设置只提供一个“界面与主题”入口，按“界面扩展包安装、主题配置、界面配置”组织；页面内所有配置均为 Home 全局配置，不显示额外生效范围分组。界面配置以可扩展表格列出全部 22 类用户可配置 Slot，list Slot 使用下拉多选；Memory/Run/Models 的六个位置按“模块 / 具体位置”命名。整页只有一个状态和一个保存按钮，客户端校验后原子写入 Home；revision、digest、running/disk 等实现字段不出现在普通 UI。旧 settings/packages 与 settings/composition 地址兼容进入统一页面。Package 身份不编码 community 或 official 状态，未来可附加 verified/curated 治理元数据而不静默替换用户安装版本。
-  - Memory、ChangeSet 和 Run 的官方内容折叠状态在同一界面会话、同一对象的页面内刷新或重渲染后保持，包括逐项与全部展开/收起；ChangeSet 评论提交、编辑和删除不会重置正文阅读结构。状态按 Project、对象和视图模式隔离，内容变化后只恢复可准确识别的节点，新节点保持默认，不跨浏览器或设备同步，也不承诺完整页面重载后恢复。Artifact Review 的 Agent 执行详情同样按 Run、Review、轮次、材料、Submission 和参与者分别保存展开选择，添加意见、选择投票、正式提交及同对象刷新不会重置该选择。
-  - 公共组件 Slot 由 Host 公共 UI 层声明，与框架布局 Slot 和 Module 业务 Slot 区分。content.document、content.flow、content.disclosure 的 v1 default cell 分别提供画布、流程和折叠字段，Memory 与 Run 通过 ctx.ui.contentComponent 重复调用；扩展包声明并注册一次后可全局选择。输入保留调用方的 content 节点和业务事件，支持 defaultRender 默认回退；折叠实现保留原生 details/summary 语义。异步加载和需显式清理的全局副作用仍使用 ViewMount。
-  - Memory 和 ChangeSet 的 Procedure 内容中，actor 为 human 的 Action 显示执行者 Human；agent 或省略 actor 时不重复展示执行者。If 和 While 的 condition Action 同样遵循此规则。
-  - Memory 普通详情、ChangeSet 与 Run 的官方 page.presentation 共用基础页面布局，正文随可用详情宽度伸展并保留一致留白，不各自硬编码最大宽度。page.presentation 负责内部画布数量、内容和排列，styles.global@1 可通过 [data-mem-page-layout] 一次覆盖三个页面的公共样式；--mem-page-layout-inset 控制水平及桌面顶部留白，意见栏偏移同步使用该值。详情容器较窄时意见堆叠到正文下方。没有独立 content.workspace Slot 或新的公共 UI 方法；content.document/flow/disclosure 继续负责内部内容，第三方整页替换可自行组织布局。
-  - Memory 与 Run 的官方 renderer 自带系统默认内容视觉，不需要安装或选择 View Package；默认规则保持较低的层叠优先级，使用户选择的 styles.global@1 样式可以在不使用 !important 的情况下覆盖它。示例 View Package 是可独立演进的参考实现，不充当系统默认样式的源或一致性标准。
-  - Module 只消费公开 Token 和自身作用域样式，不声明公共 Token、不读取 Host 私有 --view-* 视觉变量、不依赖 .view-shell-* 或 data-view-slot，也不以 !important 覆盖公共壳；实例回滚和 Mount 卸载会清理 Theme root、订阅与其他副作用。
-  - 前端原型应建立独立 Module，通过正式 ViewHost、Loader、Route、Slot、Theme 与 UI 组合验证，不为演示框架能力改造 Memory、Run 或 Settings。仓库的 Reference Module 进入 builtin catalog，由正式 memsphere view 在 /reference 提供资产、Boot instance 与导航入口，并展示全部公共组件、主要状态、默认隐藏的 Side Panel 与自由业务正文，以便直接在真实框架中验收和供后续 Module 参考。
-  - Human 可以在 Run 页面查看当前步骤、Artifact、参与者和状态；Artifact Review 从对应 Run 步骤进入，由 Run Module 注册到 Host overlay，并保留 Submission、Comment、Vote、Round、Material 与稳定 URL。
-  - View 的固定界面文案通过独立语言资源展示，支持 zh-CN 和 en，并跟随 Memsphere Home config.json 的 language；Memory DSL 字段在中文标签与 YAML 原名之间的展示切换是另一项独立偏好，不改变界面语言。
-  - 在配置中心成功保存 language 后，当前 View 进程立即更新界面语言，下一次页面加载使用新语言；保存失败不得改变运行中的界面语言。修改 View host 或 port 仍需执行 memsphere view restart。
-  - 用户内容、Memory canonical name、Run id、命令、文件路径、ACP Provider 名称、状态码和错误原文等技术标识保持原样；固定按钮、标题、提示、空状态、确认文案、日期格式与 ACP 安装检测说明由当前界面语言决定。
-  - View 源码使用可执行静态门禁检查静态模板和动态 DOM 文案入口；除品牌、结构标记和可复制技术命令的最小允许清单外，固定可见文案必须来自界面语言资源或 Memory DSL 标签表。
-  - View 中的稳定地址可以让 Human 与 Agent 返回同一个 Project、ChangeSet、Run 或 Review。
-  - View 对单条持久化记录实行故障隔离：损坏 ChangeSet 在列表中标为 unavailable，详细错误只在 Human 选择后显示，不阻塞 Memory、记忆市场或其他有效 ChangeSet；记忆市场只跳过明确的 ChangeSet 完整性损坏，非完整性存储故障仍显式失败；单个 Run detail 损坏只在该 Run 详情区报错，不阻塞 Running 列表与其他 Run。
+  - Memsphere 提供给 Human 的本地操作界面，用于查看和操作当前 Project 中的 Memory、Run、Artifact Review、ChangeSet、模型及配置；Artifact Review 从对应 Run 的步骤进入。
   - View 是 Memsphere 当前的通用管理界面，不等同于某个个性化软件未来生长出的专属界面。
-  - Artifact Review 右侧内容跟随所选材料：当前待评审产物展示其评审与可用编辑操作；前序产物展示对应已接受快照的只读评审；冻结契约与无对应记录的材料展示空状态。切回当前待评审产物保留未提交的本地意见。
-  - App 的 View Package 随 Project 安装、配置与启用，只在对应 Project 装配；Home 主题与显式 Slot 选择继续生效。Module 可以声明 main.view@1:route:<route-id> 对应自身路由，通过 App 绑定的 ctx.api.invoke 调用清单声明的业务操作。
-  - 公共 UI v1 的 ui.modelDefinition({model, view?, locale?}) 可在官方模型页和独立 View Package/App 中呈现已读取的 ModelPresentationDefinition；默认 structure，source 保留原文，语言默认由 Host 提供且可按组件覆盖。Draft-07 复用官方树表，raw 显示整体只读反馈，其他元模型显示不支持结构，读取失败由调用方处理。组件自行提供 renderer Slot 的深冻结输入与官方 defaultRender，无条目或全部候选失败时仍回退默认实现；Host 加载公开主题组件样式，不依赖 Models 模块或私有 DOM，每次调用拥有独立展开状态，移除节点即可清理默认节点事件，不读取数据或授予写权限。
-  - ChangeSet 已保存的定位 Comment 同时保留在右侧意见列表及当前 Memory 匹配锚点的原行附近；两处的编辑、删除结果一致。同一行多条意见保持保存顺序，其他 Memory 的意见不挂入当前正文。整体意见或锚点已不存在的意见只在侧栏保留，不猜测正文落点。原行意见随所属正文的展开状态显示或隐藏，展示意见不自动展开或收起章节；用户主动点击收起章节的 + 打开编辑器时，展开该目标章节以显示输入框。完整刷新沿用正文默认状态。completed、abandoned 及已被处理者认领的 ChangeSet 不显示新增或修改评论入口，已有意见仍可阅读；基线专属和删除内容不提供候选评论入口。
-  - graph 流程记忆的普通详情以满宽定义画布表达 Action、依赖条件、共同等待及 collect 来源；节点和边的详情在浮窗中阅读。graph 运行视图使用冻结定义与实际 Step 状态计数，按具体执行和产物版本查看内容及评审；collect 保留固定成员引用，缺少实例或条件历史不被解释为跳过。画布布局按需加载，普通非 graph 记忆不加载布局器；ChangeSet 的完整内容使用同一 graph 画布；差异比较与评论保留原结构和定位。 规则引用与产物级规则保持可读，Run 的规则正文仅来自冻结快照；空汇合 arrivals 不被解释为来源全部缺失。布局失败时保留节点/关系的等价入口与重试，不提供常规图/列表切换。刷新复用有效布局并保留详情展开和阅读位置。
-  - graph Run 的流程视角展示冻结 Procedure 的名称、定义、目标和总体规则，默认收起，用户可整体展开或收起，同一 Run 刷新保留选择；节点详情保留冻结 Action、产物契约及各自规则，并可查看对应执行的产物与评审。规则引用仅从 Run 冻结记忆解析，并与 Memory flow 的规则展开共用章节展示。Memory graph 与 Run 节点浮窗共用步骤及产物规则分组、引用展开和章节样式；Memory 保留当前项目的来源导航，Run 保留冻结来源，两者不因共用展示而改变读取边界。
-  - graph 与自由探索的产物详情将渐进撰写的进度、当前项、跳过数量及最近校验问题统一放入可折叠的“执行信息”，正文区域只展示产物内容；“流程定义”与“执行信息”的折叠标题使用一致的字号、字重、颜色及展开标记样式。
-  - graph 流程节点存在当前撰写草稿时，首次打开详情默认选择该草稿，展示与 CLI 一致的正文及进度；用户显式选择历史提交后仍保留其产物与评审入口，刷新保留该阅读选择，不自动切回新版本。
-  - 设置中的业务 Store 页面配置当前 Project 的 TOS Store，Home“火山云配置”以 TOS 凭据列表新增、编辑或删除多组身份，Store 通过下拉框选择保存的名称；业务 Store 以可展开列表显示已有配置，新增表单按基本信息、云端位置、写入与删除、访问凭据分组，并解释模式行为和对象大小限制；新增 Store 经差异确认后检查桶及已有数据兼容性，普通草稿校验不扫描云端。已有 Store 的模型、模式和位置只读，凭据引用可编辑；冲突提示重新读取，不自动以新版本覆盖。数据模式与 revision 的含义见 memsphere-data-store。
-  - ChangeSet 顶部工具栏表达整个变更集的阅读方式、版本比较和关联信息；版本号之间的箭头表示比较方向，关联信息默认收起，展开后以 MR（MergeRequest）链接和分支名表达开发关联。切换左侧 Memory 只改变所选正文，保留当前变更集关联信息的展开选择；关联信息不占用独立正文卡片。
-  - "App 配置页由 Settings 模块管理，每个已安装 App 有独立页面；App 的设置内容通过现有 View Package 与本 App 配置 Slot 扩展，公共 settingsForm 组件维护统一布局、控件与样式。"
-  - TOS 凭据删除经确认后只移除 Home 中的命名凭据，使用配置 revision 检查，不删除 Store、桶或数据；引用该名称的 Store 需更换凭据才能继续访问。业务 Store 的删除按钮在折叠配置外可见，只解除绑定，仍经配置保存确认，不删除存储数据。
-  - 设置页的业务 Store 模式标识在展开配置内显示，配置按钮展开后显示收起；Store、TOS 凭据和参与者删除、界面包卸载均先确认，取消不改草稿或保存内容。Store 和参与者删除、界面包卸载仍需页面保存才生效。
-  - 火山云凭据编辑在对应条目内等宽展开，与业务 Store 配置使用相同的行内操作布局；配置、编辑和删除按钮保持水平对齐，编辑区不另起限宽卡片。
-  - "App 配置的请求错误随编辑、重置或新请求更新，不在保存成功后保留旧失败。运行快照的待重启状态独立于校验与保存提示；校验不代表重启。文本缓冲所在数组发生会移动其索引的删除时，控制器拒绝操作并保留原草稿和缓冲，待保存或重置后再删除。设置专用实例的注册与实时 Slot 更新均不能贡献其他 App 或页面位置。"
-  - "App 设置的 Project Store 选项公开为 AppSettingsStoreChoices，包含用途 key、实际配置字段 configKey、model、kind、candidates 及可选 storeId/diagnostic。公共控件解析用途到实际字段后，应用该字段的 Schema 只读、必填与枚举约束，候选和约束就绪前不允许编辑。"
-  - "App 设置统一按对象 properties 及数组 items（含 tuple）解析字段约束；完整 JSON、根或祖先替换也必须保留已保存的 readOnly 字段，允许修改其他字段。控制器在提交草稿前比较只读值，设置 API 在持久化前再次校验。刷新保留已有浏览器历史索引，后退或前进取消时恢复原 URL、页面与草稿；历史恢复事件缺失时有界报错，不悬挂离开流程。"
-  - "App 草稿包含无效 JSON 或仅格式变化时，原生刷新/关闭与跨 Project 离开均须提示；取消保留 URL、原文与错误。明确确认跨 Project 放弃后先释放当前 View 的展示和离开监听，再进行文档导航，避免重复原生提示；干净页面与已卸载展示不保留未保存提示。"
-  - 自由探索复用 Run 页面的流程图和产物图。两种视角使用共用的步骤详情、执行与产物版本选择器、上游步骤与外部资料导航。执行信息展示 Schema 撰写进度。流程定义只读展示已保存的评审人和 Step 规则，规则引用可展开正文。Agent 通过 CLI 配置 Step 并发起渐进评审。渐进评审结果和轻量评审意见都使用共用评审栏。多轮渐进评审在评审范围中切换历史轮次。
+  - 一个 Memsphere Home 运行一个 View 服务；View 同一时刻展示一个 Project，切换 Project 后页面内容随之切换。
+  - View 中的稳定地址可以让 Human 与 Agent 返回同一个 Project、ChangeSet、Run 或 Review。
+  - View Framework 分为五层：Shell 管公共区域、尺寸、滚动和响应式；Theme 管共享视觉 Token；UI Primitives 管跨 Module 通用的界面组件与交互；Slot 管带类型、可验证的组合关系；Module 管领域数据、行为和自身页面正文。Module 只依赖公开的 Theme Token、UI 与 Slot，不依赖 Shell 的私有结构或样式。
+  - View Package 是可信的本地界面扩展包，可提供 Module、主题和样式。Home 中安装与选择的界面扩展是全局配置，应用到所有 Project；App 携带的 View Package 随 App 安装到对应 Project，只在该 Project 中装配。
+  - View 的固定界面文案跟随 Home 配置的界面语言；用户内容和技术标识保持原样。Memory 字段名在中文标签与 YAML 原名之间的展示切换是独立偏好，不改变界面语言。
