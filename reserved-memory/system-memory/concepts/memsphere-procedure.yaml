@@ -4,12 +4,6 @@ names:
   - memsphere-procedure
   - Procedure
 defines:
-  - memsphere 中用于描述一个任务从开始到结束如何执行的 Memory。
-  - 在个性化软件的语义资产中，Procedure 把反复出现的工作组织为可执行、可检查、可复用的运行入口，并通过 Run 与 Artifact 留下过程和结果。
-  - Procedure 由 goals 描述目标、asserts 声明全局约束、actions 组织生产步骤。每个 Action 用 description 说明要做的工作，用 dependencies 声明何时触发，用 artifact 约定产出什么，并可用 asserts、suggests 补充要求和建议。
-  - dependencies 同时表达顺序、条件分支、循环与汇合：依赖满足时 Action 才被执行，带条件的依赖只在条件成立时触发，回指之前的 Action 即形成循环。启动 Run 不传业务输入，由入口 Action 自行准备材料。
-  - Artifact 是步骤的交付物，其契约由 model 与 payload 定义；结构化产物可以由 Schema 约束并逐字段撰写，模型数据产物可以在接受后写入业务 Store，分别见 memsphere-schema 与 memsphere-data-store。
-  - Artifact 可以声明 Review Slot 表达评审视角；启动 Run 时每个 Slot 绑定到 Actor 或显式跳过，评审通过后流程才继续推进，见 memsphere-artifact-review 与 memsphere-actor。
-  - 同一个 Procedure 可以多次执行，每次执行形成相互独立的 Run，每个被触发的 Action 形成一个 Step；Run 的状态、回溯和自由探索见 memsphere-run。
-  - Procedure 的合法结构由 memsphere-procedure-schema 与 memsphere-yaml-syntax-rules 定义，字段职责与撰写方式由 memsphere-procedure-writing-rules 定义。
-  - "新建和修改 Procedure 一律使用 mode: graph；省略 mode 的存量 flow Procedure 仍可执行，仅为兼容保留，将随 flow 下线移除。"
+  - memsphere 中用于描述一个任务从开始到结束如何执行的 Memory，把反复出现的工作组织为可执行、可检查、可复用的运行入口。
+  - Procedure 由 goals 描述目标、asserts 声明全局约束、actions 组织步骤；每个 Action 说明要做的工作、何时触发和产出什么，步骤之间的依赖表达顺序、条件分支、循环与汇合。
+  - 同一个 Procedure 可以多次执行，每次执行是一个独立的 Run。
