@@ -1,4 +1,3 @@
-// @integration-platform: native — uses the real project context, file Stores and native locks.
 import assert from "node:assert/strict";
 import { addAbortListener } from "node:events";
 import test, { type TestContext } from "node:test";

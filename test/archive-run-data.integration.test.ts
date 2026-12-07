@@ -1,4 +1,3 @@
-// @integration-platform: native — verifies real filesystem, process or build-adapter behavior.
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, rmdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";

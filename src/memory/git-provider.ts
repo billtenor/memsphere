@@ -1,5 +1,5 @@
 import type { MemoryEntity } from "./ast.js";
-import { gitOutput } from "../git.js";
+import { gitOutput, gitReadCommittedFiles } from "../git.js";
 import { isMemoryKind, type MemoryKind } from "./kinds.js";
 import { parseMemoryEntity } from "./store.js";
 import { assertExpectedTag, parseMemoryYaml } from "./yaml.js";
@@ -19,14 +19,18 @@ export class GitRevisionMemoryProvider implements MemoryProvider {
     this.#entities.clear();
     const output = await gitOutput(["ls-tree", "-r", "--name-only", this.#revision], this.#root);
     const paths = output.split("\n").filter(Boolean).filter((path) => path.endsWith(".yaml") || path.endsWith(".yml"));
-    const descriptors: ProviderMemoryDescriptor[] = [];
-    for (const path of paths) {
-      if (this.include && !this.include(path)) continue;
+    const selected = paths.filter((path) => {
+      if (this.include && !this.include(path)) return false;
       const kindName = path.split("/")[0];
-      if (!isMemoryKind(kindName) || (query.kind && query.kind !== kindName)) continue;
-      const kind = kindName as MemoryKind;
-      const source = await gitOutput(["show", `${this.#revision}:${path}`], this.#root);
-      const entity = parseMemoryEntity(kind, parseMemoryYaml(`${source}\n`));
+      return isMemoryKind(kindName) && (!query.kind || query.kind === kindName);
+    });
+    // Most commands read the catalog. One Git process per file made command
+    // latency grow with the Memory size, notably where process creation is slow (Windows).
+    const sources = await gitReadCommittedFiles(selected.map((path) => `${this.#revision}:${path}`), this.#root);
+    const descriptors: ProviderMemoryDescriptor[] = [];
+    for (const [index, path] of selected.entries()) {
+      const kind = path.split("/")[0] as MemoryKind;
+      const entity = parseMemoryEntity(kind, parseMemoryYaml(`${sources[index].trimEnd()}\n`));
       assertExpectedTag(entity, kind, path);
       this.#entities.set(path, entity);
       descriptors.push({ id: path, kind, names: [...entity.names], defines: structuredClone(entity.defines) });

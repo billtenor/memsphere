@@ -1,4 +1,3 @@
-// @integration-platform: native — verifies real filesystem, process or build-adapter behavior.
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -6,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { DefaultMemoryCatalog, MemoryAmbiguityError } from "../src/memory/catalog.js";
 import { ProjectMemoryProvider } from "../src/memory/project-provider.js";
+import { runGit } from "../src/git.js";
 import { currentStep, startRun } from "../src/run/store.js";
 import { withCurrentMemorySyntax } from "./helpers/memory.js";
 
@@ -100,6 +100,43 @@ fields: [changed-after-start]
 `));
     assert.deepEqual(currentStep(run)?.schema?.node?.fields, ["mounted-only"]);
     assert.deepEqual(run.memoryProjects?.mounted, [{ name: "career", revision: "bbb" }]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("managed Project Memory reads the published revision and freezes Memory changed outside Memsphere", async () => {
+  const root = await mkdtemp(join(tmpdir(), "memsphere-managed-provider-"));
+  try {
+    const git = (...args: string[]) => runGit(["-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args], { cwd: root });
+    await git("init", "-b", "master");
+    await mkdir(join(root, "concepts"));
+    // The last file has no final newline; batched reads must keep each file boundary.
+    await writeFile(join(root, "concepts", "edited.yaml"), memory("edited"));
+    await writeFile(join(root, "concepts", "renamed.yaml"), memory("renamed"));
+    await writeFile(join(root, "concepts", "stable.yaml"), memory("stable").trimEnd());
+    await git("add", "--", "concepts");
+    await git("commit", "-qm", "Published Memory");
+    const publishedRevision = (await git("rev-parse", "HEAD")).stdout;
+    const provider = new ProjectMemoryProvider([{ name: "project", memoryRoot: root, managed: { branch: "master", publishedRevision } }]);
+    const frozenNames = async () => {
+      const descriptors = await provider.list();
+      assert.deepEqual(descriptors.map(d => d.names[0]), ["edited", "renamed", "stable"]);
+      for (const descriptor of descriptors) assert.equal((await provider.read(descriptor.id)).names[0], descriptor.names[0]);
+      return descriptors.filter(d => d.frozen).map(d => d.names[0]);
+    };
+    assert.deepEqual(await frozenNames(), []);
+
+    await writeFile(join(root, "concepts", "edited.yaml"), memory("edited-outside"));
+    await git("mv", "concepts/renamed.yaml", "concepts/moved.yaml");
+    await writeFile(join(root, "concepts", "untracked.yaml"), memory("untracked"));
+    assert.deepEqual(await frozenNames(), ["edited", "renamed"]);
+
+    await git("switch", "-q", "-c", "outside");
+    assert.deepEqual(await frozenNames(), ["edited", "renamed", "stable"]);
+    await git("switch", "-q", "master");
+    await git("commit", "-qam", "Commit outside Memsphere");
+    assert.deepEqual(await frozenNames(), ["edited", "renamed", "stable"]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

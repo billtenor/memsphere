@@ -37,6 +37,13 @@ test("identity is the current Agent session and ambiguous or unsafe IDs fail clo
   assert.throws(() => runnerAgentsSchema.parse({ codex: { async_enabled: true } }));
 });
 
+test("blank session variables are not an Agent identity and never mask a conflict", () => {
+  assert.equal(detectIdentity({ CODEX_THREAD_ID: "", TRAECLI_THREAD_ID: "" }), undefined);
+  assert.equal(detectIdentity({ CODEX_THREAD_ID: "  ", CLAUDE_CODE_SESSION_ID: "" }), undefined);
+  assert.deepEqual(detectIdentity({ CODEX_THREAD_ID: "one", TRAECLI_THREAD_ID: " " }), { agentType: "codex", sessionId: "one", id: "codex-one" });
+  assert.throws(() => detectIdentity({ CODEX_THREAD_ID: "one", TRAECLI_THREAD_ID: "two", CLAUDE_CODE_SESSION_ID: "" }), /CONFLICT/);
+});
+
 test("managed processes strip all inherited Runner identity and Claude inbox credentials", () => {
   const env = { CODEX_THREAD_ID: "codex", TRAECLI_THREAD_ID: "traex", CLAUDE_CODE_SESSION_ID: "claude",
     CLAUDE_CODE_MESSAGING_SOCKET: "socket", CLAUDE_CODE_MESSAGING_TOKEN: "token", TERM: "xterm" };

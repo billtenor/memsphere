@@ -221,6 +221,7 @@
 {"id":"cli-run-review-report-1","value":{"status":"running","progress":{"phase":"reviewing","processed":1,"total":1},"operation":"report","savedNodeId":"node-1"},"omitted":["operation"]}
 {"id":"cli-run-review-update-1","value":{"status":"running","progress":{"phase":"reviewing","processed":1,"total":1},"operation":"update","savedNodeId":"node-1"},"omitted":["operation"]}
 {"id":"cli-continue-1","value":{"project":"example","runId":"run-1","status":"running","available":true,"commands":["commands-1"]}}
+{"id":"cli-migrate-procedure-flow-graph-1","value":{"status":"ready","input":"flow.yaml","out":"graph.yaml","syntax":"memsphere-20261027-stable","issueCount":0,"issues":[],"noticeCount":1,"notices":[{"code":"structural_conversion_only","message":"ready only means the structure converted; review the notices below before using the graph Procedure.","paths":["$"]}]},"omitted":["issues"]}
 {"id":"cli-migrate-syntax-1","value":{"mode":"check","migration":"memory-syntax","status":"ready","affectedFiles":1,"issueCount":1,"issues":[]},"omitted":["issues"]}
 {"id":"cli-migrate-artifact-contract-v2-1","value":{"mode":"check","migration":"artifact-contract-v2","status":"ready","affectedFiles":1,"issueCount":1,"issues":[]},"omitted":["issues"]}
 {"id":"cli-migrate-schema-contract-v2-1","value":{"mode":"check","migration":"schema-contract-v2","status":"ready","affectedFiles":1,"issueCount":1,"issues":[]},"omitted":["issues"]}

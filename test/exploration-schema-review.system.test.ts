@@ -96,16 +96,18 @@ test("free exploration Schema and Runner Review use explicit native targets and 
   const beforeInvalid = await f.service.inspect(R);
   for (const route of ["run", "continue"]) for (const format of ["text", "json"]) {
     const target = route === "run" ? ["--run", R, "--review", V] : [];
-    for (const [verb, args, issue, flags] of [
+    // Each route keeps its option-combination failures in JSON. The text
+    // rendering of the same diagnostics is covered by cli-presentation.integration
+    // and the public diagnostics by cli-errors.unit.
+    if (format === "json") for (const [verb, args, issue, flags] of [
       ["show", ["--node", ruleNode, "--all"], "mutually_exclusive", ["--node", "--all"]],
       ["report", [], "exactly_one_required", ["--artifact", "--artifact-file"]],
       ["report", ["--artifact", "private-input", "--artifact-file", "private-path"], "exactly_one_required", ["--artifact", "--artifact-file"]]
     ] as const) {
-      await assert.rejects(f.invoke(route, "review", verb, ...target, ...args, ...(format === "json" ? ["--output", "json"] : [])), (e: any) => {
+      await assert.rejects(f.invoke(route, "review", verb, ...target, ...args, "--output", "json"), (e: any) => {
         assert.equal(e.code, 1); assert.equal(e.stdout, "");
         assert.match(e.stderr, /INVALID_ARGUMENT/); assert.doesNotMatch(e.stderr, /private-input|private-path/);
-        if (format === "json") assert.deepEqual(JSON.parse(e.stderr).error.details.diagnostics, [{ code: issue, path: flags }]);
-        else for (const flag of flags) assert.ok(e.stderr.includes(flag), e.stderr);
+        assert.deepEqual(JSON.parse(e.stderr).error.details.diagnostics, [{ code: issue, path: flags }]);
         return true;
       });
     }

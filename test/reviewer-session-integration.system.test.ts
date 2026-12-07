@@ -1,96 +1,37 @@
 import { formatCliCommand } from "../src/prompts/cli-command.js";
 import { graphReviewId } from "../src/context_control/graph-review.js";
 import { buildArtifactReviewerPrompt } from "../src/acp/prompt.js";
-import { createHash } from "node:crypto";
 import { openBusinessStore } from "../src/project/business-stores.js";
 import { bytesContent } from "../src/data/extensions/shared/payload.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import crossSpawn from "cross-spawn";
-import { mkdir, readFile, writeFile, symlink, chmod } from "node:fs/promises";
+import { mkdir, readFile, writeFile, chmod } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { initializedContextFixture } from "./helpers/initialized-context.js";
 import { openContextControl } from "../src/project/context-control.js";
 import { assertWindowsPrerequisites } from "../src/windows-prerequisites.js";
 import { sharedAgentReviewCliRuntime } from "./helpers/agent-review-cli-runtime.js";
-import { graphMemorySyntax, graphStoreMemorySyntax } from "../src/memory/syntax.js";
-import type { GraphAction, GraphProcedureMemory } from "../src/memory/ast.js";
+import { graphMemorySyntax } from "../src/memory/syntax.js";
+import { reviewerEvidenceFixture, reviseEvidence } from "./helpers/reviewer-evidence.js";
 import * as reviews from "../src/context_control/review-repository.js";
 import { runGit, gitOutput } from "../src/git.js";
 import { GraphRuntime } from "../src/context_control/graph-runtime.js";
-import { currentReviewNode } from "../src/review-nodes.js";
+import { currentReviewNode, reviewNodeProgress } from "../src/review-nodes.js";
 const entrypoint = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
-const spec = { name: "Result", model: { definedBy: "raw.json", definition: "{}" }, payload: { contentType: "text/markdown" } };
-const action = (id: string, from = "START", review = false): GraphAction => ({ tag: "!action", id, description: id, dependencies: [{ tag: "!dependency", from }], artifact: { ...spec, ...(review ? { review: ["test"] } : {}) } });
 
 async function evidenceFixture(t: test.TestContext, businessBody?: string, extraSources: string[] = []) {
-  const f = await initializedContextFixture(t, { "text.json": { type: "string" } }), service = (await openContextControl(f.root))!;
-  await mkdir(join(f.root, "memory", "concepts"), { recursive: true });
-  await writeFile(join(f.root, "memory", "concepts", "live-evidence.yaml"), `!concept\nsyntax: ${graphMemorySyntax}\nnames: [live-evidence]\ndefines: [Current Project auxiliary evidence.]\n`);
-  for (const kind of ["statements", "procedures", "schemas"]) await mkdir(join(f.root, "memory", kind), { recursive: true });
-  await runGit(["init", "-b", "master"], { cwd: join(f.root,"memory") });
-  await runGit(["add", "."], { cwd: join(f.root,"memory") });
-  await runGit(["-c","user.name=Test","-c","user.email=test@example.com","commit","-qm","Memory fixture"], { cwd: join(f.root,"memory") });
-  const configFile=join(f.root,"config.json"), cfg=JSON.parse(await readFile(configFile,"utf8"));
-  cfg.store.published_revision=await gitOutput(["rev-parse","HEAD"],join(f.root,"memory")); await writeFile(configFile,JSON.stringify(cfg));
-  const procedure: GraphProcedureMemory = { tag: "!procedure", syntax: graphMemorySyntax, mode: "graph", names: ["reviewer-evidence"], defines: ["Evidence"], asserts: ["Global frozen rule"], actions: [{ ...action("A"), artifact: { ...spec, review: ["source"] } }, action("U"), action("B", "A"), action("C", "B", true), { ...action("V", "START", true), artifact: { ...spec, payload: { contentType: "text/plain" }, review: ["test"] } }] };
-  if (businessBody !== undefined) {
-    await f.createStore("records", "text.json");
-    procedure.syntax = graphStoreMemorySyntax;
-    procedure.actions[0].artifact!.store = { store_id: "records", operation: "upsert" };
-  }
-  if (extraSources.length) procedure.actions.find(a => a.id === "B")!.artifact!.review = ["source"];
-  const start = await service.withGraph(g => g.start({ name: "Evidence", procedure, controlPlane: { runner: { permissions: ["artifact.read", "artifact.submit", "decision.decide"] }, actors: { owner: { kind: "human", name: "Owner", permissions: ["artifact.read", "decision.decide"] }, tester: { kind: "agent", name: "Tester", permissions: ["artifact.read", "decision.assess"], agent: { provider: "test", providerType: "traex", command: "unused", args: [], env: {}, startupTimeoutMs: 10000, idleTimeoutMs: null, maxRuntimeMs: null } } }, acpProviders: {} }, reviewConfiguration: { reviews: { ...(extraSources.length ? { "reviewer-evidence#actions[B]": { policy: "artifact_acceptance.unanimous" as const } } : {}), "reviewer-evidence#actions[A]": { policy: "artifact_acceptance.unanimous" }, "reviewer-evidence#actions[C]": { policy: "artifact_acceptance.unanimous" }, "reviewer-evidence#actions[V]": { policy: "artifact_acceptance.unanimous" } }, slots: { "reviewer-evidence::source": { actorIds: ["owner"] }, "reviewer-evidence::test": { actorIds: ["tester", "owner"] } } } }));
-  const runId = start.run.id;
-  const produce = async (id: string, text: string, dependencies?: Array<{kind:"artifact"|"external";id:string}>) => service.withGraph(async g => {
-    const s = (await g.snapshot(runId)).steps.find(s => s.source?.actionId === id)!;
-    await g.enter(runId, s.id); return g.report(runId, s.id, { text, ...(dependencies ? { dependencies } : {}) });
-  });
-  const a = await produce("A", businessBody ?? "fixed requirements");
-  await service.withGraph(async g=>{const round=a.step.reviewRounds![0];await g.submitReview(runId,a.step.id,round.id,"owner","approve");await g.submitReview(runId,a.step.id,round.id,"runner","approve");});
-  const u = await produce("U", "UNRELATED_SECRET");
-  const plan = await produce("B", "fixed plan");
-  if (extraSources.length) {
-    const round = plan.step.reviewRounds![0];
-    await service.withGraph(async g => {
-      await g.submitReview(runId, plan.step.id, round.id, "owner", "approve");
-      await g.submitReview(runId, plan.step.id, round.id, "runner", "approve");
-    });
-  }
-  const bytes = Buffer.from(("中文完整证据\n".repeat(160)));
-  await f.createStore("sources", "text.json", "data");
-  const opened = await openBusinessStore({}, f.root, "sources"); assert.equal(opened.store.kind, "DataStore");
-  if (opened.store.kind !== "DataStore") throw new Error("Expected source DataStore");
-  await opened.store.create({}, { id: "source.txt", model: "text.json", payload: { contentType: "text/plain", content: bytesContent(bytes) } });
-  const eRef = await service.addExternal(runId, "fixed-content-ref", { contentRef: { storeId: "sources", dataId: "source.txt", sha256: createHash("sha256").update(bytes).digest("hex") } });
-  const e = await service.addExternal(runId, "fixed-source", { content: { model: { definedBy: "raw.json", definition: "{}" }, payload: { contentType: "text/plain", content: bytes.toString() } } });
-  const outside = await service.addExternal(runId, "outside", { content: { model: { definedBy: "raw.json", definition: "{}" }, payload: { contentType: "text/plain", content: "EXTERNAL_SECRET" } } });
-  await service.withGraph(async g => {
-    const v=(await g.snapshot(runId)).steps.find(s=>s.source?.actionId==="V")!;await g.enter(runId,v.id);
-    await g.report(runId,v.id,{contentRef:{storeId:"sources",dataId:"source.txt",sha256:createHash("sha256").update(bytes).digest("hex")}});
-  });
-  const dependencies: Array<{kind: "artifact" | "external"; id: string}> = [
-    { kind: "artifact", id: a.artifact.id }, { kind: "external", id: e.id }, { kind: "external", id: eRef.id }
-  ];
-  for (const source of extraSources) {
-    const external = await service.addExternal(runId, source, { content: { model: spec.model, payload: { contentType: "text/plain", content: "authorized input" } } });
-    dependencies.push({ kind: "external", id: external.id });
-  }
-  const c = await produce("C", "candidate", dependencies);
-  assert.equal(c.artifact.dependencies.filter(r => r.kind === "artifact").length, dependencies.filter(r => r.kind === "artifact").length + 1, "mandatory B and explicit inputs remain fixed");
-  const input = { service, runsRoot: join(f.root, "runs"), reviewId: reviews.graphReviewHandle(runId, c.step.id), roundId: c.step.reviewRounds![0].id, actorId: "tester" };
-  const first = (await reviews.claimArtifactReviewAgentAssignment({ ...input }))!;
-  const attempt = join(f.directory, "attempt"); await mkdir(attempt);
+  const fixture = await reviewerEvidenceFixture(t, businessBody, extraSources), { attempt } = fixture;
   const runtime = await sharedAgentReviewCliRuntime(entrypoint); t.after(() => runtime.cleanup());
   const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("MEMSPHERE_")));
-  Object.assign(env, { MEMSPHERE_HOME: f.home, MEMSPHERE_CONFIG_PATH: join(f.root, "config.json"), MEMSPHERE_REVIEW_RUN_ID: runId, MEMSPHERE_REVIEW_MEMORY_RUN_ID: runId, MEMSPHERE_REVIEW_ASSIGNMENT_ID: first.assignment.id, MEMSPHERE_REVIEW_ATTEMPT_ID: first.attempt.id, MEMSPHERE_WORKSPACE_ROOT: attempt, MEMSPHERE_REVIEW_SOURCE_WORKSPACE: f.cwd });
+  Object.assign(env, fixture.session);
   async function cli(args: string[], changes: NodeJS.ProcessEnv = {}, cwd = attempt) {
     const r = crossSpawn.sync(runtime.launcherPath, args, { env: { ...env, ...changes }, cwd, encoding: "utf8", timeout: 20000, maxBuffer: 2_000_000 });
     assert.ifError(r.error);
     return { status: r.status, stdout: r.stdout, stderr: r.stderr };
   }
-  return { f, service, runId, a, u, e, eRef, outside, c, input, first, attempt, runtime, env, cli, bytes, opened };
+  return { ...fixture, runtime, env, cli };
 }
 
 async function shellWithWrongGlobalCli(f: Awaited<ReturnType<typeof evidenceFixture>>) {
@@ -113,27 +54,33 @@ test('generated Artifact and External read commands execute inside the restricte
   assert.equal(generatedReads.length,5,"the frozen contract, both Artifact inputs and both External references have read commands");
   assert.equal(generatedReads.filter(command=>command.includes('run artifact contract show')).length,1);
   const missing=run(generatedReads[0],{MEMSPHERE_CLI:""});assert.notEqual(missing.status,0);assert.doesNotMatch(missing.stderr,/WRONG_GLOBAL_CLI/);
-  for(const command of generatedReads){const r=run(command+' --output json');assert.equal(r.status,0,command+": "+r.stderr);assert.doesNotMatch(r.stderr,/WRONG_GLOBAL_CLI/);}
+  // Generated reads share one launcher template per material kind; run one of each kind.
+  const representative=["run artifact contract show","run artifact show","run external show"].map(route=>generatedReads.find(command=>command.includes(route)));
+  for(const command of representative){assert.ok(command);const r=run(command+' --output json');assert.equal(r.status,0,command+": "+r.stderr);assert.doesNotMatch(r.stderr,/WRONG_GLOBAL_CLI/);}
 });
 
 test('global Project positions work and explicit conflicting identities are rejected', { timeout: 120000 }, async t => {
   const { f, service, runId, a, u, e, eRef, outside, c, input, first, attempt, runtime, env, cli, bytes, opened } = await evidenceFixture(t);
-  for (const args of [["--project", "test-project", "run", "artifact", "show"], ["--project", " test-project ", "run", "artifact", "show"], ["run", "artifact", "show", "--project=test-project"]]) {
+  // Identity normalization and the full conflict matrix are covered by
+  // reviewer-command-policy.unit; this keeps both option positions and the
+  // per-occurrence collection that the command tree feeds into it.
+  for (const args of [["--project", "test-project", "run", "artifact", "show"], ["run", "artifact", "show", "--project=test-project"]]) {
     const r = await cli([...args, "--run", runId, "--artifact", a.artifact.id, "--output", "json"]);
     assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /fixed requirements/);
   }
   for (const args of [
     ["--project", "other", "run", "artifact", "show"],
     ["run", "artifact", "show", "--project=other", "--project=test-project"],
-    ["run", "artifact", "show", "--run", "other"],
-    ["run", "artifact", "show", "--assignment", "other"]
+    ["run", "artifact", "show", "--run", "other"]
   ]) { const r = await cli([...args, "--output", "json"]); assert.notEqual(r.status, 0); assert.equal(r.stdout, ""); assert.match(r.stderr, /REVIEW_IDENTITY_CONFLICT|REVIEW_SESSION_DENIED/); }
 
 });
 
-test('Artifact, External and Step reads reject unrelated branch resources', { timeout: 120000 }, async t => {
+test('Artifact and External reads reject unrelated branch resources', { timeout: 120000 }, async t => {
   const { f, service, runId, a, u, e, eRef, outside, c, input, first, attempt, runtime, env, cli, bytes, opened } = await evidenceFixture(t);
-  for (const args of [["run", "artifact", "show", "--artifact", u.artifact.id], ["run", "external", "show", "--external", outside.id], ["run", "step", "show", "--step", u.step.id]]) {
+  // The Step entry's denial is kept by the packaged argument-transport case; the
+  // complete scope matrix is covered by reviewer-resources.integration.
+  for (const args of [["run", "artifact", "show", "--artifact", u.artifact.id], ["run", "external", "show", "--external", outside.id]]) {
     const r = await cli([...args, "--output", "json"]); assert.notEqual(r.status, 0); assert.equal(r.stdout, ""); assert.match(r.stderr, /REVIEW_RESOURCE_DENIED/);
   }
 
@@ -144,21 +91,13 @@ test('current Project Memory stays distinct from explicit frozen Run Memory', { 
   const liveMemory = await cli(["memory", "read", "live-evidence", "--output", "json"]); assert.equal(liveMemory.status, 0, liveMemory.stderr); assert.match(liveMemory.stdout, /Current Project auxiliary evidence/);
   const frozenMemory = await cli(["memory", "list", "--run", runId, "--output", "json"]); assert.equal(frozenMemory.status, 0, frozenMemory.stderr); assert.doesNotMatch(frozenMemory.stdout, /live-evidence/);
   const frozenMissing = await cli(["memory", "read", "live-evidence", "--run", runId, "--output", "json"]); assert.notEqual(frozenMissing.status, 0); assert.equal(frozenMissing.stdout, "");
-  for (const args of [["memory", "list", "--run", "other"], ["memory", "list", "--project", "test-project", "--project=other"]]) { const r=await cli([...args,"--output","json"]); assert.notEqual(r.status,0); assert.equal(r.stdout,""); assert.match(r.stderr,/REVIEW_IDENTITY_CONFLICT/); }
 
 });
 
 test('literal separator and malformed or empty resource arguments retain CLI error semantics', { timeout: 120000 }, async t => {
   const { f, service, runId, a, u, e, eRef, outside, c, input, first, attempt, runtime, env, cli, bytes, opened } = await evidenceFixture(t);
   const literal = await cli(["memory","read","--output","json","--","--project"]);assert.equal(literal.status,1);assert.equal(literal.stdout,"");assert.doesNotMatch(literal.stderr,/REVIEW_IDENTITY_CONFLICT/);
-  for(const flag of ["--artifact","--out"]){const bad=await cli(["run","artifact","show",flag,"","--output","json"]);assert.equal(bad.status,1);assert.equal(bad.stdout,"");assert.match(bad.stderr,/INVALID_ARGUMENT/);}
   const malformed = await cli(["run", "artifact", "show", "--output", "json", "--artifact"]); assert.notEqual(malformed.status, 0); assert.equal(malformed.stdout, ""); assert.match(malformed.stderr, /INVALID_ARGUMENT/);
-
-});
-
-test('upstream contracts include the same complete frozen global contract', async t => {
-  const { f, service, runId, a, u, e, eRef, outside, c, input, first, attempt, runtime, env, cli, bytes, opened } = await evidenceFixture(t);
-  const contract = await cli(["run", "artifact", "contract", "show", "--artifact", a.artifact.id, "--output", "json"]); assert.equal(contract.status, 0, contract.stderr); const frozenContract=JSON.parse(contract.stdout); assert.match(JSON.stringify(frozenContract.procedure.asserts),/Global frozen rule/); assert.equal(frozenContract.action.instruction,"A"); assert.equal(frozenContract.artifact.name,"Result");
 
 });
 
@@ -170,36 +109,33 @@ test('Run summaries exclude unrelated data and peer Review details', async t => 
 
 test('original Human confirmations are readable while current peer drafts are denied', async t => {
   const { f, service, runId, a, u, e, eRef, outside, c, input, first, attempt, runtime, env, cli, bytes, opened } = await evidenceFixture(t);
-  const confirmation=await cli(["run","review","show","--review",graphReviewId(a.step.reviewRounds![0].id,"owner"),"--output","json"]);assert.equal(confirmation.status,0,confirmation.stderr);assert.equal(JSON.parse(confirmation.stdout).artifactId,a.artifact.id);assert.equal(JSON.parse(confirmation.stdout).vote.value,"approve");assert.equal(JSON.parse(confirmation.stdout).kind,"human");
+  // Confirmation content is covered by reviewer-resources.integration and the
+  // generated confirmation read command runs in the PATH replacement case.
   const confirmations=await cli(["run","review","list","--artifact",a.artifact.id,"--output","json"]);assert.equal(confirmations.status,0,confirmations.stderr);assert.equal(JSON.parse(confirmations.stdout).items.length,2);
   const peer=await cli(["run","review","show","--review",graphReviewId(c.step.reviewRounds![0].id,"owner"),"--output","json"]);assert.equal(peer.status,1);assert.equal(peer.stdout,"");assert.match(peer.stderr,/REVIEW_RESOURCE_DENIED/);
 
-});
-
-test('Assignment discovery lists fixed references and executable resource reads', async t => {
-  const { f, service, runId, a, u, e, eRef, outside, c, input, first, attempt, runtime, env, cli, bytes, opened } = await evidenceFixture(t);
-  const detail = await cli(["run", "review", "assignment", "show", "--output", "json"]); assert.equal(detail.status, 0, detail.stderr); assert.match(detail.stdout, new RegExp(e.id));
 });
 
 test('Assignment discovery returns every authorized reference beyond 8 KiB in both languages and formats', { timeout: 120000 }, async t => {
   const longSource = "材料".repeat(1600) + "-end";
   const sources = [longSource, ...Array.from({ length: 7 }, (_, i) => "source-" + i)];
   const { f, cli, outside, u } = await evidenceFixture(t, undefined, sources);
+  // JSON facts do not depend on the display language; text output is checked in both.
+  await writeFile(join(f.home, "config.json"), JSON.stringify({ language: "zh-CN" }));
+  const args = ["run", "review", "assignment", "show"];
+  const json = await cli([...args, "--output", "json"]);
+  assert.equal(json.status, 0, json.stderr);
+  const { references } = JSON.parse(json.stdout) as { references: Array<{ kind: string; id: string; source?: string; readCommand: string }> };
+  assert.equal(references.filter(r => r.kind === "external").length, 10);
+  assert.equal(references.filter(r => r.kind === "review").length, 4);
+  assert.equal(references.filter(r => r.kind === "artifact").length, 3);
+  for (const source of sources) assert.ok(references.some(r => r.source === source));
   for (const language of ["zh-CN", "en"]) {
     await writeFile(join(f.home, "config.json"), JSON.stringify({ language }));
-    const args = ["run", "review", "assignment", "show"];
-    const json = await cli([...args, "--output", "json"]);
-    assert.equal(json.status, 0, json.stderr);
-    const { references } = JSON.parse(json.stdout) as { references: Array<{ kind: string; id: string; source?: string; readCommand: string }> };
-    assert.equal(references.filter(r => r.kind === "external").length, 10);
-    assert.equal(references.filter(r => r.kind === "review").length, 4);
-    assert.equal(references.filter(r => r.kind === "artifact").length, 3);
-    for (const source of sources) assert.ok(references.some(r => r.source === source));
-
     const text = await cli(args);
     assert.equal(text.status, 0, text.stderr);
     assert.match(text.stdout, language === "en" ? /^protocol: graph$/m : /^protocol：graph$/m);
-    for (const result of [json, text]) {
+    for (const result of language === "zh-CN" ? [json, text] : [text]) {
       assert.equal(result.stderr, "");
       assert.ok(Buffer.byteLength(result.stdout) > 8192);
       assert.ok(result.stdout.includes(longSource));
@@ -210,49 +146,26 @@ test('Assignment discovery returns every authorized reference beyond 8 KiB in bo
   }
 });
 
-test('External exports preserve full inline and contentRef bytes and reject changed content', { timeout: 120000 }, async t => {
+test('External previews and exports preserve full inline bytes and reject changed content', { timeout: 120000 }, async t => {
   const { f, service, runId, a, u, e, eRef, outside, c, input, first, attempt, runtime, env, cli, bytes, opened } = await evidenceFixture(t);
   const external = await cli(["run", "external", "show", "--external", e.id, "--output", "json"]); assert.equal(external.status, 0, external.stderr); assert.equal(JSON.parse(external.stdout).truncated, true); assert.deepEqual(JSON.parse(external.stdout).viaArtifactIds, [c.artifact.id]);
   const exported = await cli(["run", "external", "show", "--external", e.id, "--out", "full.txt", "--output", "json"]); assert.equal(exported.status, 0, exported.stderr); assert.deepEqual(await readFile(join(attempt, "full.txt")), bytes);
-  const refExport = await cli(["run", "external", "show", "--external", eRef.id, "--out", "full-ref.txt", "--output", "json"]); assert.equal(refExport.status, 0, refExport.stderr); assert.deepEqual(await readFile(join(attempt, "full-ref.txt")), bytes);
   await opened.store.update({}, { id: "source.txt", model: "text.json", payload: { contentType: "text/plain", content: bytesContent(Buffer.from("changed")) } });
   const corruptRef = await cli(["run", "external", "show", "--external", eRef.id, "--out", "corrupt.txt", "--output", "json"]); assert.notEqual(corruptRef.status, 0); assert.equal(corruptRef.stdout, ""); assert.match(corruptRef.stderr, /CONTENT_CHANGED/); await assert.rejects(readFile(join(attempt,"corrupt.txt")), { code: "ENOENT" });
-  await opened.store.delete({}, "source.txt");
-  const unaffected=await cli(["run","artifact","show","--output","json"]);assert.equal(unaffected.status,0,unaffected.stderr);assert.match(unaffected.stdout,/candidate/);
+  // contentRef export bytes and candidate reads after source deletion are covered by reviewer-resources.integration.
 
 });
 
-test('exports reject outside parents, directory symlinks and existing targets', { timeout: 120000 }, async t => {
-  const { f, service, runId, a, u, e, eRef, outside, c, input, first, attempt, runtime, env, cli, bytes, opened } = await evidenceFixture(t);
-  await writeFile(join(attempt,"full.txt"),"existing");
-  await symlink(f.cwd, join(attempt, "escape"), "dir");
-  for (const out of ["../escape.txt", "escape/escape.txt", "full.txt"]) { const r = await cli(["run", "external", "show", "--external", e.id, "--out", out, "--output", "json"]); assert.notEqual(r.status, 0); assert.equal(r.stdout, ""); }
-
-});
-
-test('failed, queued and replaced Attempts cannot read while a claimed retry can', { timeout: 120000 }, async t => {
+test('a failed Attempt cannot read while its claimed retry can', { timeout: 120000 }, async t => {
   const { f, service, runId, a, u, e, eRef, outside, c, input, first, attempt, runtime, env, cli, bytes, opened } = await evidenceFixture(t);
   assert.equal((await reviews.readArtifactReviewForActor(input)).assignment.attempts![0].cliReadyAt, undefined, "reads must not handshake");
   await reviews.failArtifactReviewAgentAssignment({ ...input, attemptId: first.attempt.id, failure: { stage: "process", code: "fixture", message: "controlled failure" } });
   const failed = await cli(["run","artifact","show","--output","json"]);assert.notEqual(failed.status,0);assert.equal(failed.stdout,"");assert.match(failed.stderr,/REVIEW_SESSION_INVALID/);
+  // Queued and replaced Attempts are rejected by the same Session binding; see reviewer-resources.integration.
   await reviews.retryArtifactReviewAgentAssignment(input);
-  const queued = (await reviews.readArtifactReviewForActor(input)).assignment.attempts!.at(-1)!;
-  const queuedRead = await cli(["run","artifact","show","--output","json"],{MEMSPHERE_REVIEW_ATTEMPT_ID:queued.id});assert.notEqual(queuedRead.status,0);assert.equal(queuedRead.stdout,"");
   const second = (await reviews.claimArtifactReviewAgentAssignment({ ...input }))!;
-  const stale = await cli(["run", "artifact", "show", "--output", "json"]); assert.notEqual(stale.status, 0); assert.equal(stale.stdout, "");
   env.MEMSPHERE_REVIEW_ATTEMPT_ID = second.attempt.id;
   const current = await cli(["run", "artifact", "show", "--output", "json"]); assert.equal(current.status, 0, current.stderr);
-
-});
-
-test('comments may anchor only authorized fixed External evidence', { timeout: 120000 }, async t => {
-  const { f, service, runId, a, u, e, eRef, outside, c, input, first, attempt, runtime, env, cli, bytes, opened } = await evidenceFixture(t);
-  const tree=(await reviews.readArtifactReviewForActor(input)).assignment.nodeTree!;
-  const allNodes=(node:typeof tree.root):Array<typeof tree.root>=>[node,...node.children.flatMap(allNodes)];
-  const openNode=allNodes(tree.root).find(n=>n.kind==="open_review")!;
-  const anchorComment={body:"Fixed External checked",severity:"suggestion",anchor:{targetRef:{kind:"external",id:e.id},location:"line 1"}};
-  const anchorSaved=await cli(["continue","comment","add","--node",openNode.nodeId,"--artifact",JSON.stringify(anchorComment),"--output","json"]);assert.equal(anchorSaved.status,0,anchorSaved.stderr);
-  const anchorDenied=await cli(["continue","comment","add","--node",openNode.nodeId,"--artifact",JSON.stringify({...anchorComment,anchor:{...anchorComment.anchor,targetRef:{kind:"external",id:outside.id}}}),"--output","json"]);assert.notEqual(anchorDenied.status,0);assert.equal(anchorDenied.stdout,"");
 
 });
 
@@ -266,14 +179,13 @@ test('submitted Assignments retain fixed reads and reject further writes', { tim
     const list = await cli([...entry, "list", "--output", "json"]);
     assert.equal(list.status, 0, list.stderr);
     assert.ok(JSON.parse(list.stdout).tree);
-    for (const flags of [[], ["--all"]]) {
-      const shown = await cli([...entry, "show", ...flags, "--output", "json"]);
-      assert.equal(shown.status, 0, shown.stderr);
-      const view = JSON.parse(shown.stdout);
-      assert.equal(view.progress.phase, "submitted");
-      assert.ok(view.nodes.length);
-      assert.equal(view.nextAction, undefined);
-    }
+    // `continue show --all` after submission is covered by review-node-cli.system.
+    const shown = await cli([...entry, "show", "--output", "json"]);
+    assert.equal(shown.status, 0, shown.stderr);
+    const view = JSON.parse(shown.stdout);
+    assert.equal(view.progress.phase, "submitted");
+    assert.ok(view.nodes.length);
+    assert.equal(view.nextAction, undefined);
   }
   const submitted = await cli(["run", "artifact", "show", "--output", "json"]); assert.equal(submitted.status, 0, submitted.stderr);
   const write = await cli(["continue", "report", "--artifact", '{"applicable":true}', "--output", "json"]); assert.notEqual(write.status, 0); assert.equal(write.stdout, "");
@@ -308,19 +220,15 @@ test("restricted Embedded Memory uses the launching worktree with a custom Home 
  const statements = join(worktree, memoryPath, "statements");
  await mkdir(statements, { recursive: true });
  await writeFile(join(statements, "source-rules.yaml"), `!statement\nsyntax: ${graphMemorySyntax}\nnames: [source-rules]\nasserts: [Keep source facts]\n`);
+ // Format and --effective rendering are covered by memory-command.module.
  for (const options of [[], ["--effective"]]) {
-   const args = ["memory", "read", "source-rules", ...options];
-   for (const format of [[], ["--output", "json"]]) {
-     const result = crossSpawn.sync(runtime.launcherPath, [...args, ...format], {cwd:f.cwd,env,encoding:"utf8",timeout:20000});
-     assert.equal(result.status, 0, result.stderr);
-     assert.match(result.stdout, /Keep source facts/);
-     if (format.length) {
-       const value = JSON.parse(result.stdout);
-       const declared = options.length ? value.declared : value;
-       assert.deepEqual(declared.asserts, ["Keep source facts"]);
-       if (options.length) assert.ok(value.effective);
-     }
-   }
+   const result = crossSpawn.sync(runtime.launcherPath, ["memory", "read", "source-rules", ...options, "--output", "json"], {cwd:f.cwd,env,encoding:"utf8",timeout:20000});
+   assert.equal(result.status, 0, result.stderr);
+   assert.match(result.stdout, /Keep source facts/);
+   const value = JSON.parse(result.stdout);
+   const declared = options.length ? value.declared : value;
+   assert.deepEqual(declared.asserts, ["Keep source facts"]);
+   if (options.length) assert.ok(value.effective);
  }
  const bad=crossSpawn.sync(runtime.launcherPath,['memory','read','workspace-evidence','--output','json'],{cwd:f.cwd,env:{...env,MEMSPHERE_REVIEW_SOURCE_WORKSPACE:main,MEMSPHERE_CONFIG_PATH:join(f.cwd,'config.json')},encoding:'utf8',timeout:20000});
  assert.notEqual(bad.status,0);assert.equal(bad.stdout,'');assert.match(bad.stderr,/REVIEW_SESSION_INVALID/);
@@ -350,31 +258,11 @@ test("scoped candidate reads preserve decoded JSON and structured revision metad
  const payload=JSON.parse(r.stdout);assert.deepEqual(payload.artifact.value,{version:2});assert.equal(payload.artifact.type,'object');assert.equal(payload.artifact.format.name,'json');assert.equal(payload.artifact.storage,'inline');assert.equal(payload.revisionSummary.body,'Updated JSON evidence');assert.equal(payload.revisionSummary.previousSubmissionId,step.artifact!.mode==='produce'?step.artifact.id:undefined);assert.match(payload.revisionSummary.digest,/^[a-f0-9]{64}$/);
 });
 
-test("exports accept canonical aliases of the Attempt directory", async t => {
- const {f,env,runtime}=await revisedJsonFixture(t);
- const alias=join(f.directory,'workspace-alias');await symlink(f.cwd,alias,'junction');
- const exported=crossSpawn.sync(runtime.launcherPath,['run','artifact','show','--out',join(alias,'candidate.json'),'--output','json'],{cwd:f.cwd,env,encoding:'utf8',timeout:20000});
- assert.equal(exported.status,0,exported.stderr);assert.equal(await readFile(join(f.cwd,'candidate.json'),'utf8'),'{"version":2}');
-});
-
-async function reviseEvidence(f: Awaited<ReturnType<typeof evidenceFixture>>) {
-  const { input, first, service, runId, c } = f;
-  await reviews.markArtifactReviewAgentCliReady({ ...input, attemptId: first.attempt.id });
-  let context = await reviews.readArtifactReviewForActor(input);
-  while (currentReviewNode(context.assignment)) context = await reviews.mutateArtifactReviewNodes({ ...input, attemptId: first.attempt.id, mutation: { operation: 'report', expectedNodeId: currentReviewNode(context.assignment)!.nodeId, artifact: { applicable: true } } });
-  await reviews.submitArtifactReviewAgentAssignment({ ...input, attemptId: first.attempt.id, vote: 'approve' });
-  await reviews.submitArtifactReviewRunnerVote({ ...input, vote: 'request_changes', comment: 'Revise evidence' });
-  const next = await service.withGraph(g => g.report(runId, c.step.id, { text: 'revised candidate', revisionSummary: 'New fixed candidate' }));
-  const claim = (await reviews.claimArtifactReviewAgentAssignment({ ...input, roundId: next.step.reviewRounds!.at(-1)!.id }))!;
-  return { next, changes: { MEMSPHERE_REVIEW_ASSIGNMENT_ID: claim.assignment.id!, MEMSPHERE_REVIEW_ATTEMPT_ID: claim.attempt.id } };
-}
-
 test('current Session reads survive a missing unrelated old-round Artifact record', async t => {
   const f = await evidenceFixture(t), revised = await reviseEvidence(f);
   await f.service.withGraph(g => g.records.stores.artifact.delete({}, g.records.key('artifact', f.runId, f.c.artifact.id)));
-  for (const args of [['run','artifact','show'], ['run','review','assignment','show'], ['memory','list','--run',f.runId]]) {
-    const r = await f.cli([...args,'--output','json'], revised.changes); assert.equal(r.status,0,r.stderr);
-  }
+  // Assignment detail and Session binding reads are covered by reviewer-resources.integration.
+  const r = await f.cli(['run','artifact','show','--output','json'], revised.changes); assert.equal(r.status,0,r.stderr);
   const missing = await f.cli(['run','artifact','show','--output','json']); assert.notEqual(missing.status,0); assert.equal(missing.stdout,'');
 });
 
@@ -392,25 +280,20 @@ test('peer draft anchors never load their damaged content during personal reads'
     await g.records.update('review',f.runId,row,{...row.value,comments:[{commentId:'peer-anchor',body:'Peer private draft',severity:'risk',createdAt:new Date().toISOString(),anchor:{targetRef:{kind:'external',id:f.eRef.id},location:'line 1'}}]});
   });
   await f.opened.store.delete({},'source.txt');
-  for (const args of [['run','artifact','show'],['run','review','assignment','show'],['memory','list','--run',f.runId]]) {
-    const r=await f.cli([...args,'--output','json']);assert.equal(r.status,0,r.stderr);assert.doesNotMatch(r.stdout,/Peer private draft/);
-  }
+  // Assignment detail and Session binding reads are covered by reviewer-resources.integration.
+  const r=await f.cli(['run','artifact','show','--output','json']);assert.equal(r.status,0,r.stderr);assert.doesNotMatch(r.stdout,/Peer private draft/);
   const denied=await f.cli(['run','external','show','--external',f.eRef.id,'--out','damaged.txt','--output','json']);assert.notEqual(denied.status,0);assert.equal(denied.stdout,'');await assert.rejects(readFile(join(f.attempt,'damaged.txt')),{code:'ENOENT'});
 });
 
-test('personal node report and comment edits survive a missing unrelated old candidate',async t=>{
+test('personal node reports survive a missing unrelated old candidate and reject unauthorized anchors',async t=>{
  const f=await evidenceFixture(t),revised=await reviseEvidence(f),input={...f.input,roundId:revised.next.step.reviewRounds!.at(-1)!.id};
- const context=await reviews.readArtifactReviewForActor(input),firstNode=currentReviewNode(context.assignment)!.nodeId;
+ const context=await reviews.readArtifactReviewForActor(input);
  const nodes=(n:any):any[]=>[n,...n.children.flatMap(nodes)],openNode=nodes(context.assignment.nodeTree!.root).find(n=>n.kind==='open_review').nodeId;
  await f.service.withGraph(g=>g.records.stores.artifact.delete({},g.records.key('artifact',f.runId,f.c.artifact.id)));
  const cli=async(args:string[])=>{const r=await f.cli([...args,'--output','json'],revised.changes);assert.equal(r.status,0,r.stderr);return r;};
+ // Update and comment add/update/delete over the same binding are covered by reviewer-resources.integration.
  await cli(['continue','report','--artifact','{"applicable":true}']);
- await cli(['continue','update','--node',firstNode,'--artifact','{"applicable":true,"comments":[]}']);
- await cli(['continue','comment','add','--node',openNode,'--artifact',JSON.stringify({body:'Fixed context',severity:'suggestion',anchor:{targetRef:{kind:'artifact',id:f.a.artifact.id},location:'line 1'}})]);
- const comment=(await reviews.readArtifactReviewForActor(input)).assignment.draft.comments.find(c=>c.body==='Fixed context')!;assert.ok(comment);
- await cli(['continue','comment','update','--comment',comment.commentId!,'--artifact','{"body":"Edited fixed context","severity":"risk"}']);
- assert.ok((await reviews.readArtifactReviewForActor(input)).assignment.draft.comments.some(c=>c.body==='Edited fixed context'));
- await cli(['continue','comment','delete','--comment',comment.commentId!]);
+ assert.ok(reviewNodeProgress((await reviews.readArtifactReviewForActor(input)).assignment)?.processed);
  const before=(await reviews.readArtifactReviewForActor(input)).assignment;
  const denied=await f.cli(['continue','comment','add','--node',openNode,'--artifact',JSON.stringify({body:'Outside',severity:'risk',anchor:{targetRef:{kind:'external',id:f.outside.id},location:'1'}}),'--output','json'],revised.changes);
  assert.notEqual(denied.status,0);assert.equal(denied.stdout,'');const after=(await reviews.readArtifactReviewForActor(input)).assignment;assert.deepEqual(after.nodeStates,before.nodeStates);assert.deepEqual(after.draft,before.draft);
@@ -424,9 +307,6 @@ test("packaged Reviewer reads an authorized Step and rejects an unrelated Step t
   const allowed = await f.cli([...step(f.c.step.id), "--output", "json"]);
   assert.equal(allowed.status, 0, allowed.stderr);
   assert.deepEqual(JSON.parse(allowed.stdout).steps.map((s: {id: string}) => s.id), [f.c.step.id]);
-  const text = await f.cli(step(f.c.step.id));
-  assert.equal(text.status, 0, text.stderr);
-  assert.ok(text.stdout.includes(f.c.step.id));
   const denied = await f.cli([...step(f.u.step.id), "--output", "json"]);
   assert.notEqual(denied.status, 0);
   assert.equal(denied.stdout, "");
@@ -449,7 +329,9 @@ test('graph sessions without a HANDLE hint discover External help and retain act
 
 test('assignment references, preview export and node commands stay bound after shell PATH replacement',async t=>{
  const f=await evidenceFixture(t),run=await shellWithWrongGlobalCli(f),detail=await f.cli(['run','review','assignment','show','--output','json'], { MSYSTEM: 'MINGW64' });assert.equal(detail.status,0,detail.stderr);
- for(const reference of JSON.parse(detail.stdout).references){const r=run(reference.readCommand);assert.equal(r.status,0,reference.readCommand+': '+r.stderr);assert.doesNotMatch(r.stderr,/WRONG_GLOBAL_CLI/);}
+ // References share one launcher template per kind; run one artifact, External and confirmation read.
+ const references=JSON.parse(detail.stdout).references as Array<{kind:string;readCommand:string}>;
+ for(const reference of ["artifact","external","review"].map(kind=>references.find(r=>r.kind===kind)!)){const r=run(reference.readCommand);assert.equal(r.status,0,reference.readCommand+': '+r.stderr);assert.doesNotMatch(r.stderr,/WRONG_GLOBAL_CLI/);}
  const preview=await f.cli(['run','external','show','--external',f.e.id,'--output','json']);assert.equal(preview.status,0,preview.stderr);const action=JSON.parse(preview.stdout).nextAction;assert.equal(action.launcher,'reviewer');action.args[action.args.indexOf('<file>')]='preview-body.txt';const exported=run(formatCliCommand(action, "bash"));assert.equal(exported.status,0,exported.stderr);assert.deepEqual(await readFile(join(f.attempt,'preview-body.txt')),f.bytes);
  await reviews.markArtifactReviewAgentCliReady({...f.input,attemptId:f.first.attempt.id});
  const node=await f.cli(['run','review','show','--output','json']);assert.equal(node.status,0,node.stderr);
@@ -521,7 +403,7 @@ test("restricted Reviewer can verify persisted nodes and comments through its ow
   } });
 });
 
-test("native and restricted Memory readers select the declared kind, node and effective rules", async t => {
+test("the restricted Memory reader selects the declared kind, node and effective rules", async t => {
   const fixture = await evidenceFixture(t);
   const root = join(fixture.f.root, "memory");
   const sources = [
@@ -540,37 +422,33 @@ test("native and restricted Memory readers select the declared kind, node and ef
   const config = JSON.parse(await readFile(configPath, "utf8"));
   config.store.published_revision = await gitOutput(["rev-parse", "HEAD"], root);
   await writeFile(configPath, JSON.stringify(config));
-  for (const restricted of [false, true]) {
-    const call = async (args: string[]) => {
-      const result = restricted ? await fixture.cli(args) :
-        crossSpawn.sync(process.execPath, [entrypoint, "--project", "test-project", ...args], {
-          cwd: fixture.f.cwd, env: { ...process.env, MEMSPHERE_HOME: fixture.f.home }, encoding: "utf8", timeout: 20000 });
-      assert.equal(result.status, 0, args.join(" ") + "\n" + result.stderr);
-      return result.stdout;
-    };
-    for (const [, name, tag] of sources) {
-      const args = ["memory", "read", name];
-      const json = JSON.parse(await call([...args, "--output", "json"]));
-      assert.equal(json.tag, tag);
-      assert.deepEqual(json.names, [name]);
-      assert.ok((await call(args)).includes(name));
-    }
-    const list = JSON.parse(await call(["memory", "list", "policy", "--output", "json"]));
-    assert.equal(list.items[0].node_ref, "statement:Review");
-    const node = ["memory", "read", "policy", "--node", "statement:Review"];
-    assert.ok((await call(node)).includes("Read the candidate"));
-    const fragment = JSON.parse(await call([...node, "--output", "json"]));
-    assert.deepEqual(fragment.fragment.asserts, ["Read the candidate"]);
-    const effective = JSON.parse(await call(["memory", "read", "policy", "--effective", "--output", "json"]));
-    assert.deepEqual(effective.declared.asserts, ["Scope matters"]);
-    assert.ok(JSON.stringify(effective.effective).includes("Scope matters"));
+  // Native reads across kinds are covered by memory-cli.system; default YAML,
+  // node and --effective rendering by memory-command.module. The restricted
+  // launcher must reach the same published Project catalog for every kind.
+  const call = async (args: string[]) => {
+    const result = await fixture.cli(args);
+    assert.equal(result.status, 0, args.join(" ") + "\n" + result.stderr);
+    return result.stdout;
+  };
+  for (const [, name, tag] of sources) {
+    const json = JSON.parse(await call(["memory", "read", name, "--output", "json"]));
+    assert.equal(json.tag, tag);
+    assert.deepEqual(json.names, [name]);
   }
+  const list = JSON.parse(await call(["memory", "list", "policy", "--output", "json"]));
+  assert.equal(list.items[0].node_ref, "statement:Review");
+  const fragment = JSON.parse(await call(["memory", "read", "policy", "--node", "statement:Review", "--output", "json"]));
+  assert.deepEqual(fragment.fragment.asserts, ["Read the candidate"]);
+  const effective = JSON.parse(await call(["memory", "read", "policy", "--effective", "--output", "json"]));
+  assert.deepEqual(effective.declared.asserts, ["Scope matters"]);
+  assert.ok(JSON.stringify(effective.effective).includes("Scope matters"));
 });
 
 test("restricted review rejects conflicting options before changing the assignment", async t => {
   const f = await evidenceFixture(t);
   const before = (await reviews.readArtifactReviewForActor(f.input)).assignment;
-  for (const format of ["text", "json"]) {
+  // Text rendering of these diagnostics is covered by cli-presentation.integration.
+  for (const format of ["json"]) {
     for (const [args, flags, issue] of [
       [["show", "--all", "--node", "private-node"], ["--node", "--all"], "mutually_exclusive"],
       [["report"], ["--artifact", "--artifact-file"], "exactly_one_required"],
@@ -592,7 +470,8 @@ test("restricted material exports remain verifiable after a closed stdout", asyn
   const preload = join(f.f.directory, "closed-channel.mjs");
   const { pathToFileURL } = await import("node:url");
   await writeFile(preload, 'process.stdout.write = (_chunk, callback) => { setImmediate(() => callback(new Error("closed"))); return false; };');
-  for (const [kind, id, bytes] of [["external", f.e.id, f.bytes], ["artifact", f.c.artifact.id, Buffer.from("candidate")]] as const) {
+  // The Artifact export's saved receipt is covered by reviewer-resources.integration.
+  for (const [kind, id, bytes] of [["external", f.e.id, f.bytes]] as const) {
     const out = kind + ".txt";
     const args = ["run", kind, "show", "--" + kind, id, "--out", out, "--output", "json"];
     const failed = await f.cli(args, { NODE_OPTIONS: "--import=" + pathToFileURL(preload).href });

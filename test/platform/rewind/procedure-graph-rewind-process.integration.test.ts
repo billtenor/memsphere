@@ -14,6 +14,7 @@ import { openContextControl } from "../../../src/project/context-control.js";
 import { captureProcessIdentity, stopRewindWorker } from "../../../src/context_control/review-process.js";
 import * as reviews from "../../../src/context_control/review-repository.js";
 import type { GraphProcedureMemory } from "../../../src/memory/ast.js";
+import { externalStopCancellationCheckMs } from "../../fixtures/review-worker-timing.mjs";
 import type { Run } from "../../../src/context_control/types.js";
 // Hooks have their own deadline; a test timeout does not bound an exit event.
 async function boundedCleanup<T>(operation:Promise<T>,description:string):Promise<T>{
@@ -111,7 +112,8 @@ for(const {resistant,late,failOnce,launchGate=undefined,submitted=false,nativeDi
    return;
   }
   const candidate=candidates[i],ready=join(f.directory,`ready-${i}.json`),input=join(f.directory,`worker-${i}.json`);
-  await writeFile(input,JSON.stringify({config:join(f.root,'config.json'),review:reviews.graphReviewHandle(start.run.id,candidate.step.id),round:candidate.step.reviewRounds![0].id,assignment:'reviewer',cliEntrypoint:fileURLToPath(new URL("../../../dist/cli.js",import.meta.url)),workspaceRoot:f.cwd,ready,gates:gates.endpoint,setupApi:!(completed&&i===0),...(completed&&i===0?{completed:true}:{}),...(submitted&&i===0?{submitted:true}:{}),...(launchGate&&i===0?{launchGate}:{}),...(late&&i===0?{claimGate:join(f.directory,'release-claim')}:{})}));
+  // These Workers must stay alive until rewind stops them externally.
+  await writeFile(input,JSON.stringify({cancellationCheckMs:externalStopCancellationCheckMs,config:join(f.root,'config.json'),review:reviews.graphReviewHandle(start.run.id,candidate.step.id),round:candidate.step.reviewRounds![0].id,assignment:'reviewer',cliEntrypoint:fileURLToPath(new URL("../../../dist/cli.js",import.meta.url)),workspaceRoot:f.cwd,ready,gates:gates.endpoint,setupApi:!(completed&&i===0),...(completed&&i===0?{completed:true}:{}),...(submitted&&i===0?{submitted:true}:{}),...(launchGate&&i===0?{launchGate}:{}),...(late&&i===0?{claimGate:join(f.directory,'release-claim')}:{})}));
   const worker=spawn(process.execPath,[fileURLToPath(new URL("../../fixtures/graph-review-worker.mjs",import.meta.url)),input],{detached:true,stdio:['ignore','ignore','pipe'],env:{...process.env,MEMSPHERE_HOME:f.home,...(resistant&&i===0?{REVIEW_TEST_RESISTANT:'yes'}:{})}});
   let errors='';worker.stderr!.on('data',s=>errors+=s);
   beforeCleanup(async()=>{

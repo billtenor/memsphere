@@ -1,4 +1,3 @@
-// @integration-platform: native — verifies configuration CAS and real package identity.
 import { appSettingsFixture } from "./helpers/app-settings.js";
 import assert from "node:assert/strict";
 import { mkdir, writeFile, readFile } from "node:fs/promises";

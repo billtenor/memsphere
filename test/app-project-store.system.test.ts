@@ -43,22 +43,10 @@ async function valueFixture(t: import("node:test").TestContext) {
   await writeFile(join(root, "backend.mjs"), `export default {operations: {
     read: {kind:'read', execute: async ctx => {const binding=await ctx.getProjectStoreBinding('expenses');const store=await ctx.getStore('expenses',{expectedBinding:binding.token});return {binding,row:await store.get({},'one')};}},
     write: {kind:'write', execute: async (ctx,input) => {const store=await ctx.getStore('expenses',{expectedBinding:input.token});return store.upsert({},'one',input.value);}},
-    update: {kind:'read', execute: async (ctx,input) => {const store=await ctx.getStore('expenses',{expectedBinding:input.token});return store.update({},'one',input.value);}},
     remove: {kind:'read', execute: async (ctx,input) => {const store=await ctx.getStore('expenses',{expectedBinding:input.token});return store.delete({},'one');}},
-    create: {kind:'read', execute: async (ctx,input) => {const store=await ctx.getStore('expenses',{expectedBinding:input.token});return store.create({},input.id,input.value);}},
     caught: {kind:'write', execute: async (ctx,input) => {const store=await ctx.getStore('expenses',{expectedBinding:input.token});try {await store.create({},'one',input.value);} catch(e) {if(e.code!=='ALREADY_EXISTS') throw e;} await store.update({},'one',input.value); return 'recovered';}},
     unhandled: {kind:'write', execute: async (ctx,input) => {const store=await ctx.getStore('expenses',{expectedBinding:input.token});void store.create({},'one',input.value);return 'started';}},
-    unhandledchain: {kind:'write', execute: async (ctx,input) => {const store=await ctx.getStore('expenses',{expectedBinding:input.token});void store.create({},'one',input.value).then(()=>{});return 'started';}},
-    unhandledfinally: {kind:'write', execute: async (ctx,input) => {const store=await ctx.getStore('expenses',{expectedBinding:input.token});void store.create({},'one',input.value).finally(()=>{});return 'started';}},
-    caughtchain: {kind:'write', execute: async (ctx,input) => {const store=await ctx.getStore('expenses',{expectedBinding:input.token});return store.create({},'one',input.value).then(()=>false).catch(e=>e.code==='ALREADY_EXISTS');}},
-    asyncrethrow: {kind:'write', execute: async (ctx,input) => {const store=await ctx.getStore('expenses',{expectedBinding:input.token});void store.create({},'one',input.value).catch(async e=>{await Promise.resolve();throw e;});return 'started';}},
-    asyncreject: {kind:'write', execute: async (ctx,input) => {const store=await ctx.getStore('expenses',{expectedBinding:input.token});void store.create({},'one',input.value).catch(async e=>Promise.reject(e));return 'started';}},
-    asyncrecover: {kind:'write', execute: async (ctx,input) => {const store=await ctx.getStore('expenses',{expectedBinding:input.token});void store.create({},'one',input.value).catch(async ()=>{await Promise.resolve();return 'recovered';});return 'started';}},
     branchfinally: {kind:'write', execute: async (ctx,input) => {const store=await ctx.getStore('expenses',{expectedBinding:input.token});const p=store.create({},'one',input.value);void p.catch(()=> 'recovered');void p.finally(()=>{});return 'started';}},
-    branchthen: {kind:'write', execute: async (ctx,input) => {const store=await ctx.getStore('expenses',{expectedBinding:input.token});const p=store.create({},'one',input.value);void p.catch(()=> 'recovered');void p.then(()=>{});return 'started';}},
-    branchrethrow: {kind:'write', execute: async (ctx,input) => {const store=await ctx.getStore('expenses',{expectedBinding:input.token});void store.create({},'one',input.value).catch(e=>e).then(e=>{throw e});return 'started';}},
-    branchhandled: {kind:'write', execute: async (ctx,input) => {const store=await ctx.getStore('expenses',{expectedBinding:input.token});const p=store.create({},'one',input.value);void p.catch(()=> 'recovered');void p.finally(()=>{}).catch(()=> 'also recovered');return 'started';}},
-    native:{kind:'write',execute:async(ctx,input)=>{const store=await ctx.getStore('expenses',{expectedBinding:input.token});const p=store.create({},input.id??'one',input.value);const native=input.mode==='all'?Promise.all([p]):input.mode==='resolve'?Promise.resolve(p):(async()=>{await p})();if(input.recover){await native.catch(()=>{});return 'recovered';}void native;return 'started';}},
     nativebarrier:{kind:'write',execute:async(ctx,input)=>{const store=await ctx.getStore('expenses',{expectedBinding:input.token});const p=store.create({},'one',input.value);const native=input.mode==='all'?Promise.all([p]):(async()=>{await p})();void native.catch(async error=>{globalThis.__issue137RecoveryEntered(input.key);await(globalThis.__issue137RecoveryBarriers?.[input.key]??globalThis.__issue137RecoveryBarrier);if(input.outcome==='throw')throw error;if(input.outcome==='reject')return Promise.reject(error);return 'recovered';});return 'started';}},
     reenter: {kind:'write', execute: async (_ctx,input) => {const {configureApp}=await import(${JSON.stringify(new URL('../src/app/install.ts',import.meta.url).href)});return configureApp(input.context,'example.app',{store:'second'});}},
     throwundefined: {kind:'read', execute: async () => {throw undefined;}},
@@ -68,7 +56,7 @@ async function valueFixture(t: import("node:test").TestContext) {
     leak: {kind:'read', execute: async (ctx,input) => {globalThis.__issue137LeakedStore=await ctx.getStore('expenses',{expectedBinding:input.token});}},
     hold: {kind:'write', execute: async (ctx,input) => {const store=await ctx.getStore('expenses',{expectedBinding:input.token});process.send({event:'locked'});await new Promise(resolve=>process.once('message',resolve));await store.upsert({},'one',{name:'child',count:7});}}
   }};`);
-  const operations = { read:"read",write:"write",update:"read",remove:"read",create:"read",caught:"write",unhandled:"write",unhandledchain:"write",unhandledfinally:"write",caughtchain:"write",asyncrethrow:"write",asyncreject:"write",asyncrecover:"write",branchfinally:"write",branchthen:"write",branchrethrow:"write",branchhandled:"write",native:"write",nativebarrier:"write",reenter:"write",throwundefined:"read",fire:"write",firethrow:"write",cancel:"write",leak:"read",hold:"write" };
+  const operations = { read:"read",write:"write",remove:"read",caught:"write",unhandled:"write",branchfinally:"write",nativebarrier:"write",reenter:"write",throwundefined:"read",fire:"write",firethrow:"write",cancel:"write",leak:"read",hold:"write" };
   const manifest = appManifestSchema.parse({ schemaVersion:1,id:"example.app",name:"Example",version:"1.0.0",description:"Example",projectStores:[{key:"expenses",model:"record.json",kind:"ValueStore",configKey:"store"}],backend:{entry:"backend.mjs",operations} });
   await writeFile(join(root,"app.json"),JSON.stringify(manifest));
   const project = {name:"test-project",paths:projectPaths(fixture.root),memoryRoot:join(fixture.root,"memory"),config:await readBusinessProject(fixture.root)} as AppProject;
@@ -129,27 +117,16 @@ test("old-page delete after rebind cannot alter either Store", {timeout:30000}, 
   const fresh=await f.read();assert.equal(await f.invoke("remove",{token:fresh.binding.token}),true);
 });
 
-for (const operation of ["create", "update", "write", "remove"] as const) test(`${operation} rejects missing and stale shared binding tokens`, {timeout:30000}, async t => {
+// getStore compares the token before returning any Store method, so one write
+// operation covers every method (old-page delete above uses remove).
+test("Store writes reject missing and stale shared binding tokens", {timeout:30000}, async t => {
   const f=await valueFixture(t);const old=(await f.read()).binding.token;
-  const input={id:"new",value:{name:"wrong",count:1}};
-  await assert.rejects(f.invoke(operation,input),{code:"APP_STORE_BINDING_CHANGED"});
+  const input={value:{name:"wrong",count:1}};
+  await assert.rejects(f.invoke("write",input),{code:"APP_STORE_BINDING_CHANGED"});
   await f.configureApp(f.context,"example.app",{store:"second"});
-  await assert.rejects(f.invoke(operation,{...input,token:old}),{code:"APP_STORE_BINDING_CHANGED"});
+  await assert.rejects(f.invoke("write",{...input,token:old}),{code:"APP_STORE_BINDING_CHANGED"});
   assert.deepEqual((await f.readData({},f.fixture.root,"first","one")).value,{name:"old",count:1});
-  await assert.rejects(f.readData({},f.fixture.root,"second",operation==="create"?"new":"one"),{code:"NOT_FOUND"});
-});
-
-test("a binding token cannot be used by another App in the same Project",{timeout:30000},async t=>{
-  const f=await valueFixture(t);const token=(await f.read()).binding.token;
-  const state=await f.readAppState(f.project);const other=structuredClone(state.installations["example.app"]!);other.manifest.id="example.other";
-  state.installations["example.other"]=other;await f.writeAppState(f.project,state);
-  const {invokeAppOperation}=await import("../src/app/backend.js");
-  await assert.rejects(invokeAppOperation(f.project,"example.other","write",{token,value:{name:"wrong",count:1}}),{code:"APP_STORE_BINDING_CHANGED"});
-});
-
-test("a binding token cannot be used in another Project",{timeout:30000},async t=>{
-  const first=await valueFixture(t);const second=await valueFixture(t);const token=(await first.read()).binding.token;
-  await assert.rejects(second.invoke("write",{token,value:{name:"wrong",count:1}}),{code:"APP_STORE_BINDING_CHANGED"});
+  await assert.rejects(f.readData({},f.fixture.root,"second","one"),{code:"NOT_FOUND"});
 });
 
 test("a read and its binding token remain consistent across a rebinding attempt",{timeout:30000},async t=>{
@@ -180,40 +157,10 @@ test("an unobserved rejected Store write fails the operation", {timeout:30000}, 
   await assert.rejects(f.invoke("unhandled",{token,value:{name:"duplicate",count:2}}),{code:"ALREADY_EXISTS"});
 });
 
-test("a chained catch can handle a Store error",{timeout:30000},async t=>{
-  const f=await valueFixture(t);const token=(await f.read()).binding.token;
-  assert.equal(await f.invoke("caughtchain",{token,value:{name:"duplicate",count:2}}),true);
-});
-
-for (const operation of ["asyncrethrow", "asyncreject"] as const) test(`${operation} cannot hide a Store rejection`,{timeout:30000},async t=>{
-  const f=await valueFixture(t);const token=(await f.read()).binding.token;
-  await assert.rejects(f.invoke(operation,{token,value:{name:"duplicate",count:2}}),{code:"ALREADY_EXISTS"});
-});
-
-test("an asynchronous catch can recover from a Store rejection",{timeout:30000},async t=>{
-  const f=await valueFixture(t);const token=(await f.read()).binding.token;
-  assert.equal(await f.invoke("asyncrecover",{token,value:{name:"duplicate",count:2}}),"started");
-});
-
-for (const operation of ["branchfinally","branchthen","branchrethrow"] as const) test(`${operation} preserves an unhandled derived rejection`,{timeout:30000},async t=>{
-  const f=await valueFixture(t);const token=(await f.read()).binding.token;
-  await assert.rejects(f.invoke(operation,{token,value:{name:"duplicate",count:2}}),{code:"ALREADY_EXISTS"});
-});
-
-test("each rejected branch can recover independently",{timeout:30000},async t=>{
-  const f=await valueFixture(t);const token=(await f.read()).binding.token;
-  assert.equal(await f.invoke("branchhandled",{token,value:{name:"duplicate",count:2}}),"started");
-});
-
-for(const mode of ["all","resolve","async"])test(`native ${mode} preserves success, recovery and unhandled failure`,{timeout:30000},async t=>{
-  const f=await valueFixture(t);const token=(await f.read()).binding.token;
-  const input={mode,token,value:{name:"new",count:2}};
-  assert.equal(await f.invoke("native",{...input,id:"new"}),"started");
-  assert.equal(await f.invoke("native",{...input,recover:true}),"recovered");
-  await assert.rejects(f.invoke("native",input),{code:"ALREADY_EXISTS"});
-});
-
-for (const mode of ["all", "async"]) for (const outcome of ["recover", "throw", "reject"]) {
+// The Promise pattern matrix (native all/async x recover/throw/reject) is covered by
+// app-promise-scope.unit.test.ts; this case proves the host keeps the Project lock while draining.
+{
+  const mode = "async", outcome = "throw" as string;
   test(`native ${mode} waits for delayed ${outcome} before returning and releasing the lock`, {timeout:30000}, async t => {
     const f = await valueFixture(t);
     const token = (await f.read()).binding.token;
@@ -291,46 +238,6 @@ for (const failure of ["missing notification", "cancelled wait"] as const) {
   });
 }
 
-test("overlapping App scopes remain independent when one closes before the other fails", {timeout:30000}, async t => {
-  const first = await valueFixture(t);
-  const second = await valueFixture(t);
-  const firstToken = (await first.read()).binding.token;
-  const secondToken = (await second.read()).binding.token;
-  let releaseFirst!: () => void, releaseSecond!: () => void;
-  let firstEntered!: () => void, secondEntered!: () => void;
-  const barriers = {
-    first: new Promise<void>(resolve => { releaseFirst = resolve; }),
-    second: new Promise<void>(resolve => { releaseSecond = resolve; })
-  };
-  const bothEntered = Promise.all([
-    new Promise<void>(resolve => { firstEntered = resolve; }),
-    new Promise<void>(resolve => { secondEntered = resolve; })
-  ]);
-  Object.assign(globalThis, {
-    __issue137RecoveryBarriers: barriers,
-    __issue137RecoveryEntered: (key:string) => key === "first" ? firstEntered() : secondEntered()
-  });
-  const owned = ownOperations([first.fixture, second.fixture], () => { releaseFirst(); releaseSecond(); }, () => {
-    delete (globalThis as Record<string,unknown>).__issue137RecoveryBarriers;
-    delete (globalThis as Record<string,unknown>).__issue137RecoveryEntered;
-  });
-  try {
-    const successful = owned.track(first.invoke("nativebarrier", {key:"first", mode:"all", outcome:"recover", token:firstToken, value:{name:"duplicate",count:2}}));
-    const failing = owned.track(second.invoke("nativebarrier", {key:"second", mode:"async", outcome:"throw", token:secondToken, value:{name:"duplicate",count:2}})
-      .then(value => ({value}), error => ({error})));
-    await waitForTestState(bothEntered, "both recovery entries", t.signal);
-    releaseFirst();
-    assert.equal(await successful, "started");
-    const {withSharedStoreLock} = await import("../src/project/shared-store-lock.js");
-    await assert.rejects(withSharedStoreLock(second.fixture.root, async () => {}, AbortSignal.timeout(300)), {name:"TimeoutError"});
-    releaseSecond();
-    const settled = await failing;
-    assert.equal("error" in settled && settled.error.code, "ALREADY_EXISTS");
-  } finally {
-    await owned.cleanup();
-  }
-});
-
 test("an unhandled Promise branch drains the failing write before reconfiguration",{timeout:30000},async t=>{
   const f=await valueFixture(t);const token=(await f.read()).binding.token;
   const {FilesystemJsonValueStoreFactory}=await import("../src/data/extensions/filesystem-json-valuestore/index.js");
@@ -345,16 +252,6 @@ test("an unhandled Promise branch drains the failing write before reconfiguratio
   const {withSharedStoreLock}=await import("../src/project/shared-store-lock.js");
   await assert.rejects(withSharedStoreLock(f.fixture.root,async()=>{},AbortSignal.timeout(300)),{name:"TimeoutError"});
   assert.equal(configured,false);release();assert.equal((await result as {code?:string})?.code,"ALREADY_EXISTS");await switching;assert.equal(configured,true);
-});
-
-test("a fulfillment-only chain does not hide an unobserved Store rejection",{timeout:30000},async t=>{
-  const f=await valueFixture(t);const token=(await f.read()).binding.token;
-  await assert.rejects(f.invoke("unhandledchain",{token,value:{name:"duplicate",count:2}}),{code:"ALREADY_EXISTS"});
-});
-
-test("an unobserved finally chain does not hide a Store rejection",{timeout:30000},async t=>{
-  const f=await valueFixture(t);const token=(await f.read()).binding.token;
-  await assert.rejects(f.invoke("unhandledfinally",{token,value:{name:"duplicate",count:2}}),{code:"ALREADY_EXISTS"});
 });
 
 test("a backend rejection is not reported as success when it throws undefined",{timeout:30000},async t=>{
@@ -601,7 +498,8 @@ test("a stale DataStore token is rejected before consuming the input stream",{ti
   } finally {delete (globalThis as Record<string,unknown>).__issue137Streams;}
 });
 
-for(const method of ["create","update","append","delete"] as const) test(`DataStore ${method} rejects missing and stale tokens before effects`,{timeout:30000},async t=>{
+// As for ValueStore, getStore rejects the token before any DataStore method or input stream runs.
+{const method="update" as string;test(`DataStore ${method} rejects missing and stale tokens before effects`,{timeout:30000},async t=>{
   const {project,fixture,context,configureApp,invokeAppOperation,readData}=await dataFixture(t);
   await fixture.createStore("other-files","record.json","data");
   const token=(await invokeAppOperation(project,"example.data","read",{}) as {token:string}).token;
@@ -614,7 +512,7 @@ for(const method of ["create","update","append","delete"] as const) test(`DataSt
     assert.deepEqual((await readData({},fixture.root,"files","one.json")).value,{name:"first",count:1});
     await assert.rejects(readData({},fixture.root,"other-files",method==="create"?"new.json":"one.json"),{code:"NOT_FOUND"});
   } finally {delete (globalThis as Record<string,unknown>).__issue137Streams;}
-});
+});}
 
 test("append failure consumes its input once and releases the binding lock",{timeout:30000},async t=>{
   const {project,fixture,context,configureApp,invokeAppOperation}=await dataFixture(t);

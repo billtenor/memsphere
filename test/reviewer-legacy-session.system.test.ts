@@ -119,7 +119,9 @@ for(const completed of [false,true])test(`legacy accepted contract remains pinne
  await reviews.submitArtifactReviewHumanAssignmentForRunner({...f.input,runId:f.runId,assignmentId:'human',vote:'approve',comments:[],authorizationNote:'Fixture Human approves first Step.'});
  const accepted=await reviews.submitArtifactReviewRunnerVote({...f.input,vote:'approve'});assert.equal(accepted.run.status,'running');
  if(completed){const done=await reviews.reportRun({runsRoot:f.input.runsRoot,runId:f.runId,artifact:{kind:'inline',value:'Later result'}});assert.equal(done.status,'done');}
- for(const target of [[],['--assignment','agent'],['--step',f.state.artifactReviews![0].stepId],['--run',f.runId,'--step',f.state.artifactReviews![0].stepId]]){const r=f.cli([...args,...target]);assert.equal(r.status,0,r.stderr);assert.deepEqual(JSON.parse(r.stdout),expected);}
+ // The implicit Assignment default (reviewer-command-policy.unit) and the fully
+ // explicit Step target both resolve to the pinned candidate contract.
+ for(const target of [[],['--run',f.runId,'--step',f.state.artifactReviews![0].stepId]]){const r=f.cli([...args,...target]);assert.equal(r.status,0,r.stderr);assert.deepEqual(JSON.parse(r.stdout),expected);}
 });
 
 test('legacy context contract targets fail explicitly instead of reading the current Run contract',async t=>{
