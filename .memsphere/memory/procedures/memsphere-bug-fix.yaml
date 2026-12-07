@@ -7,14 +7,14 @@ names:
   - MemsphereBugFix
   - FixMemsphereBug
 defines:
-  - 当 memsphere 工程在使用、测试或维护过程中暴露 bug 时，通过 human 与 agent 协作完成 bug 分析确认、修复方案确认、修复与测试补充、PR 提交、全部适用 CI 通过、技术与产品验收、human 操作合入、agent 核验合入结果及本地开发分支清理。
+  - 当 memsphere 工程在使用、测试或维护过程中暴露 bug 时，通过 human 与 agent 协作完成 bug 分析确认、测试遗漏分析、修复方案确认、先以测试复现 bug 再修复、PR 提交、全部适用 CI 通过、技术与产品验收、human 操作合入、agent 核验合入结果及本地开发分支清理。
   - 通过统一准出核验选择进入点，顺序完成同步 master、CI 跟进、技术验收和产品验收，再核验当前 HEAD 是否可交由 human 合入。
 asserts:
   - 各阶段产物须符合已确认的 bug 分析、修复方案和适用仓库规范；范围或方案变更须有 human 确认依据。
   - master full 检查已合入代码，不作为当前 PR 的验收依据。本流程的“全部适用 CI”仅指实际验证当前 PR 候选版本的检查；master 分支健康门禁单独记录。
 goals:
-  - 确认 bug 的实际行为、期望行为、根因和测试缺口。
-  - 完成针对已确认 bug 的修复，并补充能覆盖该 bug 的测试 case；自动化不可行时，将手工验证 case 整理到测试文档。
+  - 确认 bug 的实际行为、期望行为和根因，并单独查明现有测试遗漏该 bug 的原因。
+  - 先补充能复现该 bug 的测试 case 并确认其在修复前失败，再完成修复并确认其通过；自动化不可行时，将手工复现 case 整理到测试文档。
   - 提交 PR，确保当前 HEAD 已同步最新 master、全部适用 CI 通过，并取得对应版本的技术与产品验收。
   - 等待 human 操作合入，由 agent 核验合入结果；正常则清理本轮本地开发分支并结束运行，有问题或无法判断时再联系 human。
 actions:
@@ -23,7 +23,7 @@ actions:
     description: 根据 human 提供的 bug 描述和现场证据复现并分析 bug，形成 bug 分析。
     actor: agent
     asserts:
-      - bug 分析须包含实际行为、期望行为、影响范围、复现方式与已知证据、代码或流程根因，以及现有自动化测试未覆盖该 bug 的原因。
+      - bug 分析须包含实际行为、期望行为、影响范围、复现方式与已知证据，以及代码或流程根因。
       - 无法复现或根因尚不确定时，须写明已排除的可能和仍需 human 确认的问题。
     dependencies:
       - !dependency
@@ -38,12 +38,31 @@ actions:
       review:
         - 需求负责人
   - !action
-    id: fix_plan
-    description: 基于已确认的 bug 分析调查代码和适用规范，形成代码与测试修复方案。
+    id: test_gap
+    description: 基于已确认的 bug 分析，查明现有测试遗漏该 bug 的原因。
     actor: agent
     asserts:
-      - 方案须基于实际代码，说明修复方式、影响范围、兼容性影响、补充的测试 case 及其所在测试层级和验证方式。
-      - 测试优先自动化；自动化不可行时，须说明手工验证 case 及其在测试文档中的沉淀位置。
+      - 测试遗漏分析须说明与该 bug 相关的现有测试及其所在层级、未能发现该 bug 的具体原因（未覆盖的场景、错误的断言、被模拟掉的依赖或缺失的层级等），以及应在哪一测试层级补充复现测试。
+      - 须检查同一原因是否还遗漏了其他同类场景，并列出需要一并补充的测试。
+      - !ref
+        target: statements/memsphere-repository-testing-rules
+    dependencies:
+      - !dependency
+        from: diagnosis
+    artifact:
+      name: 测试遗漏分析
+      model:
+        definedBy: json-schema/draft-07.json
+        definition: '{"type":"string"}'
+      payload:
+        contentType: text/markdown
+  - !action
+    id: fix_plan
+    description: 基于已确认的 bug 分析和测试遗漏分析调查代码和适用规范，形成复现测试与代码修复方案。
+    actor: agent
+    asserts:
+      - 方案须基于实际代码，说明复现测试的设计及其所在测试层级、修复方式、影响范围、兼容性影响和验证方式。
+      - 测试优先自动化；自动化不可行时，须说明手工复现 case 及其在测试文档中的沉淀位置。
       - 影响修复方向的待决问题须有 human 确认结论。
       - !ref
         target: statements/memsphere-repository-development-rules
@@ -51,7 +70,7 @@ actions:
         target: statements/memsphere-repository-testing-rules
     dependencies:
       - !dependency
-        from: diagnosis
+        from: test_gap
     artifact:
       name: bug 修复方案
       model:
@@ -63,19 +82,36 @@ actions:
         - 研发工程师
         - 测试工程师
   - !action
-    id: implement
-    description: 按 bug 分析、修复方案及适用开发和测试规范完成代码修复、测试补充和本地验证。
+    id: reproduce
+    description: 修复代码之前，按修复方案补充能复现该 bug 的测试，并在未修复的代码上运行确认其失败。
     actor: agent
     asserts:
-      - 修复后的行为须符合 bug 分析中的期望行为；补充的测试 case 须在修复前失败、修复后通过，手工验证 case 须写入测试文档。
-      - 摘要须说明主要改动、补充的测试、行为及兼容性影响、实际检查及结果、未执行项和残留问题。
+      - 复现记录须包含新增或修改的测试、运行命令、所基于的未修复提交，以及失败输出；失败原因须对应 bug 分析中的实际行为，不能是测试自身错误或环境问题。
+      - 本步骤不修改产品代码。自动化不可行时，须将手工复现 case 写入测试文档，并记录按该 case 复现出 bug 的结果。
+      - !ref
+        target: statements/memsphere-repository-testing-rules
+    dependencies:
+      - !dependency
+        from: fix_plan
+    artifact:
+      name: bug 复现测试记录
+      model:
+        definedBy: json-schema/draft-07.json
+        definition: '{"type":"string"}'
+      payload:
+        contentType: text/markdown
+  - !action
+    id: implement
+    description: 按 bug 分析、修复方案及适用开发和测试规范修复代码，使复现测试通过，并完成本地验证。
+    actor: agent
+    asserts:
+      - 修复后的行为须符合 bug 分析中的期望行为；复现测试须在修复后通过且断言未被放宽，手工复现 case 须按测试文档复验通过。
+      - 摘要须说明主要改动、复现测试由失败转为通过的结果、行为及兼容性影响、实际检查及结果、未执行项和残留问题。
       - 适用本地检查须全部通过，未执行项须有不适用依据。
       - 本轮存在 Memory 差异时，摘要须引用匹配交付版本且通过 Store 与 ChangeSet 校验的结果，包含 ChangeSet ID 和 View 入口。
     dependencies:
       - !dependency
-        from:
-          - diagnosis
-          - fix_plan
+        from: reproduce
     artifact:
       name: 修复与验证摘要
       model:
@@ -189,8 +225,8 @@ actions:
     description: 按 bug 分析和修复方案验收当前 PR 的修复与验证成果；修正问题后完成 master 同步、本地验证、PR 更新及 CI 验证，提交技术评审。
     actor: agent
     asserts:
-      - "验收候选 Artifact 必须用 --depends-on artifact:ID 显式声明本执行链已接纳的 bug 分析、修复方案及必要确认依据；存在 Memory 交付差异时登记固定 ChangeSet External 并以 external:ID 声明。提供对象读取入口，不能只引用 CI 布尔结果或同 Action 最新产物。"
-      - 验收对象须覆盖当前候选的完整代码、测试、文档及 Memory 改动；bug 已按期望行为修复，补充的测试能覆盖该 bug，且无阻塞交付的问题或风险。
+      - "验收候选 Artifact 必须用 --depends-on artifact:ID 显式声明本执行链已接纳的 bug 分析、测试遗漏分析、修复方案、复现测试记录及必要确认依据；存在 Memory 交付差异时登记固定 ChangeSet External 并以 external:ID 声明。提供对象读取入口，不能只引用 CI 布尔结果或同 Action 最新产物。"
+      - 验收对象须覆盖当前候选的完整代码、测试、文档及 Memory 改动；bug 已按期望行为修复，复现测试在修复前失败、修复后通过，测试遗漏分析列出的同类场景已补齐，且无阻塞交付的问题或风险。
       - 验收材料须固定 PR URL、head SHA、master 分支 SHA 和实际 diff；该 HEAD 须包含最新 master 提交，全部适用本地检查和 CI 已通过。
       - 评审结论须体现各角色的审查依据，区分亲自检查或执行的内容与引用的证据，并记录问题、修正结果及残余风险。
       - 本轮存在 Memory 差异时，报告须引用匹配交付版本且通过 Store 与 ChangeSet 校验的结果，包含 ChangeSet ID 和 View 入口。
