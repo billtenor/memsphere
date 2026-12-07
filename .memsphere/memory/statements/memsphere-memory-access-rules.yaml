@@ -13,7 +13,7 @@ asserts:
   - 普通 Embedded ChangeSet 表示一轮尚未合入的 Memory 修改，首次 memsphere memory change validate 自动建立，不要求额外 create、finish 或 commit 状态操作；commit、amend、rebase 或合并 master 后，以及正文校验失败修复后，继续使用同一 ID。
   - 显式续编使用 memsphere memory change validate --change <id>。自动关联出现多个候选、跨层冲突或身份依据不足时，Agent 先阅读返回的候选列表，依据任务上下文用 --change 明确选择，不得让无关分支或重新创建的工作区静默接续旧记录。无法发现 PR 时保持 unknown，并继续安全的本地校验，不将其视为确认不存在。
   - Reviewer Session 的普通 memory list/read 读取当前 Project 辅助 Memory，不自动绑定 Run；正式评审依据必须显式使用 memory list/read --run 读取所属 Run 的冻结 Memory，不得改读其他 Run，也不得在冻结引用缺失时回退当前 Memory。缺少快照的历史 Run 明确失败，不伪装成已冻结。
-  - 需要供历史评审持续读取的交付 ChangeSet，应在该版本有效时登记为 External 并由交付 Artifact 声明依赖；run.memorySource 只表示启动来源，不自动表示交付 ChangeSet。
+  - 需要供历史评审持续读取的交付 ChangeSet，应在该版本有效时登记为 External 并由交付 Artifact 声明依赖。
   - 执行 Run 时，Agent 必须使用 memsphere memory list/read --run <run-id> 发现和读取该 Run 冻结的 Memory 快照，包括根流程及传递依赖；使用 ChangeSet 启动的 Run 冻结该 checkpoint 的四类完整候选 Memory。不得混入当前 Project、后来修改的 App 内容或后续 ChangeSet 变化。
   - 所有 memory list（包括直接子 Node 列表）先筛选再分页。需要完整结果时必须以相同 Project、Run 和筛选条件持续传入返回的 cursor，直到没有 nextCursor，不得把第一页当作完整目录；分页不承诺并发修改期间的快照。
   - 当用户已经给出可唯一解析的 bare 规范名称、bare 别名或 canonical 逻辑引用时，Agent 可以直接使用 memsphere memory read；目标尚未唯一确定时，必须先使用 memsphere memory list 发现候选。

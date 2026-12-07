@@ -16,6 +16,5 @@ asserts:
   - Managed 安装复用 ChangeSet 校验与发布；Embedded 只应用到当前 worktree，不自动提交 Git。Mounted 来源严格只读。未完成安装的保留路径不会作为普通 Memory 暴露，重试必须使用相同发行内容。
   - App 归属来自安装登记；普通 Memory 内容编辑和规范名称变更不转移归属。必需资产不能通过普通删除或文件移动脱离 App，首版不提供升级、卸载或自动认领已有 Memory。
   - App 自有模型和元模型 ID 遵守 Project 的 .json 后缀规则；通用 model update/delete 命令不得修改或删除 App 包内模型。
-  - App 可声明 projectStores，使用者在当前 Project 的 App 配置中为每项选择已登记的业务 Store；app show 显示目标，app check 和 enable 检查模型、类型及可用性。共享 Store 的读取和写入需按公开后端接口携带来源 token；改绑或目标重登记后旧 token 失效，须重新读取。
+  - App 可声明 projectStores，使用者在当前 Project 的 App 配置中为每项选择已登记的业务 Store；app show 显示目标，app check 和 enable 检查模型、类型及可用性。
   - 使用者通过 View 设置或 app configure 配置当前 Project 已安装的 App，停用不禁止配置；两者共用安装状态，保存时校验 Schema 和声明的 Project Store，app show 提供当前配置、配置版本及 Store 目标。
-  - "开发者通过 assets.viewPackages 与 entrypoints.settings 声明标准设置用途 View Package；通过绑定的 ctx.module.appId 注册 portableSlots.appSettingsConfiguration，并同步返回本次上下文的 ui.settingsForm。设置包不声明额外能力、主题、样式或依赖，不以业务 DOM 或独立挂载协议替换框架设置页。"

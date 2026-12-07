@@ -1053,7 +1053,7 @@ sections:
                   - "object + markdown 必须声明 layout: outline 并提供 schema。"
                   - "array + markdown 必须声明 layout: table 并提供 schema。"
                   - inline Schema 根节点解析后的 type 和 format 必须与 Artifact 契约完全一致。
-                  - review 如出现必须是非空且不重复的 Reviewer Slot 名称 sequence；每个名称必须表达评审人席位，Decision Policy、Actor Binding 与 Permission Grant 属于 Run 创建配置。
+                  - review 如出现必须是非空且不重复的 Reviewer Slot 名称 sequence；每个名称必须表达评审人席位。
 
           - !statement
             names:
@@ -1183,12 +1183,12 @@ sections:
       - graph 根节点使用 !procedure，只允许 syntax、name/names、defines、goals、asserts、mode、actions；mode 必须是 graph，actions 是非空 !action 数组，禁止 flow。
       - graph Action 只允许 id、description、dependencies、actor、asserts、suggests、artifact、collect；id 唯一且不能为 START，description 非空。普通 Action 必须声明 artifact；collect 与 artifact、actor 互斥。
       - dependencies 是非空 !dependency 数组；每条只允许 from 与可选 when。from 为 START/Action ID 或非空无重复的来源数组；字符串是单来源，数组共同等待所有来源。多条 dependency 各自独立触发。同一图至少有一条 START 来源。
-      - when 是 JSONata 表达式字符串，启动前检查语法，触发时严格返回 boolean；false 消费本次触发而不建 Step，解码、模型或求值失败报错且不消费。上下文仅提供 artifacts，不提供全局 State 或启动业务 input。
+      - when 是 JSONata 表达式字符串，启动前检查语法，求值必须返回 boolean；为 false 时本次触发不创建 Step，求值失败时报错。上下文仅提供 artifacts，不提供全局 State 或启动业务 input。
       - 普通来源在 artifacts.<Action ID> 下提供本次采用的单个解码值；collect 来源按原生产 Action ID 提供固定数组，空数组保留。同一上下文键冲突明确拒绝。
       - graph artifact 是普通 mapping，不使用 !artifact tag；通用字段为 name、model、payload、asserts、suggests、review。model 包含 definedBy，以及恰选其一的 definition 或 ref。JSON Schema/raw 的 definition 仍是 JSON 字符串；memsphere/schema.json 的 definition 是含显式 syntax 的完整 !schema YAML，或通过 ref 引用 schemas/canonical-name。payload 只声明 contentType；正文在执行时提交，不放在定义里。不存在 type、format、schema、final。memsphere-20261027-stable 不接受 store。
       - memsphere-20261118-stable 的 graph 普通生产 artifact 可声明 store mapping，且只包含 store_id 与 operation。store_id 是 Project 中已登记业务 Store 的 ID；operation 取 upsert 或 create，分别要求 ValueStore 原子整条写入或 DataStore 原子创建。旧 syntax 保持原契约。collect 的聚合结果可交给后继生产 Action 写入。
       - Memsphere Schema 的 graph 根布局可用 format.layout 指定 outline/table；整体序列化由 payload 决定，局部 format 保留，根 format.name 如声明必须与 payload 一致。
-      - Artifact MIME 解码后由现有模型 Runtime 校验；raw.json 校验原始字节，JSON/文本/Markdown/YAML 使用已注册解码规则；未知编码或模型能力明确失败，Memsphere Schema 通过独立 payload 校验入口检查结构，调用其反射能力明确报不支持。
-      - collect 是非空无重复的普通生产 Action ID 数组，不得指向 START 或另一个 collect；由 Memsphere 自动收集已完成且正式接纳的产物引用，按对应 Step 的持久创建顺序排列，不制造聚合 Artifact、不评审、不要求 Agent 执行。
+      - Artifact 的 payload.contentType 须与 model 匹配：raw.json 按原始字节校验，JSON、文本、Markdown、YAML 按对应编码解码后校验；未知编码或 model 不支持的组合非法。
+      - collect 是非空无重复的普通生产 Action ID 数组，不得指向 START 或另一个 collect；由 Memsphere 汇集所列 Action 已接纳的产物引用，不产生聚合 Artifact、不评审，也无需 Agent 执行。
       - graph 不提供 !if、!while、!call、动态 foreach、子图或启动业务参数；入口 Action 自行收集材料并产出 Artifact，循环由普通依赖表达。
       - 旧版本到新版本的显式 syntax 迁移只更新版本标识，不把旧 flow 改为 graph，也不强制迁移现有 Memory。

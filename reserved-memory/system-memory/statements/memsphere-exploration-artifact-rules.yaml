@@ -17,5 +17,4 @@ asserts:
   - 上报 Artifact 不代表自由探索 Run 已完成。Agent 交付当前成果后保持 Run 开放，等待 Human 检查；反馈、补充探索和完整修订继续使用同一个 Run。等待人工确认可以结束当前回复，但不得自动 finish 或 abandon。
   - 只有 Human 明确确认当前成果并同意结束后，Agent 才能执行 run finish --run <id> --authorization <用户确认依据>；Continue 的 finish 使用相同参数。缺失或空白依据拒绝结束，Run 与 Continue 保持开放。Agent 自认为完成、测试通过、Human 沉默或局部认可均不构成授权；确认后修订的成果需要重新确认，已有无歧义明确授权时不重复追问。
   - authorization 是调用者对真实 Human 决定的声明，系统不验证其真实性，Agent 必须如实填写；Human 也可在 View 检查成果后结束 Run。废弃 Run 须 Human 明确决定。
-  - 渐进撰写在同一 Schema 草稿内保存字段，最终以原 ID 提交。Schema 修订建立新的草稿与 Step，继承来源 Step 的评审配置，已提交版本的正文与依赖固定。
   - 将需要评审的 External 加到候选 Artifact 的依赖中。Review 冻结候选及授权材料。Run 中仅登记而未关联到授权产物的 External 不进入评审材料。
