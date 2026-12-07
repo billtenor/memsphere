@@ -6,14 +6,14 @@ names:
   - memsphere Procedure记忆提取流程
   - Procedure 提取流程
 defines:
-  - 从已完成任务、Run、产物、仓库证据或已经理清的执行思路中，提取可复用、可执行且可验证的 flow Procedure Memory。
-  - 适用于新建或根据可靠实践更新 flow Procedure，不负责执行被提取的流程；graph 的撰写要求使用 memsphere-procedure-schema 和 memsphere-yaml-syntax-rules 的 graph 契约，本流程不提供 graph 构建分支。
+  - 从已完成任务、Run、产物、仓库证据或已经理清的执行思路中，提取可复用、可执行且可验证的 graph Procedure Memory。
+  - 适用于新建或根据可靠实践更新 Procedure，不负责执行被提取的流程；Procedure 一律按 memsphere-procedure-schema 和 memsphere-yaml-syntax-rules 的 graph 契约撰写。
   - 只保留会改变执行、判断或验收结果的内容，不把对话记录、临时尝试和通用常识照搬进 Memory。
   - 同一交付意图下围绕目标 Procedure 产生的相关 Memory 修改，可以在一个 Run 中复用同一 ChangeSet 多轮完成，直到 human 接受整个 ChangeSet 候选。
 goals:
   - 明确 Procedure 的触发场景、边界、目标和最终交付物。
   - 将可靠经验压缩为最小且完整的执行流程。
-  - 生成并验证可被 memsphere Run 执行的 Procedure YAML。
+  - 生成并验证可被 memsphere Run 执行的 graph Procedure YAML。
   - 在同一个 Run 中完成 human 要求的多轮相关修改，并只发布最终接受的完整 ChangeSet。
 asserts:
   - graph 的验收步骤需要已确认需求、方案或 External 时，在说明中要求 Runner 为当前候选 Artifact 显式声明具体固定依赖并提供读取入口；不要仅为传递依据增加调度边。确认数据或控制来源属于本执行实例，循环及回溯不得按同 Action 的最新产物替代。
@@ -133,13 +133,14 @@ actions:
       - Memory 精简写入要求：每条 asserts 必须同时满足“当前工程或 Memsphere 特有”与“会改变执行、判断、控制流或验收结果”；不满足的条目必须删除，不得平移到 suggests。
       - defines 只用非空字符串说明流程的含义、用途和边界，不得写入 !ref 或匿名 Statement/Schema。
       - 复用外部规则时必须按强制程度投影到 Statement、Schema、Action 或 Procedure 的 asserts/suggests；无法确定投影通道时必须由 human 选择。
-      - flow 只保留必要步骤；每个 Action 必须职责单一，并产出后续步骤或 human 实际使用的 Artifact。
+      - "新建 Procedure 使用 mode: graph；更新既有 flow Procedure 时先转换为 graph 再修改，不再新写 flow。"
+      - actions 只保留必要步骤；每个 Action 必须职责单一，并产出后续步骤或 human 实际使用的 Artifact。
       - !ref
         target: statements/memsphere-procedure-writing-rules
       - 撰写时先将信息归属到四个字段及最小适用范围，再落笔和去重；不得以删掉业务要求或必要控制流的方式避免混写。
-      - 只有真正改变控制流时才使用 !if 或 !while；只有已存在且可独立复用的 Procedure 才使用 !call。
+      - 只有真正改变调度时才使用带 when 的条件依赖或回指形成的循环；等待多个来源时使用 from 数组汇合，不为传递材料增加依赖。
       - Artifact 的评审修改必须使用当前 revision round；只有 human 新增修改要求才进入下一次外层循环。
-      - "相关 Memory 必须遵循各自类型契约；只有循环外最终发布的 ChangeSet 和处理摘要可以标记 final: true。"
+      - 相关 Memory 必须遵循各自类型契约。
     artifact:
       name: 本轮 Memory ChangeSet Working Change
       model:
@@ -156,7 +157,7 @@ actions:
         from: step_2_do_4
     asserts:
       - 必须使用 memsphere memory change validate [--change <id>] 复用同一 ChangeSet，并更新可通过 Memory 入口和 ChangeSet 详情查看的单一当前验证内容；普通 memsphere validate 不能代替。
-      - 必须检查完整 target 清单、目标关系、Procedure 控制流、类型契约、引用完整性和 Reserved/System 同步状态。
+      - 必须检查完整 target 清单、目标关系、Procedure 的依赖与条件、类型契约、引用完整性和 Reserved/System 同步状态。
       - !ref
         target: statements/memsphere-procedure-writing-rules
       - 评审前必须完整读取字段职责规范与正反例；逐个检查 Action、Schema 字段及全局规则的职责、重复和作用域，结合“删除或下沉后是否丢失要求”修订候选，不能仅以 YAML 合法性判断通过。

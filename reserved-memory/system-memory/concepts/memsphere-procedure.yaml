@@ -11,7 +11,7 @@ defines:
   - "身份模式下的 Procedure review wait 与 status 不 enter 后继或修改会话绑定，前台 report/vote 接纳后可正式进入唯一后继。后台通知提供显式回读命令。Claude Code 通知固定任务和轮次，原会话通过身份与上下文校验后回读。"
   - memsphere 中用于描述一个任务从开始到结束如何执行的 Memory。
   - 在个性化软件的语义资产中，Procedure 把反复出现的工作组织为可执行、可检查、可复用的运行入口，并通过 Run 与 Artifact 留下过程和结果。
-  - Procedure 通过 goals 描述目标，通过 asserts 声明全局约束，并通过 flow 安排有序 Action、分支、循环和对子流程的调用。
+  - Procedure 通过 goals 描述目标，通过 asserts 声明全局约束，并通过 actions 及其 dependencies 组织生产步骤、条件分支和循环；存量 flow Procedure 通过 flow 安排有序 Action、分支、循环和子流程调用。
   - Action 的 action 描述步骤动作，artifact 定义步骤产物，asserts 补充强制语义与执行约束，suggests 提供非强制建议；字段职责、语义去重、全局/步骤/字段作用域与正反例由 memsphere-procedure-writing-rules 统一定义。
   - 同一个 Procedure 可以多次执行，每次执行形成相互独立的 Run；Run 的执行角色、状态和终态由 memsphere-run 定义。
   - Artifact Review 使用 Procedure 本地 Slot 表达评审视角；Actor、Binding、Reviewer 和 Runner 的关系分别由 memsphere-actor 与 memsphere-artifact-review 定义。View 中由 Run Module 把 Artifact Review 注册到 Host overlay，浮层展示不改变其稳定 URL、Round、Submission、Comment、Vote 与结算语义。
@@ -34,7 +34,7 @@ defines:
   - "新 syntax memsphere-20261027-stable 支持 mode: graph，以 actions 定义带依赖的生产图；mode 缺省为 flow。两种执行实现并行保留，完整 graph 关键字规则见 memsphere-yaml-syntax-rules。"
   - graph Action 的 description 描述工作，dependencies 决定触发；普通 artifact 使用 model/payload 契约，collect 是 Runtime 自动收集引用的节点。启动没有结构化业务 input，入口 Action 自行准备业务材料。
   - graph Run 使用上下文控制模型 Store；旧 flow 的存储和执行保持原协议，自由探索在 report 完整成果或 enter-schema 开始撰写时创建 Step。自由探索的 Step 可保存独立的渐进评审配置。
-  - "新建流程默认推荐显式使用 mode: graph，以 dependencies 组织生产和返工；省略 mode 的解析默认值仍为 flow。项目与市场的敏捷需求开发流程使用 graph。"
+  - "新建和修改流程必须显式使用 mode: graph，以 dependencies 组织生产和返工；省略 mode 的解析默认值仍为 flow，仅为兼容存量，flow 将下线。"
   - graph 通过 run step rewind 对已经开始的当前普通生产 Step 发起回溯。dry-run 只读预览；执行必须填写 reason 或 reason-file，生成新的 pending Step，并返回显式 step enter 命令。目标输入保持原上游版本，受影响后继按实际依赖重建，独立分支保留。
   - 回溯保留旧 Step 的状态、产物、依赖与评审记录；旧 Step 退出当前有效执行链，迟到上报、投票和评审修改不能推进流程。新目标首次产物关联旧目标候选 revisedFrom；没有旧候选时只记录步骤替代关系。回溯不撤销代码、Git 或外部业务副作用。
   - Agent Reviewer 的 Continue 是绑定个人审查和固定 Attempt 的可选入口，与 Runner 的 Run/Step CommandState 独立；原生 run review 命令同时保留。节点编辑不推进，report 自动进入下一个规则或开放审查节点，submit 在最终复核后完成个人审查；具体审查语义由 memsphere-artifact-review 定义。
