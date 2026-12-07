@@ -106,6 +106,14 @@ sections:
           - 释放或清理资源前必须确认其归属和当前身份，只处理本操作有权管理的对象，不得误清理其他任务或后来复用的资源；保护方式应与实际风险相称，不为极端情况引入无必要的通用管理层。
   - !statement
     names:
+      - View 开发
+    defines:
+      - 规范 View 界面文案与前端原型的开发要求。
+    asserts:
+      - 固定可见文案必须来自界面语言资源或 Memory DSL 标签表，由当前界面语言决定；用户内容、canonical name、Run id、命令、文件路径、状态码和错误原文等技术标识保持原样。该要求须由可执行的静态检查守护，只允许品牌、结构标记和可复制技术命令等最小例外。
+      - 前端原型须建立独立 Module，通过公开的 View Framework 契约组合验证，不为演示框架能力改造 Memory、Run 或 Settings。
+  - !statement
+    names:
       - 契约变更
     defines:
       - 规范用户或 Agent 可见行为与语法契约的变更边界。
@@ -138,56 +146,24 @@ sections:
     names:
       - Memory 同步
     defines:
-      - 约束代码变更与 System Memory、skill 冗余说明保持一致。
+      - 约束代码变更后 System Memory 与 skill 说明的维护方式：先判断是否该改，再决定改什么。
+    asserts:
+      - 代码变更后必须判断哪些 Memory 所表达的内容因此改变：概念的含义、边界与关系，必须成立的规则，内容结构契约，或执行流程。只有确实改变时才修改该 Memory，并按其类型的撰写规范决定写什么；不改变这些内容的变更不修改 Memory。
+      - 实现细节、界面布局与交互细节、加载与轮询策略、内部数据流、性能取舍和变更历史不写入 Memory，由代码、测试与提交记录承载。
+      - 修改已有 Memory 时优先改写或删除已失效的内容，不得只追加新条目；不得因内容与主题相关就加入。
+      - System Memory 必须修改 reserved-memory 中的源文件，并同步更新当前开发 Project 的 Memory 副本；新增、重命名或删除 System Memory 时必须同步更新 reserved-memory/manifest.json。
+      - 修改 System Memory 后必须检查 src/skills/memsphere/SKILL.md 中是否有随之失效的说明，并通过 memsphere validate 与相关测试；存在 Memory 交付差异时还必须执行 memsphere memory change validate [--change <id>]，普通 validate 不能代替变更级校验。
+      - 新增的用户可见能力改变了概念、规则、结构或流程而又没有对应 Memory 时，必须补建合适的 Memory，不得只修改代码、README 或 skill。
     sections:
       - !statement
         names:
-          - 通用要求
+          - 变更检查清单
         defines:
-          - 规定代码变更所需 Memory 同步的通用范围与维护要求。
+          - 列出各类代码变更需要检查是否仍然准确的 Memory；检查后按上述判断决定是否修改。
         asserts:
-          - 代码变更影响用户或 agent 可见的概念、命令、YAML、流程或行为时，必须在同一需求中检查并更新对应 System Memory；纯内部重构且语义不变时可以不更新。
-          - System Memory 必须修改 reserved-memory 中的源文件，并同步更新当前开发 Project 的 Memory 副本；新增、重命名或删除 System Memory 时必须同步更新 reserved-memory/manifest.json。
-          - System Memory 更新后必须同步检查 src/skills/memsphere/SKILL.md 中的冗余说明，并通过 memsphere validate 与相关测试；存在 Memory 交付差异时还必须执行 memsphere memory change validate [--change <id>]，普通 validate 不能代替变更级校验。
-          - 新增的用户可见能力没有对应 System Memory 时，必须补建合适的 System Memory，不得只修改代码、README 或 skill。
-      - !statement
-        names:
-          - Memory DSL 与实体模型
-        defines:
-          - 规定 Memory 语法与实体模型变更对应的 Memory 同步范围。
-        asserts:
-          - 修改 src/memory 中的 AST、schema、syntax、YAML、serializer、factory，或修改 artifact-validation 与 migration 契约时，必须更新 memsphere-yaml-syntax-rules。
-          - 修改 Concept、Statement、Procedure 或 Schema 的字段、语义和组合规则时，必须同步更新对应的 Concept Memory 与 entity schema；影响通用 Memory 语义时还必须更新“Memory”。
-          - 修改 Procedure、Artifact、Schema、分支、循环、Call 或 Repeat 的编写规则时，必须检查 memsphere-procedure-construction 是否仍与新规则一致。
-      - !statement
-        names:
-          - Memory 发现与读取
-        defines:
-          - 规定 Memory 发现、导航和读取行为变更对应的 Memory 同步范围。
-        asserts:
-          - 修改 memory list、memory read、Node 导航、reference 解析、catalog、provider 或 store 的用户可见行为时，必须更新 memsphere-memory-access-rules。
-          - 修改 scope 查找、Memory Store 抽象或 Agent 读取方式时，必须同步检查 memsphere-memory-access-rules 与 Skill 的读取说明；影响概念理解时再检查 memsphere-memory 与 memsphere-framework。
-      - !statement
-        names:
-          - Procedure Run 与 Artifact
-        defines:
-          - 规定流程执行与产物行为变更对应的 Memory 同步范围。
-        asserts:
-          - 修改 run start、report、status、Schema 填写、Repeat、Artifact 校验或人机步骤行为时，必须更新 memsphere-run、memsphere-procedure-schema、memsphere-schema-schema、memsphere-yaml-syntax-rules 和 skill 的 Run 说明；memsphere-procedure 只解释 Procedure 概念本身，不记录运行行为。
-          - 修改通用任务执行方式或 Procedure 编写与验收要求时，必须检查当前 Skill 的自由探索路由及 memsphere-procedure-construction。
-      - !statement
-        names:
-          - Review
-        defines:
-          - 规定 Artifact 与 Memory 评审行为变更对应的 Memory 同步范围。
-        asserts:
-          - 修改 Artifact Review 数据模型、状态流转、snapshot、comment 定位或 View 操作时，必须更新 memsphere-artifact-review，并检查 memsphere-framework、相关教程与 skill；不得引用已经移除的 memsphere-review Memory。
-          - 修改独立 Memory Review 的数据模型、状态流转或 View 操作时，必须检查 memsphere-memory-review-process、相关教程与 skill。
-      - !statement
-        names:
-          - Project 创建与预置安装
-        defines:
-          - 规定 Project 配置与预置资源安装变更对应的 Memory 同步范围。
-        asserts:
-          - 修改 Project create、全局或 Project config、Workspace Binding、System Memory bootstrap/受控更新或 Project Catalog 读取行为时，必须更新 Skill 的 Project 使用说明及对应规则；只有影响产品概念的含义、边界或关系时，才更新 memsphere-framework。
-          - 修改 System Memory 清单或安装路径时，必须更新 manifest、Reserved Store 测试和当前开发 Project 的 Memory 副本；受控 Managed Store 的更新必须通过 ChangeSet 发布。
+          - 修改 src/memory 中的 AST、schema、syntax、YAML、serializer、factory，或 artifact-validation 与 migration 契约时，检查 memsphere-yaml-syntax-rules 与对应 entity schema。
+          - 修改 Concept、Statement、Procedure 或 Schema 的字段、语义和组合规则时，检查对应 Concept、entity schema 与撰写规范，影响通用 Memory 语义时检查 memsphere-memory；编写规则变化时检查 memsphere-procedure-construction。
+          - 修改 memory list、memory read、Node 导航、reference 解析、catalog、provider、store、scope 查找或 Agent 读取方式时，检查 memsphere-memory-access-rules 与 Skill 的读取说明。
+          - 修改 run start、report、status、Schema 填写、Repeat、Artifact 校验或人机步骤行为时，检查 memsphere-run、memsphere-procedure-schema、memsphere-schema-schema、memsphere-yaml-syntax-rules 与 Skill 的 Run 说明；通用任务执行方式变化时检查 Skill 的自由探索路由。
+          - 修改 Artifact Review 或独立 Memory Review 的数据模型、状态流转与操作时，检查 memsphere-artifact-review、memsphere-memory-review-process、相关教程与 Skill；不得引用已经移除的 memsphere-review Memory。
+          - 修改 Project create、配置、Workspace Binding、System Memory 安装与更新或 Project Catalog 读取行为时，检查 Skill 的 Project 使用说明及对应规则；修改 System Memory 清单或安装路径时，同步更新 manifest、Reserved Store 测试和当前开发 Project 的 Memory 副本，受控 Managed Store 的更新通过 ChangeSet 发布。

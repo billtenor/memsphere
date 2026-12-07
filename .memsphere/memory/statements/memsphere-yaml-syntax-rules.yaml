@@ -9,13 +9,7 @@ defines:
   - Procedure 的撰写语法是 graph（见「graph 流程」）；flow 语法只为读懂和维护存量 flow Procedure 保留，将随 flow 下线移除。
 asserts:
   - "新写和修改的 Procedure 必须显式声明 mode: graph，并按「graph 流程」撰写；flow 字段及 !if、!while、!call、!artifact、final 等 flow 专属写法只用于读懂存量 flow，不得用于新写。"
-  - CLI 文本及 JSON 的公开回执均由运行接口契约定义。回执的状态、动作、诊断和分页字段不属于 Memory DSL。
-  - "graph report 的显式 Artifact/External 补充依赖及 ChangeSet 捕获 CLI 不新增 Memory YAML 字段；它们复用既有 Artifact.dependencies、External 和固定 trigger/collection 证据。不得把这些依赖写成 Step→External 或通过新增 Action 调度边代替只读依据传递。"
-  - memory list 的 JSON/YAML 响应使用 items 和可选 nextCursor，它们是 CLI 分页字段，不是 Memory YAML DSL 关键字；翻页不改变 Memory 声明、Node 顺序或 node_ref，不能把分页响应当作完整 Memory 文档校验。
   - 语法实现、Reserved Memory、技能文档、迁移工具和示例必须以本规则树中评审通过的规则为共同依据。
-  - App 归属、安装状态及 ChangeSet 归属附件是宿主元数据，不是 Memory YAML 关键字；本次 App 整合不增加 YAML 字段或改变 syntax。
-  - 上下文控制的 Run/Step/Artifact/External/Review JSON 模型及自由探索 CLI（continue、outputs、report、tags、dependencies、enter-schema、step configure、review start）不属于 Memory YAML DSL，这些运行时字段不作为 YAML 关键字；graph 编排仅使用下文独立定义的 mode、actions 和依赖结构，不提供 foreach。
-  - 渐进 Artifact Review 的 nodeTree、nodeStates、nodeId、rulePath、commentId 和开放审查属于宿主审查协议，不是 Memory YAML 关键字；它们保留有效规则的来源和原始列表下标，不改变 asserts/suggests 的引用通道、强制程度或声明顺序。
 sections:
   - !statement
     names:
@@ -240,7 +234,6 @@ sections:
               - "在支持 names 的节点中，name 与 names 必须互斥，name 的解析结果等价于 names: [name]。"
               - name 简写只能声明规范名称，不能同时声明别名；需要别名时必须使用 names。
               - 顶层 Memory 使用 name 简写时，该值同样必须满足 canonical name 规则；嵌套节点的 name 不受此规则限制。
-              - Memory YAML 中的 name 只命名当前 Memory 或结构节点；run start 的 --name 命名单次 Run，属于运行时参数，不是 Memory YAML 关键字。
 
       - !statement
         names:
@@ -275,7 +268,6 @@ sections:
           - asserts 中的 !ref 只引入目标 Statement 的有效 asserts；suggests 中的 !ref 只引入目标 Statement 的有效 suggests，不得跨通道升级或降级。
           - Statement 投影必须递归包含全部 sections 和同通道传递引用，并保留 section 名称与层级作为组织结构，不得仅拍平为无分组文本。
           - validate 必须拒绝不存在、目标类型不允许、当前通道投影为空和形成同通道循环依赖的 !ref。
-          - memory read 与 View 必须展示 !ref 及其 target，但默认不得递归内联目标内容。
 
       - !statement
         names:
@@ -364,13 +356,7 @@ sections:
           - 每个 Slot 表示一个评审人席位，名称应使用可以自然指代评审人的角色称呼，例如产品负责人、测试工程师或流程设计者；不得使用验收、质量、架构设计等评审事项名称代替评审人称呼。
           - Slot 只声明当前 Procedure 需要哪类评审人，不直接引用 Actor、Permission、Decision Policy、system_prompt 或 Agent 配置。
           - 省略 review 时，Artifact 在 type、format 和 schema 校验通过后按既有行为立即被接纳并推进 Run。
-          - Procedure 含 Review 时，创建 Run 前必须为每个可达 Review scope 选择 Decision Policy，并把所有 Slot 绑定到 Actor 或显式跳过；全部 Slot 都显式跳过时不创建 Artifact Review 且不要求 Project 配置 Control Plane，任一 Slot 绑定 Actor 时仍必须配置 Control Plane；Run v3 在存在 Control Plane 时冻结 Actor、权限、Agent 运行配置和初始 Binding。Runner 只能通过显式、受校验且带审计记录的运行期操作修改 Binding；已经创建的当前和历史 Round 保留各自冻结的 Binding，同一 Review 的下一 Round 与尚未创建的 Review 使用创建前最后一次成功保存的 Binding。
-          - Artifact 校验通过后按 Run 中冻结的配置创建 Artifact Review；Review 通过前不得把候选 Artifact 加入 Run events 或推进当前 Action。
-          - Review 要求修改时，Runner 修改并重新提交同一个 Artifact，系统创建新的 Review Round；不需要在 Procedure 中另写回指依赖来表达该 Artifact 的评审返工。
-          - 当前内置 artifact_acceptance.unanimous 要求全部 Human 与 Agent Reviewer Assignment 提交；只有具有 decision.decide 的 Vote 参与一致通过判定，只有 decision.assess 的 Vote 作为建议保存；Reviewer 完成后仍需 Runner 显式投票。
-          - Human 明确要求把指定意见和 Vote 正式提交到本人当前 Assignment 时，当前 Run Runner 可以受托原子提交；CLI 已建立当前 Review、Round 与代提交语境且 Vote、必需 Comment 和目标完整无歧义时，Human 的确定性“我投……”表达同时构成决定与本次授权，不得要求同义二次确认。必须同时校验 Human Assignment 权限与 Runner decision.decide，限定当前 Review Round、Human Assignment、当前 Submission 和无业务内容 Draft，并记录 Human 业务归属、Runner provenance 与非空授权说明。普通讨论、建议、非确定倾向、沉默或仅要求继续不得推断为授权，受托提交也不替代 Runner 最终 Vote。
-          - View 按 Review 与 Round 展示每轮不可变 Artifact Submission、正式 Comment、Vote、Result 和 Revision Summary；历史 Round 只读，完成后的 Review 仍可从对应 Run 步骤重新打开。
-          - Artifact Review 定位 Comment 只能绑定创建时的 Submission、digest 和 Renderer target，不得锚定 Memory 或 Workspace 文件，也不得自动迁移到下一轮。
+          - Review 要求修改时由同一 Artifact 重新提交并形成新的 Review Round；Procedure 中不需要另写回指依赖来表达该 Artifact 的评审返工。
 
       - !statement
         names:
@@ -554,7 +540,6 @@ sections:
         asserts:
           - schema 如出现必须是 Schema canonical name、指向 schemas/* canonical reference 的 !ref，或带 !schema tag 的 YAML mapping；外部 Schema alias 不可持久化在 schema 中。
           - schema 的根值契约必须与其约束的值契约一致。
-          - Schema 产物的 export/report 和中间状态管理属于 Run 运行时操作，不为 !schema 或 !artifact 增加存储路径、草稿目录或导出参数等 YAML 关键字。
 
       - !statement
         names:
@@ -586,7 +571,6 @@ sections:
           - optional 只能出现在 fields 中作为字段使用的具名 !schema 节点上，不得出现在顶层 Schema、defines、item 或 items 中。
           - optional 如出现必须是 boolean；省略或 false 表示字段必填。
           - 可选字段缺失时 JSON/YAML object、Markdown outline 和 Markdown table 校验均应放行；字段存在时仍必须完整满足其类型、format 和嵌套 Schema。
-          - Schema Run 可以显式 skip 当前可选字段；必填字段不得 skip。
 
       - !statement
         names:
@@ -634,7 +618,7 @@ sections:
         names:
           - final
         defines:
-          - 标记当前交付物是否属于一次执行的最终交付物；仅用于存量 flow 的 !artifact，graph 没有 final，交付物在 Run 结束前通过 run outputs 选择。
+          - 标记当前交付物是否属于一次执行的最终交付物；仅用于存量 flow 的 !artifact，graph 没有 final。
         asserts:
           - final 如出现必须是 boolean。
           - "final: true 的 Artifact 必须纳入 Run 的最终交付物汇总；省略或 false 不纳入汇总。"
@@ -909,7 +893,7 @@ sections:
               - item 和 items 中的 Schema 约束数组元素值而不是 object 字段，因此可以省略 names 和 name；存在名称时只作为元素约束名称，不产生字段键。
               - "type: array 不应直接声明 fields；只有一种对象元素结构时，应写成 item 下 type: object 且包含 fields 的 Schema。"
               - "数组的 collection layout 属于数组整体；item 和 items 中的 Schema 继承 format.name 等兼容表示上下文，但不继承 array 的 layout: table。"
-              - "旧版 array + fields 必须迁移为 array + item，其中 item 是 type: object 且保留原 fields 的 Schema；可使用 schema-contract-v2 迁移命令完成转换。"
+              - "旧版 array + fields 必须迁移为 array + item，其中 item 是 type: object 且保留原 fields 的 Schema。"
 
           - !statement
             names:
@@ -1058,9 +1042,6 @@ sections:
                   - "!artifact 只允许 name、type、format、schema、review、final、store 和 model 字段。"
                   - 模型数据 Artifact 可声明 store 和可选 model；模型从业务 Store 推导，model 显式指定时须一致。目标支持具备原子 upsert 的 filesystem 或 TOS JSON ValueStore，schema 与 store/model 互斥；object/array 使用 json/yaml，string/number/boolean 使用 json/yaml 或 plain，普通 Action 的模型 boolean 是业务数据而非控制条件。
                   - store 是非空业务 Store ID，不能为 __proto__ 或包含 NUL；model 是可选的相对 .json 模型 ID且必须同时声明 store。store/model 不允许用于 condition Artifact 或 Schema。
-                  - Run 启动冻结全部可达模型产物的目标绑定和模型指纹；report 及接受写入前检查，变化时明确拒绝。stepExecutionId 持久化且同次失败重试、审核修改重交复用，循环或 Call 的下一次执行生成新身份；业务数据 ID 默认取 run_id 与 stepExecutionId 的组合，显式选择规则见下文。
-                  - 模型 Artifact 可通过 run report --write-options 内联 JSON 对象（可选 data_id 字段） 选择稳定业务 ID，仅适用于绑定业务 Store 的普通模型产物（空对象也受此限制）；仅接受 JSON 对象与当前支持的 data_id 字段，不支持文件引用，未知字段或非字符串值拒绝；ID 必须非空白并符合 JSON ValueStore 通用的可移植文件名规则（含 .json 后缀长度），不修剪或编码。省略时按 Run ID 与 stepExecutionId 生成。首个通过格式及模型校验的候选在评审或业务写入前持久化目标，重试/评审修订省略时继承、同 ID 可重交、不同 ID 拒绝；校验失败尚未冻结目标。不同步骤、循环或 Run 可显式选择同一 ID，执行身份和历史快照仍独立。候选 modelTarget、评审材料和接受 modelData 回执记录业务 ID，接受只写已评审目标；旧记录未含目标字段时按原生成规则处理。写入为无条件整条原子 upsert，最后成功写入覆盖，不合并字段，无 expected-revision 或 CAS，写入后 Run 保存失败以同 ID redo。
-                  - 模型 Artifact 仍完整保存不可变提交快照，用于 Review、历史查看和追溯；接受后另行将同一模型值整条 upsert 到业务 Store，成功才推进。业务记录后续更新不改变历史快照；Store revision 不是历史内容读取能力，Artifact 不仅保存业务引用。写入后 Run 保存失败时同 ID redo，允许 revision 增长；取消、删除、归档或恢复 Run 不联动删除或重写业务数据。
                   - name 必须是非空字符串，用于描述当前 Action 的交付物。
                   - type 省略时默认为 string；format 省略时默认为 plain。
                   - schema 可以是外部 Schema 的名称引用，或一个 inline !schema；string、number 和 boolean Artifact 不得声明 schema。
@@ -1206,16 +1187,8 @@ sections:
       - 普通来源在 artifacts.<Action ID> 下提供本次采用的单个解码值；collect 来源按原生产 Action ID 提供固定数组，空数组保留。同一上下文键冲突明确拒绝。
       - graph artifact 是普通 mapping，不使用 !artifact tag；通用字段为 name、model、payload、asserts、suggests、review。model 包含 definedBy，以及恰选其一的 definition 或 ref。JSON Schema/raw 的 definition 仍是 JSON 字符串；memsphere/schema.json 的 definition 是含显式 syntax 的完整 !schema YAML，或通过 ref 引用 schemas/canonical-name。payload 只声明 contentType；正文在执行时提交，不放在定义里。不存在 type、format、schema、final。memsphere-20261027-stable 不接受 store。
       - memsphere-20261118-stable 的 graph 普通生产 artifact 可声明 store mapping，且只包含 store_id 与 operation。store_id 是 Project 中已登记业务 Store 的 ID；operation 取 upsert 或 create，分别要求 ValueStore 原子整条写入或 DataStore 原子创建。旧 syntax 保持原契约。collect 的聚合结果可交给后继生产 Action 写入。
-      - Store 绑定、记录 ID、校验值与原始正文在写入前固定。只有通过校验及适用评审的候选可以写入，写入成功且回执持久化后才推进。写入结果未确认时常规恢复不会重发，CLI 诊断提供显式重做入口。
-      - Memsphere Schema 的 graph 根布局可用 format.layout 指定 outline/table；整体序列化由 payload 决定，局部 format 保留，根 format.name 如声明必须与 payload 一致；内部引用与规则在启动时冻结。
+      - Memsphere Schema 的 graph 根布局可用 format.layout 指定 outline/table；整体序列化由 payload 决定，局部 format 保留，根 format.name 如声明必须与 payload 一致。
       - Artifact MIME 解码后由现有模型 Runtime 校验；raw.json 校验原始字节，JSON/文本/Markdown/YAML 使用已注册解码规则；未知编码或模型能力明确失败，Memsphere Schema 通过独立 payload 校验入口检查结构，调用其反射能力明确报不支持。
       - collect 是非空无重复的普通生产 Action ID 数组，不得指向 START 或另一个 collect；由 Memsphere 自动收集已完成且正式接纳的产物引用，按对应 Step 的持久创建顺序排列，不制造聚合 Artifact、不评审、不要求 Agent 执行。
       - graph 不提供 !if、!while、!call、动态 foreach、子图或启动业务参数；入口 Action 自行收集材料并产出 Artifact，循环由普通依赖表达。
       - 旧版本到新版本的显式 syntax 迁移只更新版本标识，不把旧 flow 改为 graph，也不强制迁移现有 Memory。
-  - !statement
-    names: [graph 运行回溯]
-    asserts:
-      - CLI 的 run step rewind 作用于具体的当前普通生产 Step，不新增 Procedure YAML 关键字，也不改变 mode 缺省为 flow。
-      - 回溯新建 pending 目标并按真实依赖重建受影响后继；已消费独立输入按实际派发记录恢复，历史产物、依赖和评审保留，旧步骤不得推动当前流程。
-      - collect 的独立控制信号在受影响成员替代路径完成或被 when 消除前延迟释放；历史控制来源无法精确重建时拒绝回溯，不猜测来源。
-      - 连续回溯必须合并同一 collect 依赖的所有成员替代等待与具体控制来源，正常 dispatch 的新控制信号不得绕过等待；多个历史同槽控制信号按实际派发顺序合并，恢复只触发一次。

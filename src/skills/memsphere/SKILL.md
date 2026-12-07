@@ -300,7 +300,7 @@ Agent Actor 指向 Home ACP Provider 实例和可选 model，Provider 当前支�
 
 开发扩展先读 `memsphere-view` 并查仓库 View SDK/Reference Module：独立 Module 管领域内容，Shell/Theme/UI/Slot 管公共层；使用公开 theme/ui 服务需声明对应 version，样式使用公开 `--mem-view-*` Token，不依赖 Host 私有 DOM/CSS。可复用 `ctx.ui.contentList()`、`ctx.ui.modelDefinition()` 与 portable renderer，不复制内部实现。
 
-交付在真实 Shell 检查桌面/窄屏、键盘、状态、console 与卸载清理；具体 Slot 和样式约束查 Concept 与 SDK。
+交付在真实 Shell 检查桌面/窄屏、键盘、状态、console 与卸载清理；具体 Slot 和样式约束查 SDK。
 
 ## 升级与维护
 

@@ -5,38 +5,13 @@ names:
   - Artifact Review
   - 产物评审
 defines:
-  - "受限 Reviewer 的命令由真实 CLI 解析并在处理层核对 Session 身份；合法 --project 可在子命令前后或使用等号，只能等于绑定 Project。所有显式 Run/Assignment 值必须一致，重复参数中含冲突值也拒绝。资源查询不自动注入不兼容的 assignment；错误区分参数、身份冲突、Session 失效及对象越界。"
-  - "graph Review 按轮次候选 Artifact 的不可变 dependencies 授权候选、直接强制或显式补充 Artifact，以及这些可读 Artifact 直接引用的 External；不默认开放所有祖先、分支或整个 Run。确认依据只含授权上下文 Artifact 对应原接纳轮次的已提交 Review，不公开当前候选他人草稿；无独立 Review 的接纳产物明确标识。"
-  - "run review assignment show 列出固定对象和可执行读取命令；run artifact show --run R --artifact A --out F、run external show --run R --external E --out F 完整导出原始正文；contract show 支持授权 Artifact ID，当前候选与上游输入均返回同一冻结版本的 Procedure、Action、Artifact 完整契约及适用规则，不把 Action 摘要称为完整契约。Step 查询须唯一定位本轮允许版本；run show 与 step show 在 Session 中仅返回受限摘要。显式 review show/list 只能读取授权上下文的确认记录，无目标仍读本人节点。"
-  - "读取和写入都核对 Attempt 生命周期：被重试替换、失败、取消、未启动或经回溯撤销的启动身份拒绝；当前有效 Attempt 可读授权历史依据，本人成功提交后可回读原轮次但不能继续写入。普通只读不握手或推进状态。Session 导出仅可在 Attempt 真实目录中新建工作副本，拒绝目录外、符号链接逃逸及覆盖；完整正文先写入工作目录内的私有临时文件，核对路径与文件身份后以不覆盖方式发布；写入失败不产生部分目标文件，已有或并发替换的目标不得覆盖或删除，无法完成发布或身份核验时明确失败。"
-  - "review wait 已就绪时直接返回结果；仍需等待时按 Runner 配置选择异步登记或同步等待，无需命令参数选择。重复异步调用仅复用活动任务，历史终态不阻止新的必要等待。"
-  - "review-wait 任务固定轮次与接收 Agent 会话，发送操作成功后 completed；失败和取消通过 status/error 表达。通知仅含来源标记与继续执行的 wait 命令，该命令返回同轮摘要和获授权的详情入口。Claude Code 的收件箱写成功记录发送，合法回读单独记录时间。"
-  - Claude Code ACP Reviewer 使用官方适配器，要求 ACP 协议版本兼容且会话支持 default 权限模式。Reviewer 以本 Attempt 的受限 launcher 和可验证的工作目录读取权限执行。进程启动时管理会话设置来源、工具清单和权限模式，权限申请按实际工具及参数判断。
-  - 流程执行 Run 中针对某次不可变 Artifact Submission 的正式评审，用于让 Human 或 Agent 从不同视角检查产物。
-  - Review Slot 是 Procedure 声明的评审视角；Binding 是 Run 中评审视角与实际 Actor 的对应关系。
-  - Round 是围绕同一份 Submission 的一轮评审，关联当时的材料、参与者与评审配置；Assignment 是其中分配给单个 Reviewer 的评审任务。
-  - Comment 表达具体评审意见，Vote 表达参与者的评审结论；Decision Policy 表达这些结论的汇总方式。
-  - Reviewer 负责审查产物并形成意见，Runner 负责产物的生产、修订和接纳决定。产物修订对应新的 Submission 和 Round，历史材料与评审记录保留原有对应关系。
-  - Human 委托 Runner 提交的评审仍归属于 Human；Runner 是该次提交的受托执行者。
-  - Artifact Review Comment 与用于修改长期 Memory 的 ChangeSet Comment 是两种不同对象。
+  - Run 中针对一份不可变 Artifact 提交（Submission）的评审，用于让 Human 或 Agent 从不同视角检查产物。执行 Procedure 时，正式评审是产物的接纳门禁，未通过评审的候选不会成为下游输入；自由探索可对已提交产物发起渐进评审，结论记录在评审中，不改变产物的提交状态。
+  - Review Slot 是 Procedure 声明的评审视角；Binding 是 Run 中评审视角与实际 Actor 的对应关系；Decision Policy 表达各参与者结论的汇总方式。
+  - Round 是围绕同一份 Submission 的一轮评审，固定当时的材料、参与者、适用规则与评审配置；Assignment 是其中分配给单个 Reviewer 的评审任务；Attempt 是 Agent Reviewer 执行某个 Assignment 的一次启动，重试会新建 Attempt，旧 Attempt 随之失效。
+  - Comment 表达具体评审意见，Vote 表达参与者的评审结论。每位参与者的意见与结论相互独立。
+  - Reviewer 负责审查产物并形成意见；Runner 负责产物的生产、修订和接纳决定，其决定同样以投票记录在评审中。产物修订对应新的 Submission 和 Round，历史材料与评审记录保留原有对应关系。
+  - Human 委托 Runner 提交的评审仍归属于 Human；Runner 是该次提交的受托执行者，不因此成为 Review Actor。
+  - Agent Reviewer 在受限的 Session 中评审：只能读取本轮候选、其声明的依赖 Artifact、这些依赖引用的 External 及其原接纳评审，且全部以冻结版本为准；只能写入自己的 Assignment，不能读取其他参与者的草稿或 Run 中无关的分支。
+  - 渐进评审把本轮冻结的规则来源（Procedure、Step、Schema 及引用的 Statement）组织为节点树，Reviewer 逐节点判断适用性并记录不满足或无法判定的规则，再完成规则之外的开放审查，最终复核后独立投票；投票不由逐项判断自动推导。
   - 自由探索中的轻量 Review 是产物的评论记录，不具有正式评审的 Round、Assignment 和 Vote，也不构成产物接纳门禁。
-  - 自由探索的渐进评审由已提交 Artifact 发起。Step 保存用 asserts 和 suggests 通道解析的 Statement 引用，以及 runner 或 project:ID 评审人。每轮固定候选、其声明依赖、有效规则和评审身份。
-  - graph 正式评审把不可变产物与参与名单固定在 Step.reviewRounds，每位 Actor 每轮独立保存个人 Review；Runner 的正式决定同样为个人 Review。对外通过临时投影复用评审协议、ACP 和 View，不在新 Run 持久化旧 artifactReviews。
-  - graph 候选尚未通过评审时不会成为下游材料或 collect 成员；Agent Reviewer 失败保留未决状态，显式 retry 同轮同人新建 attempt，旧 attempt 失效。修订复用 Step 并创建新 Artifact 和轮次。
-  - graph 回溯涉及的旧 Step 评审保留原候选、正文、依赖、草稿意见与已提交票，未提交评审转为 cancelled。旧轮次只读，不能再认领、握手、重试、编辑意见或投票来推动当前流程；历史材料按当时接纳事实读取。
-  - 新 Agent Assignment 在审查启动前固定产物、合法输入与有效规则，自动把 Procedure、Step、Schema 和引用 Statement 的规则来源组织为节点树；每位 Reviewer 的节点判断、进度、意见和最终投票相互独立。已有无节点树的历史审查保持原交互协议，Human 直接提交结论。
-  - 节点按深度优先、父规则先于子规则的顺序渐进展开；当前节点展示自身定义和完整 asserts/suggests，以及简短祖先路径。无规则的组织节点自动经过；同一规则节点内规则保持一致作用域，不适用判断只跳过自身规则，子节点仍继续检查。角色职责可以决定节点不适用，但范围内证据不足属于无法判定。
-  - 节点上报按节点统一判定适用性，适用节点仅记录不满足或无法判定的规则；已报告适用节点中未列出的规则视为满足，未报告节点不产生满足结论。不适用必须记录原因，无法判定的意见说明缺失证据；节点已处理不等于规则满足。suggests 保持建议属性，严重性由 Reviewer 决定。
-  - Comment 是唯一意见对象，使用 commentId 标识；规则判断通过 commentIds 关联意见，节点不适用原因通过 reasonCommentId 关联。nodeId 在固定个人审查树内唯一，规则以当前节点内的 rulePath 定位原始 Memory 路径；不同 Memory 可以有相同 rulePath。删除意见保留规则判断，重复意见允许保留或由 Reviewer 删除。
-  - 节点内容编辑与进度分离：comment add/update/delete 和节点 update 保存修改而不推进；report 完成当前节点后给出保存标识、进度和下一步命令，使用 show 读取下一节点。上报省略 comments 保留已保存内容，显式数组替换该节点内容，适用节点空数组表示未发现异常。
-  - 全部规则之后必须进行开放审查，结合角色职责与专业经验寻找 Statement 未覆盖的问题；空树或全部节点不适用也必须完成。开放节点没有规则来源，额外意见只关联该节点；可以报告没有额外问题，但不能按不适用跳过。之后最终复核先展示概览，Reviewer 可按需展开或修改已处理判断，并独立决定投票，系统不由逐项结果自动推导投票。
-  - 同轮同人 retry 保留规则树、内容和进度，但新建固定 Attempt；旧 Session 不得采用新 Attempt 写入。读取不触发写入或推进；并发报告固定目标节点，保存冲突不得改为推进新节点。新 Artifact 的新 Review 完全独立，不继承旧判断。View 仅增加简洁审查进度。
-  - graph 回溯须取得受影响 Reviewer 的完整退出证明后才能恢复生产。Windows 使用禁止后代脱离的内核 Job，其他平台使用隔离进程组及 OS 创建身份；历史记录缺少可靠证明时明确拒绝，不由 leader 消失推断后代退出。Provider 原始故障与生命周期记录失败须分别保留诊断。
-  - "本人 Session 绑定与读取只加载所选轮次的本人 Review、Attempt、候选及授权上下文；不以前后其他轮次的候选记录、同轮其他参与者的草稿或锚点正文作为前置依赖。Runner/View 的完整评审投影保持独立用途。"
-  - "命令能力描述须标明 Session 协议适用性，并用于提示、帮助和处理层。graph 支持固定 Artifact/External 及原接纳确认查询；历史 flow 通过 assignment/step 读取固定候选和上下文，不支持的固定对象查询须明确说明，不能作为可执行指引。"
-  - "历史 flow 的 assignment 与显式 Step 读取共用固定 Submission 的完整 Artifact 展示字段；类型、格式、存储、文件与模型元信息随正文保留，当前候选的 revisionSummary 也固定到原轮次，上下文不得借最新 Submission 补全。缺少协议提示的旧 Session 帮助列出协议并集并说明适用边界，assignment show 返回实际绑定协议；授权仍以绑定身份为准。"
-  - "历史 flow 当前候选的契约按绑定 Review 的 Procedure/Step 定位；原步骤接纳、进入其他步骤或 Run 结束后仍从冻结 plan 与 Procedure 快照读取，保留原策略及模型目标。默认、assignment 和候选 step 入口一致；上下文快照缺少所属契约时明确拒绝 contract 查询。旧记录的调用祖先规则存在歧义时返回 REVIEW_CONTEXT_INVALID，不拼合或猜测规则。"
-  - "Reviewer 的可执行入口由 Attempt 注入的 MEMSPHERE_CLI 固定，初始提示、提醒、节点操作及返回的 readCommand/exportCommand 均显式调用该 Session launcher。PATH 或同名 memsphere 工具可能指向其他安装，不能替代绑定入口；变量缺失时明确失败，不回退全局安装。材料中的普通命令示例也须采用同一入口，原 Project/Run/Assignment、授权范围与生命周期检查仍由 CLI 处理。"
-  - "graph Artifact 使用 memsphere/schema.json 时，受限 contract show 仅返回所选合法 Artifact 对应 Action 在该 Run 中冻结的完整 Schema 定义与规则来源；不回退当前 Project，不暴露其他 Action 的 Schema 契约。"
-  - 自由探索的 Runner 在原生 run review 或绑定该 Review 的 Continue 中推进节点。委派由 Project Agent 使用其受限 Assignment 和 Attempt 执行；Runner 可查看、等待或重试。单轮结论记录在 Review，Artifact 提交状态保持独立。
-  - 同候选和冻结配置已有可恢复轮次时，发起返回原轮次。提交后可针对同一候选再次发起。修订产物使用新 Step，初始配置从前一版 Step 复制。所有旧轮次可按原 ID 回看。
+  - Artifact Review Comment 与用于修改长期 Memory 的 ChangeSet Comment 是两种不同对象。

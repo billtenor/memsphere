@@ -7,12 +7,8 @@ defines:
   - memsphere 中用于定义文档、数据或协作产物内容结构的 Memory。
   - 在个性化软件的语义资产中，Schema 让输入、中间结果和最终交付拥有可共享、可验证的结构，而不只是一段无法稳定检查的自然语言输出。
   - Schema 让协作者按共同的结构填写或验证产物，不用于表达领域术语或独立事实。
-  - fields 共同定义产物包含的字段；字段是结构要求，不是可以任意选择的示例项。
-  - Artifact 与 Schema 都可以声明 type 和 format；Schema 还使用 fields、item、items 和 Repeat 描述当前值内部的结构。
-  - Schema 可以使用 asserts 与 suggests 补充自然语言内容约束，这些规则不会被代码 validator 根据文本自动猜测执行。
+  - fields 共同定义产物包含的字段；字段是结构要求，不是可以任意选择的示例项。Schema 使用 type、format、fields、item、items 和 Repeat 描述当前值内部的结构。
+  - Schema 可以使用 asserts 与 suggests 补充自然语言内容约束，这些规则不会被代码 validator 根据文本自动猜测执行；结构检查通过不代表内容规则已满足。
+  - Procedure 的产物可以通过 model 引用已有 Schema 或内联完整定义来使用 Schema；Run 启动时冻结所用 Schema 及其引用的规则。
+  - 按 Schema 渐进撰写时，各字段持续保存到同一份草稿，完整提交后草稿才成为可供评审和下游使用的产物；提交后的修改形成新的修订草稿。
   - Schema 的合法 YAML 结构由 memsphere-schema-schema 定义。
-  - graph 产物以 model.definedBy 为 memsphere/schema.json 使用 Schema；definition 为显式 syntax 的完整 !schema YAML，或以并列 ref 引用 schemas/canonical-name，二者必须二选一。
-  - graph 的 payload.contentType 决定整体序列化格式；Schema 字段的 format 描述局部格式，根 format.layout 约束布局；layout-only 写法用于 Markdown，根格式冲突明确拒绝。
-  - graph 的 Schema 支持渐进式撰写；中间内容持续保存同一 draft Artifact，完成后同 ID 提交，提交后修改创建新的修订草稿；Schema Runtime 不提供反射。
-  - 自由探索以 run enter-schema NAME --run R --name TITLE --content-type TYPE 创建 Step 与草稿，并冻结 Schema 及引用。用 --step S 恢复同一草稿，用 --revised-from A 从已提交版本冻结的 Schema 建立新修订草稿。
-  - 进入 Schema 后通过 schema report、skip、repeat 和位置 token 逐项保存。Continue 从会话取得 Step；原生命令使用 Run 和 Step。可以导出完整草稿，最终 report 校验后提交原 Artifact ID。
