@@ -330,8 +330,6 @@ Managed 系统升级使用专用 ChangeSet，校验后发布，无差异不创�
 
 旧格式先分别 `migrate syntax --check`、`migrate artifact-contract-v2 --check`、`migrate schema-contract-v2 --check` 诊断实际需要的迁移。真实 Store 写迁移需 Human 明确确认；`--write` 只用于 Embedded，Managed 通过候选和正常 publish。迁移不是每次升级必做步骤；旧 running Run 不跨契约版本续跑，历史终态与 Review snapshot 保持只读。
 
-flow Procedure 转 graph 用 `memsphere migrate procedure-flow-graph <input> --out <file>`：单文件 YAML 转 YAML，不依赖 Project、不备份，`--out` 已存在即拒绝。ready 只表示结构转换成功，使用前按回执逐组核对提示项（上游材料引用、final 补选、评审 scope 变化、JSON 布尔与数字、Store 绑定、Schema 引用）；blocked 不写文件并全量列出问题，按问题码修正源文件后重跑；graph 无法表达的结构（!call、无元素类型的数组、缺 defines 等）直接阻塞。规则见 `memsphere-yaml-syntax-rules` 的「flow 转 graph 迁移」。
-
 ### 修复历史 Run 的 Memory 清单
 
 旧 Run 因缺 Memory manifest 无法读取/归档时，按诊断先检查 `scripts/backfill-run-memory-manifest.mjs --run-file <json>`，明确需要修复的记录才加 `--write`，不批量改历史。已有 Worker 未确认退出或归档失败时，先处理诊断再重试。
