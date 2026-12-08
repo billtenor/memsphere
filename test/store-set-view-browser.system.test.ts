@@ -67,7 +67,7 @@ test("switching from a set providing A and B to one providing only A says B is n
     assert.equal(await page.locator('[data-storeset-replace="context_control-local"]').count(), 0, "non-conflicting sets are not mentioned");
     assert.deepEqual(await active(root), ["ab", "context_control-local"], "preview writes nothing");
     await page.locator('[data-action="storeset-confirm"]').click();
-    await card(page, "aonly").getByText("生效中").waitFor();
+    await card(page, "aonly").getByRole("button", { name: "已生效", exact: true }).waitFor();
     assert.deepEqual(await active(root), ["aonly", "context_control-local"]);
   });
 });
@@ -84,7 +84,7 @@ test("activation parameters typed in the dialog reach the preview and the saved 
     await summary(page).getByText("新增 biz/p").waitFor();
     assert.match(await panel(page).locator(".ss-members").textContent() ?? "", /本地 · data\/typed/, "the typed parameter renders the location");
     await page.locator('[data-action="storeset-confirm"]').click();
-    await card(page, "param").getByText("生效中").waitFor();
+    await card(page, "param").getByRole("button", { name: "已生效", exact: true }).waitFor();
     assert.deepEqual((await readBusinessProject(root)).activeStoreSets?.param?.vars, { dir: "typed" });
     assert.equal((await readBusinessProject(root)).storeSets?.param?.members["biz/q"]?.dir, "fixed", "assigned members keep their value");
   });
@@ -117,6 +117,9 @@ test("editing an active set renders the draft live, names invalid fields and req
 
 test("a configuration change after the preview refreshes it and asks for confirmation again", { timeout: 60000 }, async t => {
   await withStoreSetPage(t, async (page, root) => {
+    // Deactivation sits with the members, away from the right-aligned activation button.
+    assert.equal(await card(page, "ab").getByRole("button", { name: "已生效", exact: true }).isDisabled(), true);
+    await card(page, "ab").locator("summary").click();
     await card(page, "ab").getByRole("button", { name: "停用", exact: true }).click();
     await summary(page).waitFor();
     await createBusinessStore({}, root, "side2", { model: "record.json", kind: "value", factory: "memsphere/filesystem-json", config: { directory: "data/side2" } });
@@ -131,13 +134,13 @@ test("a configuration change after the preview refreshes it and asks for confirm
 
 test("switching Run storage to a group that already holds Runs reads as one move and uses them after confirmation", { timeout: 60000 }, async t => {
   await withStoreSetPage(t, async (page, root) => {
-    await card(page, "cc2").getByRole("button", { name: "切换到此方案", exact: true }).click();
+    await card(page, "cc2").getByRole("button", { name: "生效", exact: true }).click();
     await summary(page).getByText("5 个 Store 从 本地 · data/context_control/ 改到 本地 · data/cc2/").waitFor();
     assert.match(await page.locator('[data-storeset-replace="context_control-local"]').innerText(), /context_control-local 将同时停用/);
     assert.equal(await page.locator('[data-storeset-replace="ab"]').count(), 0, "ab provides no Run storage and stays active");
     assert.deepEqual(await active(root), ["ab", "context_control-local"], "previews write nothing");
     await page.locator('[data-action="storeset-confirm"]').click();
-    await card(page, "cc2").getByText("当前使用").waitFor();
+    await card(page, "cc2").getByRole("button", { name: "已生效", exact: true }).waitFor();
     assert.deepEqual(await active(root), ["ab", "cc2"]);
   });
 });
@@ -145,7 +148,8 @@ test("switching Run storage to a group that already holds Runs reads as one move
 test("StoreSet-provided Stores link to the set that provides them", { timeout: 60000 }, async t => {
   await withStoreSetPage(t, async page => {
     const row = page.locator('[data-provided-store="biz/a"]');
-    await row.getByRole("button", { name: "方案 ab", exact: true }).click();
+    assert.match(await row.innerText(), /由 StoreSet ab 提供 · 只读/);
+    await row.getByRole("button", { name: "ab", exact: true }).click();
     await page.waitForFunction(() => document.activeElement?.closest('[data-store-set="ab"]') !== null);
     assert.equal(await card(page, "ab").locator("details").getAttribute("open"), "", "the plan opens its members");
   });
