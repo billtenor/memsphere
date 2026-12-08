@@ -473,7 +473,8 @@ class SettingsApplication {
   private storeSetMemberPattern(item: JsonObject, storeId: string, extra: JsonObject = {}): string {
     const definition = (item.definition ?? {}) as JsonObject, template = (definition.template ?? {}) as JsonObject;
     const config = (template.config ?? {}) as JsonObject;
-    const vars: JsonObject = { storeId, ...(definition.vars ?? {}), ...(((definition.members ?? {}) as JsonObject)[storeId] ?? {}), ...(item.parameters ?? {}), ...extra };
+    // Same rule as the server: activation parameters only fill variables a member leaves unset.
+    const vars: JsonObject = { storeId, ...(item.parameters ?? {}), ...extra, ...(definition.vars ?? {}), ...(((definition.members ?? {}) as JsonObject)[storeId] ?? {}) };
     const fill = (value: unknown) => String(value ?? "").replace(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g, (_, name: string) => typeof vars[name] === "string" || typeof vars[name] === "number" ? String(vars[name]) : `{${name}}`);
     const factory = fill(template.factory);
     if (factory === "memsphere/tos" || factory === "memsphere/tos-json") return `TOS · ${fill(config.bucket)}/${fill(config.prefix)}`;
@@ -553,6 +554,8 @@ class SettingsApplication {
         const same = String(before.location) === String(after.location);
         let from = folder(before.location), to = folder(after.location);
         if (!same && from === to) { from = this.storeSetPlaceText(before.location); to = this.storeSetPlaceText(after.location); }
+        // The short text drops the TOS region; fall back to the full location so a move never reads as "same place".
+        if (!same && from === to) { from = String(before.location); to = String(after.location); }
         const key = `${same ? "=" : ">"}\u0000${from}\u0000${to}`;
         moves.set(key, [...(moves.get(key) ?? []), String(change.storeId)]);
       }
@@ -707,10 +710,12 @@ class SettingsApplication {
       const inputs = [...root.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-storeset-param]")];
       panel.fields = Object.fromEntries(inputs.map(input => [input.dataset.storesetParam!, input.value]));
       const parameters: JsonObject = panel.params.trim() ? JSON.parse(panel.params) : {};
-      // A text input is sent exactly as typed; only the credential select carries a JSON reference. Typed values go in the advanced JSON.
+      // Text inputs are sent exactly as typed; the credentials field (select or typed reference) is a JSON object. Other typed values go in the advanced JSON.
       for (const input of inputs) {
+        const name = input.dataset.storesetParam!;
         if (!input.value.trim()) continue;
-        parameters[input.dataset.storesetParam!] = input instanceof HTMLSelectElement ? JSON.parse(input.value) : input.value;
+        if (/credential/i.test(name)) { try { parameters[name] = JSON.parse(input.value); } catch { parameters[name] = input.value; } }
+        else parameters[name] = input.value;
       }
       return { kind: "activate", storeSetId: panel.id, parameters, replace: panel.replace };
     }
