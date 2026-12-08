@@ -135,7 +135,7 @@ test("a configuration change after the preview refreshes it and asks for confirm
 test("switching Run storage to a group that already holds Runs reads as one move and uses them after confirmation", { timeout: 60000 }, async t => {
   await withStoreSetPage(t, async (page, root) => {
     await card(page, "cc2").getByRole("button", { name: "生效", exact: true }).click();
-    await summary(page).getByText("5 个 Store 从 本地 · data/context_control/ 改到 本地 · data/cc2/").waitFor();
+    await summary(page).getByText("5 个存储从 本地 · data/context_control/ 改到 本地 · data/cc2/").waitFor();
     assert.match(await page.locator('[data-storeset-replace="context_control-local"]').innerText(), /context_control-local 将同时停用/);
     assert.equal(await page.locator('[data-storeset-replace="ab"]').count(), 0, "ab provides no Run storage and stays active");
     assert.deepEqual(await active(root), ["ab", "context_control-local"], "previews write nothing");
@@ -148,7 +148,7 @@ test("switching Run storage to a group that already holds Runs reads as one move
 test("StoreSet-provided Stores link to the set that provides them", { timeout: 60000 }, async t => {
   await withStoreSetPage(t, async page => {
     const row = page.locator('[data-provided-store="biz/a"]');
-    assert.match(await row.innerText(), /由 StoreSet ab 提供 · 只读/);
+    assert.match(await row.innerText(), /由存储集 ab 提供 · 只读/);
     await row.getByRole("button", { name: "ab", exact: true }).click();
     await page.waitForFunction(() => document.activeElement?.closest('[data-store-set="ab"]') !== null);
     assert.equal(await card(page, "ab").locator("details").getAttribute("open"), "", "the plan opens its members");
@@ -159,7 +159,7 @@ test("business Store edits on a StoreSet Project save after a revision conflict 
   await withStoreSetPage(t, async (page, root) => {
     const configPath = join(root, "config.json");
     page.once("dialog", dialog => dialog.accept());
-    await page.getByRole("button", { name: "删除 Store side", exact: true }).click();
+    await page.getByRole("button", { name: "删除存储 side", exact: true }).click();
     await page.getByRole("button", { name: "保存", exact: true }).click();
     await page.getByRole("button", { name: "确认保存", exact: true }).waitFor();
     const external = await readFile(configPath, "utf8") + "\n\n";
@@ -171,7 +171,7 @@ test("business Store edits on a StoreSet Project save after a revision conflict 
     assert.equal(await readFile(configPath, "utf8"), external, "the external write is kept");
     await page.getByRole("button", { name: "重新读取", exact: true }).click();
     page.once("dialog", dialog => dialog.accept());
-    await page.getByRole("button", { name: "删除 Store side", exact: true }).click();
+    await page.getByRole("button", { name: "删除存储 side", exact: true }).click();
     await page.getByRole("button", { name: "保存", exact: true }).click();
     await page.getByRole("button", { name: "确认保存", exact: true }).click();
     await page.getByRole("button", { name: "保存", exact: true }).waitFor();
