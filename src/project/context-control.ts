@@ -1,3 +1,4 @@
+import { locationIdOf } from "./store-sets/locations.js";
 import { graphBusinessStores } from "./graph-business-artifact.js";
 import { withContextControlAccess } from "./context-control-access.js";
 import { assertModelOperationStamp, readModelOperationStamp, withConsistentModelRead } from "./model-operation.js";
@@ -56,6 +57,13 @@ async function openContextControlSnapshot(root: string, legacyUpgrade: boolean):
   }
   if (coverage.state === "invalid")
     throw failure("CONTEXT_CONTROL_INCOMPLETE", `context_control must be provided completely by one active StoreSet: ${coverage.problems.map(p => `${p.storeId} ${p.problem}${p.source ? ` (${p.source})` : ""}`).join("; ")}; activate a complete StoreSet with memsphere data store-set activate`);
+  if (coverage.state === "complete") {
+    // The five current locations must be one registered group as a whole (L7); a hand-edited or partially moved layout is refused.
+    const bindings = resolveEffectiveBindings(config).bindings;
+    const locations = Object.fromEntries(await Promise.all(ENTITIES.map(async e => [storeId(e), await locationIdOf(root, bindings.get(storeId(e))!.binding)] as const)));
+    if (!(config.contextControlLocationHistory ?? []).some(group => ENTITIES.every(e => group.locations[storeId(e)] === locations[storeId(e)])))
+      throw failure("CONTEXT_CONTROL_LOCATION_UNREGISTERED", `context_control locations do not match any registered location group (${coverage.source}); restore the previous configuration, or deactivate and activate the StoreSet so the new group is checked and registered`);
+  }
   // One operation-local host reads the same model catalog for all five Stores.
   // It is discarded after opening, and the operation stamp fences the snapshot.
   const host = await createProjectModelHost({}, { root, ...config });

@@ -67,6 +67,17 @@ test("blocked legacy layouts are classified by recovery: configuration fixes ver
   }
 });
 
+test("after the upgrade, a context_control layout outside every registered group is refused on open", async t => {
+  const f = await legacyProject(t, (name, i) => legacyEntry(name, i));
+  await upgradeStoreBindings(f.root);
+  assert.ok(await openContextControl(f.root));
+  const config = await readConfig(f.root);
+  // Simulate a hand edit: same ledger and source, but the registered group no longer matches the current locations.
+  config.contextControlLocationHistory = [{ locations: Object.fromEntries(CC.map(name => [`context_control/${name}`, `fs:rel:elsewhere/${name}`])) }];
+  await writeConfig(f.root, config);
+  await assert.rejects(openContextControl(f.root), { code: "CONTEXT_CONTROL_LOCATION_UNREGISTERED" });
+});
+
 test("concurrent upgrades convert once and the later one leaves the result alone", async t => {
   const f = await legacyProject(t, (name, i) => legacyEntry(name, i));
   const results = await Promise.all([upgradeStoreBindings(f.root), upgradeStoreBindings(f.root)]);
