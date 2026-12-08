@@ -53,7 +53,8 @@ test("blocked legacy layouts are classified by recovery: configuration fixes ver
   for (const [variant, blocked] of [
     [(name: string, i: number) => name === "reviews" ? undefined : legacyEntry(name, i), { missing: ["context_control/reviews"] }],
     [(name: string, i: number) => legacyEntry(name, i, `custom/${name}`), { locationNotDefault: CC.map(name => `context_control/${name}`) }],
-    [(name: string, i: number) => ({ ...legacyEntry(name, i), model: "memsphere/context_control/run.json" }), { modelMismatch: others }]
+    [(name: string, i: number) => ({ ...legacyEntry(name, i), model: "memsphere/context_control/run.json" }), { modelMismatch: others }],
+    [(name: string, i: number) => ({ ...legacyEntry(name, i), factory: "memsphere/tos-json", config: { region: "r", endpoint: "e", bucket: "b", prefix: `cc/${name}/`, credentials: { source: "env", accessKeyIdEnv: "AK", accessKeySecretEnv: "SK" } } }), { otherFactory: CC.map(name => `context_control/${name}`) }]
   ] as const) {
     const f = await legacyProject(t, variant);
     const before = await readFile(join(f.root, "config.json"), "utf8");
@@ -64,6 +65,15 @@ test("blocked legacy layouts are classified by recovery: configuration fixes ver
     });
     assert.equal(await readFile(join(f.root, "config.json"), "utf8"), before, "configuration stays unchanged");
   }
+});
+
+test("concurrent upgrades convert once and the later one leaves the result alone", async t => {
+  const f = await legacyProject(t, (name, i) => legacyEntry(name, i));
+  const results = await Promise.all([upgradeStoreBindings(f.root), upgradeStoreBindings(f.root)]);
+  assert.deepEqual(results.map(r => r.status).sort(), ["unchanged", "upgraded"]);
+  const config = await readConfig(f.root);
+  assert.deepEqual(Object.keys(config.activeStoreSets), ["context_control-local"]);
+  CC.forEach((name, i) => assert.equal(config.storeBindings[`context_control/${name}`].generation, `0000000${i}-0000-4000-8000-000000000000`));
 });
 
 test("restoring a missing legacy entry is enough for the upgrade to succeed", async t => {

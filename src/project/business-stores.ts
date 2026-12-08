@@ -283,10 +283,10 @@ export async function removeBusinessStore(context: Context, root: string, id: st
   assertDataStoreWriteAllowed(state.project, id, "remove");
   const result: { operation: string; storeId: string; dataRetained: boolean; directory: string | undefined; dryRun?: boolean } = { operation: "data.store.remove", storeId: id, dataRetained: true, directory: state.directory };
   if (dryRun) return { ...result, dryRun: true };
-  const removed = state.project.dataStores?.[id];
+  const removed = state.project.dataStores?.[id], generation = state.project.storeBindings?.[id];
   await commitBindingChange(root, draft => {
-    // The reported directory must be the binding actually removed: refuse if it changed after the read.
-    if (!isDeepStrictEqual(draft.dataStores?.[id], removed)) throw serviceError("STORE_CHANGED", `Store ${id} changed while it was being removed; try again`, { storeId: id });
+    // The reported directory must be the binding actually removed: refuse if it changed (or was re-created) after the read.
+    if (!isDeepStrictEqual(draft.dataStores?.[id], removed) || !isDeepStrictEqual(draft.storeBindings?.[id], generation)) throw serviceError("STORE_CHANGED", `Store ${id} changed while it was being removed; try again`, { storeId: id });
     if (draft.dataStores) delete draft.dataStores[id];
   }, { writer: "data-store", validatePlacements: placementHook, signal: context.signal });
   return result;

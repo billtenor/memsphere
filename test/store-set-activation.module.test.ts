@@ -240,7 +240,23 @@ test("a config write that lands while an activation is being admitted is never o
       }
       return { runs: { status: "unknown", ids: [], reason: "fake" }, apps: { status: "known", ids: [] }, procedures: { status: "known", ids: [] } };
     } });
-    await executeStoreSet({}, p.root, request, preview.digest, deps).catch((error: { code?: string }) => assert.match(String(error.code), /STALE|CONFLICT/));
-    assert.ok((await p.read()).storeSets.other, "the concurrent write survives");
+    await assert.rejects(executeStoreSet({}, p.root, request, preview.digest, deps), { code: "CONFIRMATION_STALE" });
+    const config = await p.read();
+    assert.ok(config.storeSets.other, "the concurrent write survives");
+    assert.equal(config.activeStoreSets, undefined, "the stale activation did not take effect");
+  } finally { await p.done(); }
+});
+
+test("the same confirmed --replace switch submitted twice at once succeeds for both", async () => {
+  const p = await project({ storeSets: { a: ccSet("A"), b: ccSet("B") } });
+  try {
+    const deps = fakeDeps();
+    const a = (await previewStoreSet({}, p.root, { kind: "activate", storeSetId: "a" }, deps)).preview;
+    await executeStoreSet({}, p.root, { kind: "activate", storeSetId: "a" }, a.digest, deps);
+    const request = { kind: "activate" as const, storeSetId: "b", replace: ["a"] };
+    const b = (await previewStoreSet({}, p.root, request, deps)).preview;
+    const results = await Promise.all([executeStoreSet({}, p.root, request, b.digest, deps), executeStoreSet({}, p.root, request, b.digest, deps)]);
+    assert.deepEqual(results.map(r => r.replayed).sort(), [false, true]);
+    assert.deepEqual(Object.keys((await p.read()).activeStoreSets), ["b"]);
   } finally { await p.done(); }
 });

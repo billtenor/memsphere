@@ -63,7 +63,8 @@ export function createActivationDeps(appProject?: Pick<AppProject, "paths" | "me
         });
         impact.procedures = { status: result.status === "known" ? "incomplete" : result.status, ids: [...frozen].sort(), reason: result.reason ?? "historical flow Runs are not scanned" };
       } catch (error) {
-        impact.procedures = { status: "unknown", ids: [], reason: String((error as Error).message ?? error) };
+        // Keep the frozen targets already found in the Runs scan.
+        impact.procedures = { status: "unknown", ids: [...frozen].sort(), reason: String((error as Error).message ?? error) };
       }
       if (!appProject) impact.apps = { status: "unknown", ids: [], reason: "App state not available for this entry" };
       else try {

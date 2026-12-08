@@ -600,6 +600,13 @@ class SettingsApplication {
       : this.t("settings.ss.whereOne", "将存放到 {place}", { place: first });
   }
 
+  /** A parameter is a TOS credential only when the template uses it as the whole `config.credentials` value, never by its name. */
+  isCredentialParam(item: JsonObject | undefined, name: string): boolean {
+    const credentials = ((((item?.definition ?? {}) as JsonObject).template ?? {}) as JsonObject).config;
+    const value = credentials && typeof credentials === "object" ? (credentials as JsonObject).credentials : undefined;
+    return typeof value === "string" && value.trim() === `{{${name}}}`;
+  }
+
   storeSetDialogHtml(items: JsonObject[]): string {
     const panel = this.#storeSetPanel!;
     const preview = panel.preview;
@@ -628,10 +635,11 @@ class SettingsApplication {
       // Only a parameter that some members already set needs to say which members it fills.
       const scope = members.length < memberCount ? `<span class="ss-muted ss-scope">${escapeHtml(this.t("settings.ss.onlyFor", "仅用于 {ids}", { ids: members.join("、") }))}</span>` : "";
       const label = `<label for="storeset-param-${escapeAttr(name)}">${escapeHtml(title)}${scope}</label>`;
-      const input = /credential/i.test(name) && credentialIds.length
+      const credential = this.isCredentialParam(target, name);
+      const input = credential && credentialIds.length
         ? `<select id="storeset-param-${escapeAttr(name)}" class="settings-input" data-storeset-param="${escapeAttr(name)}"><option value="">${escapeHtml(this.t("settings.storeSetChooseCredential", "选择已保存的 TOS 凭据"))}</option>${credentialIds.map(id => { const encoded = JSON.stringify({ source: "settings", id }); return `<option value="${escapeAttr(encoded)}"${value === encoded ? " selected" : ""}>${escapeHtml(id)}</option>`; }).join("")}</select>`
         : `<input id="storeset-param-${escapeAttr(name)}" class="settings-input mono" data-storeset-param="${escapeAttr(name)}" value="${escapeAttr(value)}"${example ? ` placeholder="${escapeAttr(example)}"` : ""}>`;
-      const noSaved = /credential/i.test(name) && !credentialIds.length
+      const noSaved = credential && !credentialIds.length
         ? `<span class="ss-muted ss-scope">${escapeHtml(this.t("settings.ss.noSavedCredentials", "还没有已保存的 TOS 凭据，可先在“火山云配置”中添加；也可以填环境变量引用。"))}</span>` : "";
       return `<div class="settings-field">${label}${input}${noSaved}</div>`;
     }).join("");
@@ -710,11 +718,12 @@ class SettingsApplication {
       const inputs = [...root.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-storeset-param]")];
       panel.fields = Object.fromEntries(inputs.map(input => [input.dataset.storesetParam!, input.value]));
       const parameters: JsonObject = panel.params.trim() ? JSON.parse(panel.params) : {};
+      const target = ((this.#storeSets?.items ?? []) as JsonObject[]).find(item => item.id === panel.id);
       // Text inputs are sent exactly as typed; the credentials field (select or typed reference) is a JSON object. Other typed values go in the advanced JSON.
       for (const input of inputs) {
         const name = input.dataset.storesetParam!;
         if (!input.value.trim()) continue;
-        if (/credential/i.test(name)) { try { parameters[name] = JSON.parse(input.value); } catch { parameters[name] = input.value; } }
+        if (this.isCredentialParam(target, name)) { try { parameters[name] = JSON.parse(input.value); } catch { parameters[name] = input.value; } }
         else parameters[name] = input.value;
       }
       return { kind: "activate", storeSetId: panel.id, parameters, replace: panel.replace };

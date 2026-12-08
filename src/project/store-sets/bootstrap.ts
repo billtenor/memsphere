@@ -12,6 +12,8 @@ export const placementHook = async (root: string, project: ProjectConfigFile) =>
  * Used by `project create`, by `project upgrade` for zero-binding Projects, and by fixtures.
  * Records already present in the default directories are simply used.
  */
+export const alreadyMigrated = () => serviceError("STORE_SETS_ALREADY_MIGRATED", "Another upgrade already converted this Project");
+
 export async function activateDefaultContextControl(root: string, options: { writer: BindingWriter; signal?: AbortSignal }) {
   const { initializeContextControl } = await import("../context-control.js");
   await initializeContextControl(root);
@@ -22,6 +24,8 @@ export async function activateDefaultContextControl(root: string, options: { wri
     if (member.ok && member.binding.factory === "memsphere/filesystem-json") await mkdir(resolve(root, member.binding.config.directory), { recursive: true });
   }
   return commitBindingChange(root, draft => {
+    // A concurrent upgrade already converted this Project; never re-apply the default over later choices.
+    if (draft.storeSetsMigration === 1) throw alreadyMigrated();
     draft.activeStoreSets = { ...draft.activeStoreSets, [DEFAULT_CONTEXT_CONTROL_STORE_SET]: { vars: {} } };
   }, {
     writer: options.writer, setMigrationMarker: true, validatePlacements: placementHook, ...(options.signal ? { signal: options.signal } : {}),

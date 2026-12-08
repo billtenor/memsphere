@@ -28,8 +28,8 @@ const upgradeResult = z.object({
     system: z.object({ status: z.enum(["installed", "upgraded", "unchanged"]), created: count, updated: count, retained: count }).strict().optional()
   }).strict(),
   storeBindings: z.object({ status: phase, case: z.enum(["legacy-default", "zero-binding"]).optional(),
-    blocked: z.object({ missing: z.array(z.string()).optional(), modelMismatch: z.array(z.string()).optional(), locationNotDefault: z.array(z.string()).optional() }).strict().optional(),
-    recovery: z.enum(["fix_configuration_then_retry", "move_records_then_retry"]).optional() }).strict(),
+    blocked: z.object({ missing: z.array(z.string()).optional(), modelMismatch: z.array(z.string()).optional(), locationNotDefault: z.array(z.string()).optional(), otherFactory: z.array(z.string()).optional() }).strict().optional(),
+    recovery: z.enum(["fix_configuration_then_retry", "move_records_then_retry", "unsupported_backend"]).optional() }).strict(),
   memory: z.object({
     status: phase, created: count.optional(), updated: count.optional(), deleted: count.optional(),
     changeSet: z.object({
@@ -147,8 +147,8 @@ export async function projectUpgradeCommand(name?: string, options: { output?: "
       const blocked = (error as { details?: { blocked?: StoreBindingsBlocked } }).details?.blocked;
       if (blocked) result.storeBindings.blocked = blocked;
       // State what must happen before the retry: a configuration fix, or moving records into the default directories.
-      if (blocked) result.storeBindings.recovery = blocked.locationNotDefault ? "move_records_then_retry" : "fix_configuration_then_retry";
-      if (result.project) result.nextAction = cliCommand(["--project", result.project, "project", "upgrade", result.project]);
+      if (blocked) result.storeBindings.recovery = blocked.otherFactory ? "unsupported_backend" : blocked.locationNotDefault ? "move_records_then_retry" : "fix_configuration_then_retry";
+      if (result.project && !blocked?.otherFactory) result.nextAction = cliCommand(["--project", result.project, "project", "upgrade", result.project]);
     }
     if (stage === "memory" || stage === "validation") result.memory.status = "failed";
     if (stage === "validation") result.validation = "failed";

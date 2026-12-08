@@ -172,14 +172,27 @@ type DirectoryIdentity = { path: string; canonical: string; dev: number; ino: nu
 /** Execute a StoreSet request: admission before side effects, then a single locked commit. */
 export async function executeStoreSet(context: Context, root: string, request: StoreSetRequest, confirm: string | undefined, deps: ActivationDeps, validatePlacements?: (root: string, project: ProjectConfigFile) => Promise<void>) {
   const request_ = normalizedRequest(request);
-  const replay = replayOf(projectConfigSchema.parse(JSON.parse(await readFile(join(root, "config.json"), "utf8"))), confirm, request_);
+  const readProject = async () => projectConfigSchema.parse(JSON.parse(await readFile(join(root, "config.json"), "utf8")));
+  const replay = replayOf(await readProject(), confirm, request_);
   if (replay) return replay;
   // Candidate, side effects and CAS all derive from the single baseline the preview read.
-  const { preview, built, planned } = await previewStoreSet(context, root, request, deps, validatePlacements);
+  let previewed: Awaited<ReturnType<typeof previewStoreSet>>;
+  try { previewed = await previewStoreSet(context, root, request, deps, validatePlacements); }
+  catch (error) {
+    // An identical request may have committed after the replay check (e.g. its --replace target is now inactive).
+    const replayed = replayOf(await readProject(), confirm, request_);
+    if (replayed) return replayed;
+    throw error;
+  }
+  const { preview, built, planned } = previewed;
   if (preview.noChange) return { replayed: false, noChange: true, preview };
   if (preview.needsConfirmation) {
     if (!confirm) throw serviceError("CONFIRMATION_REQUIRED", "Preview with --dry-run and confirm with --confirm <digest>", { preview });
-    if (confirm !== preview.digest) throw serviceError("CONFIRMATION_STALE", "The preview is stale; review the new preview and confirm again", { preview });
+    if (confirm !== preview.digest) {
+      const replayed = replayOf(await readProject(), confirm, request_);
+      if (replayed) return replayed;
+      throw serviceError("CONFIRMATION_STALE", "The preview is stale; review the new preview and confirm again", { preview });
+    }
   }
   // Side effects: preflight and create local directories for bindings that are new or re-bound.
   // context_control members are only configuration: their existing data is used as-is, never scanned.
