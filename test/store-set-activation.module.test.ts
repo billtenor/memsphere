@@ -154,7 +154,7 @@ test("builtin context_control-tos replaces local and renders every member under 
       assert.equal(item.source, "storeSet:context_control-tos");
       assert.deepEqual(item.binding.config, { region: "cn-beijing", endpoint: "tos-cn-beijing.volces.com", bucket: "team-bucket", prefix: `cc/${name}/`, credentials: tosParameters.credentials });
     }
-    assert.ok(deps.preflights.includes("context_control/runs"), "each TOS member is preflighted before the switch");
+    assert.deepEqual(deps.preflights, [], "context_control members are configuration only; their existing data is never scanned");
   } finally { await p.done(); }
 });
 
@@ -221,5 +221,26 @@ test("one StoreSet can mix local and TOS members and activates both in a single 
     assert.match(bindings["biz/remote"], /^tos:r\/team-bucket\/biz\/remote\//);
     assert.equal(config.storeBindings["biz/local"].source, "storeSet:mixed");
     assert.equal(config.storeBindings["biz/remote"].source, "storeSet:mixed");
+    assert.deepEqual(deps.preflights.sort(), ["biz/local", "biz/remote"], "business members keep their compatibility preflight");
+  } finally { await p.done(); }
+});
+
+test("a config write that lands while an activation is being admitted is never overwritten", async () => {
+  const p = await project({ storeSets: { a: ccSet("A") } });
+  try {
+    const request = { kind: "activate" as const, storeSetId: "a" };
+    const { preview } = await previewStoreSet({}, p.root, request, fakeDeps());
+    let raced = false;
+    const deps = fakeDeps({ runtimeImpact: async (_c, root) => {
+      if (!raced) {
+        raced = true;
+        const config = JSON.parse(await readFile(join(root, "config.json"), "utf8"));
+        config.storeSets.other = ccSet("O");
+        await writeFile(join(root, "config.json"), JSON.stringify(config));
+      }
+      return { runs: { status: "unknown", ids: [], reason: "fake" }, apps: { status: "known", ids: [] }, procedures: { status: "known", ids: [] } };
+    } });
+    await executeStoreSet({}, p.root, request, preview.digest, deps).catch((error: { code?: string }) => assert.match(String(error.code), /STALE|CONFLICT/));
+    assert.ok((await p.read()).storeSets.other, "the concurrent write survives");
   } finally { await p.done(); }
 });

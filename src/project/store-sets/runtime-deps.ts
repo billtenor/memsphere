@@ -39,17 +39,22 @@ export function createActivationDeps(appProject?: Pick<AppProject, "paths" | "me
     async runtimeImpact(context, root, _project: ProjectConfigFile, affected): Promise<RuntimeImpact> {
       const impact: RuntimeImpact = { runs: { status: "known", ids: [] }, apps: { status: "known", ids: [] }, procedures: { status: "known", ids: [] } };
       const touchesContext = affected.some(isReservedContextControlId);
-      const running = new Set<string>();
+      const running = new Set<string>(), frozen = new Set<string>();
       try {
         const runs = (await openBusinessStore(context, root, "context_control/runs")).store as ValueStore;
-        const result = await scan(context, runs, (id, value) => { if ((value as { status?: string })?.status === "running") running.add(id); });
+        const result = await scan(context, runs, (id, value) => {
+          const run = value as { status?: string; businessTargets?: Record<string, { storeId?: string }> };
+          if (run?.status !== "running") return;
+          running.add(id);
+          // graph Runs freeze their artifact.store targets at start, before any artifact exists.
+          if (Object.values(run.businessTargets ?? {}).some(target => target?.storeId && affected.includes(target.storeId))) frozen.add(id);
+        });
         impact.runs = { status: result.status, ids: touchesContext ? [...running].sort() : [], ...(result.reason ? { reason: result.reason } : {}) };
       } catch (error) {
         impact.runs = { status: "unknown", ids: [], reason: String((error as Error).message ?? error) };
       }
       try {
         const artifacts = (await openBusinessStore(context, root, "context_control/artifacts")).store as ValueStore;
-        const frozen = new Set<string>();
         const result = await scan(context, artifacts, (_id, value) => {
           const artifact = value as { runId?: string; stepId?: string; business?: { destination?: { storeId?: string } } };
           const storeId = artifact?.business?.destination?.storeId;

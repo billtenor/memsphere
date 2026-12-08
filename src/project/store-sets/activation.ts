@@ -6,7 +6,7 @@ import type { Context } from "../../data/api/context.js";
 import { projectConfigSchema, type BusinessStoreBinding, type ProjectConfigFile, type StoreSetDefinition } from "../model.js";
 import { canonicalPath } from "../model-storage-paths.js";
 import {
-  CONTEXT_CONTROL_STORE_IDS, canonicalJson, isBuiltinStoreSet, renderStoreSet, serviceError, sha256, storeSetDefinition, validateStoreSetDefinition
+  CONTEXT_CONTROL_STORE_IDS, canonicalJson, isBuiltinStoreSet, isReservedContextControlId, renderStoreSet, serviceError, sha256, storeSetDefinition, validateStoreSetDefinition
 } from "./definitions.js";
 import { contextControlCoverage, resolveEffectiveBindings, type BindingSource, type EffectiveBinding } from "./effective.js";
 import { commitBindingChange, configRevision, planBindingChange } from "./ledger.js";
@@ -171,18 +171,18 @@ type DirectoryIdentity = { path: string; canonical: string; dev: number; ino: nu
 
 /** Execute a StoreSet request: admission before side effects, then a single locked commit. */
 export async function executeStoreSet(context: Context, root: string, request: StoreSetRequest, confirm: string | undefined, deps: ActivationDeps, validatePlacements?: (root: string, project: ProjectConfigFile) => Promise<void>) {
-  const current = projectConfigSchema.parse(JSON.parse(await readFile(join(root, "config.json"), "utf8")));
   const request_ = normalizedRequest(request);
-  const replay = replayOf(current, confirm, request_);
+  const replay = replayOf(projectConfigSchema.parse(JSON.parse(await readFile(join(root, "config.json"), "utf8"))), confirm, request_);
   if (replay) return replay;
-  const { preview, planned } = await previewStoreSet(context, root, request, deps, validatePlacements);
+  // Candidate, side effects and CAS all derive from the single baseline the preview read.
+  const { preview, built, planned } = await previewStoreSet(context, root, request, deps, validatePlacements);
   if (preview.noChange) return { replayed: false, noChange: true, preview };
   if (preview.needsConfirmation) {
     if (!confirm) throw serviceError("CONFIRMATION_REQUIRED", "Preview with --dry-run and confirm with --confirm <digest>", { preview });
     if (confirm !== preview.digest) throw serviceError("CONFIRMATION_STALE", "The preview is stale; review the new preview and confirm again", { preview });
   }
   // Side effects: preflight and create local directories for bindings that are new or re-bound.
-  const project = current;
+  // context_control members are only configuration: their existing data is used as-is, never scanned.
   const after = resolveEffectiveBindings(planned.config).bindings;
   const identities: DirectoryIdentity[] = [];
   const credentials = new Map<string, string>();
@@ -192,17 +192,16 @@ export async function executeStoreSet(context: Context, root: string, request: S
     const binding = item.binding;
     if (binding.factory === "memsphere/tos" || binding.factory === "memsphere/tos-json") {
       if (binding.config.credentials.source === "settings") credentials.set(binding.config.credentials.id, await deps.credentialRevision(binding.config.credentials.id));
-      await deps.preflight(context, root, change.storeId, binding);
+      if (!isReservedContextControlId(change.storeId)) await deps.preflight(context, root, change.storeId, binding);
       continue;
     }
     const directory = resolve(root, binding.config.directory);
-    await deps.preflight(context, root, change.storeId, binding, directory);
+    if (!isReservedContextControlId(change.storeId)) await deps.preflight(context, root, change.storeId, binding, directory);
     await mkdir(directory, { recursive: true });
     const info = await stat(directory);
     identities.push({ path: directory, canonical: await canonicalPath(directory), dev: info.dev, ino: info.ino });
   }
   const receipt = { operation: `store-set.${request.kind}`, storeSetId: request.storeSetId, changes: preview.changes, deactivated: preview.deactivated, warnings: preview.runtime };
-  const built = buildCandidate(project, request);
   const result = await commitBindingChange(root, () => built.candidate, {
     writer: "store-set", authorizedSources: built.authorized, signal: context.signal,
     expectedRevision: preview.baselineRevision,
