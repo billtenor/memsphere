@@ -589,7 +589,8 @@ class SettingsApplication {
     const members = (target?.members ?? []) as JsonObject[];
     if (!target || !members.length) return "";
     const values: JsonObject = {};
-    for (const [name, raw] of Object.entries(fields)) if (raw.trim()) { try { values[name] = JSON.parse(raw); } catch { values[name] = raw; } }
+    // Plain inputs are text as typed; credentials do not appear in the location text.
+    for (const [name, raw] of Object.entries(fields)) if (raw.trim()) values[name] = raw;
     const first = this.storeSetMemberPattern(target, String(members[0].storeId), values);
     return members.length > 1
       ? this.t("settings.ss.whereMany", "将存放到 {place} 等 {count} 个 Store", { place: first, count: members.length })
@@ -703,11 +704,13 @@ class SettingsApplication {
     const root = this.detailRoot();
     if (panel.kind === "activate") {
       panel.params = root.querySelector<HTMLTextAreaElement>("#storeset-params")?.value ?? panel.params;
-      panel.fields = Object.fromEntries([...root.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-storeset-param]")].map(input => [input.dataset.storesetParam!, input.value]));
+      const inputs = [...root.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-storeset-param]")];
+      panel.fields = Object.fromEntries(inputs.map(input => [input.dataset.storesetParam!, input.value]));
       const parameters: JsonObject = panel.params.trim() ? JSON.parse(panel.params) : {};
-      for (const [name, raw] of Object.entries(panel.fields)) {
-        if (!raw.trim()) continue;
-        try { parameters[name] = JSON.parse(raw); } catch { parameters[name] = raw; }
+      // A text input is sent exactly as typed; only the credential select carries a JSON reference. Typed values go in the advanced JSON.
+      for (const input of inputs) {
+        if (!input.value.trim()) continue;
+        parameters[input.dataset.storesetParam!] = input instanceof HTMLSelectElement ? JSON.parse(input.value) : input.value;
       }
       return { kind: "activate", storeSetId: panel.id, parameters, replace: panel.replace };
     }
