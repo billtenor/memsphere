@@ -159,6 +159,7 @@ export const enViewMessages = {
   "settings.storeSetNoMembers": "No members.",
   "settings.storeSetRemoveConfirm": "Remove StoreSet {id}? Only the definition is removed; no data is deleted.",
   "settings.storeSetDone": "StoreSet updated.",
+  "settings.storeSetUnconfirmed": "The StoreSet change was written but could not be read back; refresh this page to check what is active, and do not submit it again.",
   "settings.storeSetStale": "The configuration changed; the preview was refreshed. Confirm again.",
   "settings.tosNoCredentials": "No saved credentials",
   "settings.tosCredential.id": "Credential name",

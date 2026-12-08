@@ -792,9 +792,12 @@ class SettingsApplication {
       if (name === "storeset-preview") panel.preview = await this.storeSetCall("preview", { request });
       else if (name === "storeset-confirm") {
         const confirm = panel.preview?.digest as string | undefined;
-        await this.storeSetCall("execute", { request, ...(confirm ? { confirm } : {}) });
+        const result = await this.storeSetCall("execute", { request, ...(confirm ? { confirm } : {}) });
         this.#storeSetPanel = null; this.#storeSets = null;
-        this.state.notice = this.t("settings.storeSetDone", "StoreSet 已更新。");
+        // The write went through but could not be read back: say so, so the user checks the list instead of retrying blindly.
+        this.state.notice = result?.durability === "unconfirmed"
+          ? this.t("settings.storeSetUnconfirmed", "存储集已写入，但未能读回确认；请刷新本页核对当前生效情况，不要重复提交。")
+          : this.t("settings.storeSetDone", "StoreSet 已更新。");
       }
     } catch (error) {
       const code = (error as { code?: string }).code;

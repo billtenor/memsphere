@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { businessFixture } from "./helpers/business-data.js";
@@ -171,4 +172,20 @@ test("summary reads and Run opens refuse a context_control layout outside every 
   await writeFile(join(f.root, "config.json"), JSON.stringify(config));
   await assert.rejects(read(), { code: "STORE_BINDING_LEDGER_INVALID" });
   await assert.rejects(openContextControl(f.root), { code: "STORE_BINDING_LEDGER_INVALID" });
+});
+
+test("an open ContextControl refreshes after model maintenance on the same Stores but refuses to follow a switch", async t => {
+  const f = await businessFixture(t, {}), service = (await openNewContextControl(f.root));
+  const before = await service.start("before maintenance");
+  // A finished model maintenance leaves a new committed journal: that is what moves the model-operation stamp.
+  const maintain = async () => { await mkdir(join(f.root, ".runtime"), { recursive: true }); await writeFile(join(f.root, ".runtime/model-operation.json"), JSON.stringify({ version: 1, operationId: randomUUID(), root: f.root, kind: "test", phase: "committed", changes: [], createdDirectories: [] })); };
+  await maintain();
+  assert.equal((await service.start("same group after maintenance")).name, "same group after maintenance");
+  for (const name of ["runs", "steps", "artifacts", "externals", "reviews"]) await mkdir(join(f.root, "data/third", name), { recursive: true });
+  await switchContextControl(f.root, "third", rebound("third"));
+  await maintain();
+  await assert.rejects(service.start("rerouted"), { code: "STORE_CHANGED" });
+  const fresh = (await openContextControl(f.root))!;
+  assert.deepEqual((await fresh.stores.run.list({}, {})).items, [], "nothing was written to the new group");
+  assert.ok(await service.stores.run.get({}, before.id), "the old group keeps its records");
 });

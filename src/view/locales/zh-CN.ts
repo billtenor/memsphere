@@ -138,6 +138,7 @@ export const zhCNViewMessages = {
   "settings.storeSetNoMembers": "没有成员。",
   "settings.storeSetRemoveConfirm": "删除存储集 {id}？只删除定义，不删除任何数据。",
   "settings.storeSetDone": "存储集已更新。",
+  "settings.storeSetUnconfirmed": "存储集已写入，但未能读回确认；请刷新本页核对当前生效情况，不要重复提交。",
   "settings.storeSetStale": "配置已变化，已刷新预览，请重新确认。",
   "settings.tosNoCredentials": "尚未保存凭据",
   "settings.tosCredential.id": "凭据名称",
