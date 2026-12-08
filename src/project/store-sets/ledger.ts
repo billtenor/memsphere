@@ -105,7 +105,7 @@ export async function planBindingChange(root: string, current: ProjectConfigFile
 
 async function checkContextControl(root: string, before: ReturnType<typeof resolveEffectiveBindings>, after: ReturnType<typeof resolveEffectiveBindings>, candidate: ProjectConfigFile, migrated: boolean) {
   const coverage = contextControlCoverage(after);
-  if (coverage.state === "invalid") throw serviceError("CONTEXT_CONTROL_INCOMPLETE", "context_control must be uncovered or provided completely by one StoreSet", { problems: coverage.problems });
+  if (coverage.state === "invalid") throw serviceError("CONTEXT_CONTROL_INCOMPLETE", "context_control must be uncovered or provided completely by one StoreSet, each member being the value Store of its own memsphere/context_control model", { problems: coverage.problems });
   if (coverage.state === "legacy") {
     if (migrated) throw serviceError("SYSTEM_STORE_FORBIDDEN", "Reserved context_control Stores cannot come from dataStores");
     return;

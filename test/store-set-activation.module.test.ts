@@ -261,22 +261,48 @@ test("the same confirmed --replace switch submitted twice at once succeeds for b
   } finally { await p.done(); }
 });
 
-test("an active business StoreSet emptied by update can still be deactivated and removed", async () => {
+test("an emptied active StoreSet still needs a confirmed deactivation or replacement, and can then be removed", async () => {
   const biz = { template: { factory: "memsphere/filesystem-json", model: "record.json", config: { directory: "data/{{name}}" } }, members: { "biz/one": { name: "one" } } };
-  const p = await project({ storeSets: { biz } });
+  const other = { template: { factory: "memsphere/filesystem-json", model: "record.json", config: { directory: "data/{{name}}" } }, members: { "biz/two": { name: "two" } } };
+  const p = await project({ storeSets: { biz, other } });
   try {
     const deps = fakeDeps();
-    const run = async (request: Parameters<typeof executeStoreSet>[2]) => {
+    const confirmed = async (request: Parameters<typeof executeStoreSet>[2]) => {
       const { preview } = await previewStoreSet({}, p.root, request, deps);
-      return executeStoreSet({}, p.root, request, preview.needsConfirmation ? preview.digest : undefined, deps);
+      return { preview, result: await executeStoreSet({}, p.root, request, preview.digest, deps) };
     };
-    await run({ kind: "activate", storeSetId: "biz" });
-    await run({ kind: "update", storeSetId: "biz", definition: { ...biz, members: {} } });
-    assert.deepEqual(Object.keys((await p.read()).activeStoreSets), ["biz"]);
-    const deactivated = await run({ kind: "deactivate", storeSetId: "biz" });
-    assert.notEqual((deactivated as { noChange?: boolean }).noChange, true);
-    assert.equal(Object.hasOwn((await p.read()).activeStoreSets ?? {}, "biz"), false);
-    await run({ kind: "remove", storeSetId: "biz" });
+    await confirmed({ kind: "activate", storeSetId: "biz" });
+    await confirmed({ kind: "activate", storeSetId: "other" });
+    await confirmed({ kind: "update", storeSetId: "biz", definition: { ...biz, members: {} } });
+    // Deactivating the emptied StoreSet is a real change: no digest, no write.
+    await assert.rejects(executeStoreSet({}, p.root, { kind: "deactivate", storeSetId: "biz" }, undefined, deps), { code: "CONFIRMATION_REQUIRED" });
+    assert.ok(Object.hasOwn((await p.read()).activeStoreSets, "biz"));
+    // Re-activating the other StoreSet with --replace of the emptied one is not "no change".
+    const replace = { kind: "activate" as const, storeSetId: "other", replace: ["biz"] };
+    const { preview, result } = await confirmed(replace);
+    assert.equal(preview.noChange, false);
+    assert.equal(preview.needsConfirmation, true);
+    assert.equal(result.replayed, false);
+    assert.deepEqual(Object.keys((await p.read()).activeStoreSets), ["other"]);
+    assert.equal((await executeStoreSet({}, p.root, replace, preview.digest, deps)).replayed, true, "the confirmed replacement replays");
+    await confirmed({ kind: "remove", storeSetId: "biz" });
     assert.equal(Object.hasOwn((await p.read()).storeSets ?? {}, "biz"), false);
+  } finally { await p.done(); }
+});
+
+test("a StoreSet whose context_control members have the wrong kind or model is refused before anything is written", async () => {
+  const wrong = { template: { factory: "memsphere/filesystem-json", model: "record.json", config: { directory: "W/{{name}}" } }, members: Object.fromEntries(CC.map(n => [`context_control/${n}`, { name: n }])) };
+  const p = await project({ storeSets: { a: ccSet("A"), wrong } });
+  try {
+    const deps = fakeDeps();
+    const a = (await previewStoreSet({}, p.root, { kind: "activate", storeSetId: "a" }, deps)).preview;
+    await executeStoreSet({}, p.root, { kind: "activate", storeSetId: "a" }, a.digest, deps);
+    const before = await readFile(join(p.root, "config.json"), "utf8");
+    await assert.rejects(previewStoreSet({}, p.root, { kind: "activate", storeSetId: "wrong", replace: ["a"] }, deps), (error: { code: string; details?: { problems?: Array<{ problem: string }> } }) => {
+      assert.equal(error.code, "CONTEXT_CONTROL_INCOMPLETE");
+      assert.ok(error.details?.problems?.every(problem => problem.problem === "wrong_shape"));
+      return true;
+    });
+    assert.equal(await readFile(join(p.root, "config.json"), "utf8"), before, "the current StoreSet stays active");
   } finally { await p.done(); }
 });

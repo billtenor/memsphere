@@ -152,10 +152,16 @@ export async function previewStoreSet(context: Context, root: string, request: S
   // Runtime impacts stay warnings, but a change in them (e.g. another running Run) makes the confirmation stale.
   const runtimeFacts = Object.fromEntries((["runs", "apps", "procedures"] as const).map(key => [key, { status: runtime[key].status, ids: [...runtime[key].ids].sort() }]));
   const digest = sha256({ request: request_, baselineRevision, changes, deactivated: built.deactivated, runtime: runtimeFacts });
+  // Active-state changes count even when no binding moves (e.g. a StoreSet whose members are all gone):
+  // activation and deactivation are previewed and confirmed whenever they change activeStoreSets.
+  const activeChanges = !isDeepStrictEqual(project.activeStoreSets ?? {}, built.candidate.activeStoreSets ?? {});
+  const activationKind = request.kind === "activate" || request.kind === "deactivate";
+  // A re-activation whose parameters render the same bindings changes nothing the user can see.
+  const sameActivation = request.kind === "activate" && !changes.length && !built.deactivated.length && Object.hasOwn(project.activeStoreSets ?? {}, request.storeSetId);
+  const noChange = built.noChange || sameActivation || (activationKind && !changes.length && !activeChanges);
   const preview: StoreSetPreview = {
-    request: request_, baselineRevision, needsConfirmation: built.confirmable && changes.length > 0,
-    // Deactivation always clears the active marker, even for a StoreSet whose members are all gone.
-    noChange: built.noChange || (!changes.length && request.kind === "activate"),
+    request: request_, baselineRevision, needsConfirmation: built.confirmable && !noChange && (changes.length > 0 || (activationKind && activeChanges)),
+    noChange,
     changes, deactivated: built.deactivated, runtime, digest
   };
   return { preview, project, built, planned };

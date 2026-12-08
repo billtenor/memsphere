@@ -80,7 +80,11 @@ export type ContextControlCoverage =
   | { state: "none" }
   | { state: "legacy" }
   | { state: "complete"; source: BindingSource }
-  | { state: "invalid"; problems: Array<{ storeId: string; problem: "missing" | "split_source"; source?: BindingSource }> };
+  | { state: "invalid"; problems: Array<{ storeId: string; problem: "missing" | "split_source" | "wrong_shape"; source?: BindingSource }> };
+
+/** Each reserved Store must be the value Store of its own context_control model. */
+const contextControlShapeOk = (id: string, binding: BusinessStoreBinding) =>
+  binding.kind === "value" && binding.model === `memsphere/context_control/${id.slice("context_control/".length).replace(/s$/, "")}.json`;
 
 /** context_control must be either uncovered or completely provided by one StoreSet. */
 export function contextControlCoverage(effective: EffectiveBindings): ContextControlCoverage {
@@ -88,13 +92,15 @@ export function contextControlCoverage(effective: EffectiveBindings): ContextCon
   if (present.every(item => !item)) return { state: "none" };
   if (present.some(item => item?.source === "dataStores")) return { state: "legacy" };
   const sources = new Set(present.filter(Boolean).map(item => item!.source));
-  if (present.every(Boolean) && sources.size === 1) return { state: "complete", source: [...sources][0] };
+  const misshaped = CONTEXT_CONTROL_STORE_IDS.filter(id => { const item = effective.bindings.get(id); return item && !contextControlShapeOk(id, item.binding); });
+  if (present.every(Boolean) && sources.size === 1 && !misshaped.length) return { state: "complete", source: [...sources][0] };
   const majority = [...sources][0];
   return {
     state: "invalid",
-    problems: CONTEXT_CONTROL_STORE_IDS.flatMap((id): Array<{ storeId: string; problem: "missing" | "split_source"; source?: BindingSource }> => {
+    problems: CONTEXT_CONTROL_STORE_IDS.flatMap((id): Array<{ storeId: string; problem: "missing" | "split_source" | "wrong_shape"; source?: BindingSource }> => {
       const item = effective.bindings.get(id);
       if (!item) return [{ storeId: id, problem: "missing" }];
+      if (misshaped.includes(id)) return [{ storeId: id, problem: "wrong_shape", source: item.source }];
       return sources.size > 1 && item.source !== majority ? [{ storeId: id, problem: "split_source", source: item.source }] : [];
     })
   };
