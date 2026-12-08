@@ -489,12 +489,13 @@ class SettingsApplication {
   private storeSetRowHtml(item: JsonObject, contextControl: boolean): string {
     const id = String(item.id), key = escapeAttr(encodeURIComponent(id)), active = Boolean(item.active);
     const members = (item.members ?? []) as JsonObject[];
-    const badges = `${active ? `<span class="pill done">${escapeHtml(contextControl ? this.t("settings.ss.current", "当前使用") : this.t("settings.storeSetActive", "生效中"))}</span>` : ""}${item.builtin ? `<span class="pill">${escapeHtml(this.t("settings.ss.builtin", "预置"))}</span>` : ""}`;
+    const badges = `${active ? `<span class="pill done">${escapeHtml(contextControl ? this.t("settings.ss.current", "当前使用") : this.t("settings.storeSetActive", "生效中"))}</span>` : ""}${item.builtin ? `<span class="pill" title="${escapeAttr(this.t("settings.ss.builtinHint", "系统预置的方案不能修改或删除；需要调整时请复制一份再改。"))}">${escapeHtml(this.t("settings.ss.builtin", "预置 · 只读"))}</span>` : ""}`;
     const provides = contextControl ? "" : `<span class="ss-provides">${escapeHtml(this.t("settings.ss.provides", "提供 {ids}", { ids: members.map(member => String(member.storeId)).join("、") }))}</span>`;
     const primary = active
       ? (contextControl ? "" : `<button class="btn" data-action="storeset-open:deactivate:${key}">${escapeHtml(this.t("settings.storeSetDeactivate", "停用"))}</button>`)
       : `<button class="btn${contextControl ? " primary" : ""}" data-action="storeset-open:activate:${key}">${escapeHtml(contextControl ? this.t("settings.ss.switchTo", "切换到此方案") : this.t("settings.storeSetActivate", "生效"))}</button>`;
-    const manage = item.builtin ? "" : `<button class="btn" data-action="storeset-open:update:${key}">${escapeHtml(this.t("common.edit", "编辑"))}</button>${active ? "" : `<button class="btn" data-action="storeset-remove:${key}">${escapeHtml(this.t("common.delete", "删除"))}</button>`}`;
+    const copy = `<button class="btn" data-action="storeset-open:copy:${key}">${escapeHtml(this.t("settings.ss.copy", "复制"))}</button>`;
+    const manage = item.builtin ? copy : `<button class="btn" data-action="storeset-open:update:${key}">${escapeHtml(this.t("common.edit", "编辑"))}</button>${copy}${active ? "" : `<button class="btn" data-action="storeset-remove:${key}">${escapeHtml(this.t("common.delete", "删除"))}</button>`}`;
     const stopActive = active && contextControl ? `<p class="ss-muted">${escapeHtml(this.t("settings.ss.deactivateHint", "停用后将无法新建 Run，直到另一个方案生效。"))} <button class="btn" data-action="storeset-open:deactivate:${key}">${escapeHtml(this.t("settings.storeSetDeactivate", "停用"))}</button></p>` : "";
     return `<li class="ss-row${active ? " active" : ""}" data-store-set="${escapeAttr(id)}">
       ${contextControl ? `<span class="ss-radio" aria-hidden="true"></span>` : ""}
@@ -513,8 +514,8 @@ class SettingsApplication {
     const runPlans = items.filter(isContextControl), otherPlans = items.filter(item => !isContextControl(item));
     const noRunPlan = !runPlans.some(item => item.active);
     return `<section class="settings-section ss-section"><div class="settings-section-head"><div><h3>${escapeHtml(this.t("settings.ss.title", "存储方案（StoreSet）"))}</h3><p class="settings-help">${escapeHtml(this.t("settings.ss.help", "方案是一组 Store 的配置模板。切换方案只改变存储位置，数据不会迁移，原位置的数据切回后仍可见。"))}</p></div><button class="btn" data-action="storeset-open:create:">${escapeHtml(this.t("settings.ss.new", "新建方案"))}</button></div>
-      <h4>${escapeHtml(this.t("settings.ss.runPlans", "Run 存储"))}</h4><p class="settings-help">${escapeHtml(this.t("settings.ss.runPlansHelp", "Run 的 5 个存储由其中一个方案整体提供。"))}</p>
-      ${noRunPlan ? `<p class="ss-warning" role="status">${escapeHtml(this.t("settings.ss.noRunPlan", "当前没有生效的 Run 存储方案，新建 Run 会失败。请选择一个方案。"))}</p>` : ""}
+      <h4>${escapeHtml(this.t("settings.ss.runPlans", "context_control 存储"))}</h4><p class="settings-help">${escapeHtml(this.t("settings.ss.runPlansHelp", "Run、步骤、产物、外部资料和评审这 5 个存储，由其中一个方案整体提供。"))}</p>
+      ${noRunPlan ? `<p class="ss-warning" role="status">${escapeHtml(this.t("settings.ss.noRunPlan", "当前没有生效的 context_control 存储方案，新建 Run 会失败。请选择一个方案。"))}</p>` : ""}
       <ul class="ss-list ss-radio-list">${runPlans.map(item => this.storeSetRowHtml(item, true)).join("")}</ul>
       ${otherPlans.length ? `<h4>${escapeHtml(this.t("settings.ss.otherPlans", "业务 Store 方案"))}</h4><ul class="ss-list">${otherPlans.map(item => this.storeSetRowHtml(item, false)).join("")}</ul>` : ""}
       ${this.#storeSetPanel ? this.storeSetDialogHtml(items) : ""}</section>`;
@@ -576,7 +577,7 @@ class SettingsApplication {
     const target = items.find(item => item.id === panel.id);
     const runPlan = Boolean(target && ((target.members ?? []) as JsonObject[]).some(member => String(member.storeId).startsWith("context_control/")));
     const titles: Record<string, string> = {
-      activate: runPlan ? this.t("settings.ss.titleSwitch", "切换 Run 存储到 {id}", { id: panel.id }) : this.t("settings.ss.titleActivate", "生效方案 {id}", { id: panel.id }),
+      activate: runPlan ? this.t("settings.ss.titleSwitch", "切换 context_control 存储到 {id}", { id: panel.id }) : this.t("settings.ss.titleActivate", "生效方案 {id}", { id: panel.id }),
       deactivate: this.t("settings.ss.titleDeactivate", "停用方案 {id}", { id: panel.id }),
       create: this.t("settings.ss.titleCreate", "新建方案"),
       update: this.t("settings.ss.titleUpdate", "编辑方案 {id}", { id: panel.id })
@@ -691,6 +692,16 @@ class SettingsApplication {
 
   async storeSetAction(name: string): Promise<void> {
     const panel = this.#storeSetPanel;
+    if (name.startsWith("storeset-open:copy:")) {
+      // Copying is how a builtin is customized and how a removed plan is brought back.
+      const id = decodeURIComponent(name.slice("storeset-open:copy:".length));
+      const item = ((this.#storeSets?.items ?? []) as JsonObject[]).find(entry => entry.id === id);
+      const taken = new Set(((this.#storeSets?.items ?? []) as JsonObject[]).map(entry => String(entry.id)));
+      let copyId = `${id}-copy`; for (let n = 2; taken.has(copyId); n++) copyId = `${id}-copy-${n}`;
+      this.#storeSetPanel = { id: copyId, kind: "create", params: "{}", replace: [], definition: JSON.stringify(item?.definition ?? {}, null, 2) };
+      this.render();
+      return;
+    }
     if (name.startsWith("storeset-open:")) {
       const [, kind, encoded] = name.split(":");
       const id = decodeURIComponent(encoded ?? "");

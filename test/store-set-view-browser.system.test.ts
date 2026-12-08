@@ -176,3 +176,16 @@ test("business Store edits on a StoreSet Project save after a revision conflict 
     assert.equal(saved.storeBindings?.["biz/a"]?.source, "storeSet:ab", "StoreSet bindings are kept");
   });
 });
+
+test("copying a read-only builtin opens a prefilled new plan that can be saved", { timeout: 60000 }, async t => {
+  await withStoreSetPage(t, async (page, root) => {
+    const local = card(page, "context_control-local");
+    assert.equal(await local.getByRole("button", { name: "编辑", exact: true }).count(), 0, "builtins are read-only");
+    await local.getByRole("button", { name: "复制", exact: true }).click();
+    assert.equal(await page.locator("#storeset-id").inputValue(), "context_control-local-copy");
+    await page.locator("[data-storeset-render]").getByText("本地 · data/context_control/runs").waitFor();
+    await page.locator('[data-action="storeset-confirm"]').click();
+    await card(page, "context_control-local-copy").waitFor();
+    assert.ok((await readBusinessProject(root)).storeSets?.["context_control-local-copy"], "the copy is saved as a custom plan");
+  });
+});
