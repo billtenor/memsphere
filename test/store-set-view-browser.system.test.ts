@@ -56,16 +56,15 @@ const card = (page: Page, id: string) => page.locator(`[data-store-set="${id}"]`
 const panel = (page: Page) => page.locator("[data-storeset-panel]");
 const active = async (root: string) => Object.keys((await readBusinessProject(root)).activeStoreSets ?? {}).sort();
 
-test("switching from a set providing A and B to one providing only A previews B as unbound before confirming", { timeout: 60000 }, async t => {
+const summary = (page: Page) => page.locator("[data-storeset-summary]");
+
+test("switching from a set providing A and B to one providing only A says B is no longer provided before confirming", { timeout: 60000 }, async t => {
   await withStoreSetPage(t, async (page, root) => {
     await card(page, "aonly").getByRole("button", { name: "生效", exact: true }).click();
-    assert.equal(await page.locator('[data-storeset-replace="ab"]').isChecked(), true, "the conflicting set is preselected");
-    assert.equal(await page.locator('[data-storeset-replace="ab"]').isDisabled(), true, "a conflicting set cannot be left active");
-    assert.equal(await page.locator('[data-storeset-replace="context_control-local"]').count(), 0, "non-conflicting sets are not offered");
-    assert.equal(await page.locator('[data-action="storeset-confirm"]').isDisabled(), true, "confirmation needs a preview");
-    await page.locator('[data-action="storeset-preview"]').click();
-    await panel(page).getByText("biz/b: fs:rel:data/ab-b → 解除绑定").waitFor();
-    await panel(page).getByText("将一并停用：ab").waitFor();
+    // Nothing to fill in, so the dialog shows the changes right away.
+    await summary(page).getByText("不再提供 biz/b（解除绑定，数据保留）").waitFor();
+    assert.match(await page.locator('[data-storeset-replace="ab"]').innerText(), /ab 将同时停用/, "the conflicting set is named as deactivated");
+    assert.equal(await page.locator('[data-storeset-replace="context_control-local"]').count(), 0, "non-conflicting sets are not mentioned");
     assert.deepEqual(await active(root), ["ab", "context_control-local"], "preview writes nothing");
     await page.locator('[data-action="storeset-confirm"]').click();
     await card(page, "aonly").getByText("生效中").waitFor();
@@ -78,9 +77,11 @@ test("activation parameters typed in the dialog reach the preview and the saved 
     await card(page, "param").getByRole("button", { name: "生效", exact: true }).click();
     assert.equal(await page.locator("[data-storeset-missing]").innerText(), "biz/p: dir", "only the member lacking dir is listed");
     assert.match(await page.locator('label[for="storeset-param-dir"]').innerText(), /biz\/p/, "the field names the members that need it");
+    assert.equal(await page.locator('[data-action="storeset-confirm"]').isDisabled(), true, "confirmation needs a preview");
     await page.locator('[data-storeset-param="dir"]').fill("typed");
     await page.locator('[data-action="storeset-preview"]').click();
-    await panel(page).getByText("biz/p: — → fs:rel:data/typed").waitFor();
+    await summary(page).getByText("新增 biz/p").waitFor();
+    assert.match(await panel(page).locator(".ss-members").textContent() ?? "", /本地 · data\/typed/, "the typed parameter renders the location");
     await page.locator('[data-action="storeset-confirm"]').click();
     await card(page, "param").getByText("生效中").waitFor();
     assert.deepEqual((await readBusinessProject(root)).activeStoreSets?.param?.vars, { dir: "typed" });
@@ -92,22 +93,23 @@ test("editing an active set renders the draft live, names invalid fields and req
   await withStoreSetPage(t, async (page, root) => {
     await card(page, "ab").getByRole("button", { name: "编辑", exact: true }).click();
     const editor = page.locator("#storeset-definition"), rendered = page.locator("[data-storeset-render]");
-    await rendered.getByText("fs:rel:data/ab-a").waitFor();
+    await rendered.getByText("本地 · data/ab-a").waitFor();
     const invalid = set({ "biz/a": "ab-a", "biz/b": "ab-b" }) as { template: Record<string, unknown> };
     await editor.fill(JSON.stringify({ ...invalid, template: { ...invalid.template, kind: "value" } }));
     await rendered.getByText(/template: .*kind/).waitFor();
     await editor.fill(JSON.stringify(set({ "biz/a": "ab-a", "biz/b": "ab-b", "biz/c": "ab-c" })));
-    await rendered.getByText("fs:rel:data/ab-c").waitFor();
+    await rendered.getByText("本地 · data/ab-c").waitFor();
     const row = await rendered.locator('[data-storeset-rendered="biz/c"]').innerText();
     assert.match(row, /memsphere\/filesystem-json · value · record\.json/, "model, kind and factory are shown");
     assert.match(row, /"directory":"data\/ab-c"/, "the rendered configuration is shown");
     assert.equal(await page.locator('[data-action="storeset-confirm"]').isDisabled(), true, "an active set is saved only after a preview");
     await page.locator('[data-action="storeset-preview"]').click();
-    await panel(page).getByText("biz/c: — → fs:rel:data/ab-c").waitFor();
+    await summary(page).getByText("新增 biz/c").waitFor();
     assert.equal((await readBusinessProject(root)).storeSets?.ab?.members["biz/c"], undefined, "nothing is saved before confirmation");
     await page.locator('[data-action="storeset-confirm"]').click();
     await panel(page).waitFor({ state: "detached" });
-    await card(page, "ab").getByRole("listitem").filter({ hasText: "biz/c → fs:rel:data/ab-c" }).waitFor();
+    await card(page, "ab").getByText("查看成员（3）").waitFor();
+    assert.match(await card(page, "ab").locator(".ss-members").textContent() ?? "", /biz\/c本地 · data\/ab-c/);
     assert.deepEqual((await readBusinessProject(root)).storeSets?.ab?.members["biz/c"], { name: "ab-c" });
   });
 });
@@ -115,8 +117,7 @@ test("editing an active set renders the draft live, names invalid fields and req
 test("a configuration change after the preview refreshes it and asks for confirmation again", { timeout: 60000 }, async t => {
   await withStoreSetPage(t, async (page, root) => {
     await card(page, "ab").getByRole("button", { name: "停用", exact: true }).click();
-    await page.locator('[data-action="storeset-preview"]').click();
-    await panel(page).getByText("影响预览").waitFor();
+    await summary(page).waitFor();
     await createBusinessStore({}, root, "side2", { model: "record.json", kind: "value", factory: "memsphere/filesystem-json", config: { directory: "data/side2" } });
     await page.locator('[data-action="storeset-confirm"]').click();
     await panel(page).getByText("配置已变化，已刷新预览，请重新确认。").waitFor();
@@ -127,17 +128,15 @@ test("a configuration change after the preview refreshes it and asks for confirm
   });
 });
 
-test("switching context_control to a group that already holds Runs uses them after preview and confirmation", { timeout: 60000 }, async t => {
+test("switching Run storage to a group that already holds Runs reads as one move and uses them after confirmation", { timeout: 60000 }, async t => {
   await withStoreSetPage(t, async (page, root) => {
-    await card(page, "cc2").getByRole("button", { name: "生效", exact: true }).click();
-    assert.equal(await page.locator('[data-storeset-replace="context_control-local"]').isChecked(), true);
-    assert.equal(await page.locator('[data-storeset-replace="ab"]').count(), 0, "ab provides no context_control Store and stays active");
-    assert.equal(await page.locator('[data-action="storeset-confirm"]').isDisabled(), true, "confirmation needs a preview");
-    await page.locator('[data-action="storeset-preview"]').click();
-    await panel(page).getByText("影响预览").waitFor();
+    await card(page, "cc2").getByRole("button", { name: "切换到此方案", exact: true }).click();
+    await summary(page).getByText("5 个 Store 从 本地 · data/context_control/ 改到 本地 · data/cc2/").waitFor();
+    assert.match(await page.locator('[data-storeset-replace="context_control-local"]').innerText(), /context_control-local 将同时停用/);
+    assert.equal(await page.locator('[data-storeset-replace="ab"]').count(), 0, "ab provides no Run storage and stays active");
     assert.deepEqual(await active(root), ["ab", "context_control-local"], "previews write nothing");
     await page.locator('[data-action="storeset-confirm"]').click();
-    await card(page, "cc2").getByText("生效中").waitFor();
+    await card(page, "cc2").getByText("当前使用").waitFor();
     assert.deepEqual(await active(root), ["ab", "cc2"]);
   });
 });
@@ -145,8 +144,9 @@ test("switching context_control to a group that already holds Runs uses them aft
 test("StoreSet-provided Stores link to the set that provides them", { timeout: 60000 }, async t => {
   await withStoreSetPage(t, async page => {
     const row = page.locator('[data-provided-store="biz/a"]');
-    await row.getByRole("button", { name: "ab", exact: true }).click();
+    await row.getByRole("button", { name: "方案 ab", exact: true }).click();
     await page.waitForFunction(() => document.activeElement?.closest('[data-store-set="ab"]') !== null);
+    assert.equal(await card(page, "ab").locator("details").getAttribute("open"), "", "the plan opens its members");
   });
 });
 

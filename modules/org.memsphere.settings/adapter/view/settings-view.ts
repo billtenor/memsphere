@@ -433,69 +433,176 @@ class SettingsApplication {
       <div class="settings-grid">${this.tosTimeoutFields("tosDraft", draft)}</div>
       <div class="settings-actions"><button class="btn" data-action="cancel-tos-store">${escapeHtml(this.t("common.cancel", "取消"))}</button><button class="btn primary" data-action="add-tos-store">${escapeHtml(this.t("settings.addStore", "添加存储"))}</button></div>
       <p class="settings-help">${escapeHtml(this.t("settings.storeDraftHelp", "添加到列表后，点击页面底部“保存”以生效。"))}</p></section>`;
-    return `${this.storeSetsHtml()}<div class="settings-section-head"><div><h3>${escapeHtml(this.t("settings.savedStores", "已有 Store"))}</h3><p class="settings-help">${escapeHtml(this.t("settings.businessStoresHelp", "管理本项目的数据存储。每个 Store 绑定一个模型，数据保存在所选位置。"))}</p></div><button class="btn primary" data-action="new-tos-store">${escapeHtml(this.t("settings.addTosStore", "新增 TOS Store"))}</button></div>${existing || `<div class="empty">${escapeHtml(this.t("settings.noBusinessStores", "还没有业务 Store。"))}</div>`}${form}${this.errorsHtml(scope)}`;
+    return `${this.storeSetsHtml()}<div class="settings-section-head"><div><h3>${escapeHtml(this.t("settings.savedStores", "已有 Store"))}</h3><p class="settings-help">${escapeHtml(this.t("settings.businessStoresHelp", "管理本项目的数据存储。每个 Store 绑定一个模型，数据保存在所选位置。"))}</p></div><button class="btn primary" data-action="new-tos-store">${escapeHtml(this.t("settings.addTosStore", "新增 TOS Store"))}</button></div>${this.providedStoresHtml()}${existing || (this.providedStoresHtml() ? "" : `<div class="empty">${escapeHtml(this.t("settings.noBusinessStores", "还没有业务 Store。"))}</div>`)}${form}${this.errorsHtml(scope)}`;
   }
 
-  /** StoreSets: templated, switchable Store configurations. Changes go through preview then confirm. */
+  /** A location identity ("fs:rel:…", "fs:abs:…", "tos:region/bucket/prefix") as people read it. */
+  private storeSetPlace(location: unknown): { kind: string; path: string } {
+    const value = String(location ?? "");
+    if (value.startsWith("fs:rel:")) return { kind: this.t("settings.ss.local", "本地"), path: value.slice(7) };
+    if (value.startsWith("fs:abs:")) return { kind: this.t("settings.ss.local", "本地"), path: value.slice(7) };
+    if (value.startsWith("tos:")) { const [, ...rest] = value.slice(4).split("/"); return { kind: "TOS", path: rest.join("/") }; }
+    return { kind: "", path: value };
+  }
+
+  private storeSetPlaceText(location: unknown): string {
+    const place = this.storeSetPlace(location);
+    return place.kind ? `${place.kind} · ${place.path}` : place.path;
+  }
+
+  /** One line that says where a set keeps its Stores: the shared folder or prefix of its members. */
+  private storeSetSummary(item: JsonObject): string {
+    const members = (item.members ?? []) as JsonObject[];
+    const missing = [...new Set(members.flatMap(member => (member.missing ?? []) as string[]))];
+    if (members.some(member => member.error)) return this.t("settings.ss.invalid", "定义有误，请编辑修正");
+    if (missing.length) return this.t("settings.ss.needsParams", "生效时需填写：{names}", { names: missing.join("、") });
+    const places = members.map(member => this.storeSetPlace(member.location));
+    if (!places.length) return this.t("settings.storeSetNoMembers", "没有成员。");
+    const kinds = [...new Set(places.map(place => place.kind))];
+    const parts = places.map(place => place.path.split("/"));
+    let common = parts[0];
+    for (const path of parts.slice(1)) { let i = 0; while (i < common.length && i < path.length && common[i] === path[i]) i++; common = common.slice(0, i); }
+    const shared = parts.length > 1 && common.length ? `${common.join("/")}/` : places[0].path;
+    return `${kinds.join(" / ")} · ${shared}`;
+  }
+
+  private storeSetMembersHtml(item: JsonObject): string {
+    const members = (item.members ?? []) as JsonObject[];
+    return `<table class="ss-members"><tbody>${members.map(member => `<tr><td class="mono">${escapeHtml(String(member.storeId))}</td><td>${member.location ? escapeHtml(this.storeSetPlaceText(member.location)) : `<span class="ss-muted">${escapeHtml(member.error ? String(member.error) : this.t("settings.ss.needsParams", "生效时需填写：{names}", { names: ((member.missing ?? []) as string[]).join("、") }))}</span>`}</td></tr>`).join("")}</tbody></table>`;
+  }
+
+  private storeSetRowHtml(item: JsonObject, contextControl: boolean): string {
+    const id = String(item.id), key = escapeAttr(encodeURIComponent(id)), active = Boolean(item.active);
+    const members = (item.members ?? []) as JsonObject[];
+    const badges = `${active ? `<span class="pill done">${escapeHtml(contextControl ? this.t("settings.ss.current", "当前使用") : this.t("settings.storeSetActive", "生效中"))}</span>` : ""}${item.builtin ? `<span class="pill">${escapeHtml(this.t("settings.ss.builtin", "预置"))}</span>` : ""}`;
+    const provides = contextControl ? "" : `<span class="ss-provides">${escapeHtml(this.t("settings.ss.provides", "提供 {ids}", { ids: members.map(member => String(member.storeId)).join("、") }))}</span>`;
+    const primary = active
+      ? (contextControl ? "" : `<button class="btn" data-action="storeset-open:deactivate:${key}">${escapeHtml(this.t("settings.storeSetDeactivate", "停用"))}</button>`)
+      : `<button class="btn${contextControl ? " primary" : ""}" data-action="storeset-open:activate:${key}">${escapeHtml(contextControl ? this.t("settings.ss.switchTo", "切换到此方案") : this.t("settings.storeSetActivate", "生效"))}</button>`;
+    const manage = item.builtin ? "" : `<button class="btn" data-action="storeset-open:update:${key}">${escapeHtml(this.t("common.edit", "编辑"))}</button>${active ? "" : `<button class="btn" data-action="storeset-remove:${key}">${escapeHtml(this.t("common.delete", "删除"))}</button>`}`;
+    const stopActive = active && contextControl ? `<p class="ss-muted">${escapeHtml(this.t("settings.ss.deactivateHint", "停用后将无法新建 Run，直到另一个方案生效。"))} <button class="btn" data-action="storeset-open:deactivate:${key}">${escapeHtml(this.t("settings.storeSetDeactivate", "停用"))}</button></p>` : "";
+    return `<li class="ss-row${active ? " active" : ""}" data-store-set="${escapeAttr(id)}">
+      ${contextControl ? `<span class="ss-radio" aria-hidden="true"></span>` : ""}
+      <div class="ss-main"><div class="ss-title"><strong class="mono">${escapeHtml(id)}</strong>${badges}</div><div class="ss-summary">${escapeHtml(this.storeSetSummary(item))}${provides}</div>
+        <details class="ss-details"><summary>${escapeHtml(this.t("settings.ss.showMembers", "查看成员（{count}）", { count: members.length }))}</summary>${this.storeSetMembersHtml(item)}${stopActive}</details></div>
+      <div class="settings-row-actions">${primary}${manage}</div></li>`;
+  }
+
+  /** StoreSets: which configuration plans exist, which one is in use, and switching between them. */
   storeSetsHtml(): string {
     if (!this.#storeSets && !this.#storeSetsLoading) { this.#storeSetsLoading = true; void this.loadStoreSets(); }
     const data = this.#storeSets;
-    if (!data) return `<section class="settings-section"><h3>${escapeHtml(this.t("settings.storeSets", "StoreSet"))}</h3><div class="empty">${escapeHtml(this.t("settings.loading", "加载中……"))}</div></section>`;
+    if (!data) return `<section class="settings-section"><h3>${escapeHtml(this.t("settings.ss.title", "存储方案（StoreSet）"))}</h3><div class="empty">${escapeHtml(this.t("settings.loading", "加载中……"))}</div></section>`;
     const items = (data.items ?? []) as JsonObject[];
-    const panel = this.#storeSetPanel;
-    const cards = items.map(item => {
-      const id = String(item.id);
-      const members = (item.members ?? []) as JsonObject[];
-      const badges = `${item.builtin ? `<span class="settings-store-type">${escapeHtml(this.t("settings.storeSetBuiltin", "预置·只读"))}</span>` : ""}${item.active ? `<span class="settings-store-type">${escapeHtml(this.t("settings.storeSetActive", "生效中"))}</span>` : ""}`;
-      const actions = `${item.active ? `<button class="btn" data-action="storeset-open:deactivate:${escapeAttr(encodeURIComponent(id))}">${escapeHtml(this.t("settings.storeSetDeactivate", "停用"))}</button>` : `<button class="btn" data-action="storeset-open:activate:${escapeAttr(encodeURIComponent(id))}">${escapeHtml(this.t("settings.storeSetActivate", "生效"))}</button>`}${item.builtin ? "" : `<button class="btn" data-action="storeset-open:update:${escapeAttr(encodeURIComponent(id))}">${escapeHtml(this.t("common.edit", "编辑"))}</button>${item.active ? "" : `<button class="btn" data-action="storeset-remove:${escapeAttr(encodeURIComponent(id))}">${escapeHtml(this.t("common.delete", "删除"))}</button>`}`}`;
-      const rows = members.map(member => `<li><span class="mono">${escapeHtml(String(member.storeId))}</span> → ${member.location ? `<span class="mono">${escapeHtml(String(member.location))}</span>` : escapeHtml(member.error ? String(member.error) : this.t("settings.storeSetNeedsParams", "需要生效参数：{names}", { names: ((member.missing ?? []) as string[]).join(", ") }))}</li>`).join("");
-      return `<article class="settings-section settings-store-card" data-store-set="${escapeAttr(id)}"><div class="settings-store-header"><div class="settings-store-heading"><strong>${escapeHtml(id)}</strong>${badges}</div><div class="settings-row-actions">${actions}</div></div><ul class="settings-change-list">${rows}</ul>${panel && panel.id === id ? this.storeSetPanelHtml(items) : ""}</article>`;
-    }).join("");
-    const createPanel = panel && panel.kind === "create" ? `<article class="settings-section settings-store-card">${this.storeSetPanelHtml(items)}</article>` : "";
-    const provided = ((data.bindings ?? []) as JsonObject[]).filter(binding => String(binding.source).startsWith("storeSet:"));
-    const providedList = provided.length ? `<p class="settings-help">${escapeHtml(this.t("settings.storeSetProvided", "以下 Store 由 StoreSet 提供（只读，请在上方的 StoreSet 中修改）："))}</p><ul class="settings-change-list">${provided.map(binding => { const setId = String(binding.source).slice("storeSet:".length); return `<li data-provided-store="${escapeAttr(String(binding.storeId))}"><span class="mono">${escapeHtml(String(binding.storeId))}</span> · <button type="button" class="btn" data-action="storeset-focus:${escapeAttr(encodeURIComponent(setId))}">${escapeHtml(setId)}</button></li>`; }).join("")}</ul>` : "";
-    return `<section class="settings-section"><div class="settings-section-head"><div><h3>${escapeHtml(this.t("settings.storeSets", "StoreSet"))}</h3><p class="settings-help">${escapeHtml(this.t("settings.storeSetsHelp", "StoreSet 是一组 Store 的配置模板；切换生效会改变存储位置，数据不会随之迁移。"))}</p></div><button class="btn" data-action="storeset-open:create:">${escapeHtml(this.t("settings.storeSetNew", "新建 StoreSet"))}</button></div>${cards}${createPanel}${providedList}</section>`;
+    const isContextControl = (item: JsonObject) => ((item.members ?? []) as JsonObject[]).some(member => String(member.storeId).startsWith("context_control/"));
+    const runPlans = items.filter(isContextControl), otherPlans = items.filter(item => !isContextControl(item));
+    const noRunPlan = !runPlans.some(item => item.active);
+    return `<section class="settings-section ss-section"><div class="settings-section-head"><div><h3>${escapeHtml(this.t("settings.ss.title", "存储方案（StoreSet）"))}</h3><p class="settings-help">${escapeHtml(this.t("settings.ss.help", "方案是一组 Store 的配置模板。切换方案只改变存储位置，数据不会迁移，原位置的数据切回后仍可见。"))}</p></div><button class="btn" data-action="storeset-open:create:">${escapeHtml(this.t("settings.ss.new", "新建方案"))}</button></div>
+      <h4>${escapeHtml(this.t("settings.ss.runPlans", "Run 存储"))}</h4><p class="settings-help">${escapeHtml(this.t("settings.ss.runPlansHelp", "Run 的 5 个存储由其中一个方案整体提供。"))}</p>
+      ${noRunPlan ? `<p class="ss-warning" role="status">${escapeHtml(this.t("settings.ss.noRunPlan", "当前没有生效的 Run 存储方案，新建 Run 会失败。请选择一个方案。"))}</p>` : ""}
+      <ul class="ss-list ss-radio-list">${runPlans.map(item => this.storeSetRowHtml(item, true)).join("")}</ul>
+      ${otherPlans.length ? `<h4>${escapeHtml(this.t("settings.ss.otherPlans", "业务 Store 方案"))}</h4><ul class="ss-list">${otherPlans.map(item => this.storeSetRowHtml(item, false)).join("")}</ul>` : ""}
+      ${this.#storeSetPanel ? this.storeSetDialogHtml(items) : ""}</section>`;
   }
 
-  storeSetPanelHtml(items: JsonObject[]): string {
+  /** Read-only rows for Stores a StoreSet provides; they are edited through their plan. */
+  private providedStoresHtml(): string {
+    const data = this.#storeSets;
+    if (!data) return "";
+    const members = new Map<string, JsonObject>();
+    for (const item of (data.items ?? []) as JsonObject[]) if (item.active) for (const member of (item.members ?? []) as JsonObject[]) members.set(String(member.storeId), member);
+    const provided = ((data.bindings ?? []) as JsonObject[]).filter(binding => String(binding.source).startsWith("storeSet:"));
+    if (!provided.length) return "";
+    return `<table class="ss-provided"><thead><tr><th>${escapeHtml(this.t("settings.ss.storeId", "Store"))}</th><th>${escapeHtml(this.t("settings.ss.location", "位置"))}</th><th>${escapeHtml(this.t("settings.ss.source", "来源"))}</th></tr></thead><tbody>${provided.map(binding => {
+      const id = String(binding.storeId), setId = String(binding.source).slice("storeSet:".length), member = members.get(id);
+      return `<tr data-provided-store="${escapeAttr(id)}"><td class="mono">${escapeHtml(id)}</td><td>${escapeHtml(member?.location ? this.storeSetPlaceText(member.location) : "")}</td><td><button type="button" class="btn-link" data-action="storeset-focus:${escapeAttr(encodeURIComponent(setId))}" title="${escapeAttr(this.t("settings.ss.readOnlyHint", "由方案提供，请在方案中修改"))}">${escapeHtml(this.t("settings.ss.fromPlan", "方案 {id}", { id: setId }))}</button></td></tr>`;
+    }).join("")}</tbody></table>`;
+  }
+
+  /** One sentence per kind of change, so a switch reads as "what moves where" before the per-Store detail. */
+  private storeSetChangeSummary(preview: JsonObject, showDeactivated = true): string[] {
+    const changes = (preview.changes ?? []) as JsonObject[];
+    const moves = new Map<string, string[]>(), added: string[] = [], removed: string[] = [];
+    const folder = (location: unknown) => { const text = this.storeSetPlaceText(location); return text.includes("/") ? text.slice(0, text.lastIndexOf("/") + 1) : text; };
+    for (const change of changes) {
+      const before = change.before as JsonObject | undefined, after = change.after as JsonObject | undefined;
+      if (before && after) { const key = `${folder(before.location)}\u0000${folder(after.location)}`; moves.set(key, [...(moves.get(key) ?? []), String(change.storeId)]); }
+      else if (after) added.push(String(change.storeId));
+      else removed.push(String(change.storeId));
+    }
+    const lines = [...moves].map(([key, ids]) => { const [from, to] = key.split("\u0000"); return from === to
+      ? this.t("settings.ss.rebind", "{count} 个 Store 位置不变（{at}），改由本方案提供", { count: ids.length, at: to })
+      : this.t("settings.ss.move", "{count} 个 Store 从 {from} 改到 {to}", { count: ids.length, from, to }); });
+    if (added.length) lines.push(this.t("settings.ss.add", "新增 {ids}", { ids: added.join("、") }));
+    if (removed.length) lines.push(this.t("settings.ss.remove", "不再提供 {ids}（解除绑定，数据保留）", { ids: removed.join("、") }));
+    const deactivated = (preview.deactivated ?? []) as string[];
+    if (deactivated.length && showDeactivated) lines.push(this.t("settings.ss.deactivates", "方案 {ids} 将停用", { ids: deactivated.join("、") }));
+    if (!lines.length) lines.push(this.t("settings.noChanges", "没有配置变化。"));
+    return lines;
+  }
+
+  private storeSetWarnings(preview: JsonObject): string[] {
+    const runtime = (preview.runtime ?? {}) as JsonObject, lines: string[] = [];
+    const count = (key: string) => { const entry = (runtime[key] ?? {}) as JsonObject; return { ids: (entry.ids ?? []) as string[], status: String(entry.status ?? "known"), reason: entry.reason ? String(entry.reason) : "" }; };
+    const runs = count("runs"), apps = count("apps"), procedures = count("procedures");
+    if (runs.ids.length) lines.push(this.t("settings.ss.warnRuns", "{count} 个进行中的 Run 在切回原位置前看不到", { count: runs.ids.length }));
+    if (apps.ids.length) lines.push(this.t("settings.ss.warnApps", "{count} 个 App 绑定了这些 Store，需要重新打开后才能继续写入", { count: apps.ids.length }));
+    if (procedures.ids.length) lines.push(this.t("settings.ss.warnProcedures", "{count} 个流程冻结了这些 Store，将判定目标已变化", { count: procedures.ids.length }));
+    // Internal reasons stay out of the dialog; only say which kind of impact could not be fully checked.
+    if (runs.status !== "known") lines.push(this.t("settings.ss.partialRuns", "进行中的 Run 未能全部检查"));
+    if (apps.status !== "known") lines.push(this.t("settings.ss.partialApps", "App 绑定未能全部检查"));
+    if (procedures.status === "unknown") lines.push(this.t("settings.ss.partialProcedures", "冻结了这些 Store 的流程未能检查"));
+    return lines;
+  }
+
+  storeSetDialogHtml(items: JsonObject[]): string {
     const panel = this.#storeSetPanel!;
     const preview = panel.preview;
     const target = items.find(item => item.id === panel.id);
+    const runPlan = Boolean(target && ((target.members ?? []) as JsonObject[]).some(member => String(member.storeId).startsWith("context_control/")));
+    const titles: Record<string, string> = {
+      activate: runPlan ? this.t("settings.ss.titleSwitch", "切换 Run 存储到 {id}", { id: panel.id }) : this.t("settings.ss.titleActivate", "生效方案 {id}", { id: panel.id }),
+      deactivate: this.t("settings.ss.titleDeactivate", "停用方案 {id}", { id: panel.id }),
+      create: this.t("settings.ss.titleCreate", "新建方案"),
+      update: this.t("settings.ss.titleUpdate", "编辑方案 {id}", { id: panel.id })
+    };
     const missingByMember = ((target?.members ?? []) as JsonObject[]).filter(member => ((member.missing ?? []) as string[]).length);
-    const missingHtml = missingByMember.length
-      ? `<p class="settings-help">${escapeHtml(this.t("settings.storeSetMissingByMember", "各成员缺少的变量（同名参数只补给缺少它的成员，已赋值的成员保持原值）："))}</p><ul class="settings-change-list" data-storeset-missing>${missingByMember.map(member => `<li><span class="mono">${escapeHtml(String(member.storeId))}</span>: ${escapeHtml(((member.missing ?? []) as string[]).join(", "))}</li>`).join("")}</ul>`
-      : "";
-    // One input per missing variable, naming the members that need it; credentials pick a saved TOS credential.
     const usage = new Map<string, string[]>();
     for (const member of missingByMember) for (const name of (member.missing ?? []) as string[]) usage.set(name, [...(usage.get(name) ?? []), String(member.storeId)]);
     const credentialIds = this.tosCredentialIds();
     const paramFields = [...usage].map(([name, members]) => {
       const value = panel.fields?.[name] ?? "";
-      const label = `<label for="storeset-param-${escapeAttr(name)}"><span class="mono">${escapeHtml(name)}</span> · ${escapeHtml(this.t("settings.storeSetUsedBy", "用于：{ids}", { ids: members.join(", ") }))}</label>`;
+      const label = `<label for="storeset-param-${escapeAttr(name)}"><span class="mono">${escapeHtml(name)}</span><span class="ss-muted"> · ${escapeHtml(this.t("settings.storeSetUsedBy", "用于：{ids}", { ids: members.join(", ") }))}</span></label>`;
       const input = /credential/i.test(name) && credentialIds.length
         ? `<select id="storeset-param-${escapeAttr(name)}" class="settings-input mono" data-storeset-param="${escapeAttr(name)}"><option value="">${escapeHtml(this.t("settings.storeSetChooseCredential", "选择已保存的 TOS 凭据"))}</option>${credentialIds.map(id => { const encoded = JSON.stringify({ source: "settings", id }); return `<option value="${escapeAttr(encoded)}"${value === encoded ? " selected" : ""}>${escapeHtml(id)}</option>`; }).join("")}</select>`
         : `<input id="storeset-param-${escapeAttr(name)}" class="settings-input mono" data-storeset-param="${escapeAttr(name)}" value="${escapeAttr(value)}">`;
       return `<div class="settings-field">${label}${input}</div>`;
     }).join("");
-    const paramsHelp = usage.size ? `<p class="settings-help">${escapeHtml(this.t("settings.storeSetParamsHelp", "值按 JSON 解析，解析不了时作为字符串；同名参数只补给缺少它的成员。"))}</p>` : "";
-    const fields = panel.kind === "activate"
-      ? `${missingHtml}${paramsHelp}${paramFields}<details class="settings-field"${panel.params.trim() && panel.params.trim() !== "{}" ? " open" : ""}><summary>${escapeHtml(this.t("settings.storeSetAdvancedParams", "高级：其他生效参数（JSON 对象）"))}</summary><textarea id="storeset-params" class="settings-input mono" rows="4">${escapeHtml(panel.params)}</textarea></details>
-        ${panel.replace.length ? `<fieldset class="settings-store-group"><legend>${escapeHtml(this.t("settings.storeSetReplace", "一并停用（与本方案冲突，必须一并停用）"))}</legend>${panel.replace.map(id => `<label><input type="checkbox" data-storeset-replace="${escapeAttr(id)}" checked disabled> ${escapeHtml(id)}</label>`).join("<br>")}</fieldset>` : ""}`
-      : panel.kind === "create" || panel.kind === "update"
-        ? `${panel.kind === "create" ? `<div class="settings-field"><label for="storeset-id">${escapeHtml(this.t("settings.storeSetId", "StoreSet ID"))}</label><input id="storeset-id" class="settings-input mono" value="${escapeAttr(panel.id)}"></div>` : ""}<div class="settings-field"><label for="storeset-definition">${escapeHtml(this.t("settings.storeSetDefinition", "定义（JSON：template、vars、members）"))}</label><textarea id="storeset-definition" class="settings-input mono" rows="12">${escapeHtml(panel.definition)}</textarea></div><div class="settings-field"><h4>${escapeHtml(this.t("settings.storeSetRendered", "渲染结果"))}</h4><div data-storeset-render aria-live="polite">${panel.rendered ?? ""}</div></div>`
-        : "";
-    const changes = preview ? ((preview.changes ?? []) as JsonObject[]).map(change => `<li><span class="mono">${escapeHtml(String(change.storeId))}</span>: ${escapeHtml(change.before ? `${(change.before as JsonObject).location}` : "—")} → ${escapeHtml(change.after ? `${(change.after as JsonObject).location}` : this.t("settings.storeSetUnbound", "解除绑定"))}${change.generationChanges ? ` · ${escapeHtml(this.t("settings.storeSetNewIdentity", "新绑定身份"))}` : ""}</li>`).join("") : "";
-    const runtime = preview?.runtime as JsonObject | undefined;
-    const warnings = runtime ? (["runs", "apps", "procedures"] as const).map(key => {
-      const entry = runtime[key] as JsonObject; const ids = (entry.ids ?? []) as string[];
-      return `<li>${escapeHtml(this.t(`settings.storeSetImpact.${key}`, key))}: ${escapeHtml(entry.status === "known" ? (ids.length ? ids.join(", ") : this.t("settings.storeSetNone", "无")) : `${entry.status}${entry.reason ? ` (${entry.reason})` : ""}${ids.length ? ` ${ids.join(", ")}` : ""}`)}</li>`;
-    }).join("") : "";
-    const previewHtml = preview ? `<h4>${escapeHtml(this.t("settings.storeSetPreview", "影响预览"))}</h4>${changes ? `<ul class="settings-change-list">${changes}</ul>` : `<p class="settings-help">${escapeHtml(this.t("settings.noChanges", "没有配置变化。"))}</p>`}${(preview.deactivated as string[] ?? []).length ? `<p class="settings-help">${escapeHtml(this.t("settings.storeSetWillDeactivate", "将一并停用：{ids}", { ids: (preview.deactivated as string[]).join(", ") }))}</p>` : ""}<h4>${escapeHtml(this.t("settings.storeSetWarnings", "运行时警告（不阻止执行）"))}</h4><ul class="settings-change-list">${warnings}</ul>` : "";
-    // Editing an active StoreSet may change bindings, so it is previewed before it can be saved.
+    // Number the steps only when there is more than one (parameters, then changes).
+    const step = (n: number, title: string, body: string) => `<section class="ss-step"><h4>${n ? `<span class="ss-step-n">${n}</span>` : ""}${escapeHtml(title)}</h4>${body}</section>`;
+    const missingList = missingByMember.length ? `<ul class="ss-missing" data-storeset-missing>${missingByMember.map(member => `<li><span class="mono">${escapeHtml(String(member.storeId))}</span>: ${escapeHtml(((member.missing ?? []) as string[]).join(", "))}</li>`).join("")}</ul>` : "";
+    const params = panel.kind === "activate" && usage.size
+      ? step(1, this.t("settings.ss.stepParams", "填写参数"), `<p class="settings-help">${escapeHtml(this.t("settings.storeSetParamsHelp", "值按 JSON 解析，解析不了时作为字符串；同名参数只补给缺少它的成员。"))}</p>${missingList}<div class="settings-grid">${paramFields}</div><details class="ss-advanced"${panel.params.trim() && panel.params.trim() !== "{}" ? " open" : ""}><summary>${escapeHtml(this.t("settings.storeSetAdvancedParams", "高级：其他生效参数（JSON 对象）"))}</summary><textarea id="storeset-params" class="settings-input mono" rows="3">${escapeHtml(panel.params)}</textarea></details>`)
+      : panel.kind === "activate" ? `<textarea id="storeset-params" hidden>${escapeHtml(panel.params)}</textarea>` : "";
+    const replace = panel.kind === "activate" && panel.replace.length ? `<ul class="ss-replace">${panel.replace.map(id => `<li data-storeset-replace="${escapeAttr(id)}">${escapeHtml(this.t("settings.ss.willDeactivate", "当前使用的方案 {id} 将同时停用", { id }))}</li>`).join("")}</ul>` : "";
+    const changeDetail = preview ? `<details class="ss-details"><summary>${escapeHtml(this.t("settings.ss.changeDetail", "查看每个 Store 的变化"))}</summary><table class="ss-members"><tbody>${((preview.changes ?? []) as JsonObject[]).map(change => `<tr><td class="mono">${escapeHtml(String(change.storeId))}</td><td>${escapeHtml(change.before ? this.storeSetPlaceText((change.before as JsonObject).location) : "—")}</td><td aria-hidden="true">→</td><td>${escapeHtml(change.after ? this.storeSetPlaceText((change.after as JsonObject).location) : this.t("settings.storeSetUnbound", "解除绑定"))}</td></tr>`).join("")}</tbody></table></details>` : "";
+    const warnings = preview ? this.storeSetWarnings(preview) : [];
+    const changes = panel.kind === "activate" || panel.kind === "deactivate" || panel.kind === "update"
+      ? step(panel.kind === "activate" && usage.size ? 2 : 0, this.t("settings.ss.stepChanges", "确认变化"), `${replace}${preview
+          ? `<ul class="ss-change-summary" data-storeset-summary>${this.storeSetChangeSummary(preview, panel.kind !== "activate").map(line => `<li>${escapeHtml(line)}</li>`).join("")}</ul>${warnings.length ? `<ul class="ss-warnings">${warnings.map(line => `<li>${escapeHtml(line)}</li>`).join("")}</ul>` : ""}${changeDetail}`
+          : `<p class="settings-help">${escapeHtml(this.t("settings.ss.previewFirst", "先查看这次会改变什么，再确认。"))}</p>`}<div><button class="btn" data-action="storeset-preview"${panel.busy ? " disabled" : ""}>${escapeHtml(preview ? this.t("settings.ss.previewAgain", "重新查看变化") : this.t("settings.ss.preview", "查看变化"))}</button></div>`)
+      : "";
+    const editor = panel.kind === "create" || panel.kind === "update"
+      ? `<div class="ss-editor"><div class="ss-editor-input">${panel.kind === "create" ? `<div class="settings-field"><label for="storeset-id">${escapeHtml(this.t("settings.ss.id", "方案名称"))}</label><input id="storeset-id" class="settings-input mono" value="${escapeAttr(panel.id)}"></div>` : ""}<div class="settings-field"><label for="storeset-definition">${escapeHtml(this.t("settings.storeSetDefinition", "定义（JSON：template、vars、members）"))}</label><textarea id="storeset-definition" class="settings-input mono" rows="16">${escapeHtml(panel.definition)}</textarea></div></div><div class="ss-editor-output"><h4>${escapeHtml(this.t("settings.storeSetRendered", "渲染结果"))}</h4><div data-storeset-render aria-live="polite">${panel.rendered ?? ""}</div></div></div>`
+      : "";
     const editsActive = panel.kind === "update" && items.some(item => item.id === panel.id && item.active);
     const needsConfirm = panel.kind === "activate" || panel.kind === "deactivate" || editsActive;
-    const confirmDisabled = needsConfirm && !preview ? " disabled" : "";
-    return `<div class="settings-store-form" data-storeset-panel>${fields}${panel.error ? `<p class="settings-help" role="alert">${escapeHtml(panel.error)}</p>` : ""}${previewHtml}<div class="settings-actions"><button class="btn" data-action="storeset-cancel">${escapeHtml(this.t("common.cancel", "取消"))}</button>${panel.kind === "create" ? "" : `<button class="btn" data-action="storeset-preview"${panel.busy ? " disabled" : ""}>${escapeHtml(this.t("settings.storeSetPreviewButton", "预览"))}</button>`}<button class="btn primary" data-action="storeset-confirm"${confirmDisabled}${panel.busy ? " disabled" : ""}>${escapeHtml(this.t("settings.confirmSave", "确认保存"))}</button></div></div>`;
+    const confirmLabel = panel.kind === "activate" ? (runPlan ? this.t("settings.ss.confirmSwitch", "确认切换") : this.t("settings.ss.confirmActivate", "确认生效"))
+      : panel.kind === "deactivate" ? this.t("settings.ss.confirmDeactivate", "确认停用") : this.t("common.save", "保存");
+    return `<div class="ss-overlay"><div class="ss-dialog${editor ? " wide" : ""}" role="dialog" aria-modal="true" aria-labelledby="ss-dialog-title" data-storeset-panel>
+      <header><h3 id="ss-dialog-title">${escapeHtml(titles[panel.kind])}</h3><button class="btn" data-action="storeset-cancel" aria-label="${escapeAttr(this.t("common.close", "关闭"))}">×</button></header>
+      <div class="ss-dialog-body">${editor}${params}${panel.kind === "update" && !editsActive ? "" : changes}${panel.error ? `<p class="ss-error" role="alert">${escapeHtml(panel.error)}</p>` : ""}</div>
+      <footer><button class="btn" data-action="storeset-cancel">${escapeHtml(this.t("common.cancel", "取消"))}</button><button class="btn primary" data-action="storeset-confirm"${needsConfirm && !preview ? " disabled" : ""}${panel.busy ? " disabled" : ""}>${escapeHtml(confirmLabel)}</button></footer></div></div>`;
   }
 
   /** Render the definition being edited without saving it; only the result area is replaced so typing is not interrupted. */
@@ -517,7 +624,7 @@ class SettingsApplication {
       if (!response.ok) throw new Error(`${body.code ? `${body.code}: ` : ""}${body.error ?? response.status}${storeSetIssues(body.details)}`);
       if (body.invalid) throw new Error(`${body.invalid.code}: ${body.invalid.error}${storeSetIssues(body.invalid.details)}`);
       const members = (body.members ?? []) as JsonObject[];
-      html = members.length ? `<ul class="settings-change-list">${members.map(member => `<li data-storeset-rendered="${escapeAttr(String(member.storeId))}"><span class="mono">${escapeHtml(String(member.storeId))}</span> → ${member.location ? `<span class="mono">${escapeHtml(String(member.location))}</span><br><small class="mono">${escapeHtml(`${member.factory} · ${member.kind} · ${member.model}`)}</small><br><code class="mono">${escapeHtml(JSON.stringify(member.config))}</code>` : escapeHtml(member.error ? String(member.error) : this.t("settings.storeSetNeedsParams", "需要生效参数：{names}", { names: ((member.missing ?? []) as string[]).join(", ") }))}</li>`).join("")}</ul>` : `<p class="settings-help">${escapeHtml(this.t("settings.storeSetNoMembers", "没有成员。"))}</p>`;
+      html = members.length ? `<ul class="ss-rendered">${members.map(member => `<li data-storeset-rendered="${escapeAttr(String(member.storeId))}"><span class="mono">${escapeHtml(String(member.storeId))}</span> → ${member.location ? `<span>${escapeHtml(this.storeSetPlaceText(member.location))}</span><br><small class="mono ss-muted">${escapeHtml(`${member.factory} · ${member.kind} · ${member.model}`)}</small><br><code class="mono ss-config">${escapeHtml(JSON.stringify(member.config))}</code>` : escapeHtml(member.error ? String(member.error) : this.t("settings.storeSetNeedsParams", "需要生效参数：{names}", { names: ((member.missing ?? []) as string[]).join(", ") }))}</li>`).join("")}</ul>` : `<p class="settings-help">${escapeHtml(this.t("settings.storeSetNoMembers", "没有成员。"))}</p>`;
     } catch (error) {
       html = `<p class="settings-help" role="alert">${escapeHtml(error instanceof Error ? error.message : String(error))}</p>`;
     }
@@ -577,12 +684,16 @@ class SettingsApplication {
       this.#storeSetPanel = { id, kind: kind as "activate", params: item?.active ? JSON.stringify(item.parameters ?? {}, null, 2) : "{}", replace: conflicts,
         definition: item ? JSON.stringify(item.definition, null, 2) : JSON.stringify({ template: { factory: "memsphere/filesystem-json", model: "", config: { directory: "data/{{name}}" } }, members: {} }, null, 2) };
       this.render();
+      // Nothing to fill in: show what the switch changes right away.
+      const needsParams = ((item?.members ?? []) as JsonObject[]).some(member => ((member.missing ?? []) as string[]).length);
+      if (kind === "deactivate" || (kind === "activate" && !needsParams)) await this.storeSetAction("storeset-preview");
       return;
     }
     if (name === "storeset-cancel") { this.#storeSetPanel = null; this.render(); return; }
     if (name.startsWith("storeset-focus:")) {
       const card = this.detailRoot().querySelector<HTMLElement>(`[data-store-set="${CSS.escape(decodeURIComponent(name.slice("storeset-focus:".length)))}"]`);
-      card?.scrollIntoView({ block: "center" }); card?.querySelector<HTMLElement>("button")?.focus();
+      card?.querySelector<HTMLDetailsElement>("details")?.setAttribute("open", "");
+      card?.scrollIntoView({ block: "center" }); card?.querySelector<HTMLElement>("summary")?.focus();
       return;
     }
     if (name.startsWith("storeset-remove:")) {
@@ -973,6 +1084,9 @@ ${modelRegistrationSetupEnabled ? `<button class="btn" data-action="initialize-m
       root.querySelector("#settings-operator-token-error")?.remove();
     }, { signal: this.#signal });
     root.querySelectorAll<HTMLInputElement>("[data-permission]").forEach(input => input.addEventListener("change", () => this.updatePermission(input), { signal: this.#signal }));
+    root.querySelector<HTMLElement>("[data-storeset-panel]")?.addEventListener("keydown", event => {
+      if (event.key === "Escape") { event.preventDefault(); void this.storeSetAction("storeset-cancel"); }
+    }, { signal: this.#signal });
     const storeSetDefinition = root.querySelector<HTMLTextAreaElement>("#storeset-definition");
     if (storeSetDefinition) {
       storeSetDefinition.addEventListener("input", () => this.scheduleStoreSetRender(storeSetDefinition.value), { signal: this.#signal });
@@ -1716,6 +1830,11 @@ const styles = `
   .settings-store-header,.settings-credential-row{display:flex;justify-content:space-between;align-items:center;gap:20px}.settings-store-heading,.settings-credential-heading{min-width:0;flex:1;overflow-wrap:anywhere}.settings-store-heading strong{font-size:16px}.settings-store-heading p{margin:8px 0 0}.settings-row-actions{display:flex;align-items:center;gap:12px;flex:none}.settings-row-actions .btn{flex:none}.settings-store-disclosure{display:none}.settings-store-detail>.settings-store-type{display:inline-block;margin-top:12px}.settings-store-detail{border-top:1px solid var(--line);margin-top:16px;padding-top:4px}
   .settings-store-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 24px;margin:16px 0}.settings-store-facts dt{font-size:12px;color:var(--muted);margin-bottom:4px}.settings-store-facts dd{margin:0;overflow-wrap:anywhere}.settings-store-type{font-size:12px;border-radius:16px;background:var(--soft);padding:5px 10px;white-space:nowrap}.settings-store-credentials{border-top:1px solid var(--line);padding-top:16px}.settings-store-credentials h4{margin:0 0 12px}.settings-store-footer{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-top:12px}.settings-store-group{border:0;border-top:1px solid var(--line);margin:20px 0 0;padding:16px 0 0;min-width:0}.settings-store-group legend{font-weight:600;padding-right:12px}.settings-store-policy{background:var(--soft);border-radius:6px;padding:12px;line-height:1.6}.settings-credential-item{border-top:1px solid var(--line)}.settings-credential-row{padding:14px 0}.settings-credential-heading{display:grid;gap:5px}.settings-credential-editor{width:100%;border-top:1px solid var(--line);padding:16px 0;margin-bottom:4px}.settings-credential-editor .settings-grid{gap:14px 20px}.settings-store-form .settings-grid{gap:12px 20px}
   @media(max-width:760px){.settings-store-header,.settings-credential-row{gap:12px}.settings-row-actions{gap:8px}.settings-store-facts{grid-template-columns:minmax(0,1fr)}.settings-store-footer{align-items:flex-start;flex-direction:column}}
+  .ss-section h4{margin:20px 0 4px;font-size:14px}.ss-section>.settings-section-head .btn{white-space:nowrap;flex:none}.ss-section h4+.settings-help{margin:0 0 10px}.ss-list{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:10px;overflow:hidden}.ss-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:start;padding:14px 16px;border-top:1px solid var(--line)}.ss-row:first-child{border-top:0}.ss-list:not(.ss-radio-list) .ss-row{grid-template-columns:minmax(0,1fr) auto}.ss-row.active{background:var(--accent-soft)}.ss-radio{width:16px;height:16px;margin-top:3px;border:2px solid var(--mem-view-color-border-strong);border-radius:50%;box-sizing:border-box}.ss-row.active .ss-radio{border:5px solid var(--accent)}.ss-main{min-width:0}.ss-title{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.ss-title strong{font-size:15px}.ss-summary{margin-top:4px;color:var(--muted);font-size:13px;overflow-wrap:anywhere}.ss-provides{display:block;margin-top:2px}.ss-details{margin-top:8px}.ss-details>summary{cursor:pointer;color:var(--muted);font-size:13px;width:max-content}.ss-members{width:100%;border-collapse:collapse;margin-top:8px;font-size:13px}.ss-members td{padding:6px 8px;border-top:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}.ss-members td:first-child{width:40%}.ss-muted{color:var(--muted)}.ss-warning{margin:0 0 10px;padding:10px 12px;border-radius:8px;background:var(--mem-view-color-warning-soft,var(--soft));color:var(--text)}.btn-link{border:0;background:none;padding:0;color:var(--accent);cursor:pointer;font:inherit;text-decoration:underline}
+  .ss-provided{width:100%;border-collapse:collapse;margin:0 0 14px;font-size:13px;background:var(--surface);border:1px solid var(--line);border-radius:10px;overflow:hidden}.ss-provided th{text-align:left;font-weight:600;color:var(--muted);padding:8px 12px;background:var(--soft)}.ss-provided td{padding:8px 12px;border-top:1px solid var(--line);overflow-wrap:anywhere}
+  .ss-overlay{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--mem-view-color-overlay,rgba(0,0,0,.35))}.ss-dialog{display:flex;flex-direction:column;width:min(640px,100%);max-height:min(88vh,900px);background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--mem-view-shadow-overlay,0 12px 40px rgba(0,0,0,.2))}.ss-dialog.wide{width:min(1040px,100%)}.ss-dialog>header,.ss-dialog>footer{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 20px}.ss-dialog>header{border-bottom:1px solid var(--line)}.ss-dialog>header h3{margin:0;font-size:16px;overflow-wrap:anywhere}.ss-dialog>footer{justify-content:flex-end;border-top:1px solid var(--line)}.ss-dialog-body{overflow:auto;padding:16px 20px;display:grid;gap:16px}.ss-step h4{display:flex;align-items:center;gap:8px;margin:0 0 10px;font-size:14px}.ss-step-n{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:var(--accent);color:var(--mem-view-color-on-accent,#fff);font-size:12px}.ss-step ul{margin:0 0 10px;padding-left:20px;line-height:1.7}.ss-replace{color:var(--text)}.ss-change-summary li{font-weight:500}.ss-warnings{color:var(--mem-view-color-warning,var(--text))}.ss-warnings li::marker{content:"⚠  "}.ss-advanced{margin-top:10px}.ss-advanced>summary{cursor:pointer;color:var(--muted);font-size:13px}.ss-missing{font-size:13px;color:var(--muted)}.ss-error{margin:0;padding:10px 12px;border-radius:8px;background:var(--mem-view-color-danger-soft,var(--soft));color:var(--danger);overflow-wrap:anywhere}
+  .ss-editor{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px}.ss-editor textarea{min-height:320px}.ss-editor-output h4{margin:0 0 8px}.ss-rendered{list-style:none;margin:0;padding:0;display:grid;gap:8px}.ss-rendered li{padding:10px 12px;border:1px solid var(--line);border-radius:8px;font-size:13px;overflow-wrap:anywhere}.ss-config{display:block;margin-top:4px;font-size:12px;white-space:pre-wrap}
+  @media(max-width:760px){.ss-row{grid-template-columns:auto minmax(0,1fr)}.ss-row>.settings-row-actions{grid-column:2;flex-wrap:wrap}.ss-list:not(.ss-radio-list) .ss-row>.settings-row-actions{grid-column:1}.ss-overlay{padding:0;align-items:stretch}.ss-dialog,.ss-dialog.wide{width:100%;max-height:none;border-radius:0}.ss-editor{grid-template-columns:minmax(0,1fr)}.ss-editor textarea{min-height:200px}.ss-members td:first-child{width:auto}}
   @media(max-width:760px){.memsphere-settings{grid-template-columns:1fr}.settings-sidebar{border-right:0;border-bottom:1px solid var(--line)}.settings-content{padding:18px 16px 36px}.settings-grid,.settings-compact-grid,.settings-participant-basic,.settings-permissions{grid-template-columns:minmax(0,1fr)}.settings-section{padding:14px}.settings-section-head{align-items:flex-start}.settings-token-editor,.settings-token-buttons{align-items:stretch;flex-direction:column}.settings-token-buttons .btn{width:100%}}
   [data-view-theme-mode="dark"] .memsphere-settings .btn.primary { background:color-mix(in srgb,var(--mem-view-color-accent) 45%,var(--mem-view-color-canvas)); color:var(--mem-view-color-text); }
   [data-view-theme-mode="dark"] .memsphere-settings .btn.primary:hover:not(:disabled) { background:color-mix(in srgb,var(--mem-view-color-accent) 55%,var(--mem-view-color-canvas)); color:var(--mem-view-color-text); }
