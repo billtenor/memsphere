@@ -1,3 +1,4 @@
+import { fingerprintConfig } from "./fingerprint.js";
 import { readFile, stat, mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -44,7 +45,8 @@ export type StoreSetPreview = {
 /** Dependencies with real defaults; tests replace the remote/runtime parts. */
 export type ActivationDeps = {
   preflight: (context: Context, root: string, id: string, binding: BusinessStoreBinding, directory?: string) => Promise<void>;
-  runtimeImpact: (context: Context, root: string, project: ProjectConfigFile, affected: string[]) => Promise<RuntimeImpact>;
+  /** `affected`: re-bound Stores (Runs, Apps); `frozen`: Stores whose frozen-target fingerprint changes (Procedures). */
+  runtimeImpact: (context: Context, root: string, project: ProjectConfigFile, affected: string[], frozen?: string[]) => Promise<RuntimeImpact>;
   credentialRevision: (id: string) => Promise<string>;
 };
 
@@ -146,8 +148,15 @@ export async function previewStoreSet(context: Context, root: string, request: S
     const describedAfter = await describe(root, a);
     changes.push({ storeId: id, ...(b ? { before: (await describe(root, b))! } : {}), ...(describedAfter ? { after: { source: describedAfter.source, location: describedAfter.location } } : {}), generationChanges: !b || !a || b.generation !== a.generation });
   }
-  // Only re-bound Stores (new location or generation) affect Runs, Apps and frozen targets; in-place config edits do not.
-  const runtime = await deps.runtimeImpact(context, root, project, changes.filter(change => change.generationChanges).map(change => change.storeId));
+  // Runs and Apps follow re-bound Stores (new location or generation); frozen Procedure targets also follow any
+  // in-place change covered by their fingerprint (e.g. a TOS credential reference), but not TOS JSON timeouts.
+  const rebound = changes.filter(change => change.generationChanges).map(change => change.storeId);
+  const fingerprinted = changes.filter(change => {
+    if (change.generationChanges) return true;
+    const b = before.get(change.storeId)!.binding, a = after.get(change.storeId)!.binding;
+    return !isDeepStrictEqual({ ...b, config: fingerprintConfig(b) }, { ...a, config: fingerprintConfig(a) });
+  }).map(change => change.storeId);
+  const runtime = await deps.runtimeImpact(context, root, project, rebound, fingerprinted);
   const request_ = normalizedRequest(request);
   const baselineRevision = configRevision(source);
   // Runtime impacts stay warnings, but a change in them (e.g. another running Run) makes the confirmation stale.

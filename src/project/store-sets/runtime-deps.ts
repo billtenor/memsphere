@@ -36,9 +36,9 @@ export function createActivationDeps(appProject?: Pick<AppProject, "paths" | "me
       const { tosCredentialRevision } = await import("../../tos-credentials.js");
       return tosCredentialRevision(id);
     },
-    async runtimeImpact(context, root, _project: ProjectConfigFile, affected): Promise<RuntimeImpact> {
+    async runtimeImpact(context, root, _project: ProjectConfigFile, affected, frozenAffected = affected): Promise<RuntimeImpact> {
       const impact: RuntimeImpact = { runs: { status: "known", ids: [] }, apps: { status: "known", ids: [] }, procedures: { status: "known", ids: [] } };
-      if (!affected.length) return impact;
+      if (!affected.length && !frozenAffected.length) return impact;
       const touchesContext = affected.some(isReservedContextControlId);
       const running = new Set<string>(), frozen = new Set<string>();
       try {
@@ -48,7 +48,7 @@ export function createActivationDeps(appProject?: Pick<AppProject, "paths" | "me
           if (run?.status !== "running") return;
           running.add(id);
           // graph Runs freeze their artifact.store targets at start, before any artifact exists.
-          if (Object.values(run.businessTargets ?? {}).some(target => target?.storeId && affected.includes(target.storeId))) frozen.add(id);
+          if (Object.values(run.businessTargets ?? {}).some(target => target?.storeId && frozenAffected.includes(target.storeId))) frozen.add(id);
         });
         impact.runs = { status: result.status, ids: touchesContext ? [...running].sort() : [], ...(result.reason ? { reason: result.reason } : {}) };
       } catch (error) {
@@ -59,7 +59,7 @@ export function createActivationDeps(appProject?: Pick<AppProject, "paths" | "me
         const result = await scan(context, artifacts, (_id, value) => {
           const artifact = value as { runId?: string; stepId?: string; business?: { destination?: { storeId?: string } } };
           const storeId = artifact?.business?.destination?.storeId;
-          if (storeId && affected.includes(storeId) && artifact.runId && running.has(artifact.runId)) frozen.add(artifact.runId);
+          if (storeId && frozenAffected.includes(storeId) && artifact.runId && running.has(artifact.runId)) frozen.add(artifact.runId);
         });
         impact.procedures = { status: result.status === "known" ? "incomplete" : result.status, ids: [...frozen].sort(), reason: result.reason ?? "historical flow Runs are not scanned" };
       } catch (error) {

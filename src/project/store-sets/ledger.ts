@@ -169,7 +169,10 @@ export async function commitBindingChange(root: string, mutate: (draft: ProjectC
         return { config: readBack, revision: configRevision(JSON.stringify(readBack)), opId: planned.opId, resultBindingDigest: planned.resultBindingDigest, changedStoreIds: planned.changedStoreIds, durability: "unconfirmed" as const };
       throw error;
     }
-    const written = await readFile(path, "utf8");
+    // The write succeeded: a failed read-back must not turn a committed change into a plain error.
+    const written = await readFile(path, "utf8").catch(() => undefined);
+    if (written === undefined)
+      return { config: planned.config, revision: configRevision(JSON.stringify(planned.config)), ...(planned.opId ? { opId: planned.opId } : {}), resultBindingDigest: planned.resultBindingDigest, changedStoreIds: planned.changedStoreIds, durability: "unconfirmed" as const };
     return { config: planned.config, revision: configRevision(written), ...(planned.opId ? { opId: planned.opId } : {}), resultBindingDigest: planned.resultBindingDigest, changedStoreIds: planned.changedStoreIds, durability: "confirmed" as const };
   }, options.signal), options.signal);
 }

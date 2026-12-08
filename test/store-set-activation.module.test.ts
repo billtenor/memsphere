@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -121,14 +121,19 @@ test("builtins are read-only, active sets cannot be removed, unmigrated projects
   finally { await legacy.done(); }
 });
 
-test("directory identity is re-checked under the lock", async () => {
-  const p = await project({ storeSets: { a: ccSet("A") } });
+test("a directory swapped after its identity was taken is refused under the lock and nothing is written", async () => {
+  const two = { template: { factory: "memsphere/filesystem-json", model: "record.json", config: { directory: "D/{{name}}" } }, members: { "biz/a": { name: "a" }, "biz/b": { name: "b" } } };
+  const p = await project({ storeSets: { two } });
   try {
-    const deps = fakeDeps({ preflight: async (_c, root, id) => { if (id.endsWith("reviews")) { await mkdir(join(root, "A"), { recursive: true }); } } });
-    const a = (await previewStoreSet({}, p.root, { kind: "activate", storeSetId: "a" }, deps)).preview;
-    const swapping = fakeDeps({ credentialRevision: async () => "r1" });
-    const result = await executeStoreSet({}, p.root, { kind: "activate", storeSetId: "a" }, a.digest, swapping);
-    assert.equal(result.replayed, false);
+    const request = { kind: "activate" as const, storeSetId: "two" };
+    const { preview } = await previewStoreSet({}, p.root, request, fakeDeps());
+    const before = await readFile(join(p.root, "config.json"), "utf8");
+    // biz/a is created and its identity recorded first; preflighting biz/b then replaces biz/a's directory.
+    const swapping = fakeDeps({ preflight: async (_c, root, id) => {
+      if (id === "biz/b") { await rename(join(root, "D", "a"), join(root, "D", "a-old")); await mkdir(join(root, "D", "a"), { recursive: true }); }
+    } });
+    await assert.rejects(executeStoreSet({}, p.root, request, preview.digest, swapping), { code: "STORE_LOCATION_CHANGED" });
+    assert.equal(await readFile(join(p.root, "config.json"), "utf8"), before);
   } finally { await p.done(); }
 });
 
@@ -169,11 +174,17 @@ test("an active StoreSet may change TOS credentials in place but location edits 
     const on = (await previewStoreSet({}, p.root, { kind: "activate", storeSetId: "t" }, deps)).preview;
     await executeStoreSet({}, p.root, { kind: "activate", storeSetId: "t" }, on.digest, deps);
     const generations = (await p.read()).storeBindings;
-    const affected: string[][] = [];
-    const watching = fakeDeps({ runtimeImpact: async (_c, _r, _p, ids) => { affected.push(ids); return { runs: { status: "known", ids: [] }, apps: { status: "known", ids: [] }, procedures: { status: "known", ids: [] } }; } });
+    const affected: Array<[string[], string[] | undefined]> = [];
+    const watching = fakeDeps({ runtimeImpact: async (_c, _r, _p, ids, frozen) => { affected.push([ids, frozen]); return { runs: { status: "known", ids: [] }, apps: { status: "known", ids: [] }, procedures: { status: "known", ids: [] } }; } });
     const inPlace = (await previewStoreSet({}, p.root, { kind: "update", storeSetId: "t", definition: tosSet("p/", "AK2") }, watching)).preview;
     assert.equal(inPlace.changes.length, 5, "the in-place edit is still listed as a change");
-    assert.deepEqual(affected, [[]], "an in-place edit keeps location and generation, so it affects no Run, App or frozen target");
+    assert.deepEqual(affected, [[[], CC.map(n => `context_control/${n}`).sort()]],
+      "a credential reference keeps location and generation (no Run/App impact) but is part of frozen-target fingerprints");
+    // TOS JSON timeouts are outside the fingerprint: neither list is affected.
+    affected.length = 0;
+    const tuned = tosSet("p/", "AK1"); (tuned.template.config as Record<string, unknown>).dataTimeoutMs = 9000;
+    await previewStoreSet({}, p.root, { kind: "update", storeSetId: "t", definition: tuned }, watching);
+    assert.deepEqual(affected, [[[], []]]);
     await executeStoreSet({}, p.root, { kind: "update", storeSetId: "t", definition: tosSet("p/", "AK2") }, undefined, deps);
     const after = await p.read();
     assert.deepEqual(after.storeBindings, generations, "credential references keep every generation");
