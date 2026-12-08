@@ -24,18 +24,18 @@ export async function openContextControl(root: string, initialize = false, legac
     const service = await openContextControlUnlocked(root, legacyUpgrade);
     if (!service) return undefined;
     let stamp = await readModelOperationStamp(root);
-    const group = await contextControlGenerations(root);
+    const group = openedGroups.get(service);
     return new Proxy(service, { get(target, property, receiver) {
       const value = Reflect.get(target, property, receiver);
       if (typeof value !== "function") return value;
       return (...args: unknown[]) => withContextControlAccess(root, async () => {
         const latest = await readModelOperationStamp(root);
         if (latest !== stamp) {
-          // Model maintenance may refresh the same Stores; a switch to another StoreSet/location group must not reroute this request.
-          if (await contextControlGenerations(root) !== group)
-            throw failure("STORE_CHANGED", "context_control was switched while this operation was running; rerun the command");
           const fresh = await openContextControlUnlocked(root, legacyUpgrade);
           if (!fresh) throw failure("STORE_INCOMPATIBLE", "Context control bindings were removed");
+          // Model maintenance may refresh the same Stores; the group actually reopened must be the one this request started on.
+          if (openedGroups.get(fresh) !== group)
+            throw failure("STORE_CHANGED", "context_control was switched while this operation was running; rerun the command");
           Object.assign(target.stores, fresh.stores); stamp = latest;
         }
         return value.apply(target, args);
@@ -44,11 +44,8 @@ export async function openContextControl(root: string, initialize = false, legac
   });
 }
 
-/** Generations of the five context_control bindings: kept by the legacy upgrade and model maintenance, new on every switch or re-bind. */
-async function contextControlGenerations(root: string) {
-  const bindings = resolveEffectiveBindings(await readBusinessProject(root)).bindings;
-  return JSON.stringify(ENTITIES.map(e => { const item = bindings.get(storeId(e)); return item?.generation ?? null; }));
-}
+/** Generations of the five Stores an instance actually opened, taken from the same binding snapshot (new on every switch or re-bind). */
+const openedGroups = new WeakMap<ContextControl, string>();
 
 async function openContextControlUnlocked(root: string, legacyUpgrade: boolean): Promise<ContextControl | undefined> {
   return withConsistentModelRead(() => openContextControlSnapshot(root, legacyUpgrade));
@@ -96,7 +93,9 @@ async function openContextControlSnapshot(root: string, legacyUpgrade: boolean):
     return { bytes: await readAll(context, content), contentType: "application/json" };
   };
   await assertModelOperationStamp(root, stamp);
-  return new ContextControl(stores, contentReader, undefined, graphBusinessStores(root));
+  const service = new ContextControl(stores, contentReader, undefined, graphBusinessStores(root));
+  openedGroups.set(service, JSON.stringify(ENTITIES.map(entity => openedStores.get(storeId(entity))!.generation)));
+  return service;
 }
 
 /** Install or verify the context_control models. Store bindings come from StoreSets, never from here. */

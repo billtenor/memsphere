@@ -156,8 +156,8 @@ test("a summary request that spans a switch reads only the group it opened", asy
   await switchContextControl(f.root, "second", rebound("second"));
   const next = (await openContextControl(f.root))!;
   const current = await next.start("new location");
-  const during = fresh();
-  release();
+  let during: ReturnType<typeof fresh>;
+  try { during = fresh(); } finally { release(); }
   const [before, after] = await Promise.all([pending, during]);
   assert.deepEqual(before.map(r => [r.id, r.unavailable ?? false]).sort(), olds.map(r => [r.id, false]).sort(), "the paused request finishes on the old group");
   assert.deepEqual(after.map(r => r.id), [current.id]);
@@ -188,4 +188,24 @@ test("an open ContextControl refreshes after model maintenance on the same Store
   const fresh = (await openContextControl(f.root))!;
   assert.deepEqual((await fresh.stores.run.list({}, {})).items, [], "nothing was written to the new group");
   assert.ok(await service.stores.run.get({}, before.id), "the old group keeps its records");
+});
+
+test("a switch that lands while an instance is opening cannot relabel it: a later refresh still refuses the new group", async t => {
+  const f = await businessFixture(t, {}); await openNewContextControl(f.root);
+  for (const name of ["runs", "steps", "artifacts", "externals", "reviews"]) await mkdir(join(f.root, "data/fourth", name), { recursive: true });
+  const original = FilesystemJsonValueStoreFactory.prototype.openExisting;
+  let switched = false;
+  t.mock.method(FilesystemJsonValueStoreFactory.prototype, "openExisting", async function(this: FilesystemJsonValueStoreFactory, ...args: Parameters<typeof original>) {
+    const store = await original.apply(this, args);
+    // The old group is fully resolved; the switch commits before the instance is handed out.
+    if (args[1] === "context_control/reviews" && !switched) { switched = true; await switchContextControl(f.root, "fourth", rebound("fourth")); }
+    return store;
+  });
+  const service = (await openContextControl(f.root))!;
+  assert.ok(switched);
+  await mkdir(join(f.root, ".runtime"), { recursive: true });
+  await writeFile(join(f.root, ".runtime/model-operation.json"), JSON.stringify({ version: 1, operationId: randomUUID(), root: f.root, kind: "test", phase: "committed", changes: [], createdDirectories: [] }));
+  await assert.rejects(service.start("rerouted"), { code: "STORE_CHANGED" });
+  const fresh = (await openContextControl(f.root))!;
+  assert.deepEqual((await fresh.stores.run.list({}, {})).items, [], "nothing was written to the new group");
 });
