@@ -75,8 +75,9 @@ test("switching from a set providing A and B to one providing only A says B is n
 test("activation parameters typed in the dialog reach the preview and the saved activation", { timeout: 60000 }, async t => {
   await withStoreSetPage(t, async (page, root) => {
     await card(page, "param").getByRole("button", { name: "生效", exact: true }).click();
-    assert.equal(await page.locator("[data-storeset-missing]").innerText(), "biz/p: dir", "only the member lacking dir is listed");
-    assert.match(await page.locator('label[for="storeset-param-dir"]').innerText(), /biz\/p/, "the field names the members that need it");
+    assert.match(await page.locator('label[for="storeset-param-dir"]').innerText(), /仅用于 biz\/p/, "a parameter some members already set names the members it fills");
+    await page.locator('[data-storeset-param="dir"]').fill("typed");
+    assert.match(await page.locator("[data-storeset-where]").innerText(), /本地 · data\/typed/, "the location updates while typing");
     assert.equal(await page.locator('[data-action="storeset-confirm"]').isDisabled(), true, "confirmation needs a preview");
     await page.locator('[data-storeset-param="dir"]').fill("typed");
     await page.locator('[data-action="storeset-preview"]').click();

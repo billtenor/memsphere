@@ -467,10 +467,10 @@ class SettingsApplication {
   }
 
   /** Where a member will live, with parameters that are still unset shown as {name} placeholders. */
-  private storeSetMemberPattern(item: JsonObject, storeId: string): string {
+  private storeSetMemberPattern(item: JsonObject, storeId: string, extra: JsonObject = {}): string {
     const definition = (item.definition ?? {}) as JsonObject, template = (definition.template ?? {}) as JsonObject;
     const config = (template.config ?? {}) as JsonObject;
-    const vars: JsonObject = { storeId, ...(definition.vars ?? {}), ...(((definition.members ?? {}) as JsonObject)[storeId] ?? {}), ...(item.parameters ?? {}) };
+    const vars: JsonObject = { storeId, ...(definition.vars ?? {}), ...(((definition.members ?? {}) as JsonObject)[storeId] ?? {}), ...(item.parameters ?? {}), ...extra };
     const fill = (value: unknown) => String(value ?? "").replace(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g, (_, name: string) => typeof vars[name] === "string" || typeof vars[name] === "number" ? String(vars[name]) : `{${name}}`);
     const factory = fill(template.factory);
     if (factory === "memsphere/tos" || factory === "memsphere/tos-json") return `TOS · ${fill(config.bucket)}/${fill(config.prefix)}`;
@@ -571,6 +571,18 @@ class SettingsApplication {
     return lines;
   }
 
+  /** "Will be stored at …" for the first member, updated while parameters are typed. */
+  private storeSetWhereText(target: JsonObject | undefined, fields: Record<string, string>): string {
+    const members = (target?.members ?? []) as JsonObject[];
+    if (!target || !members.length) return "";
+    const values: JsonObject = {};
+    for (const [name, raw] of Object.entries(fields)) if (raw.trim()) { try { values[name] = JSON.parse(raw); } catch { values[name] = raw; } }
+    const first = this.storeSetMemberPattern(target, String(members[0].storeId), values);
+    return members.length > 1
+      ? this.t("settings.ss.whereMany", "将存放到 {place} 等 {count} 个 Store", { place: first, count: members.length })
+      : this.t("settings.ss.whereOne", "将存放到 {place}", { place: first });
+  }
+
   storeSetDialogHtml(items: JsonObject[]): string {
     const panel = this.#storeSetPanel!;
     const preview = panel.preview;
@@ -586,19 +598,30 @@ class SettingsApplication {
     const usage = new Map<string, string[]>();
     for (const member of missingByMember) for (const name of (member.missing ?? []) as string[]) usage.set(name, [...(usage.get(name) ?? []), String(member.storeId)]);
     const credentialIds = this.tosCredentialIds();
+    // Known template parameters get a readable label and an example; the variable name stays as a hint.
+    const known: Record<string, [string, string]> = {
+      region: [this.t("settings.tos.region", "地域"), "cn-beijing"], endpoint: [this.t("settings.tos.endpoint", "访问端点"), "tos-cn-beijing.volces.com"],
+      bucket: [this.t("settings.tos.bucket", "存储桶"), "my-bucket"], prefix: [this.t("settings.ss.prefixLabel", "对象前缀（以 / 结尾）"), "memsphere/"],
+      credentials: [this.t("settings.storeCredentials", "访问凭据"), '{"source":"env","accessKeyIdEnv":"TOS_AK","accessKeySecretEnv":"TOS_SK"}']
+    };
+    const memberCount = ((target?.members ?? []) as JsonObject[]).length;
     const paramFields = [...usage].map(([name, members]) => {
       const value = panel.fields?.[name] ?? "";
-      const label = `<label for="storeset-param-${escapeAttr(name)}"><span class="mono">${escapeHtml(name)}</span><span class="ss-muted"> · ${escapeHtml(this.t("settings.storeSetUsedBy", "用于：{ids}", { ids: members.join(", ") }))}</span></label>`;
+      const [title, example] = known[name] ?? [name, ""];
+      // Only a parameter that some members already set needs to say which members it fills.
+      const scope = members.length < memberCount ? `<span class="ss-muted ss-scope">${escapeHtml(this.t("settings.ss.onlyFor", "仅用于 {ids}", { ids: members.join("、") }))}</span>` : "";
+      const label = `<label for="storeset-param-${escapeAttr(name)}">${escapeHtml(title)}${scope}</label>`;
       const input = /credential/i.test(name) && credentialIds.length
-        ? `<select id="storeset-param-${escapeAttr(name)}" class="settings-input mono" data-storeset-param="${escapeAttr(name)}"><option value="">${escapeHtml(this.t("settings.storeSetChooseCredential", "选择已保存的 TOS 凭据"))}</option>${credentialIds.map(id => { const encoded = JSON.stringify({ source: "settings", id }); return `<option value="${escapeAttr(encoded)}"${value === encoded ? " selected" : ""}>${escapeHtml(id)}</option>`; }).join("")}</select>`
-        : `<input id="storeset-param-${escapeAttr(name)}" class="settings-input mono" data-storeset-param="${escapeAttr(name)}" value="${escapeAttr(value)}">`;
-      return `<div class="settings-field">${label}${input}</div>`;
+        ? `<select id="storeset-param-${escapeAttr(name)}" class="settings-input" data-storeset-param="${escapeAttr(name)}"><option value="">${escapeHtml(this.t("settings.storeSetChooseCredential", "选择已保存的 TOS 凭据"))}</option>${credentialIds.map(id => { const encoded = JSON.stringify({ source: "settings", id }); return `<option value="${escapeAttr(encoded)}"${value === encoded ? " selected" : ""}>${escapeHtml(id)}</option>`; }).join("")}</select>`
+        : `<input id="storeset-param-${escapeAttr(name)}" class="settings-input mono" data-storeset-param="${escapeAttr(name)}" value="${escapeAttr(value)}"${example ? ` placeholder="${escapeAttr(example)}"` : ""}>`;
+      const noSaved = /credential/i.test(name) && !credentialIds.length
+        ? `<span class="ss-muted ss-scope">${escapeHtml(this.t("settings.ss.noSavedCredentials", "还没有已保存的 TOS 凭据，可先在“火山云配置”中添加；也可以填环境变量引用。"))}</span>` : "";
+      return `<div class="settings-field">${label}${input}${noSaved}</div>`;
     }).join("");
     // Number the steps only when there is more than one (parameters, then changes).
     const step = (n: number, title: string, body: string) => `<section class="ss-step"><h4>${n ? `<span class="ss-step-n">${n}</span>` : ""}${escapeHtml(title)}</h4>${body}</section>`;
-    const missingList = missingByMember.length ? `<ul class="ss-missing" data-storeset-missing>${missingByMember.map(member => `<li><span class="mono">${escapeHtml(String(member.storeId))}</span>: ${escapeHtml(((member.missing ?? []) as string[]).join(", "))}</li>`).join("")}</ul>` : "";
     const params = panel.kind === "activate" && usage.size
-      ? step(1, this.t("settings.ss.stepParams", "填写参数"), `<p class="settings-help">${escapeHtml(this.t("settings.storeSetParamsHelp", "值按 JSON 解析，解析不了时作为字符串；同名参数只补给缺少它的成员。"))}</p>${missingList}<div class="settings-grid">${paramFields}</div><details class="ss-advanced"${panel.params.trim() && panel.params.trim() !== "{}" ? " open" : ""}><summary>${escapeHtml(this.t("settings.storeSetAdvancedParams", "高级：其他生效参数（JSON 对象）"))}</summary><textarea id="storeset-params" class="settings-input mono" rows="3">${escapeHtml(panel.params)}</textarea></details>`)
+      ? step(1, this.t("settings.ss.stepParams", "填写参数"), `<div class="settings-grid">${paramFields}</div><p class="ss-where" data-storeset-where>${escapeHtml(this.storeSetWhereText(target, panel.fields ?? {}))}</p><details class="ss-advanced"${panel.params.trim() && panel.params.trim() !== "{}" ? " open" : ""}><summary>${escapeHtml(this.t("settings.storeSetAdvancedParams", "高级：其他生效参数（JSON 对象）"))}</summary><p class="settings-help">${escapeHtml(this.t("settings.storeSetParamsHelp", "值按 JSON 解析，解析不了时作为字符串；同名参数只补给缺少它的成员。"))}</p><textarea id="storeset-params" class="settings-input mono" rows="3">${escapeHtml(panel.params)}</textarea></details>`)
       : panel.kind === "activate" ? `<textarea id="storeset-params" hidden>${escapeHtml(panel.params)}</textarea>` : "";
     const replace = panel.kind === "activate" && panel.replace.length ? `<ul class="ss-replace">${panel.replace.map(id => `<li data-storeset-replace="${escapeAttr(id)}">${escapeHtml(this.t("settings.ss.willDeactivate", "当前使用的方案 {id} 将同时停用", { id }))}</li>`).join("")}</ul>` : "";
     const changeDetail = preview ? `<details class="ss-details"><summary>${escapeHtml(this.t("settings.ss.changeDetail", "查看每个 Store 的变化"))}</summary><table class="ss-members"><tbody>${((preview.changes ?? []) as JsonObject[]).map(change => `<tr><td class="mono">${escapeHtml(String(change.storeId))}</td><td>${escapeHtml(change.before ? this.storeSetPlaceText((change.before as JsonObject).location) : "—")}</td><td aria-hidden="true">→</td><td>${escapeHtml(change.after ? this.storeSetPlaceText((change.after as JsonObject).location) : this.t("settings.storeSetUnbound", "解除绑定"))}</td></tr>`).join("")}</tbody></table></details>` : "";
@@ -1110,6 +1133,14 @@ ${modelRegistrationSetupEnabled ? `<button class="btn" data-action="initialize-m
       root.querySelector("#settings-operator-token-error")?.remove();
     }, { signal: this.#signal });
     root.querySelectorAll<HTMLInputElement>("[data-permission]").forEach(input => input.addEventListener("change", () => this.updatePermission(input), { signal: this.#signal }));
+    root.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-storeset-param]").forEach(input => input.addEventListener("input", () => {
+      const panel = this.#storeSetPanel;
+      if (!panel) return;
+      panel.fields = Object.fromEntries([...root.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-storeset-param]")].map(field => [field.dataset.storesetParam!, field.value]));
+      const target = ((this.#storeSets?.items ?? []) as JsonObject[]).find(item => item.id === panel.id);
+      const where = root.querySelector<HTMLElement>("[data-storeset-where]");
+      if (where) where.textContent = this.storeSetWhereText(target, panel.fields);
+    }, { signal: this.#signal }));
     root.querySelector<HTMLElement>("[data-storeset-panel]")?.addEventListener("keydown", event => {
       if (event.key === "Escape") { event.preventDefault(); void this.storeSetAction("storeset-cancel"); }
     }, { signal: this.#signal });
@@ -1858,7 +1889,7 @@ const styles = `
   @media(max-width:760px){.settings-store-header,.settings-credential-row{gap:12px}.settings-row-actions{gap:8px}.settings-store-facts{grid-template-columns:minmax(0,1fr)}.settings-store-footer{align-items:flex-start;flex-direction:column}}
   .ss-section h4{margin:20px 0 4px;font-size:14px}.ss-section>.settings-section-head .btn{white-space:nowrap;flex:none}.ss-section h4+.settings-help{margin:0 0 10px}.ss-list{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:10px;overflow:hidden}.ss-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:start;padding:14px 16px;border-top:1px solid var(--line)}.ss-row:first-child{border-top:0}.ss-list:not(.ss-radio-list) .ss-row{grid-template-columns:minmax(0,1fr) auto}.ss-row.active{background:var(--accent-soft)}.ss-radio{width:16px;height:16px;margin-top:3px;border:2px solid var(--mem-view-color-border-strong);border-radius:50%;box-sizing:border-box}.ss-row.active .ss-radio{border:5px solid var(--accent)}.ss-main{min-width:0}.ss-title{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.ss-title strong{font-size:15px}.ss-summary{margin-top:4px;color:var(--muted);font-size:13px;overflow-wrap:anywhere}.ss-provides{display:block;margin-top:2px}.ss-details{margin-top:8px}.ss-details>summary{cursor:pointer;color:var(--muted);font-size:13px;width:max-content}.ss-members{width:100%;border-collapse:collapse;margin-top:8px;font-size:13px}.ss-members td{padding:6px 8px;border-top:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}.ss-members td:first-child{width:40%}.ss-muted{color:var(--muted)}.ss-error-text{color:var(--danger)}.ss-warning{margin:0 0 10px;padding:10px 12px;border-radius:8px;background:var(--mem-view-color-warning-soft,var(--soft));color:var(--text)}.btn-link{border:0;background:none;padding:0;color:var(--accent);cursor:pointer;font:inherit;text-decoration:underline}
   .ss-provided{width:100%;border-collapse:collapse;margin:0 0 14px;font-size:13px;background:var(--surface);border:1px solid var(--line);border-radius:10px;overflow:hidden}.ss-provided th{text-align:left;font-weight:600;color:var(--muted);padding:8px 12px;background:var(--soft)}.ss-provided td{padding:8px 12px;border-top:1px solid var(--line);overflow-wrap:anywhere}
-  .ss-overlay{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--mem-view-color-overlay,rgba(0,0,0,.35))}.ss-dialog{display:flex;flex-direction:column;width:min(640px,100%);max-height:min(88vh,900px);background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--mem-view-shadow-overlay,0 12px 40px rgba(0,0,0,.2))}.ss-dialog.wide{width:min(1040px,100%)}.ss-dialog>header,.ss-dialog>footer{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 20px}.ss-dialog>header{border-bottom:1px solid var(--line)}.ss-dialog>header h3{margin:0;font-size:16px;overflow-wrap:anywhere}.ss-dialog>footer{justify-content:flex-end;border-top:1px solid var(--line)}.ss-dialog-body{overflow:auto;padding:16px 20px;display:grid;gap:16px}.ss-step h4{display:flex;align-items:center;gap:8px;margin:0 0 10px;font-size:14px}.ss-step-n{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:var(--accent);color:var(--mem-view-color-on-accent,#fff);font-size:12px}.ss-step ul{margin:0 0 10px;padding-left:20px;line-height:1.7}.ss-replace{color:var(--text)}.ss-change-summary li{font-weight:500}.ss-warnings{color:var(--mem-view-color-warning,var(--text))}.ss-warnings li::marker{content:"⚠  "}.ss-advanced{margin-top:10px}.ss-advanced>summary{cursor:pointer;color:var(--muted);font-size:13px}.ss-missing{font-size:13px;color:var(--muted)}.ss-error{margin:0;padding:10px 12px;border-radius:8px;background:var(--mem-view-color-danger-soft,var(--soft));color:var(--danger);overflow-wrap:anywhere}
+  .ss-overlay{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--mem-view-color-overlay,rgba(0,0,0,.35))}.ss-dialog{display:flex;flex-direction:column;width:min(640px,100%);max-height:min(88vh,900px);background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--mem-view-shadow-overlay,0 12px 40px rgba(0,0,0,.2))}.ss-dialog.wide{width:min(1040px,100%)}.ss-dialog>header,.ss-dialog>footer{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 20px}.ss-dialog>header{border-bottom:1px solid var(--line)}.ss-dialog>header h3{margin:0;font-size:16px;overflow-wrap:anywhere}.ss-dialog>footer{justify-content:flex-end;border-top:1px solid var(--line)}.ss-dialog-body{overflow:auto;padding:16px 20px;display:grid;gap:16px}.ss-step h4{display:flex;align-items:center;gap:8px;margin:0 0 10px;font-size:14px}.ss-step-n{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:var(--accent);color:var(--mem-view-color-on-accent,#fff);font-size:12px}.ss-step ul{margin:0 0 10px;padding-left:20px;line-height:1.7}.ss-replace{color:var(--text)}.ss-change-summary li{font-weight:500}.ss-warnings{color:var(--mem-view-color-warning,var(--text))}.ss-warnings li::marker{content:"⚠  "}.ss-advanced{margin-top:10px}.ss-advanced>summary{cursor:pointer;color:var(--muted);font-size:13px}.ss-scope{display:block;font-size:12px;font-weight:400}.ss-where{margin:12px 0 0;padding:10px 12px;border-radius:8px;background:var(--soft);font-size:13px;overflow-wrap:anywhere}.ss-error{margin:0;padding:10px 12px;border-radius:8px;background:var(--mem-view-color-danger-soft,var(--soft));color:var(--danger);overflow-wrap:anywhere}
   .ss-editor{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px}.ss-editor textarea{min-height:320px}.ss-editor-output h4{margin:0 0 8px}.ss-rendered{list-style:none;margin:0;padding:0;display:grid;gap:8px}.ss-rendered li{padding:10px 12px;border:1px solid var(--line);border-radius:8px;font-size:13px;overflow-wrap:anywhere}.ss-config{display:block;margin-top:4px;font-size:12px;white-space:pre-wrap}
   @media(max-width:760px){.ss-row{grid-template-columns:auto minmax(0,1fr)}.ss-row>.settings-row-actions{grid-column:2;flex-wrap:wrap}.ss-list:not(.ss-radio-list) .ss-row>.settings-row-actions{grid-column:1}.ss-overlay{padding:0;align-items:stretch}.ss-dialog,.ss-dialog.wide{width:100%;max-height:none;border-radius:0}.ss-editor{grid-template-columns:minmax(0,1fr)}.ss-editor textarea{min-height:200px}.ss-members td:first-child{width:auto}}
   @media(max-width:760px){.memsphere-settings{grid-template-columns:1fr}.settings-sidebar{border-right:0;border-bottom:1px solid var(--line)}.settings-content{padding:18px 16px 36px}.settings-grid,.settings-compact-grid,.settings-participant-basic,.settings-permissions{grid-template-columns:minmax(0,1fr)}.settings-section{padding:14px}.settings-section-head{align-items:flex-start}.settings-token-editor,.settings-token-buttons{align-items:stretch;flex-direction:column}.settings-token-buttons .btn{width:100%}}
