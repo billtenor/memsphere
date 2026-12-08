@@ -199,3 +199,27 @@ test("a change in the running Runs after the preview makes its digest stale", as
     assert.deepEqual(Object.keys((await p.read()).activeStoreSets), ["a"]);
   } finally { await p.done(); }
 });
+
+test("one StoreSet can mix local and TOS members and activates both in a single write", async () => {
+  const mixed = {
+    template: { factory: "{{factory}}", model: "record.json", config: "{{config}}" },
+    members: {
+      "biz/local": { factory: "memsphere/filesystem-json", config: { directory: "data/biz/local" } },
+      "biz/remote": { factory: "memsphere/tos-json", config: { region: "r", endpoint: "e", bucket: "team-bucket", prefix: "biz/remote/", credentials: { source: "env", accessKeyIdEnv: "AK", accessKeySecretEnv: "SK" } } }
+    }
+  };
+  const p = await project({ storeSets: { mixed } });
+  try {
+    const deps = fakeDeps();
+    const request = { kind: "activate" as const, storeSetId: "mixed" };
+    const { preview } = await previewStoreSet({}, p.root, request, deps);
+    await executeStoreSet({}, p.root, request, preview.digest, deps);
+    const config = await p.read();
+    assert.deepEqual(Object.keys(config.activeStoreSets), ["mixed"]);
+    const bindings = Object.fromEntries((preview.changes as Array<{ storeId: string; after: { location: string } }>).map(c => [c.storeId, c.after.location]));
+    assert.match(bindings["biz/local"], /^fs:/);
+    assert.match(bindings["biz/remote"], /^tos:r\/team-bucket\/biz\/remote\//);
+    assert.equal(config.storeBindings["biz/local"].source, "storeSet:mixed");
+    assert.equal(config.storeBindings["biz/remote"].source, "storeSet:mixed");
+  } finally { await p.done(); }
+});

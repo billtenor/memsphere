@@ -47,7 +47,7 @@ export async function upgradeStoreBindings(root: string, options: { signal?: Abo
       "context_control Stores do not match the default layout; configuration and records are unchanged.",
       blocked.missing ? `Missing entries (${blocked.missing.join(", ")}): restore them in config.json dataStores pointing to data/context_control/<name>; the data does not move.` : "",
       blocked.modelMismatch ? `Wrong model or kind (${blocked.modelMismatch.join(", ")}): set model memsphere/context_control/<entity>.json and kind value in config.json; the data does not move.` : "",
-      blocked.locationNotDefault ? `Non-default location or factory (${blocked.locationNotDefault.join(", ")}): Runs are stored there; move those records into the empty default directories and update config.json, or keep using a CLI version from before StoreSets.` : "",
+      blocked.locationNotDefault ? `Non-default location or factory (${blocked.locationNotDefault.join(", ")}): Runs are stored there. If they are local memsphere/filesystem-json directories, move those records into the empty default directories and update config.json; with another factory (for example TOS) the records live in that backend, copying files is not a verified recovery, so keep using a CLI version from before StoreSets until they are handled separately.` : "",
       "Then rerun memsphere project upgrade."
     ].filter(Boolean).join(" "), { blocked });
   }
