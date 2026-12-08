@@ -38,6 +38,7 @@ export function createActivationDeps(appProject?: Pick<AppProject, "paths" | "me
     },
     async runtimeImpact(context, root, _project: ProjectConfigFile, affected): Promise<RuntimeImpact> {
       const impact: RuntimeImpact = { runs: { status: "known", ids: [] }, apps: { status: "known", ids: [] }, procedures: { status: "known", ids: [] } };
+      if (!affected.length) return impact;
       const touchesContext = affected.some(isReservedContextControlId);
       const running = new Set<string>(), frozen = new Set<string>();
       try {
