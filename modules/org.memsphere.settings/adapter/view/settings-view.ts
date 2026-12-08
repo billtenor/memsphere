@@ -548,11 +548,18 @@ class SettingsApplication {
     const folder = (location: unknown) => { const text = this.storeSetPlaceText(location); return text.includes("/") ? text.slice(0, text.lastIndexOf("/") + 1) : text; };
     for (const change of changes) {
       const before = change.before as JsonObject | undefined, after = change.after as JsonObject | undefined;
-      if (before && after) { const key = `${folder(before.location)}\u0000${folder(after.location)}`; moves.set(key, [...(moves.get(key) ?? []), String(change.storeId)]); }
+      if (before && after) {
+        // Whether a Store moves is decided on the full location; folders only group the lines.
+        const same = String(before.location) === String(after.location);
+        let from = folder(before.location), to = folder(after.location);
+        if (!same && from === to) { from = this.storeSetPlaceText(before.location); to = this.storeSetPlaceText(after.location); }
+        const key = `${same ? "=" : ">"}\u0000${from}\u0000${to}`;
+        moves.set(key, [...(moves.get(key) ?? []), String(change.storeId)]);
+      }
       else if (after) added.push(String(change.storeId));
       else removed.push(String(change.storeId));
     }
-    const lines = [...moves].map(([key, ids]) => { const [from, to] = key.split("\u0000"); return from === to
+    const lines = [...moves].map(([key, ids]) => { const [same, from, to] = key.split("\u0000"); return same === "="
       ? this.t("settings.ss.rebind", "{count} 个 Store 位置不变（{at}），改由本 StoreSet 提供", { count: ids.length, at: to })
       : this.t("settings.ss.move", "{count} 个 Store 从 {from} 改到 {to}", { count: ids.length, from, to }); });
     if (added.length) lines.push(this.t("settings.ss.add", "新增 {ids}", { ids: added.join("、") }));
