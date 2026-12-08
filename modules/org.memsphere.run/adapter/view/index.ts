@@ -31,7 +31,7 @@ type RefreshableViewMount = ViewMount & { refresh(): Promise<void> };
 const zh: Readonly<Record<string, string>> = Object.freeze({
   run: "运行", running: "运行中", done: "已完成", abandoned: "已废弃",
   loading: "加载中…", empty: "当前状态下没有 Run。", choose: "选择一个 Run 查看详情。",
-  runNotFound: "未找到这个运行。运行记录来自当前生效的 StoreSet；如果刚切换过方案，请在“设置 → 业务 Store”中检查当前生效的方案并切回原位置。",
+  runNotFound: "未找到这个运行。运行记录来自当前生效的上下文控制存储集；如果刚切换过，请在“设置 → 业务存储”中检查当前生效的存储集并切回原来的存储集。",
   retry: "重试", refresh: "刷新", archive: "归档", abandon: "废弃", review: "产物评审", jumpCurrent: "跳到当前步骤",
   finish: "结束运行", finishConfirm: "以当前成果结束这个 Run？结束后产物与评审记录将保持只读。", restore: "恢复归档", archived: "已归档",
   archiveConfirm: "确认归档这个 Run？", abandonConfirm: "确认废弃这个 Run？",
