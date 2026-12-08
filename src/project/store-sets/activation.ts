@@ -146,7 +146,8 @@ export async function previewStoreSet(context: Context, root: string, request: S
     const describedAfter = await describe(root, a);
     changes.push({ storeId: id, ...(b ? { before: (await describe(root, b))! } : {}), ...(describedAfter ? { after: { source: describedAfter.source, location: describedAfter.location } } : {}), generationChanges: !b || !a || b.generation !== a.generation });
   }
-  const runtime = await deps.runtimeImpact(context, root, project, changes.map(change => change.storeId));
+  // Only re-bound Stores (new location or generation) affect Runs, Apps and frozen targets; in-place config edits do not.
+  const runtime = await deps.runtimeImpact(context, root, project, changes.filter(change => change.generationChanges).map(change => change.storeId));
   const request_ = normalizedRequest(request);
   const baselineRevision = configRevision(source);
   // Runtime impacts stay warnings, but a change in them (e.g. another running Run) makes the confirmation stale.
@@ -156,9 +157,8 @@ export async function previewStoreSet(context: Context, root: string, request: S
   // activation and deactivation are previewed and confirmed whenever they change activeStoreSets.
   const activeChanges = !isDeepStrictEqual(project.activeStoreSets ?? {}, built.candidate.activeStoreSets ?? {});
   const activationKind = request.kind === "activate" || request.kind === "deactivate";
-  // A re-activation whose parameters render the same bindings changes nothing the user can see.
-  const sameActivation = request.kind === "activate" && !changes.length && !built.deactivated.length && Object.hasOwn(project.activeStoreSets ?? {}, request.storeSetId);
-  const noChange = built.noChange || sameActivation || (activationKind && !changes.length && !activeChanges);
+  // No change only when neither the bindings nor the persisted activation parameters change (contract §3.3.5).
+  const noChange = built.noChange || (activationKind && !changes.length && !activeChanges);
   const preview: StoreSetPreview = {
     request: request_, baselineRevision, needsConfirmation: built.confirmable && !noChange && (changes.length > 0 || (activationKind && activeChanges)),
     noChange,

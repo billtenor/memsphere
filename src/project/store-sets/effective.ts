@@ -1,3 +1,4 @@
+import { ENTITIES, modelId, storeId } from "../../context_control/model-assets.js";
 import type { BusinessStoreBinding, ProjectConfigFile } from "../model.js";
 import { CONTEXT_CONTROL_STORE_IDS, isReservedContextControlId, renderStoreSet, serviceError, sha256, storeSetDefinition } from "./definitions.js";
 
@@ -82,9 +83,9 @@ export type ContextControlCoverage =
   | { state: "complete"; source: BindingSource }
   | { state: "invalid"; problems: Array<{ storeId: string; problem: "missing" | "split_source" | "wrong_shape"; source?: BindingSource }> };
 
-/** Each reserved Store must be the value Store of its own context_control model. */
+/** Each reserved Store must be the value Store of its own context_control model (same mapping the runtime opens with). */
 const contextControlShapeOk = (id: string, binding: BusinessStoreBinding) =>
-  binding.kind === "value" && binding.model === `memsphere/context_control/${id.slice("context_control/".length).replace(/s$/, "")}.json`;
+  binding.kind === "value" && ENTITIES.some(entity => storeId(entity) === id && binding.model === modelId(entity));
 
 /** context_control must be either uncovered or completely provided by one StoreSet. */
 export function contextControlCoverage(effective: EffectiveBindings): ContextControlCoverage {

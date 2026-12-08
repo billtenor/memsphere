@@ -169,6 +169,11 @@ test("an active StoreSet may change TOS credentials in place but location edits 
     const on = (await previewStoreSet({}, p.root, { kind: "activate", storeSetId: "t" }, deps)).preview;
     await executeStoreSet({}, p.root, { kind: "activate", storeSetId: "t" }, on.digest, deps);
     const generations = (await p.read()).storeBindings;
+    const affected: string[][] = [];
+    const watching = fakeDeps({ runtimeImpact: async (_c, _r, _p, ids) => { affected.push(ids); return { runs: { status: "known", ids: [] }, apps: { status: "known", ids: [] }, procedures: { status: "known", ids: [] } }; } });
+    const inPlace = (await previewStoreSet({}, p.root, { kind: "update", storeSetId: "t", definition: tosSet("p/", "AK2") }, watching)).preview;
+    assert.equal(inPlace.changes.length, 5, "the in-place edit is still listed as a change");
+    assert.deepEqual(affected, [[]], "an in-place edit keeps location and generation, so it affects no Run, App or frozen target");
     await executeStoreSet({}, p.root, { kind: "update", storeSetId: "t", definition: tosSet("p/", "AK2") }, undefined, deps);
     const after = await p.read();
     assert.deepEqual(after.storeBindings, generations, "credential references keep every generation");
@@ -304,5 +309,26 @@ test("a StoreSet whose context_control members have the wrong kind or model is r
       return true;
     });
     assert.equal(await readFile(join(p.root, "config.json"), "utf8"), before, "the current StoreSet stays active");
+  } finally { await p.done(); }
+});
+
+test("re-activating with differently typed parameters that render the same bindings keeps the new parameters", async () => {
+  const biz = { template: { factory: "memsphere/filesystem-json", model: "record.json", config: { directory: "data/{{name}}" } }, members: { "biz/one": {} } };
+  const p = await project({ storeSets: { biz } });
+  try {
+    const deps = fakeDeps();
+    const first = { kind: "activate" as const, storeSetId: "biz", parameters: { name: "123" } };
+    await executeStoreSet({}, p.root, first, (await previewStoreSet({}, p.root, first, deps)).preview.digest, deps);
+    const generation = (await p.read()).storeBindings["biz/one"].generation;
+    const typed = { kind: "activate" as const, storeSetId: "biz", parameters: { name: 123 } };
+    const { preview } = await previewStoreSet({}, p.root, typed, deps);
+    assert.equal(preview.changes.length, 0, "the rendered binding is the same");
+    assert.equal(preview.noChange, false);
+    await executeStoreSet({}, p.root, typed, preview.digest, deps);
+    const config = await p.read();
+    assert.deepEqual(config.activeStoreSets.biz.vars, { name: 123 });
+    assert.equal(config.storeBindings["biz/one"].generation, generation, "same binding keeps its generation");
+    const again = await previewStoreSet({}, p.root, typed, deps);
+    assert.equal(again.preview.noChange, true);
   } finally { await p.done(); }
 });
