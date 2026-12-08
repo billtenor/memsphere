@@ -15,17 +15,16 @@ import { createProjectModelHost } from "./models.js";
 export function createContextRunReader(projectRoot: string, options: { isolateCorruptRecords?: boolean } = {}): () => Promise<Array<Run & { unavailable?: boolean; error?: string }>> {
   const root = resolve(projectRoot);
   let fingerprint: string | undefined;
-  let store: ValueStore | undefined;
-  let directory="";
-  const records=new Map<string,{stamp:string;run:Run}>();
-  // Remote Stores have no local stat; every record is re-read within the request budget.
-  const stamp=async(id:string)=>{if(!directory)return "";const s=await lstat(join(directory,`${id}.json`),{bigint:true});return s.isFile()&&!s.isSymbolicLink()?`${s.dev}:${s.ino}:${s.mtimeNs}:${s.ctimeNs}:${s.size}`:"";};
+  // One opened binding with its own summary cache; a switch replaces the whole object, so a request that
+  // started before it keeps reading the old group consistently and never mixes it with the new one.
+  type Opened = { store: ValueStore; directory: string; records: Map<string, { stamp: string; run: Run }> };
+  let opened: Opened | undefined;
   return () => withContextControlViewRead(root, async () => {
     const project = await readBusinessProject(root);
     const current = JSON.stringify([await readModelOperationStamp(root), project]);
     if (current !== fingerprint) {
       // A failed replacement must never leave an old binding usable.
-      store = undefined;records.clear();directory="";
+      opened = undefined;
       fingerprint = undefined;
       const effective = resolveEffectiveBindings(project);
       const coverage = contextControlCoverage(effective);
@@ -37,15 +36,18 @@ export function createContextRunReader(projectRoot: string, options: { isolateCo
         if (!isDeepStrictEqual((await host.definition(asset.id)).definition, asset.definition)) {
           throw failure("MODEL_INCOMPATIBLE", `Context control models need an explicit upgrade: memsphere project models initialize (${asset.id})`);
         }
-        const opened = await openBusinessStore({}, root, storeId("run"));
-        if (opened.store.kind !== "ValueStore" || opened.binding.model !== modelId("run")) {
+        const result = await openBusinessStore({}, root, storeId("run"));
+        if (result.store.kind !== "ValueStore" || result.binding.model !== modelId("run")) {
           throw failure("STORE_INCOMPATIBLE", `Wrong context control Store: ${storeId("run")}`);
         }
-        store = opened.store;directory=opened.directory ?? "";
+        opened = { store: result.store, directory: result.directory ?? "", records: new Map() };
       }
       fingerprint = current;
     }
-    if (!store) return [];
+    if (!opened) return [];
+    const { store, directory, records } = opened;
+    // Remote Stores have no local stat; every record is re-read within the request budget.
+    const stamp=async(id:string)=>{if(!directory)return "";const s=await lstat(join(directory,`${id}.json`),{bigint:true});return s.isFile()&&!s.isSymbolicLink()?`${s.dev}:${s.ino}:${s.mtimeNs}:${s.ctimeNs}:${s.size}`:"";};
     const runs: Array<Run & { unavailable?: boolean; error?: string }> & { incomplete?: boolean } = [];
     let cursor: string | undefined;
     const seen=new Set<string>();

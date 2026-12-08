@@ -2338,7 +2338,8 @@ async function viewContextServiceKey(root: string): Promise<string> {
   const { readBusinessProject } = await import("../project/business-stores.js");
   const { resolveEffectiveBindings } = await import("../project/store-sets/effective.js");
   const { readModelOperationStamp } = await import("../project/model-operation.js");
-  const effective = resolveEffectiveBindings(await readBusinessProject(root));
+  const project = await readBusinessProject(root);
+  const effective = resolveEffectiveBindings(project);
   const credentials: string[] = [];
   for (const item of effective.bindings.values()) {
     const binding = item.binding;
@@ -2347,7 +2348,8 @@ async function viewContextServiceKey(root: string): Promise<string> {
       credentials.push(`${binding.config.credentials.id}:${await tosCredentialRevision(binding.config.credentials.id)}`);
     }
   }
-  return JSON.stringify([effective.snapshotDigest, await readModelOperationStamp(root), credentials.sort()]);
+  // The registered location groups are part of the admission (L7), so a change to them reopens the service.
+  return JSON.stringify([effective.snapshotDigest, project.contextControlLocationHistory ?? [], await readModelOperationStamp(root), credentials.sort()]);
 }
 
 async function contextRunForView(config: MemsphereConfig, runId: string) {

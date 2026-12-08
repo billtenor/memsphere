@@ -154,7 +154,8 @@ export async function previewStoreSet(context: Context, root: string, request: S
   const digest = sha256({ request: request_, baselineRevision, changes, deactivated: built.deactivated, runtime: runtimeFacts });
   const preview: StoreSetPreview = {
     request: request_, baselineRevision, needsConfirmation: built.confirmable && changes.length > 0,
-    noChange: built.noChange || (!changes.length && request.kind !== "create" && request.kind !== "update" && request.kind !== "remove"),
+    // Deactivation always clears the active marker, even for a StoreSet whose members are all gone.
+    noChange: built.noChange || (!changes.length && request.kind === "activate"),
     changes, deactivated: built.deactivated, runtime, digest
   };
   return { preview, project, built, planned };

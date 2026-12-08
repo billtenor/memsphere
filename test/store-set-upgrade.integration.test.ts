@@ -75,7 +75,7 @@ test("after the upgrade, a context_control layout outside every registered group
   // Simulate a hand edit: same ledger and source, but the registered group no longer matches the current locations.
   config.contextControlLocationHistory = [{ locations: Object.fromEntries(CC.map(name => [`context_control/${name}`, `fs:rel:elsewhere/${name}`])) }];
   await writeConfig(f.root, config);
-  await assert.rejects(openContextControl(f.root), { code: "CONTEXT_CONTROL_LOCATION_UNREGISTERED" });
+  await assert.rejects(openContextControl(f.root), { code: "STORE_BINDING_LEDGER_INVALID" });
 });
 
 test("concurrent upgrades convert once and the later one leaves the result alone", async t => {

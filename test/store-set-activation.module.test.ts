@@ -260,3 +260,23 @@ test("the same confirmed --replace switch submitted twice at once succeeds for b
     assert.deepEqual(Object.keys((await p.read()).activeStoreSets), ["b"]);
   } finally { await p.done(); }
 });
+
+test("an active business StoreSet emptied by update can still be deactivated and removed", async () => {
+  const biz = { template: { factory: "memsphere/filesystem-json", model: "record.json", config: { directory: "data/{{name}}" } }, members: { "biz/one": { name: "one" } } };
+  const p = await project({ storeSets: { biz } });
+  try {
+    const deps = fakeDeps();
+    const run = async (request: Parameters<typeof executeStoreSet>[2]) => {
+      const { preview } = await previewStoreSet({}, p.root, request, deps);
+      return executeStoreSet({}, p.root, request, preview.needsConfirmation ? preview.digest : undefined, deps);
+    };
+    await run({ kind: "activate", storeSetId: "biz" });
+    await run({ kind: "update", storeSetId: "biz", definition: { ...biz, members: {} } });
+    assert.deepEqual(Object.keys((await p.read()).activeStoreSets), ["biz"]);
+    const deactivated = await run({ kind: "deactivate", storeSetId: "biz" });
+    assert.notEqual((deactivated as { noChange?: boolean }).noChange, true);
+    assert.equal(Object.hasOwn((await p.read()).activeStoreSets ?? {}, "biz"), false);
+    await run({ kind: "remove", storeSetId: "biz" });
+    assert.equal(Object.hasOwn((await p.read()).storeSets ?? {}, "biz"), false);
+  } finally { await p.done(); }
+});

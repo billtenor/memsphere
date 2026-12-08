@@ -126,3 +126,49 @@ for (const broken of ["identity", "invalid-status", "running-archived"] as const
     await assert.rejects(createContextRunReader(f.root));
   });
 }
+
+const rebound = (name: string) => ({ template: { factory: "memsphere/filesystem-json", model: "memsphere/context_control/{{entity}}.json", config: { directory: `data/${name}/{{name}}` } }, members: Object.fromEntries(["run", "step", "artifact", "external", "review"].map(entity => [`context_control/${entity}s`, { entity, name: `${entity}s` }])) });
+
+test("a summary request that spans a switch reads only the group it opened", async t => {
+  const f = await businessFixture(t, {}), service = (await openNewContextControl(f.root));
+  const olds = [await service.start("old one"), await service.start("old two")];
+  // Pause the first request inside its record read, switch, let a second request open the new group, then resume.
+  let release!: () => void; const paused = new Promise<void>(resolve => { release = resolve; });
+  let reached!: () => void; const atGet = new Promise<void>(resolve => { reached = resolve; });
+  const original = FilesystemJsonValueStoreFactory.prototype.openExisting;
+  let first = true;
+  t.mock.method(FilesystemJsonValueStoreFactory.prototype, "openExisting", async function(this: FilesystemJsonValueStoreFactory, ...args: Parameters<typeof original>) {
+    const store = await original.apply(this, args);
+    if (args[1] !== "context_control/runs" || !first) return store;
+    first = false;
+    return new Proxy(store, { get(target, property, receiver) {
+      if (property === "get") return async (context: any, id: string) => { reached(); await paused; return target.get(context, id); };
+      const value = Reflect.get(target, property, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    } });
+  });
+  const fresh = createContextRunReader(f.root);
+  // A new reader opens through the mocked factory first, so it is the one that pauses.
+  const pending = fresh();
+  await atGet;
+  for (const name of ["runs", "steps", "artifacts", "externals", "reviews"]) await mkdir(join(f.root, "data/second", name), { recursive: true });
+  await switchContextControl(f.root, "second", rebound("second"));
+  const next = (await openContextControl(f.root))!;
+  const current = await next.start("new location");
+  const during = fresh();
+  release();
+  const [before, after] = await Promise.all([pending, during]);
+  assert.deepEqual(before.map(r => [r.id, r.unavailable ?? false]).sort(), olds.map(r => [r.id, false]).sort(), "the paused request finishes on the old group");
+  assert.deepEqual(after.map(r => r.id), [current.id]);
+});
+
+test("summary reads and Run opens refuse a context_control layout outside every registered location group", async t => {
+  const f = await businessFixture(t, {}); await openNewContextControl(f.root);
+  const read = createContextRunReader(f.root);
+  await read();
+  const config = JSON.parse(await readFile(join(f.root, "config.json"), "utf8"));
+  config.contextControlLocationHistory = [{ locations: Object.fromEntries(["runs", "steps", "artifacts", "externals", "reviews"].map(n => [`context_control/${n}`, `fs:rel:elsewhere/${n}`])) }];
+  await writeFile(join(f.root, "config.json"), JSON.stringify(config));
+  await assert.rejects(read(), { code: "STORE_BINDING_LEDGER_INVALID" });
+  await assert.rejects(openContextControl(f.root), { code: "STORE_BINDING_LEDGER_INVALID" });
+});

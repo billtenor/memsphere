@@ -22,8 +22,9 @@ import { canonicalPath, validateModelStoragePaths, within } from "./model-storag
 import { readModelOperationStamp, assertModelOperationStamp, withConsistentModelRead } from "./model-operation.js";
 import { assertModelRef } from "./model-registration-contract.js";
 import { runGit } from "../git.js";
-import { resolveEffectiveBindings, type EffectiveBinding } from "./store-sets/effective.js";
-import { isReservedContextControlId } from "./store-sets/definitions.js";
+import { contextControlCoverage, resolveEffectiveBindings, type EffectiveBinding } from "./store-sets/effective.js";
+import { locationIdOf } from "./store-sets/locations.js";
+import { CONTEXT_CONTROL_STORE_IDS, isReservedContextControlId } from "./store-sets/definitions.js";
 import { validateHistoryPlacement } from "./store-sets/placement.js";
 import { commitBindingChange, planBindingChange } from "./store-sets/ledger.js";
 
@@ -97,6 +98,7 @@ function selectBusinessBinding({ stamp, project, directories, effective }: Await
 export async function getBusinessBinding(root: string, id: string) {
   assertBusinessStoreId(id);
   const snapshot = await readBusinessBindings(root);
+  if (isReservedContextControlId(id)) await assertContextControlLocationGroup(root, snapshot);
   const state = selectBusinessBinding(snapshot, id);
   await assertModelOperationStamp(root, state.stamp);
   return state;
@@ -109,11 +111,24 @@ export function openBusinessStore(context: Context, root: string, id: string, op
   });
 }
 
+/**
+ * L7: once context_control is provided by a StoreSet, its five current locations must match one registered
+ * location group as a whole. Checked on the same binding snapshot that is then opened, for every entry (CLI, View, daemon).
+ */
+async function assertContextControlLocationGroup(root: string, { project, effective }: Awaited<ReturnType<typeof readBusinessBindings>>) {
+  if (contextControlCoverage(effective).state !== "complete") return;
+  const locations: Record<string, string> = {};
+  for (const id of CONTEXT_CONTROL_STORE_IDS) locations[id] = await locationIdOf(root, effective.bindings.get(id)!.binding);
+  if (!(project.contextControlLocationHistory ?? []).some(group => CONTEXT_CONTROL_STORE_IDS.every(id => group.locations[id] === locations[id])))
+    throw serviceError("STORE_BINDING_LEDGER_INVALID", "context_control locations do not match any registered location group; restore the previous configuration, or deactivate and activate the StoreSet so the new group is checked and registered", { locations });
+}
+
 /** Open related Stores against one validated set of bindings and worktree paths. */
 export function openBusinessStores(context: Context, root: string, runtimes: ReadonlyMap<string, ModelRuntime>) {
   return withConsistentModelRead(async () => {
     for (const id of runtimes.keys()) assertBusinessStoreId(id);
     const snapshot = await readBusinessBindings(root);
+    if ([...runtimes.keys()].some(isReservedContextControlId)) await assertContextControlLocationGroup(root, snapshot);
     await assertModelOperationStamp(root, snapshot.stamp);
     const stores = new Map<string, Awaited<ReturnType<typeof openBoundStore>>>();
     for (const [id, runtime] of runtimes) {
