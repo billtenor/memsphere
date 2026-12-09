@@ -4,7 +4,7 @@ names:
   - memsphere-data-store
   - 业务数据存储
 defines:
-  - 业务 Store 是 Project 中显式登记、绑定模型、存储实现和位置的业务数据入口；它与 Memory、模型登记、Run 和归档存储分开。解除绑定只移除登记，保留已存数据。
+  - 业务 Store 是 Project 中显式登记、绑定模型、存储实现和位置的业务数据入口；它与 Memory、模型登记、Run 和归档存储分开。有效绑定有两个来源：config.json.dataStores 中直接写出的配置，以及生效中的 StoreSet（见 memsphere-store-set）渲染出的成员配置，同一 StoreId 只能有一个来源。解除绑定只移除登记，保留已存数据。
   - ValueStore 保存由 Runtime 按模型校验的值实例，以整条值为单位读写；DataStore 保存带模型身份和媒体类型的原始 Payload 字节。模型 ID 不是选择 Store 的隐式条件。
   - revision 是 Store 发出的不透明非空字符串，调用方从读取结果取得并原样作为 expectedRevision 交回，用于条件写入。它不提供历史内容恢复，也不是模型版本；不同 Store 的 revision 不可比较大小或互换。
   - Procedure 的产物可在评审接纳后写入业务 Store：ValueStore 整条 upsert，DataStore 以不覆盖方式 create。Artifact 保存不可变的提交快照，用于评审和追溯；业务 Store 保存当前业务记录，之后的业务更新不改变历史快照，取消、废弃、回溯或归档 Run 也不撤销已写入的业务数据。

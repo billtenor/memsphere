@@ -14,3 +14,4 @@ defines:
   - Run 的 running、done 和 abandoned 分别表示进行中、已完成和已废弃；废弃保留已有产物与评审记录。自由探索上报产物后仍保持进行，只有 Human 确认成果并同意结束才完成，规则见 memsphere-exploration-artifact-rules。归档表示结束后的运行收存于历史视图，恢复归档表示重新展示原运行记录，二者不改变运行结果。
   - 当前成果是一组代表本次运行结果的 Artifact，其依赖关系解释成果如何形成；历史修订保留先前的产物及其关联。
   - 回溯以新的 Step 替代一个已经开始的 Step；被替代的 Step 及其产物、依赖和评审保留为只读历史，但退出当前有效执行链，受影响的后继按依赖重新执行，独立分支保持进度。回溯只改变 Run 内的执行链，不撤销代码、Git 或外部业务副作用。
+  - 自由探索与 graph Run 的记录保存在 context_control 的五个 Store 中，它们须由一个生效的 StoreSet 完整提供（见 memsphere-store-set）。新 Project 默认生效 context_control-local；没有生效方案时新建 Run 报 CONTEXT_STORE_SET_INACTIVE，用 data store-set activate 恢复；切换到另一组位置后，原有 Run 只在原位置可见，切回即可继续。尚未升级的老 Project 报 STORE_SET_MIGRATION_REQUIRED，先执行 project upgrade。

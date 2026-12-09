@@ -2,6 +2,11 @@
 {{#ifEq code "INVALID_ARGUMENT"}}
 请核对命令用法和参数。
 {{/ifEq}}
+{{#ifEq code "NOT_FOUND"}}
+{{#if action}}
+Run 记录来自当前生效的 StoreSet；如果刚切换过方案，请检查当前生效的方案并切回原位置。
+{{/if}}
+{{/ifEq}}
 {{#ifEq code "INVALID_INPUT"}}
 请核对输入格式。
 {{/ifEq}}

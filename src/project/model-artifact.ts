@@ -1,4 +1,6 @@
+import { fingerprintConfig } from "./store-sets/fingerprint.js";
 import { createHash } from "node:crypto";
+import { LEGACY_GENERATION } from "./store-sets/effective.js";
 import { z } from "zod";
 import { openBusinessStore, serviceError } from "./business-stores.js";
 import { createProjectModelHost } from "./models.js";
@@ -60,10 +62,12 @@ export async function inspectModelArtifactTarget(root: string, storeId: string, 
   const host = await createProjectModelHost({}, { root, ...opened.project });
   const model = await host.definition(opened.binding.model);
   const metaDefinition = model.metaModel === JSON_SCHEMA_DRAFT_07 ? (await host.manager.getModel({}, JSON_SCHEMA_DRAFT_07)).definition : (await host.definition(model.metaModel)).definition;
-  const config: Record<string, unknown> = { ...opened.binding.config, directory: opened.directory };
-  if (opened.binding.factory === "memsphere/tos-json") { delete config.dataTimeoutMs; delete config.controlTimeoutMs; }
+  const config: Record<string, unknown> = { ...fingerprintConfig(opened.binding), directory: opened.directory };
+  // Keep the historical input shape byte-for-byte: the generation sits where registrationId was,
+  // and is omitted for legacy bindings that never had one. Source and other identity metadata stay out.
+  const identity = opened.generation === LEGACY_GENERATION ? {} : { registrationId: opened.generation };
   const fingerprint = createHash("sha256").update(canonical({
-    binding: { ...opened.binding, config },
+    binding: { ...opened.binding, ...identity, config },
     metaModel: model.metaModel, definition: model.definition, metaDefinition
   })).digest("hex");
   return { opened, target: { storeId, modelRef: opened.binding.model, fingerprint } };

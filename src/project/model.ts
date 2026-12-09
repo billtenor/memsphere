@@ -61,11 +61,46 @@ export const businessStoreBindingSchema = z.discriminatedUnion("factory", [
   z.object({ model: z.string().min(1), kind: z.literal("value"), factory: z.literal("memsphere/tos-json"), registrationId: z.string().uuid().optional(), config: tosBindingConfigSchema.omit({ mode: true }) }).strict()
 ]);
 export type BusinessStoreBinding = z.infer<typeof businessStoreBindingSchema>;
+
+const storeIdKeySchema = z.string().min(1).refine(value => value.trim().length > 0 && !value.includes("\0") && value !== "__proto__", "Store ID must be nonblank and cannot be __proto__");
+const storeSetIdSchema = z.string().regex(/^[a-z0-9][a-z0-9._-]*$/, "StoreSet ID may only contain lowercase ASCII letters, digits, '.', '_' and '-'");
+const jsonValueSchema: z.ZodType<unknown> = z.lazy(() => z.union([z.null(), z.boolean(), z.number().finite(), z.string(), z.array(jsonValueSchema), z.record(jsonValueSchema)]));
+const storeSetVarsSchema = z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "variable names must match [A-Za-z_][A-Za-z0-9_]*"), jsonValueSchema);
+/** A StoreSet template covers the whole Store binding except `kind`, which is derived from the factory. */
+export const storeSetDefinitionSchema = z.object({
+  template: z.object({ factory: jsonValueSchema, model: jsonValueSchema, config: jsonValueSchema }).strict(),
+  vars: storeSetVarsSchema.optional(),
+  members: z.record(storeIdKeySchema, storeSetVarsSchema)
+}).strict();
+export type StoreSetDefinition = z.infer<typeof storeSetDefinitionSchema>;
+export const storeBindingLedgerEntrySchema = z.object({
+  source: z.string().regex(/^(dataStores|storeSet:[a-z0-9][a-z0-9._-]*)$/),
+  generation: z.string().min(1)
+}).strict();
+export type StoreBindingLedgerEntry = z.infer<typeof storeBindingLedgerEntrySchema>;
+export const bindingOperationSchema = z.object({
+  opId: z.string().min(1),
+  kind: z.string().min(1),
+  digest: z.string().optional(),
+  request: jsonValueSchema.optional(),
+  resultBindingDigest: z.string().min(1),
+  receipt: jsonValueSchema,
+  at: z.string().min(1)
+}).strict();
+export type BindingOperation = z.infer<typeof bindingOperationSchema>;
+export const contextControlLocationGroupSchema = z.object({ locations: z.record(storeIdKeySchema, z.string().min(1)) }).strict();
+
 export const projectConfigSchema = z.object({
   store: z.discriminatedUnion("type", [managedStoreSchema, embeddedStoreSchema]),
   modelsDirectory: z.string().refine(value => value.trim().length > 0 && !value.includes("\0"), "modelsDirectory must be a nonblank path without NUL characters").optional(),
   modelRegistration: modelRegistrationConfigSchema.optional(),
   dataStores: z.record(z.string().min(1).refine(value => value.trim().length > 0 && !value.includes("\0") && value !== "__proto__", "Store ID must be nonblank and cannot be __proto__"), businessStoreBindingSchema).optional(),
+  storeSets: z.record(storeSetIdSchema, storeSetDefinitionSchema).optional(),
+  activeStoreSets: z.record(storeSetIdSchema, z.object({ vars: storeSetVarsSchema }).strict()).optional(),
+  storeBindings: z.record(storeIdKeySchema, storeBindingLedgerEntrySchema).optional(),
+  lastBindingOperation: bindingOperationSchema.optional(),
+  contextControlLocationHistory: z.array(contextControlLocationGroupSchema).optional(),
+  storeSetsMigration: z.literal(1).optional(),
   control_plane: projectControlPlaneFileSchema.optional(),
   view: projectViewConfigSchema.optional()
 }).strict();

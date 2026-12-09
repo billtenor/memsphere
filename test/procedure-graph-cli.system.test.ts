@@ -15,6 +15,7 @@ import { openContextControl } from "../src/project/context-control.js";
 import { requireCommandState } from "../src/home/command-state-store.js";
 import { unpackCliArgv } from "../src/prompts/cli-command.js";
 import { ownTestProcess } from "./helpers/owned-process.js";
+import { activateDefaultContextControl } from "../src/project/store-sets/bootstrap.js";
 
 
 const exec = promisify(execFile);
@@ -22,6 +23,8 @@ const cli = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
 
 async function fixture(t: test.TestContext, multiple = false, prepared = true, processBoundary = false, embedded = false) {
   const f = prepared ? await initializedContextFixture(t) : await businessFixture(t, {});
+  // An unprepared Project is still a created one: its default StoreSet is active.
+  if (!prepared) await activateDefaultContextControl(f.root, { writer: "project-create" });
   await writeFile(join(f.home, "config.json"), JSON.stringify({ runner_agents: { codex: { identity_enabled: true, async_enabled: false } } }));
   await exec("git", ["init", "-b", "master"], { cwd: f.root });
   const config = JSON.parse(await readFile(join(f.root, "config.json"), "utf8"));

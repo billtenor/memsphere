@@ -14,9 +14,10 @@ import { join } from "node:path";
 import { startRun, reportRun } from "../src/run/store.js";
 import { currentReviewNode } from "../src/review-nodes.js";
 import { withCurrentMemorySyntax } from "./helpers/memory.js";
+import { openNewContextControl } from "./helpers/context-control.js";
 
 test("Run list shares the Home query, omits unknown counts, and refreshes selected exploration details", { timeout: 60000 }, async t => {
-  const f = await businessFixture(t, {}), service = (await openContextControl(f.root, true))!, run = await service.start("list and detail");
+  const f = await businessFixture(t, {}), service = (await openNewContextControl(f.root)), run = await service.start("list and detail");
   const first = (await service.report(run.id, { name: "first result", content: textContent("first body") })).artifact;
   const config = await readProjectConfig("test-project", f.home);
   await mkdir(join(config.memoryRoot, "procedures"), { recursive: true });
@@ -62,7 +63,7 @@ flow:
 });
 
 test("a delayed terminal list cannot replace the latest running selection", { timeout: 60000 }, async t => {
-  const f = await businessFixture(t, {}), service = (await openContextControl(f.root, true))!;
+  const f = await businessFixture(t, {}), service = (await openNewContextControl(f.root));
   const running = await service.start("current running"), terminal = await service.start("terminal result");
   await service.finish(terminal.id);
   const server = createViewServer(await readProjectConfig("test-project", f.home));
@@ -88,7 +89,7 @@ test("a delayed terminal list cannot replace the latest running selection", { ti
 });
 
 test("Run header finishes exploration, archives it, and restores it without reopening production", { timeout: 60000 }, async t => {
-  const f = await businessFixture(t, {}), service = (await openContextControl(f.root, true))!, run = await service.start("页面结束归档");
+  const f = await businessFixture(t, {}), service = (await openNewContextControl(f.root)), run = await service.start("页面结束归档");
   const a = (await service.report(run.id, { name: "交付", content: textContent("可交付正文") })).artifact;
   const commandStore = (await openCommandStates(true, f.home))!;
   await commandStore.create({}, "codex-lifecycle", {id:"codex-lifecycle",agentType:"codex",sessionId:"lifecycle",updatedAt:new Date().toISOString(),commandGroup:"run",groupId:run.id,status:"active",parameters:{project:"test-project"},state:{}});
@@ -127,7 +128,7 @@ test("Run header finishes exploration, archives it, and restores it without reop
 });
 
 test("real Run graph changes history without opening an overlay and keeps its dialog across version navigation", { timeout: 60000 }, async t => {
-  const f = await businessFixture(t, {}); const service = (await openContextControl(f.root, true))!; const run = await service.start("产物图验收");
+  const f = await businessFixture(t, {}); const service = (await openNewContextControl(f.root)); const run = await service.start("产物图验收");
   const a = (await service.report(run.id, { name: "需求", content: textContent("固定需求"), tags: ["requirements"] })).artifact;
   const external = await service.addExternal(run.id, "访谈", { content: textContent("访谈原文") });
   const b1 = (await service.report(run.id, { name: "方案", content: textContent("旧正文"), dependencies: [{ kind: "artifact", id: a.id }, { kind: "external", id: external.id }], tags: ["design"] })).artifact;
@@ -186,7 +187,7 @@ test("real Run graph changes history without opening an overlay and keeps its di
 });
 
 test("External projection, full details, edge endpoints and two-axis grab panning use the real Run view", { timeout: 60000 }, async t => {
-  const f = await businessFixture(t, {}), service = (await openContextControl(f.root, true))!, run = await service.start("图交互");
+  const f = await businessFixture(t, {}), service = (await openNewContextControl(f.root)), run = await service.start("图交互");
   const external = await service.addExternal(run.id, "共享外部来源", { content: textContent("完整资料".repeat(100), "text/markdown") });
   await service.addExternal(run.id, "尚未使用的资料", { content: textContent("new") });
   const hiddenInput = await service.addExternal(run.id, "历史独占来源", { content: textContent("old") });
@@ -244,7 +245,7 @@ test("External projection, full details, edge endpoints and two-axis grab pannin
 });
 
 test("exploration uses the shared Run definition and Review panels", { timeout: 60000 }, async t => {
-  const f = await businessFixture(t, {}), service = (await openContextControl(f.root, true))!;
+  const f = await businessFixture(t, {}), service = (await openNewContextControl(f.root));
   await runGit(["init", "-b", "master"], { cwd: f.root });
   await runGit(["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "Embedded fixture"], { cwd: f.root });
   const configuration = join(f.root, "config.json");

@@ -15,7 +15,7 @@ import { decodeGraphContent, mimeType } from "./graph-content.js";
 import { graphReviewId, projectGraphRound, storeGraphComments } from "./graph-review.js";
 import { isGraphRun, type GraphRuntime } from "./graph-runtime.js";
 import type { Artifact, Review, Run, Snapshot, Step } from "./types.js";
-import { failure } from "./errors.js";
+import { failure, runNotFound } from "./errors.js";
 import { effectiveStep } from "./graph-rewind.js";
 import type { ContextControl } from "./service.js";
 import { ExplorationReviews, explorationReviewHandle, explorationReviewIdentity, isModelReviewHandle, mutateModelReviewNode } from "./exploration-review.js";
@@ -156,7 +156,8 @@ export async function readRun(runsRoot: string, id: string): Promise<legacy.RunS
     dto.artifactReviews = await Promise.all((await repository.list(id)).map(async r => (await projectExploration(repository, id, r.id, false)).review));
     return dto;
   }
-  throw missing;
+  // Neither a flow record nor a Run in the active context_control StoreSet.
+  throw runNotFound(id);
 }
 export async function findArtifactReview(input: Parameters<typeof legacy.findArtifactReview>[0] & {viewRoundId?:string;viewMaterialIndex?:number;service?:ContextControl;viewActorId?:string}) {
   const exploration = explorationReviewIdentity(input.reviewId);

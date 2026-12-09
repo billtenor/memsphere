@@ -1,0 +1,14 @@
+!concept
+syntax: memsphere-20261027-stable
+names:
+  - memsphere-store-set
+  - StoreSet
+  - Store 配置方案
+defines:
+  - StoreSet 是一组 Store 的配置模板，本身不提供存储能力。它由模板、组变量和显式列出的成员 StoreId 组成；每个成员渲染出一份普通的业务 Store 配置，之后的校验、打开、位置冲突检查和身份完全沿用 memsphere-data-store 的规则。
+  - 模板覆盖整份 Store 配置中的 factory、model 和 config；kind 由 factory 推导，不写进模板。插值语法只有 `{{name}}`：只出现在 JSON 字符串值中，整个值就是一个占位符时按变量原类型替换，嵌在文本中时变量须为字符串或数字，`\{{` 表示字面量；没有表达式、条件或循环。
+  - 变量按"组变量 → 成员变量 → 生效参数"叠加，内置变量 `{{storeId}}` 为成员自己的 StoreId。生效参数按成员计算，只补该成员尚未赋值的变量，不覆盖已赋值的值；没有任何成员用到的参数会被拒绝。
+  - 同一个 StoreId 可以出现在多个 StoreSet 中，只有生效中的 StoreSet 提供它的实际配置。生效状态和生效参数保存在 Project 配置中；同一 StoreId 不能同时由两个生效方案或由生效方案与 dataStores 同时提供。StoreSet 只有"生效"和"未生效"两种状态：未生效时可随意修改，生效中的修改按单 Store 编辑规则检查，只能改凭据和超时。
+  - 生效、切换、停用以及会增删生效成员的修改，必须先预览再用预览给出的摘要确认。切换就是更换存储位置，数据不会随之迁移；预览列出受影响的 StoreId、新旧位置，以及进行中的 Run、绑定的 App 和冻结目标的 Procedure 等运行时警告，警告不阻止执行。摘要绑定请求、配置基线、配置决定的影响以及当时的运行时警告，配置或进行中的 Run 等在预览后变化即需重新预览；同一请求在没有后续绑定变化时重复提交按重放处理。
+  - context_control 的五个保留 StoreId（runs、steps、artifacts、externals、reviews）只能由同一个生效 StoreSet 完整提供，切换时五项位置要么与某一组用过的位置整组相同，要么与所有用过的位置都不重叠；切换后直接使用目标位置中已有的数据，不检查其内容。预置的 context_control-local 与 context_control-tos 只读，新 Project 默认生效 context_control-local；context_control-tos 的位置与凭据作为生效参数填写。
+  - 每个有效绑定都有一个绑定代次，由 Project 级台账记录，取代旧的 registrationId。建立或更换绑定时生成新代次，只改凭据或超时时保持不变；App 的 projectStores token 与 Procedure 冻结目标据此识别绑定是否已更换。

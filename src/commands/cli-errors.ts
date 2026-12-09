@@ -62,6 +62,11 @@ export function publicCommandError(error: unknown, project?: string): PublicCliE
       runId, stepId: identifier(details.stepId), artifactId: identifier(details.artifactId)
     }, nextAction: cliCommand([...scope, "run", "status", "--run", runId]) };
   }
+  if (code === "NOT_FOUND") {
+    // A missing Run may live in a context_control location that is not active now.
+    const runId = identifier(details.runId);
+    if (runId) return { code, details: { runId }, nextAction: cliCommand([...scope, "data", "store-set", "list"]) };
+  }
   if (code === "INPUT_UNREADABLE") {
     const cause = typeof details.cause === "string" && /^[A-Z][A-Z0-9_]{1,39}$/.test(details.cause) ? details.cause : undefined;
     return { code, details: cause ? { cause } : undefined };

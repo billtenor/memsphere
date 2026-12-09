@@ -25,7 +25,7 @@ import { assertModelRef } from "./model-registration-contract.js";
 import { assertModelOperationStamp as assertNativeModelOperationStamp } from "./model-operation.js";
 import { encodeListCursor, decodeListCursor, parseListLimit, type PaginationOptions } from "../pagination.js";
 
-type Opened = Pick<Awaited<ReturnType<typeof openNativeBusinessStore>>, "binding" | "directory" | "runtime" | "store" | "stamp">;
+type Opened = Pick<Awaited<ReturnType<typeof openNativeBusinessStore>>, "binding" | "directory" | "runtime" | "store" | "stamp" | "generation">;
 export type DataInput = { kind: "value"; value: unknown } | { kind: "payload"; bytes: Uint8Array; contentType: string } | { kind: "payload-stream"; content: PayloadContent; contentType: string };
 
 export interface DataServiceAdapters {
@@ -153,7 +153,7 @@ export function createDataService(adapters: Partial<DataServiceAdapters> = {}) {
     const opened = await openBusinessStore(context, root, storeId);
     const binding = opened.binding.factory === "memsphere/tos" || opened.binding.factory === "memsphere/tos-json"
       ? { ...opened.binding, config: { ...opened.binding.config, dataTimeoutMs: undefined, controlTimeoutMs: undefined } } : opened.binding;
-    const scope = { command: "data.list", scope: { root, storeId, binding, directory: opened.directory } };
+    const scope = { command: "data.list", scope: { root, storeId, binding, generation: opened.generation, directory: opened.directory } };
     const cursor = decodeListCursor(options.cursor, scope);
     const page = await opened.store.list(context, { limit, cursor });
     await assertModelOperationStamp(root, opened.stamp);
@@ -284,7 +284,7 @@ export function createDataService(adapters: Partial<DataServiceAdapters> = {}) {
       return { operation: "data.edit", id, modelRef: current.binding.model, ...metadata(saved) };
     }, context.signal);
   }
-  function isSameBinding(a: Opened, b: Opened) { return a.directory === b.directory && JSON.stringify(a.binding) === JSON.stringify(b.binding); }
+  function isSameBinding(a: Opened, b: Opened) { return a.directory === b.directory && a.generation === b.generation && JSON.stringify(a.binding) === JSON.stringify(b.binding); }
   async function validateData(context: Context, root: string, options: { id?: string; storeId?: string; modelRef?: string; value?: unknown; hasValue?: boolean }) {
     if (options.modelRef !== undefined) {
       if (options.id !== undefined || options.storeId !== undefined || !options.hasValue) throw serviceError("INVALID_ARGUMENT", "Candidate validation requires model and value only");

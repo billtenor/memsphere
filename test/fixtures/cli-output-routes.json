@@ -132,5 +132,12 @@
   "migrate schema-contract-v2": "result",
   "archive list": "result",
   "archive run": "result",
-  "archive restore run": "result"
+  "archive restore run": "result",
+  "data store-set list": "result",
+  "data store-set read": "result",
+  "data store-set create": "result",
+  "data store-set update": "result",
+  "data store-set remove": "result",
+  "data store-set activate": "result",
+  "data store-set deactivate": "result"
 }
