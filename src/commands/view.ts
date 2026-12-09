@@ -1526,49 +1526,29 @@ async function handleRequest(
     return;
   }
 
-  const materialMatch = url.pathname.match(/^\/api\/run-snapshots\/materials\/([^/]+)$/);
-  if (request.method === "GET" && materialMatch) {
-    try {
-      const snapshots = await import("../snapshot/service.js");
-      const stores = await import("../snapshot/stores.js");
-      let refValue: unknown;
-      try { refValue = JSON.parse(url.searchParams.get("ref") ?? ""); } catch { throw Object.assign(new Error("ref must be the snapshot reference JSON"), { code: "INVALID_ARGUMENT" }); }
-      const material = await snapshots.snapshotMaterial(config.scopeRoot, stores.parseSnapshotRef(refValue), snapshots.parseExportState(url.searchParams.get("state") ?? undefined), materialMatch[1], url.searchParams.get("type") ?? undefined);
-      response.writeHead(200, { "content-type": material.contentType, "content-length": material.bytes.length, "x-content-sha256": material.sha256, "x-content-type-options": "nosniff", "content-disposition": "attachment" });
-      response.end(material.bytes);
-    } catch (error) { const code = (error as { code?: string }).code; sendJson(response, code === "NOT_FOUND" ? 404 : 400, { error: error instanceof Error ? error.message : String(error), code }); }
-    return;
-  }
-
-  if (request.method === "POST" && ["/api/run-snapshots", "/api/run-snapshots/show", "/api/run-snapshots/export"].includes(url.pathname)) {
-    if (url.pathname === "/api/run-snapshots" && !authorizeSettingsRequest(request, response, config, options, true)) return;
+  if (request.method === "POST" && url.pathname === "/api/run-snapshots") {
+    if (!authorizeSettingsRequest(request, response, config, options, true)) return;
     try {
       const body = await readJsonBody<Record<string, unknown>>(request);
       const snapshots = await import("../snapshot/service.js");
-      const stores = await import("../snapshot/stores.js");
-      if (url.pathname === "/api/run-snapshots") {
-        // Same request schema and service function as the CLI.
-        const created = await snapshots.createSnapshot({ root: config.scopeRoot, now: new Date().toISOString(), ...snapshots.parseSnapshotCreateRequest(body) });
-        const summary = snapshots.summarizeClaim(created.claim);
-        sendJson(response, 200, { runId: created.runId, reused: created.reused, tier: summary.tier, completeness: summary.completeness, initialDigest: summary.initialDigest, ref: created.ref });
-        return;
-      }
-      const extra = Object.keys(body).filter(key => !["ref", ...(url.pathname.endsWith("/export") ? ["state"] : [])].includes(key));
-      if (extra.length) throw Object.assign(new Error(`Unknown request fields: ${extra.join(", ")}`), { code: "INVALID_ARGUMENT" });
-      const ref = stores.parseSnapshotRef(body.ref);
-      const state = url.pathname.endsWith("/export") ? snapshots.parseExportState(body.state) : "initial";
-      const { run, claim, content } = await snapshots.snapshotContent(config.scopeRoot, ref, state);
-      if (url.pathname === "/api/run-snapshots/show") {
-        const summary = snapshots.summarizeClaim(claim);
-        sendJson(response, 200, { runId: run.id, sourceRunId: summary.sourceRunId, tier: summary.tier, start: summary.start.mode, completeness: summary.completeness, counts: summary.counts, initialDigest: summary.initialDigest });
-        return;
-      }
-      // Export returns the offline package manifest; each material entry gets its read address.
-      const manifest = snapshots.packageManifest(run, claim, content, state);
-      const query = new URLSearchParams({ ref: JSON.stringify(ref), state });
-      const base = requestedPathname.slice(0, -"/export".length);
-      sendJson(response, 200, { ...manifest, bodies: manifest.bodies.map(body => ({ ...body, url: `${base}/materials/${body.sha256}?${new URLSearchParams({ ...Object.fromEntries(query), type: body.contentType })}` })) });
+      // Same request schema and service function as the CLI; the target defaults to this Project.
+      const created = await snapshots.createSnapshot({ home: config.homeRoot, currentProject: config.project?.name, now: new Date().toISOString(), ...snapshots.parseSnapshotCreateRequest(body) });
+      const summary = snapshots.summarizeClaim(created.claim);
+      sendJson(response, 200, { runId: created.runId, project: created.project, storeSet: created.storeSet, reused: created.reused, tier: summary.tier, completeness: summary.completeness });
     } catch (error) { sendJson(response, 400, { error: error instanceof Error ? error.message : String(error), code: (error as { code?: string }).code }); }
+    return;
+  }
+
+  const runExportMatch = url.pathname.match(/^\/api\/runs\/([^/]+)\/export$/);
+  if (request.method === "GET" && runExportMatch) {
+    if (!contextLocation) { sendJson(response, 404, { error: "Only Store-backed Runs can be exported", code: "NOT_FOUND" }); return; }
+    try {
+      const { exportManifest, readRunForExport } = await import("../context_control/run-export.js");
+      const manifest = exportManifest(await withContextControlViewRead(config.scopeRoot, () => readRunForExport(contextLocation.service.stores, contextLocation.run.id)));
+      // Each material is read through the Run's ordinary content endpoints.
+      const base = requestedPathname.slice(0, -"/export".length);
+      sendJson(response, 200, { ...manifest, bodies: manifest.bodies.map(body => ({ ...body, url: `${base}/${body.kind}s/${encodeURIComponent(body.id)}/content?download=1` })) });
+    } catch (error) { const code = (error as { code?: string }).code; sendJson(response, code === "NOT_FOUND" ? 404 : 400, { error: error instanceof Error ? error.message : String(error), code }); }
     return;
   }
 

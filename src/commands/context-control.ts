@@ -20,7 +20,7 @@ import { textContent, type Body, type ReportInput } from "../context_control/typ
 import { downstream, scopedSnapshot } from "../context_control/graph.js";
 import { emitReviewNodeList, emitReviewNodeResult } from "./review-node-output.js";
 import { registerResultAction, CliOutputError, cliCommand, commandFacts, paginateCliItems, previewText } from "./output.js";
-import { runOverviewSchema, runPageSchema, runProgressSchema } from "./run-result.js";
+import { runOverviewSchema, runPageSchema, runProgressSchema, runSnapshotSource } from "./run-result.js";
 import { graphCommand } from "./procedure-graph.js";
 import { isGraphRun } from "../context_control/graph-runtime.js";
 import { explorationReviewerConfigError, explorationReviewerOptions, explorationRules, freezeExplorationSchema } from "../context_control/exploration-contract.js";
@@ -256,7 +256,7 @@ export async function tryContextCommand(operation: string, options: object, scop
       command: "run.show", scope: { project, runId, root: o.root }
     }, "summary");
     return commandFacts(() => runOverviewSchema.parse({
-      run: { id: runId, name: previewText(run.name, 160).text, status: run.status },
+      run: { id: runId, name: previewText(run.name, 160).text, status: run.status, ...runSnapshotSource(run) },
       steps: page.items, stepCount: steps.length,
       outputArtifactIds: snapshot.outputArtifactIds.slice(0, 20), outputArtifactCount: snapshot.outputArtifactIds.length,
       nextCursor: page.nextCursor

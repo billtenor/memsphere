@@ -1,5 +1,5 @@
 import { registerResultAction, bindCliOutputs } from "./commands/output.js";
-import { businessBindFacts, snapshotCreateFacts, snapshotExportFacts, snapshotShowFacts, snapshotVerifyFacts } from "./commands/run-snapshot.js";
+import { businessBindFacts, runExportFacts, runExportVerifyFacts, snapshotCreateFacts } from "./commands/run-snapshot.js";
 import { runPurposeSetFacts } from "./commands/run-purpose.js";
 import { registerReviewNodeCommands, reviewNodeCommand } from "./commands/review-nodes.js";
 import { withConfigReadScope } from "./config-read-scope.js";
@@ -638,13 +638,15 @@ registerResultAction(addCliOutput(run.command("purpose").description("Backfill a
   .option("--reason-file <path>", "read the reason from a file")
   .option("--operator-note <text>", "optional note about the operator"), runPurposeSetFacts);
 
-const snapshot = run.command("snapshot").description("Export part of a Store-backed Run as a new ordinary Run in other Stores.");
+const snapshot = run.command("snapshot").description("Create a Run from another Run's dependency closure, between StoreSets.");
 registerResultAction(addCliOutput(snapshot.command("create")
-  .description("Create a snapshot Run from a source Run's dependency closure, written to five target Stores.")
-  .requiredOption("--source-store <entity=id>", "source run/step/artifact/external/review Store ID; repeat five times", (value: string, previous: string[] = []) => [...previous, value])
-  .requiredOption("--target-store <entity=id>", "target run/step/artifact/external/review Store ID; repeat five times", (value: string, previous: string[] = []) => [...previous, value])
+  .description("Create a snapshot Run from a source Run in one Project's StoreSet, written to a StoreSet of the target Project.")
+  .requiredOption("--from-project <project>", "Project of the source Run")
+  .option("--from-store-set <id>", "source StoreSet; default: that Project's active context_control StoreSet")
+  .option("--to-project <project>", "target Project; default: the current Project")
+  .option("--to-store-set <id>", "target StoreSet; default: that Project's active context_control StoreSet")
   .requiredOption("--source-run <id>", "source Run ID")
-  .requiredOption("--at-file <path>", "start locator JSON: step (first or rework), review or artifact")
+  .requiredOption("--snapshot-at <json>", "start point JSON: {\"kind\":\"step\",\"stepId\":…,\"attempt\":\"first\"|{\"rework\":roundId}}, {\"kind\":\"review\",\"reviewId\":…} or {\"kind\":\"artifact\",\"artifactId\":…}")
   .requiredOption("--request-id <id>", "caller-saved request ID; the same ID retries the same snapshot")
   .option("--tier <tier>", "full, no-review or structure", "full")
   .option("--name <name>", "name of the new Run")
@@ -652,19 +654,14 @@ registerResultAction(addCliOutput(snapshot.command("create")
   .option("--tag <tag>", "tag of the new Run; repeatable", (value: string, previous: string[] = []) => [...previous, value])
   .option("--origin-batch <id>", "caller-provided batch identity")
   .option("--origin-task <id>", "caller-provided task identity")
-  .option("--parent-run <id>", "Run that produced this Run")
-  .option("--ref-out <path>", "write the delivery reference JSON to a new file")), snapshotCreateFacts);
-registerResultAction(addCliOutput(snapshot.command("show")
-  .description("Show a published snapshot's source, start point, tier and completeness.")
-  .requiredOption("--ref-file <path>", "delivery reference JSON")), snapshotShowFacts);
-registerResultAction(addCliOutput(snapshot.command("export")
-  .description("Export the snapshot's initial package (default) or its current state into a new directory.")
-  .requiredOption("--ref-file <path>", "delivery reference JSON")
-  .requiredOption("--out <dir>", "new directory to create")
-  .option("--state <state>", "initial or current", "initial")), snapshotExportFacts);
-registerResultAction(addCliOutput(snapshot.command("verify")
-  .description("Verify an exported snapshot package using only its own files.")
-  .requiredOption("--dir <dir>", "package directory")), snapshotVerifyFacts);
+  .option("--parent-run <id>", "Run that produced this Run")), snapshotCreateFacts);
+const runExport = registerResultAction(addCliOutput(run.command("export")
+  .description("Export a Store-backed Run's current records and bodies into a new directory.")
+  .option("--run <id>", "run id")
+  .option("--out <dir>", "new directory to create")), runExportFacts);
+registerResultAction(addCliOutput(runExport.command("verify")
+  .description("Verify an exported Run directory using only its own files.")
+  .option("--dir <dir>", "export directory")), runExportVerifyFacts);
 registerResultAction(addCliOutput(run.command("business").description("Bind business Store targets of a Run.")
   .command("bind")
   .description("Freeze one Action's business Store target from this Project before anything is submitted for it.")

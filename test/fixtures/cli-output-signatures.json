@@ -1685,25 +1685,20 @@
       "run snapshot create",
       "cli-run-snapshot-create-1"
     ],
-    "cli-run-snapshot-show-1": [
-      "native",
-      "run snapshot show",
-      "cli-run-snapshot-show-1"
-    ],
-    "cli-run-snapshot-export-1": [
-      "native",
-      "run snapshot export",
-      "cli-run-snapshot-export-1"
-    ],
-    "cli-run-snapshot-verify-1": [
-      "native",
-      "run snapshot verify",
-      "cli-run-snapshot-verify-1"
-    ],
     "cli-run-business-bind-1": [
       "native",
       "run business bind",
       "cli-run-business-bind-1"
+    ],
+    "cli-run-export-1": [
+      "native",
+      "run export",
+      "cli-run-export-1"
+    ],
+    "cli-run-export-verify-1": [
+      "native",
+      "run export verify",
+      "cli-run-export-verify-1"
     ]
   },
   "fields": {
@@ -2434,7 +2429,7 @@
       "nextAction?": "Action"
     },
     "cli-run-show-1": {
-      "run": "{id:string,name:string,status:string}",
+      "run": "{id:string,name:string,snapshot?:{completeness:string,sourceProject:string,sourceRunId:string,sourceStoreSet:string,start:string,tier:string},status:string}",
       "steps": "[{actionId?:string,artifactId?:string,effective?:boolean,id:string,status:string}]",
       "stepCount": "int",
       "outputArtifactIds": "[string]",
@@ -3284,42 +3279,28 @@
     },
     "cli-run-snapshot-create-1": {
       "runId": "string",
+      "project": "string",
+      "storeSet": "string",
       "reused": "boolean",
       "tier": "string",
       "completeness": "string",
-      "initialDigest": "string",
-      "ref": "{format:\"memsphere-run-snapshot-ref\",formatVersion:int,runId:string,stores:{artifact:{identity:string,storeId:string},external:{identity:string,storeId:string},review:{identity:string,storeId:string},run:{identity:string,storeId:string},step:{identity:string,storeId:string}}}",
       "nextAction?": "Action"
-    },
-    "cli-run-snapshot-show-1": {
-      "runId": "string",
-      "sourceRunId": "string",
-      "tier": "string",
-      "start": "string",
-      "completeness": "string",
-      "initialDigest": "string",
-      "included": "int",
-      "trimmed": "int",
-      "skipped": "int",
-      "missing": "int"
-    },
-    "cli-run-snapshot-export-1": {
-      "runId": "string",
-      "state": "string",
-      "materialCount": "int",
-      "initialDigest": "string"
-    },
-    "cli-run-snapshot-verify-1": {
-      "runId": "string",
-      "state": "string",
-      "materialCount": "int",
-      "initialDigest": "string",
-      "valid": "boolean"
     },
     "cli-run-business-bind-1": {
       "runId": "string",
       "actionId": "string",
       "storeId": "string"
+    },
+    "cli-run-export-1": {
+      "runId": "string",
+      "digest": "string",
+      "materialCount": "int"
+    },
+    "cli-run-export-verify-1": {
+      "runId": "string",
+      "digest": "string",
+      "materialCount": "int",
+      "valid": "boolean"
     }
   },
   "outputOverrides": [

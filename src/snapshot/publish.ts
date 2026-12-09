@@ -6,7 +6,7 @@ import type { ValueStore } from "../data/api/value-store.js";
 import type { RunRecords } from "./replay.js";
 import type { ManifestEdge, ManifestItem, SelectionPlan, SnapshotLocator, SnapshotTier } from "./select.js";
 
-export const CLAIM_EXTERNAL_PREFIX = "external-snapshot-initial";
+export const CLAIM_EXTERNAL_PREFIX = "external-snapshot-claim";
 export const claimExternalId = (runId: string) => `${CLAIM_EXTERNAL_PREFIX}-${runId.replace(/^run-/, "")}`;
 
 /** Normalized request: what makes two create calls "the same request". */
@@ -22,12 +22,13 @@ export type SnapshotManifest = {
   items: ManifestItem[]; edges: ManifestEdge[];
 };
 /**
- * Initial content: the manifest plus a full copy of every record written at publication.
- * The claim stores this content in its original key order, and the digest, retry
- * equality and offline verification all use that same ordered representation.
+ * Claim content: the manifest plus a full copy of every record written at publication.
+ * It is internal: it lets a retry with the same request finish or reuse the same
+ * snapshot without reading the source again. Stored in original key order; the digest
+ * and retry equality use that same ordered representation.
  */
-export type InitialContent = { manifest: SnapshotManifest; records: RunRecords };
-export type Claim = InitialContent & { initialDigest: string };
+export type ClaimContent = { manifest: SnapshotManifest; records: RunRecords };
+export type Claim = ClaimContent & { claimDigest: string };
 
 export function canonicalJson(value: unknown): string {
   const normalize = (v: unknown): unknown => Array.isArray(v) ? v.map(normalize)
@@ -43,24 +44,24 @@ export function orderedJson(value: unknown): string { return JSON.stringify(valu
 export const sha256 = (text: string) => "sha256:" + createHash("sha256").update(text, "utf8").digest("hex");
 export const requestDigest = (request: SnapshotRequest) => sha256(canonicalJson(request));
 
-/** The Run record carries initialDigest itself, so the digest preimage leaves that one field out. */
-function withoutRunDigest(content: InitialContent): InitialContent {
+/** The Run record carries claimDigest itself, so the digest preimage leaves that one field out. */
+function withoutRunDigest(content: ClaimContent): ClaimContent {
   const records = structuredClone(content.records);
-  if (records.run.origin?.snapshot) delete (records.run.origin.snapshot as Partial<NonNullable<NonNullable<Run["origin"]>["snapshot"]>>).initialDigest;
+  if (records.run.origin?.snapshot) delete (records.run.origin.snapshot as Partial<NonNullable<NonNullable<Run["origin"]>["snapshot"]>>).claimDigest;
   return { manifest: content.manifest, records };
 }
-export const initialDigest = (content: InitialContent) => sha256(orderedJson(withoutRunDigest(content)));
+export const claimDigest = (content: ClaimContent) => sha256(orderedJson(withoutRunDigest(content)));
 
 /** Verify a claim read back from a Store; any change is reported, never repaired. */
-export function verifyClaim(external: External, expected?: { runId: string; initialDigest?: string }): Claim {
+export function verifyClaim(external: External, expected?: { runId: string; claimDigest?: string }): Claim {
   let claim: Claim;
   try { claim = JSON.parse(external.content!.payload.content) as Claim; }
   catch { throw failure("SNAPSHOT_CLAIM_CORRUPTED", `Snapshot claim ${external.id} is not readable JSON`); }
   if (claim?.manifest?.format !== "memsphere-run-snapshot" || !claim.records?.run) throw failure("SNAPSHOT_CLAIM_CORRUPTED", `Snapshot claim ${external.id} has an unknown format`);
-  const digest = initialDigest(claim);
+  const digest = claimDigest(claim);
   // The Run record inside the claim repeats the digest; both copies must agree or a resumed publish would write an unreadable Run.
-  if (digest !== claim.initialDigest || claim.records.run.origin?.snapshot?.initialDigest !== digest) throw failure("SNAPSHOT_CLAIM_CORRUPTED", `Snapshot claim ${external.id} does not match its digest`);
-  if (expected && (claim.records.run.id !== expected.runId || (expected.initialDigest !== undefined && expected.initialDigest !== digest))) throw failure("SNAPSHOT_CLAIM_CORRUPTED", `Snapshot claim ${external.id} does not belong to Run ${expected.runId}`);
+  if (digest !== claim.claimDigest || claim.records.run.origin?.snapshot?.claimDigest !== digest) throw failure("SNAPSHOT_CLAIM_CORRUPTED", `Snapshot claim ${external.id} does not match its digest`);
+  if (expected && (claim.records.run.id !== expected.runId || (expected.claimDigest !== undefined && expected.claimDigest !== digest))) throw failure("SNAPSHOT_CLAIM_CORRUPTED", `Snapshot claim ${external.id} does not belong to Run ${expected.runId}`);
   return claim;
 }
 
@@ -95,7 +96,7 @@ export type PublishResult = { runId: string; reused: boolean; claim: Claim };
  * and is the publication point. A retry with the same request reuses the claim
  * and never re-reads the source.
  */
-export async function publishSnapshot(stores: Stores, runId: string, request: SnapshotRequest, plan: () => Promise<InitialContent>, beforePublish: () => Promise<void> = async () => {}): Promise<PublishResult> {
+export async function publishSnapshot(stores: Stores, runId: string, request: SnapshotRequest, plan: () => Promise<ClaimContent>, beforePublish: () => Promise<void> = async () => {}): Promise<PublishResult> {
   const digest = requestDigest(request);
   const published = async (): Promise<PublishResult | undefined> => {
     const run = (await stores.run.get({}, runId))?.value as Run | undefined;
@@ -113,8 +114,8 @@ export async function publishSnapshot(stores: Stores, runId: string, request: Sn
     if (claim.manifest.requestDigest !== digest) throw failure("SNAPSHOT_REQUEST_CONFLICT", `--request-id already claimed for a different request`);
   } else {
     const content = await plan();
-    claim = { ...content, initialDigest: initialDigest(content) };
-    claim.records.run.origin!.snapshot!.initialDigest = claim.initialDigest;
+    claim = { ...content, claimDigest: claimDigest(content) };
+    claim.records.run.origin!.snapshot!.claimDigest = claim.claimDigest;
     const external: External = { id: claimId, runId, source: `memsphere run snapshot · ${request.sourceRunId}`, capturedAt: claim.manifest.claimedAt, content: textContent(JSON.stringify(claim), "application/json") };
     try { await stores.external.create({}, key("external", runId, claimId), external); }
     catch (error) {
@@ -150,7 +151,7 @@ export async function readClaim(stores: Stores, run: Run): Promise<Claim> {
   if (!id) throw failure("SNAPSHOT_NOT_A_SNAPSHOT", `Run ${run.id} was not created by run snapshot`);
   const external = (await stores.external.get({}, key("external", run.id, id)))?.value as External | undefined;
   if (!external) throw failure("SNAPSHOT_CLAIM_CORRUPTED", `Snapshot claim ${id} is missing`);
-  return verifyClaim(external, { runId: run.id, initialDigest: run.origin!.snapshot!.initialDigest });
+  return verifyClaim(external, { runId: run.id, claimDigest: run.origin!.snapshot!.claimDigest });
 }
 
 export { ENTITIES };

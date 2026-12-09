@@ -936,13 +936,15 @@ class RunApplication {
     row(tr(this.#config, "purpose"), tr(this.#config, `purpose:${["business", "eval-authoring", "eval-replay", "eval-judging"].includes(String(run.purpose)) ? run.purpose : "uncategorized"}`));
     if (Array.isArray(run.tags) && run.tags.length) row("Tags", run.tags.join(", "));
     const origin = run.origin as Json | undefined;
-    const sourceId = origin?.snapshot?.sourceRunId ?? origin?.parentRunId;
+    // A snapshot's source usually lives in another Project; it is shown as text, not as a link into this one.
+    if (origin?.snapshot) row(tr(this.#config, "sourceSnapshot"), `${String(origin.snapshot.sourceProject)} / ${String(origin.snapshot.sourceStoreSet)} / ${String(origin.snapshot.sourceRunId)}`);
+    const sourceId = origin?.parentRunId;
     if (sourceId) {
       const link = document.createElement("a");
       link.textContent = String(sourceId);
       link.href = "#";
       link.addEventListener("click", event => { event.preventDefault(); void this.#navigate(this.#routes.detail.to({ runId: String(sourceId) }, { query: listQuery(this.#status, this.#purpose, this.#q) })); });
-      row(tr(this.#config, origin?.snapshot ? "sourceSnapshot" : "source"), link);
+      row(tr(this.#config, "source"), link);
     }
     return facts;
   }

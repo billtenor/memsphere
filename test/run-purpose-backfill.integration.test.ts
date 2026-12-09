@@ -3,6 +3,7 @@ import test from "node:test";
 import { readFile } from "node:fs/promises";
 import { businessFixture, publishFixtureDefinition } from "./helpers/business-data.js";
 import { openContextControl } from "../src/project/context-control.js";
+import { openNewContextControl } from "./helpers/context-control.js";
 import { upgradeContextControlOutputs } from "../src/project/context-control-upgrade.js";
 import { withModelMaintenance } from "../src/project/model-operation.js";
 import { createContextRunReader } from "../src/project/context-run-summaries.js";
@@ -12,7 +13,7 @@ import type { Run } from "../src/context_control/types.js";
 const audit = { entry: "cli" as const, auth: "local" as const, operator: "dev" };
 
 test("a Project installed with the previous Run model must upgrade before reading, then reads old Runs as uncategorized", async t => {
-  const f = await businessFixture(t, {}), s = (await openContextControl(f.root, true))!;
+  const f = await businessFixture(t, {}), s = await openNewContextControl(f.root);
   const old = await s.start("before purpose");
   const model = JSON.parse(await readFile(new URL("../reserved-models/context-control/run.json", import.meta.url), "utf8"));
   for (const field of ["purpose", "tags", "origin", "purposeAudit"]) delete model.properties[field];
@@ -29,7 +30,7 @@ test("a Project installed with the previous Run model must upgrade before readin
 });
 
 test("purpose backfill records operator, time, values and reason for active and archived Runs", async t => {
-  const f = await businessFixture(t, {}), s = (await openContextControl(f.root, true))!;
+  const f = await businessFixture(t, {}), s = await openNewContextControl(f.root);
   const active = await s.start("active"), archived = await s.start("archived", "zh-CN", { purpose: "business" });
   await s.finish(archived.id); await s.archive(archived.id);
   const first = await s.setPurpose(active.id, { purpose: "eval-replay", reason: "replay batch 1", note: "from audit sheet", ...audit });
@@ -43,7 +44,7 @@ test("purpose backfill records operator, time, values and reason for active and 
 });
 
 test("backfill to the same purpose writes nothing, and invalid input leaves the Run unchanged", async t => {
-  const f = await businessFixture(t, {}), s = (await openContextControl(f.root, true))!;
+  const f = await businessFixture(t, {}), s = await openNewContextControl(f.root);
   const run = await s.start("same", "zh-CN", { purpose: "business" });
   const before = await s.stores.run.get({}, run.id);
   assert.equal((await s.setPurpose(run.id, { purpose: "business", reason: "again", ...audit })).changed, false);
@@ -53,7 +54,7 @@ test("backfill to the same purpose writes nothing, and invalid input leaves the 
 });
 
 test("a concurrent Run change makes backfill fail as a whole", async t => {
-  const f = await businessFixture(t, {}), s = (await openContextControl(f.root, true))!;
+  const f = await businessFixture(t, {}), s = await openNewContextControl(f.root);
   const run = await s.start("race");
   const original = s.stores.run.get.bind(s.stores.run);
   let raced = false;

@@ -1,137 +1,117 @@
 import { createHash } from "node:crypto";
-import { realpath } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
+import { resolve } from "node:path";
+import { Config } from "../data/api/config.js";
 import type { ValueStore } from "../data/api/value-store.js";
-import { failure } from "../context_control/errors.js";
-import { ENTITIES, modelId, type Entity } from "../context_control/model-assets.js";
-import { getBusinessBinding, openBusinessStores, readBusinessProject } from "../project/business-stores.js";
-import { createProjectModelHost } from "../project/models.js";
 import type { ModelRuntime } from "../data/api/model-runtime.js";
+import { FilesystemJsonValueStoreFactory } from "../data/extensions/filesystem-json-valuestore/index.js";
+import { TosJsonValueStoreFactory } from "../data/extensions/tos-json-valuestore/index.js";
+import { resolveTosCredentials } from "../tos-credentials.js";
+import { failure } from "../context_control/errors.js";
+import { ENTITIES, modelId, storeId, type Entity } from "../context_control/model-assets.js";
+import { readProjectConfig } from "../config.js";
+import { openBusinessStores, readBusinessProject } from "../project/business-stores.js";
+import { createProjectModelHost } from "../project/models.js";
+import type { BusinessStoreBinding, ProjectConfigFile } from "../project/model.js";
+import { renderStoreSet, storeSetDefinition } from "../project/store-sets/definitions.js";
+import { contextControlCoverage, resolveEffectiveBindings } from "../project/store-sets/effective.js";
 
-/** Five Store IDs, one per context control entity. */
-export type StoreGroup = Record<Entity, string>;
-export type OpenedGroup = { ids: StoreGroup; stores: Record<Entity, ValueStore>; identities: Record<Entity, string> };
-
-/** Public, transferable delivery reference: Store IDs plus a verifiable storage identity, no host paths or credentials. */
-export type SnapshotRef = {
-  format: "memsphere-run-snapshot-ref"; formatVersion: 1; runId: string;
-  stores: Record<Entity, { storeId: string; identity: string }>;
+/** Where a group of Run Stores lives: a Project and one of its StoreSets (default: its active context_control StoreSet). */
+export type StoreSetRef = { project?: string; storeSet?: string };
+export type OpenedGroup = {
+  project: string; storeSet: string; active: boolean;
+  stores: Record<Entity, ValueStore>;
+  /** Absolute storage location per entity (no credentials); equal locations mean the same storage. */
+  identities: Record<Entity, string>;
 };
 
-export function parseStoreGroup(value: Record<string, unknown> | undefined, label: string): StoreGroup {
-  if (!value || typeof value !== "object") throw failure("SNAPSHOT_STORE_INVALID", `${label} must name the run, step, artifact, external and review Stores`);
-  const extra = Object.keys(value).filter(key => !(ENTITIES as readonly string[]).includes(key));
-  if (extra.length) throw failure("SNAPSHOT_STORE_INVALID", `${label} has unknown entries: ${extra.join(", ")}`);
-  const missing = ENTITIES.filter(entity => typeof value[entity] !== "string" || !(value[entity] as string).trim());
-  if (missing.length) throw failure("SNAPSHOT_STORE_INVALID", `${label} is missing Store IDs: ${missing.join(", ")}`);
-  return Object.fromEntries(ENTITIES.map(entity => [entity, value[entity] as string])) as StoreGroup;
+const digest = (value: unknown) => "sha256:" + createHash("sha256").update(JSON.stringify(value)).digest("hex");
+
+/** A location comparable across Projects: the real directory, or the TOS endpoint, region, bucket and prefix. */
+async function absoluteLocation(root: string, binding: BusinessStoreBinding): Promise<string> {
+  const config = binding.config as Record<string, unknown>;
+  if (binding.factory === "memsphere/tos" || binding.factory === "memsphere/tos-json")
+    return `tos:${String(config.endpoint ?? "")}|${String(config.region ?? "")}/${String(config.bucket ?? "")}/${String(config.prefix ?? "").replace(/\/+$/, "")}/`;
+  const directory = resolve(root, String(config.directory));
+  return `fs:${await realpath(directory).catch(() => directory)}`;
 }
 
-/** Parse repeated `entity=storeId` CLI values. */
-export function parseStoreAssignments(values: string[] | undefined, label: string): StoreGroup {
-  const entries: Record<string, string> = {};
-  for (const value of values ?? []) {
-    const index = value.indexOf("=");
-    const key = index > 0 ? value.slice(0, index) : "";
-    if (!key || Object.hasOwn(entries, key)) throw failure("SNAPSHOT_STORE_INVALID", `${label} expects distinct entity=storeId values: ${value}`);
-    entries[key] = value.slice(index + 1);
-  }
-  return parseStoreGroup(entries, label);
+async function projectRoot(name: string, home?: string): Promise<string> {
+  try { return (await readProjectConfig(name, home)).scopeRoot; }
+  catch (error) { throw Object.assign(failure("SNAPSHOT_PROJECT_NOT_FOUND", `Project ${name} is not registered on this machine`), { cause: error }); }
 }
 
-function digest(value: unknown): string {
-  return "sha256:" + createHash("sha256").update(JSON.stringify(value)).digest("hex");
-}
-
-/**
- * Storage identity of a bound Store: factory, model and the normalized backend
- * location. It only lets a reference be checked against another Project's
- * registration; it is not an access-control mechanism.
- */
-async function storageIdentity(opened: { binding: { factory: string; model: string; config: Record<string, unknown> }; directory?: string }): Promise<string> {
-  const { factory, model, config } = opened.binding;
-  const location = factory === "memsphere/tos-json" || factory === "memsphere/tos"
-    ? { endpoint: config.endpoint ?? null, region: config.region ?? null, bucket: config.bucket ?? null, prefix: config.prefix ?? null }
-    : { directory: opened.directory ? await realpath(opened.directory) : null };
-  return digest({ factory, model, location });
+/** The StoreSet that currently provides the five context_control Stores of a Project, if any. */
+function activeContextControlSet(project: ProjectConfigFile): string | undefined {
+  const coverage = contextControlCoverage(resolveEffectiveBindings(project));
+  if (coverage.state === "legacy") throw failure("STORE_SET_MIGRATION_REQUIRED", "This Project still uses the old context_control configuration; run memsphere project upgrade there");
+  return coverage.state === "complete" && coverage.source.startsWith("storeSet:") ? coverage.source.slice("storeSet:".length) : undefined;
 }
 
 /**
- * Open one or more Store groups from the caller Project against a single
- * registration snapshot, check each Store's kind and model, and compute identities.
+ * Open the five Run Stores of one Project's StoreSet. The active context_control StoreSet is
+ * opened through the Project's normal binding checks; another StoreSet is rendered from its
+ * definition and opened at its rendered locations. A target location that does not exist
+ * yet is created; a missing source location is an error.
  */
-export async function openStoreGroups(root: string, groups: StoreGroup[]): Promise<{ groups: OpenedGroup[]; configFingerprint: string }> {
+export async function openStoreSetGroup(ref: StoreSetRef, options: { home?: string; currentProject?: string; write: boolean; label: string }): Promise<OpenedGroup> {
+  const name = ref.project ?? options.currentProject;
+  if (!name) throw failure("INVALID_ARGUMENT", `${options.label} Project is required`);
+  const root = await projectRoot(name, options.home);
   const project = await readBusinessProject(root);
-  for (const group of groups) for (const entity of ENTITIES) {
-    const binding = project.dataStores?.[group[entity]];
-    if (!binding) throw failure("SNAPSHOT_STORE_INVALID", `${entity} Store is not registered in this Project: ${group[entity]}`);
-    if (binding.kind !== "value" || binding.model !== modelId(entity)) throw failure("SNAPSHOT_STORE_INVALID", `${entity} Store ${group[entity]} must be a ValueStore of ${modelId(entity)}`);
+  const active = activeContextControlSet(project);
+  const storeSet = ref.storeSet ?? active;
+  if (!storeSet) throw failure("SNAPSHOT_STORE_SET_INVALID", `Project ${name} has no active StoreSet that provides context_control; name the ${options.label.toLowerCase()} StoreSet explicitly`);
+  const entry = storeSetDefinition(project, storeSet);
+  if (!entry) throw failure("SNAPSHOT_STORE_SET_INVALID", `StoreSet ${storeSet} is not defined in Project ${name}`);
+  const rendered = renderStoreSet(entry.definition, (project.activeStoreSets?.[storeSet]?.vars ?? {}) as Record<string, never>);
+  const bindings = {} as Record<Entity, BusinessStoreBinding>;
+  for (const entity of ENTITIES) {
+    const member = rendered.members[storeId(entity)];
+    if (!member) throw failure("SNAPSHOT_STORE_SET_INVALID", `StoreSet ${storeSet} of Project ${name} does not provide ${storeId(entity)}`);
+    if (!member.ok) throw failure("SNAPSHOT_STORE_SET_INVALID", `StoreSet ${storeSet} of Project ${name} cannot render ${storeId(entity)}${member.missing.length ? `; missing parameters: ${member.missing.join(", ")}` : `: ${member.error?.message ?? "invalid configuration"}`}`);
+    if (member.binding.kind !== "value" || member.binding.model !== modelId(entity)) throw failure("SNAPSHOT_STORE_SET_INVALID", `StoreSet ${storeSet} member ${storeId(entity)} must be a ValueStore of ${modelId(entity)}`);
+    bindings[entity] = member.binding;
   }
   const host = await createProjectModelHost({}, { root, ...project });
   const runtimes = new Map<string, ModelRuntime>();
-  for (const group of groups) for (const entity of ENTITIES) if (!runtimes.has(group[entity])) runtimes.set(group[entity], (await host.runtime(modelId(entity)))!);
-  const opened = await openBusinessStores({}, root, runtimes);
-  const result: OpenedGroup[] = [];
-  for (const group of groups) {
-    const stores = {} as Record<Entity, ValueStore>, identities = {} as Record<Entity, string>;
+  for (const entity of ENTITIES) {
+    const runtime = await host.runtime(modelId(entity)).catch(() => undefined);
+    if (!runtime) throw failure("MODEL_INCOMPATIBLE", `Project ${name} has no installed ${modelId(entity)}; run memsphere project models initialize there`);
+    runtimes.set(storeId(entity), runtime);
+  }
+  const stores = {} as Record<Entity, ValueStore>;
+  if (storeSet === active) {
+    const opened = await openBusinessStores({}, root, runtimes);
     for (const entity of ENTITIES) {
-      const item = opened.get(group[entity])!;
-      if (item.store.kind !== "ValueStore") throw failure("SNAPSHOT_STORE_INVALID", `${entity} Store ${group[entity]} is not a ValueStore`);
-      stores[entity] = item.store;
-      identities[entity] = await storageIdentity({ binding: item.binding as never, directory: item.directory });
+      const item = opened.get(storeId(entity))!;
+      if (item.store.kind !== "ValueStore") throw failure("SNAPSHOT_STORE_SET_INVALID", `${storeId(entity)} of Project ${name} is not a ValueStore`);
+      stores[entity] = item.store as ValueStore;
     }
-    result.push({ ids: group, stores, identities });
+  } else {
+    for (const entity of ENTITIES) stores[entity] = await openRendered(root, storeId(entity), bindings[entity], runtimes.get(storeId(entity))!, options.write);
   }
-  return { groups: result, configFingerprint: digest(project.dataStores ?? {}) };
+  const identities = {} as Record<Entity, string>;
+  for (const entity of ENTITIES) identities[entity] = await absoluteLocation(root, bindings[entity]);
+  return { project: name, storeSet, active: storeSet === active, stores, identities };
 }
 
-export async function currentConfigFingerprint(root: string): Promise<string> {
-  return digest((await readBusinessProject(root)).dataStores ?? {});
+async function openRendered(root: string, id: string, binding: BusinessStoreBinding, runtime: ModelRuntime, write: boolean): Promise<ValueStore> {
+  if (binding.factory === "memsphere/tos-json")
+    return new TosJsonValueStoreFactory(resolveTosCredentials).createStore({}, id, runtime, new Config(binding.config));
+  const directory = resolve(root, String((binding.config as Record<string, unknown>).directory));
+  const config = new Config({ ...binding.config, directory });
+  const factory = new FilesystemJsonValueStoreFactory();
+  if (await stat(directory).then(s => s.isDirectory(), () => false)) return factory.openExisting({}, id, runtime, config);
+  if (!write) throw failure("SNAPSHOT_SOURCE_NOT_FOUND", `The location of ${id} does not exist`);
+  return factory.createStore({}, id, runtime, config);
 }
 
-export function groupIdentity(group: OpenedGroup): string {
+/** Fingerprint of a Project's configuration; a change between opening and publishing aborts the publish. */
+export async function projectFingerprint(name: string, home?: string): Promise<string> {
+  return digest(await readBusinessProject(await projectRoot(name, home)));
+}
+
+export function groupIdentity(group: Pick<OpenedGroup, "identities">): string {
   return digest(ENTITIES.map(entity => group.identities[entity]));
-}
-
-export function snapshotRef(runId: string, group: OpenedGroup): SnapshotRef {
-  return { format: "memsphere-run-snapshot-ref", formatVersion: 1, runId,
-    stores: Object.fromEntries(ENTITIES.map(entity => [entity, { storeId: group.ids[entity], identity: group.identities[entity] }])) as SnapshotRef["stores"] };
-}
-
-export function parseSnapshotRef(value: unknown): SnapshotRef {
-  const ref = value as SnapshotRef;
-  if (!ref || ref.format !== "memsphere-run-snapshot-ref" || ref.formatVersion !== 1 || typeof ref.runId !== "string" || !ref.runId)
-    throw failure("INVALID_ARGUMENT", "Not a memsphere Run snapshot reference");
-  for (const entity of ENTITIES) {
-    const item = ref.stores?.[entity];
-    if (!item || typeof item.storeId !== "string" || typeof item.identity !== "string") throw failure("INVALID_ARGUMENT", `Snapshot reference is missing the ${entity} Store`);
-  }
-  return ref;
-}
-
-/**
- * Resolve a reference in the caller Project: each Store is found by identity
- * (its ID may differ). Missing ⇒ not attached; same ID with another identity ⇒ mismatch.
- */
-export async function resolveSnapshotRef(root: string, ref: SnapshotRef): Promise<OpenedGroup> {
-  const project = await readBusinessProject(root);
-  const resolved = {} as StoreGroup;
-  for (const entity of ENTITIES) {
-    const wanted = ref.stores[entity];
-    let found: string | undefined;
-    for (const [id, binding] of Object.entries(project.dataStores ?? {})) {
-      if (binding.kind !== "value" || binding.model !== modelId(entity)) continue;
-      const state = await getBusinessBinding(root, id);
-      if (await storageIdentity({ binding: state.binding as never, directory: state.directory }) === wanted.identity) { found = id; break; }
-    }
-    if (!found) {
-      if (project.dataStores?.[wanted.storeId]) throw failure("SNAPSHOT_STORE_IDENTITY_MISMATCH", `${entity} Store ${wanted.storeId} in this Project is a different storage than the snapshot reference`);
-      throw failure("SNAPSHOT_STORE_NOT_ATTACHED", `${entity} Store of the snapshot is not registered in this Project; register the same storage first`);
-    }
-    resolved[entity] = found;
-  }
-  const group = (await openStoreGroups(root, [resolved])).groups[0];
-  // Registrations may change between lookup and open; use the group only if it is still the referenced storage.
-  for (const entity of ENTITIES) if (group.identities[entity] !== ref.stores[entity].identity)
-    throw failure("SNAPSHOT_STORE_CHANGED", `${entity} Store registration changed while the snapshot reference was resolved; retry`);
-  return group;
 }

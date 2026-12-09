@@ -33,7 +33,12 @@ export type Run = {
 };
 export type RunOrigin = {
   batchId?: string; taskId?: string; parentRunId?: string;
-  snapshot?: { sourceRunId: string; sourceStores: Record<string, string>; claimExternalId: string; initialDigest: string; requestDigest: string };
+  snapshot?: {
+    sourceProject: string; sourceStoreSet: string; sourceRunId: string; sourceStores: Record<string, string>;
+    /** Start mode and the start locator as given (JSON). */
+    start: string; at: string; tier: string; completeness: string;
+    claimExternalId: string; claimDigest: string; requestDigest: string;
+  };
 };
 export type PurposeAuditEntry = { at: string; entry: "cli" | "view"; auth: "local" | "loopback" | "operator-token"; operator: string; note?: string; from?: string; to: string; reason: string };
 export type StepResult = { mode: "produce"; id: string } | { mode: "collect"; items: Record<string, string[]> };

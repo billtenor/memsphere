@@ -6,13 +6,12 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { runGit } from "../src/git.js";
+import { activateDefaultContextControl } from "../src/project/store-sets/bootstrap.js";
 import { withCurrentMemorySyntax } from "./helpers/memory.js";
 
-// Journey scope: the built CLI in an isolated Home shared by a source and a consumer Project; the consumer reads the
-// source Stores through its own registrations and continues the snapshot in its own Run Stores.
+// Journey scope: the built CLI in an isolated Home shared by a source and a consumer Project, each with its default
+// context_control StoreSet active; the consumer snapshots the source Project's Run into its own StoreSet and continues it.
 const builtCliPath = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
-const entities = ["run", "step", "artifact", "external", "review"] as const;
-const own = { run: "context_control/runs", step: "context_control/steps", artifact: "context_control/artifacts", external: "context_control/externals", review: "context_control/reviews" };
 
 const artifact = (name: string) => `    artifact:
       name: ${name}
@@ -22,7 +21,7 @@ const artifact = (name: string) => `    artifact:
       payload:
         contentType: application/json`;
 
-test("three tiers of one start point open as ordinary Runs, continue through the normal entry, and re-export the same initial package", { timeout: 120000 }, async t => {
+test("three tiers of one start point become ordinary Runs of another Project, continue through the normal entry and export by run_id", { timeout: 120000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), "memsphere-snapshot-journey-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const home = join(root, "home"); await mkdir(home, { recursive: true });
@@ -33,6 +32,7 @@ test("three tiers of one start point open as ordinary Runs, continue through the
     await runGit(["init", "-b", "master"], { cwd: dir });
     await writeFile(join(dir, "project.json"), JSON.stringify({ format_version: 1, name, created_at: new Date().toISOString() }) + "\n");
     await writeFile(join(dir, "config.json"), JSON.stringify({ store: { type: "embedded", repository_path: dir, memory_path: "memory" } }) + "\n");
+    await activateDefaultContextControl(dir, { writer: "project-create" });
   }
   await writeFile(join(home, "registry.json"), JSON.stringify({ format_version: 1, projects: { source: { root: dirs.source }, consumer: { root: dirs.consumer } }, workspaces: {} }) + "\n");
   await writeFile(join(dirs.source, "memory", "procedures", "chain.yaml"), withCurrentMemorySyntax(`!procedure
@@ -82,46 +82,35 @@ ${artifact("C result")}
   }
   const stepC = steps("source", runId).find(s => s.actionId === "C")!.id;
 
-  // Consumer: own Run Stores as targets, source Stores registered as ordinary Stores.
-  ok("consumer", ["run", "start", "--name", "consumer workspace", "--output", "json"]);
-  for (const entity of entities) {
-    const config = join(root, `src-${entity}.json`);
-    await writeFile(config, JSON.stringify({ directory: join(dirs.source, "data", "context_control", own[entity].split("/")[1]) }));
-    ok("consumer", ["data", "store", "create", `src/${entity}`, "--model", `memsphere/context_control/${entity}.json`, "--kind", "value", "--factory", "memsphere/filesystem-json", "--config-file", config]);
-  }
-  const locator = join(root, "at.json");
-  await writeFile(locator, JSON.stringify({ kind: "step", stepId: stepC, attempt: "first" }));
-  const create = (tier: string) => {
-    const ref = join(root, `ref-${tier}.json`);
-    const created = ok("consumer", ["run", "snapshot", "create", ...entities.flatMap(e => ["--source-store", `${e}=src/${e}`]), ...entities.flatMap(e => ["--target-store", `${e}=${own[e]}`]),
-      "--source-run", runId, "--at-file", locator, "--tier", tier, "--request-id", `journey-${tier}`, "--purpose", "eval-replay", "--ref-out", ref, "--output", "json"]).json();
-    return { ...created, refFile: ref };
-  };
+  // Consumer: snapshot from the source Project's active StoreSet into its own, one request per tier.
+  const at = JSON.stringify({ kind: "step", stepId: stepC, attempt: "first" });
+  const create = (tier: string) => ok("consumer", ["run", "snapshot", "create", "--from-project", "source", "--source-run", runId, "--snapshot-at", at,
+    "--tier", tier, "--request-id", `journey-${tier}`, "--purpose", "eval-replay", "--output", "json"]).json() as { runId: string; completeness: string };
   const full = create("full"), noReview = create("no-review"), structure = create("structure");
   assert.deepEqual([full.completeness, noReview.completeness, structure.completeness], ["complete", "complete", "trimmed_only"]);
 
-  // Tiers differ only by whole records.
-  const shown = (s: { refFile: string }) => ok("consumer", ["run", "snapshot", "show", "--ref-file", s.refFile, "--output", "json"]).json();
-  assert.equal(shown(full).trimmed, 0);
-  assert.ok(shown(structure).trimmed > 0);
+  // Tiers differ only by whole records; run show names each snapshot's source and tier.
+  const show = (id: string) => ok("consumer", ["run", "show", "--run", id, "--output", "json"]).json();
+  assert.deepEqual([show(full.runId).run.snapshot.tier, show(structure.runId).run.snapshot.tier], ["full", "structure"]);
+  assert.equal(show(full.runId).run.snapshot.sourceRunId, runId);
   assert.deepEqual(steps("consumer", structure.runId).map(s => [s.actionId, s.status]), [["A", "pending"]]);
   assert.deepEqual(steps("consumer", full.runId).filter(s => s.status === "done").map(s => s.actionId).sort(), ["A", "B"]);
+  assert.equal(ok("consumer", ["run", "status", "--purpose", "eval", "--output", "json"]).json().total, 3);
 
-  // Export the initial package, continue the full snapshot, then export again.
-  const exportPkg = (s: { refFile: string }, name: string, state?: string) => {
+  // Export, continue the full snapshot, export again: each export is the Run's state at that moment.
+  const exportRun = (id: string, name: string) => {
     const out = join(root, name);
-    ok("consumer", ["run", "snapshot", "export", "--ref-file", s.refFile, "--out", out, ...(state ? ["--state", state] : []), "--output", "json"]);
-    ok("consumer", ["run", "snapshot", "verify", "--dir", out]);
-    return readFile(join(out, "manifest.json"), "utf8");
+    ok("consumer", ["run", "export", "--run", id, "--out", out, "--output", "json"]);
+    ok("consumer", ["run", "export", "verify", "--dir", out]);
+    return readFile(join(out, "manifest.json"), "utf8").then(text => JSON.parse(text));
   };
-  const before = await exportPkg(full, "initial-before");
+  const before = await exportRun(full.runId, "before");
+  assert.ok(!before.records.artifacts.some((a: { stepId: string }) => a.stepId === stepC));
   ok("consumer", ["run", "step", "enter", "--run", full.runId, "--step", stepC]);
   ok("consumer", ["run", "report", "--run", full.runId, "--step", stepC, "--artifact", '"C from replay"']);
   assert.equal(steps("consumer", full.runId).find(s => s.id === stepC)!.status, "done");
-  assert.equal(await exportPkg(full, "initial-after"), before, "the initial package is byte-identical after continuing");
-  const current = JSON.parse(await exportPkg(full, "current", "current"));
-  assert.equal(current.state, "current");
-  assert.ok(current.records.artifacts.some((a: { stepId: string }) => a.stepId === stepC), "the current package holds the continued result");
+  const after = await exportRun(full.runId, "after");
+  assert.ok(after.records.artifacts.some((a: { stepId: string }) => a.stepId === stepC), "the export after continuing holds the new result");
 
   // The source Run is untouched and keeps its purpose.
   assert.notEqual(steps("source", runId).find(s => s.id === stepC)!.status, "done");

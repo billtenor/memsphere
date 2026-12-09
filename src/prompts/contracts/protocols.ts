@@ -141,9 +141,8 @@ export const nativeProtocols = {
   "archive run": "result",
   "run purpose set": "result",
   "run snapshot create": "result",
-  "run snapshot show": "result",
-  "run snapshot export": "result",
-  "run snapshot verify": "result",
+  "run export": "result",
+  "run export verify": "result",
   "run business bind": "result",
   "archive restore run": "result"
 } as const;

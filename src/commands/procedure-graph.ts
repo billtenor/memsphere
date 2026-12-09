@@ -18,7 +18,7 @@ import { failure } from "../context_control/errors.js";
 import type { Run, Snapshot, Step } from "../context_control/types.js";
 import type { ControlPlaneConfig, RunReviewConfiguration } from "../control-plane/index.js";
 import { CliOutputError, cliCommand, commandFacts, paginateCliItems, previewText } from "./output.js";
-import { runEvidenceSchema, runOverviewSchema, runProgressSchema, type RunProgress } from "./run-result.js";
+import { runEvidenceSchema, runOverviewSchema, runProgressSchema, runSnapshotSource, type RunProgress } from "./run-result.js";
 import { cliCommandSchema, nextAction } from "../prompts/cli-output.js";
 import { z } from "zod";
 import { assertSessionTarget, currentCommandState, createCommandState, findCommandStates, updateCommandState } from "../home/command-state-store.js";
@@ -244,7 +244,7 @@ export async function graphCommand(operation: string, input: object, scope?: Con
         effective: effectiveStep(run, step.id)
       })), { limit: options.limit, cursor: options.cursor }, { command: "run.show", scope: { project, runId: run.id } }, "summary");
       return commandFacts(() => runOverviewSchema.parse({
-        run: { id: run.id, name: previewText(run.name ?? run.id, 160).text, status: run.status },
+        run: { id: run.id, name: previewText(run.name ?? run.id, 160).text, status: run.status, ...runSnapshotSource(run) },
         steps: page.items, stepCount: snapshot.steps.length,
         outputArtifactIds: snapshot.outputArtifactIds.slice(0, 20),
         outputArtifactCount: snapshot.outputArtifactIds.length, nextCursor: page.nextCursor

@@ -5,13 +5,13 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { createViewServer } from "../src/commands/view.js";
 import type { MemsphereConfig } from "../src/config.js";
-import { openContextControl } from "../src/project/context-control.js";
+import { openNewContextControl } from "./helpers/context-control.js";
 import type { Run } from "../src/context_control/types.js";
 import { businessFixture } from "./helpers/business-data.js";
 
 async function fixture(t: TestContext) {
   const f = await businessFixture(t, {});
-  const service = (await openContextControl(f.root, true))!;
+  const service = await openNewContextControl(f.root);
   for (const dir of ["runs", "archives/runs", "reviews"]) await mkdir(join(f.root, dir), { recursive: true });
   const business = await service.start("business", "zh-CN", { purpose: "business" });
   const authoring = await service.start("authoring", "zh-CN", { purpose: "eval-authoring", tags: ["mr-4"] });

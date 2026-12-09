@@ -1,6 +1,6 @@
 import { action, bool, content, either, integer, list, literal, map, oneOf, text } from "./types.js";
 import { yes } from "./types.js";
-import { publicAction, publicBinding, publicRunBindingShowNextroundValue, publicRunBindingShowRoundsItem, publicRunBindingShowSlotsItem, publicRunBindingUpdateBindings, publicRunReportDependenciesItem, publicRunReportReceipt, publicRunShowRun, publicRunShowStepsItem, publicRunStartActorsItem, publicRunStartExample, publicRunStartMaterialsItem, publicRunStartReviewsItem, publicRunStartRulesItem, publicRunStartSlotsItem, publicRunStatusRunsItem, publicRunStepShowConfiguration, publicRunStepShowReviewersItem, publicRunStepShowStep, publicRunStepShowStep2, publicRunTryRunEntryItem, publicSlotsValue2, bindingActor } from "./fields.js";
+import { publicAction, publicBinding, publicRunBindingShowNextroundValue, publicRunBindingShowRoundsItem, publicRunBindingShowSlotsItem, publicRunBindingUpdateBindings, publicRunReportDependenciesItem, publicRunReportReceipt, publicRunShowRun, publicRunShowRunWithSource, publicRunShowStepsItem, publicRunStartActorsItem, publicRunStartExample, publicRunStartMaterialsItem, publicRunStartReviewsItem, publicRunStartRulesItem, publicRunStartSlotsItem, publicRunStatusRunsItem, publicRunStepShowConfiguration, publicRunStepShowReviewersItem, publicRunStepShowStep, publicRunStepShowStep2, publicRunTryRunEntryItem, publicSlotsValue2, bindingActor } from "./fields.js";
 import { receipt } from "./types.js";
 
 export const runStateContracts = {
@@ -174,8 +174,8 @@ export const runStateContracts = {
   ],
   "run show": [
     receipt("cli-run-show-1", "按 Run 分页查看",
-      { counts: { stepCount: "steps", outputArtifactCount: "outputArtifactIds" }, rule: "普通调用分页给步骤/输出摘要；Reviewer 只给冻结可见的步骤。" }, {
-      run: publicRunShowRun,
+      { counts: { stepCount: "steps", outputArtifactCount: "outputArtifactIds" }, rule: "普通调用分页给步骤/输出摘要，快照 Run 另给快照来源；Reviewer 只给冻结可见的步骤。" }, {
+      run: publicRunShowRunWithSource,
       steps: list(publicRunShowStepsItem),
       stepCount: integer,
       outputArtifactIds: list(text),

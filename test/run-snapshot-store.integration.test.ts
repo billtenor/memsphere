@@ -4,32 +4,40 @@ import { cp, mkdtemp, readdir, readFile, rm, unlink, writeFile } from "node:fs/p
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { businessFixture } from "./helpers/business-data.js";
-import { openContextControl } from "../src/project/context-control.js";
-import { createBusinessStore } from "../src/project/business-stores.js";
+import { openNewContextControl } from "./helpers/context-control.js";
 import { parseMemoryEntity } from "../src/memory/store.js";
 import { graphMemorySyntax } from "../src/memory/syntax.js";
 import type { GraphProcedureMemory } from "../src/memory/ast.js";
-import { ENTITIES, modelId, storeId } from "../src/context_control/model-assets.js";
-import { createSnapshot, exportSnapshot, openSnapshot, snapshotContent, verifyPackage } from "../src/snapshot/service.js";
-import type { StoreGroup } from "../src/snapshot/stores.js";
-import { initialDigest } from "../src/snapshot/publish.js";
-import type { Step } from "../src/context_control/types.js";
+import { createSnapshot } from "../src/snapshot/service.js";
+import { openStoreSetGroup } from "../src/snapshot/stores.js";
+import { claimDigest } from "../src/snapshot/publish.js";
+import { exportRun, verifyRunExport } from "../src/context_control/run-export.js";
+import type { Run, Step } from "../src/context_control/types.js";
 
+const PROJECT = "test-project";
+const artifact = { name: "Result", model: { definedBy: "json-schema/draft-07.json", definition: '{"type":"string"}' }, payload: { contentType: "application/json" } };
 const procedure = parseMemoryEntity("procedures", { tag: "!procedure", syntax: graphMemorySyntax, mode: "graph", names: ["snap"], defines: ["g"], actions: ["A", "B", "C"].map((id, i) => ({
-  tag: "!action", id, description: `Produce ${id}`, dependencies: [{ tag: "!dependency", from: i ? ["A", "B"][i - 1] : "START" }],
-  artifact: { name: "Result", model: { definedBy: "json-schema/draft-07.json", definition: '{"type":"string"}' }, payload: { contentType: "application/json" } } })) }) as GraphProcedureMemory;
+  tag: "!action", id, description: `Produce ${id}`, dependencies: [{ tag: "!dependency", from: i ? ["A", "B"][i - 1] : "START" }], artifact })) }) as GraphProcedureMemory;
 
-const sourceGroup = Object.fromEntries(ENTITIES.map(e => [e, storeId(e)])) as StoreGroup;
-const group = (prefix: string) => Object.fromEntries(ENTITIES.map(e => [e, `${prefix}/${e}`])) as StoreGroup;
+const CC = ["runs", "steps", "artifacts", "externals", "reviews"];
+/** A StoreSet that provides the five Run Stores from one config template. */
+const runStoreSet = (config: Record<string, unknown>, factory = "memsphere/filesystem-json") => ({
+  template: { factory, model: "memsphere/context_control/{{entity}}.json", config },
+  members: Object.fromEntries(CC.map(name => [`context_control/${name}`, { entity: name.replace(/s$/, ""), name }]))
+});
 
-async function registerGroup(root: string, prefix: string, directory: (entity: string) => string) {
-  for (const entity of ENTITIES) await createBusinessStore({}, root, `${prefix}/${entity}`, { kind: "value", factory: "memsphere/filesystem-json", model: modelId(entity), config: { directory: directory(entity) } });
+/** Define a StoreSet in a Project without activating it. */
+async function defineStoreSet(root: string, id: string, definition: unknown) {
+  const path = join(root, "config.json");
+  const config = JSON.parse(await readFile(path, "utf8"));
+  config.storeSets = { ...(config.storeSets ?? {}), [id]: definition };
+  await writeFile(path, JSON.stringify(config));
 }
 
 async function project(t: TestContext) {
   const f = await businessFixture(t, {});
-  const service = (await openContextControl(f.root, true))!;
-  return { root: f.root, service };
+  const service = await openNewContextControl(f.root);
+  return { root: f.root, home: f.home, service };
 }
 
 async function graphSource(t: TestContext) {
@@ -42,36 +50,43 @@ async function graphSource(t: TestContext) {
     }
     return snap.run.id;
   });
-  await registerGroup(p.root, "snap", e => `data/snap/${e}`);
+  await defineStoreSet(p.root, "snap", runStoreSet({ directory: "data/snap/{{name}}" }));
   const steps = (await p.service.withGraph(g => g.snapshot(runId))).steps;
   const target = steps.find(s => s.source?.actionId === "C")!;
   return { ...p, runId, target, steps };
 }
 
-const base = (s: Awaited<ReturnType<typeof graphSource>>, extra: Partial<Parameters<typeof createSnapshot>[0]> = {}) => ({
-  root: s.root, now: "2026-11-30T00:00:00.000Z", sourceStores: sourceGroup, targetStores: group("snap"), sourceRunId: s.runId,
-  locator: { kind: "step", stepId: s.target.id, attempt: "first" }, tier: "full", requestId: "req-1", purpose: "eval-replay", ...extra
+type Source = Awaited<ReturnType<typeof graphSource>>;
+const base = (s: Source, extra: Partial<Parameters<typeof createSnapshot>[0]> = {}) => ({
+  home: s.home, currentProject: PROJECT, now: "2026-11-30T00:00:00.000Z",
+  from: { project: PROJECT }, to: { storeSet: "snap" }, sourceRunId: s.runId,
+  at: { kind: "step", stepId: s.target.id, attempt: "first" }, tier: "full", requestId: "req-1", purpose: "eval-replay", ...extra
 });
+const openTarget = (s: Source, storeSet = "snap") => openStoreSetGroup({ project: PROJECT, storeSet }, { home: s.home, write: false, label: "Target" });
 
-test("a snapshot is published to the target Stores and opens through its reference without the source", async t => {
+test("a snapshot is written to the target StoreSet as a new Run that records its source", async t => {
   const s = await graphSource(t);
   const created = await createSnapshot(base(s));
-  assert.equal(created.reused, false);
-  const { run, claim } = await openSnapshot(s.root, created.ref);
+  assert.deepEqual([created.reused, created.project, created.storeSet], [false, PROJECT, "snap"]);
+  assert.notEqual(created.runId, s.runId);
+  const target = await openTarget(s);
+  const run = (await target.stores.run.get({}, created.runId))!.value as Run;
+  const { sourceStores, claimExternalId, claimDigest: digest, requestDigest, ...source } = run.origin!.snapshot!;
+  assert.deepEqual(source, { sourceProject: PROJECT, sourceStoreSet: "context_control-local", sourceRunId: s.runId,
+    start: "first", at: JSON.stringify({ kind: "step", stepId: s.target.id, attempt: "first" }), tier: "full", completeness: "complete" });
+  assert.equal(Object.keys(sourceStores).length, 5);
+  assert.ok(claimExternalId && digest && requestDigest);
   assert.equal(run.purpose, "eval-replay");
-  assert.equal(run.origin?.snapshot?.sourceRunId, s.runId);
-  assert.equal(claim.manifest.completeness.result, "complete");
-  // The target is an ordinary Run: reopen the target Stores as a Run service and continue it.
-  const steps = claim.records.steps as Step[];
-  assert.equal(steps.find(x => x.id === s.target.id)?.status, "pending");
-  assert.equal(steps.filter(x => x.status === "done").length, 2);
+  // The source Run is unchanged and the target holds no record of it.
+  assert.equal(await target.stores.run.get({}, s.runId), undefined);
+  assert.equal(((await s.service.findRun(s.runId)) as Run).purpose, undefined);
 });
 
 test("retrying the same request returns the same Run, and changed parameters conflict", async t => {
   const s = await graphSource(t);
   const first = await createSnapshot(base(s));
   const again = await createSnapshot(base(s));
-  assert.equal(again.runId, first.runId); assert.equal(again.reused, true);
+  assert.deepEqual([again.runId, again.reused], [first.runId, true]);
   await assert.rejects(createSnapshot(base(s, { tier: "structure" })), (e: { code?: string }) => e.code === "SNAPSHOT_REQUEST_CONFLICT");
   await assert.rejects(createSnapshot(base(s, { name: "renamed copy" })), (e: { code?: string }) => e.code === "SNAPSHOT_REQUEST_CONFLICT", "the effective name is part of the request");
   const other = await createSnapshot(base(s, { requestId: "req-2" }));
@@ -81,84 +96,72 @@ test("retrying the same request returns the same Run, and changed parameters con
 test("an interruption before the Run record leaves nothing visible, and the same request completes it", async t => {
   const s = await graphSource(t);
   await assert.rejects(createSnapshot(base(s, { beforePublish: async () => { throw Object.assign(new Error("crash"), { code: "INVALID_ARGUMENT" }); } })), /crash/);
-  const stores = (await import("../src/snapshot/stores.js")).openStoreGroups;
-  const { groups: [target] } = await stores(s.root, [group("snap")]);
-  assert.equal((await target.stores.run.list({}, { limit: 10 })).items.length, 0, "no Run record is published");
-  // The source moves on; the retry uses the claimed content, not the new source state.
-  await s.service.withGraph(async g => { await g.enter(s.runId, s.target.id); await g.report(s.runId, s.target.id, { text: JSON.stringify("C-late") }); });
+  const target = await openTarget(s);
+  assert.deepEqual((await target.stores.run.list({})).items, []);
+  // The source moves on; the retry still publishes what the first attempt claimed.
+  await s.service.withGraph(async g => { await g.enter(s.runId, s.target.id); await g.report(s.runId, s.target.id, { text: JSON.stringify("C-later") }); });
   const done = await createSnapshot(base(s));
   assert.equal(done.reused, false);
-  const { claim } = await openSnapshot(s.root, done.ref);
-  assert.equal(claim.records.steps.find(x => x.id === s.target.id)?.status, "pending");
+  const run = (await target.stores.run.get({}, done.runId))!.value as Run;
+  assert.equal(run.origin?.snapshot?.completeness, "complete");
+  const c = (await target.stores.step.get({}, `${done.runId}/${s.target.id}`))!.value as Step;
+  assert.equal(c.status, "pending", "the claimed start point is published, not the source's later state");
 });
 
-test("the target cannot be the source storage, and missing or wrong Stores are named", async t => {
+test("the target cannot be the source storage, and unknown Projects or StoreSets are named", async t => {
   const s = await graphSource(t);
-  await assert.rejects(createSnapshot(base(s, { targetStores: sourceGroup })), (e: { code?: string }) => e.code === "SNAPSHOT_STORE_INVALID");
-  await assert.rejects(createSnapshot(base(s, { targetStores: { ...group("snap"), review: "missing/review" } })), /review Store is not registered/);
-  await assert.rejects(createSnapshot(base(s, { targetStores: { ...group("snap"), review: "snap/step" } })), /review Store snap\/step must be a ValueStore of memsphere\/context_control\/review.json/);
+  await assert.rejects(createSnapshot(base(s, { to: {} })), (e: { code?: string }) => e.code === "SNAPSHOT_STORE_SET_INVALID", "the default target is the same active StoreSet as the source");
+  await assert.rejects(createSnapshot(base(s, { to: { storeSet: "missing" } })), /StoreSet missing is not defined/);
+  await assert.rejects(createSnapshot(base(s, { from: { project: "nowhere" } })), (e: { code?: string }) => e.code === "SNAPSHOT_PROJECT_NOT_FOUND");
   await assert.rejects(createSnapshot(base(s, { sourceRunId: "run-missing" })), (e: { code?: string }) => e.code === "SNAPSHOT_SOURCE_NOT_FOUND");
+  await defineStoreSet(s.root, "needs-vars", runStoreSet({ directory: "{{place}}/{{name}}" }));
+  await assert.rejects(createSnapshot(base(s, { to: { storeSet: "needs-vars" } })), /missing parameters: place/);
 });
 
-test("another Project resolves the reference by storage identity, and reports unattached or mismatched Stores", async t => {
+test("any Run exports to a directory that verifies offline, and tampering is detected", async t => {
   const s = await graphSource(t);
   const created = await createSnapshot(base(s));
-  const other = await project(t);
-  await assert.rejects(openSnapshot(other.root, created.ref), (e: { code?: string }) => e.code === "SNAPSHOT_STORE_NOT_ATTACHED");
-  await registerGroup(other.root, "elsewhere", e => join(s.root, "data/snap", e));
-  const opened = await openSnapshot(other.root, created.ref);
-  assert.equal(opened.run.id, created.runId);
-  assert.equal(opened.group.ids.run, "elsewhere/run");
-  const third = await project(t);
-  await registerGroup(third.root, "snap", e => `data/other/${e}`);
-  await assert.rejects(openSnapshot(third.root, created.ref), (e: { code?: string }) => e.code === "SNAPSHOT_STORE_IDENTITY_MISMATCH");
+  const dir = await mkdtemp(join(tmpdir(), "memsphere-run-export-")); t.after(() => rm(dir, { recursive: true, force: true }));
+  // A snapshot Run in its target StoreSet and the ordinary source Run export the same way.
+  const target = await openTarget(s);
+  const snapshotExport = await exportRun(target.stores, created.runId, join(dir, "snapshot"));
+  assert.equal(snapshotExport.materialCount, 2);
+  const manifest = JSON.parse(await readFile(join(dir, "snapshot", "manifest.json"), "utf8"));
+  assert.ok(!manifest.records.externals.some((e: { id: string }) => e.id.startsWith("external-snapshot-claim")), "the internal claim is not part of the Run's content");
+  assert.deepEqual((await readdir(join(dir, "snapshot"))).sort(), ["manifest.json", "materials"], "the staged manifest is renamed after verification");
+  assert.equal((await verifyRunExport(join(dir, "snapshot"))).digest, snapshotExport.digest);
+  await exportRun(s.service.stores, s.runId, join(dir, "source"));
+  assert.equal((await verifyRunExport(join(dir, "source"))).runId, s.runId);
+  await assert.rejects(exportRun(target.stores, created.runId, join(dir, "snapshot")), /already exists/);
+  await writeFile(join(dir, "snapshot", manifest.bodies[0].path), "tampered");
+  await assert.rejects(verifyRunExport(join(dir, "snapshot")), /size or SHA-256 mismatch/);
 });
 
-test("the initial package exports and verifies offline, and tampering is detected", async t => {
+test("offline verification derives the material index from the records and rejects incomplete or altered exports", async t => {
   const s = await graphSource(t);
-  const created = await createSnapshot(base(s));
-  const dir = await mkdtemp(join(tmpdir(), "memsphere-snapshot-export-")); t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await mkdtemp(join(tmpdir(), "memsphere-run-verify-")); t.after(() => rm(dir, { recursive: true, force: true }));
   const out = join(dir, "pkg");
-  const exported = await exportSnapshot(s.root, created.ref, out);
-  assert.equal(exported.materialCount, 2);
-  assert.equal((await verifyPackage(out)).initialDigest, created.claim.initialDigest);
-  await assert.rejects(exportSnapshot(s.root, created.ref, out), /already exists/);
-  const manifest = JSON.parse(await readFile(join(out, "manifest.json"), "utf8"));
-  await writeFile(join(out, manifest.bodies[0].path), "tampered");
-  await assert.rejects(verifyPackage(out), /size or SHA-256 mismatch/);
-});
-
-test("offline verification derives the material index from the digested records and rejects incomplete or unknown packages", async t => {
-  const s = await graphSource(t);
-  const created = await createSnapshot(base(s));
-  const dir = await mkdtemp(join(tmpdir(), "memsphere-snapshot-verify-")); t.after(() => rm(dir, { recursive: true, force: true }));
-  const out = join(dir, "pkg");
-  await exportSnapshot(s.root, created.ref, out);
-  assert.deepEqual((await readdir(out)).sort(), ["manifest.json", "materials"], "the staged manifest is renamed after verification");
+  await exportRun(s.service.stores, s.runId, out);
   const variant = async (name: string, change: (manifest: Record<string, any>, root: string) => Promise<void>) => {
     const copy = join(dir, name); await cp(out, copy, { recursive: true });
     const path = join(copy, "manifest.json"), manifest = JSON.parse(await readFile(path, "utf8"));
     await change(manifest, copy); await writeFile(path, JSON.stringify(manifest));
     return copy;
   };
-  // A body removed from both the index and the materials directory is still required by the records.
   const dropped = await variant("dropped", async (m, root) => { const [body] = m.bodies.splice(0, 1); await unlink(join(root, body.path)); });
-  await assert.rejects(verifyPackage(dropped), (e: { code?: string; message: string }) => e.code === "SNAPSHOT_PACKAGE_INVALID" && /material entry missing/.test(e.message));
-  // An index entry that no record body backs is rejected.
+  await assert.rejects(verifyRunExport(dropped), (e: { code?: string; message: string }) => e.code === "RUN_EXPORT_INVALID" && /material entry missing/.test(e.message));
   const forged = await variant("forged", async m => { m.bodies.push({ ...m.bodies[0], id: "artifact-forged" }); });
-  await assert.rejects(verifyPackage(forged), /no matching record body/);
-  // Unknown states never fall back to a default.
-  // The public Run ID must be the digested Run record's ID.
+  await assert.rejects(verifyRunExport(forged), /no matching record body/);
   const renamed = await variant("renamed", async m => { m.runId = "run-someone-else"; });
-  await assert.rejects(verifyPackage(renamed), /runId does not match/);
+  await assert.rejects(verifyRunExport(renamed), /runId does not match/);
+  const altered = await variant("altered", async m => { m.records.run.name = "changed"; });
+  await assert.rejects(verifyRunExport(altered), /digest mismatch/);
   const malformed = await variant("malformed", async m => { m.records.artifacts[0].content = { payload: 7 }; });
-  await assert.rejects(verifyPackage(malformed), (e: { code?: string }) => e.code === "SNAPSHOT_PACKAGE_INVALID");
-  const unknown = await variant("unknown", async m => { m.state = "latest"; });
-  await assert.rejects(verifyPackage(unknown), /Unknown package state/);
-  await assert.rejects(verifyPackage(join(dir, "missing")), (e: { code?: string }) => e.code === "SNAPSHOT_PACKAGE_INVALID");
+  await assert.rejects(verifyRunExport(malformed), (e: { code?: string }) => e.code === "RUN_EXPORT_INVALID");
+  await assert.rejects(verifyRunExport(join(dir, "missing")), (e: { code?: string }) => e.code === "RUN_EXPORT_INVALID");
 });
 
-test("a TOS target group publishes, reopens and exports a snapshot, and a write whose result was lost is confirmed by reading it back", async t => {
+test("a TOS target StoreSet receives a snapshot, and a write whose result was lost is confirmed by reading it back", async t => {
   const { useTosService } = await import("./support/tos-sdk-service.js");
   const { TosRequestError } = await import("../src/data/extensions/tos-datastore/response.js");
   const transport = useTosService(t);
@@ -167,35 +170,32 @@ test("a TOS target group publishes, reopens and exports a snapshot, and a write 
     t.after(() => { if (previous === undefined) delete process.env[name]; else process.env[name] = previous; });
   }
   const s = await graphSource(t);
-  for (const entity of ENTITIES) await createBusinessStore({}, s.root, `cloud/${entity}`, { kind: "value", factory: "memsphere/tos-json", model: modelId(entity), config: {
-    region: "cn-beijing", endpoint: "tos-cn-beijing.volces.com", bucket: "test-bucket", prefix: `snapshot/${entity}/`,
-    credentials: { source: "env", accessKeyIdEnv: "SNAPSHOT_TOS_TEST_AK", accessKeySecretEnv: "SNAPSHOT_TOS_TEST_SK" } } });
+  await defineStoreSet(s.root, "cloud", runStoreSet({ region: "cn-beijing", endpoint: "tos-cn-beijing.volces.com", bucket: "test-bucket", prefix: "snapshot/{{name}}/",
+    credentials: { source: "env", accessKeyIdEnv: "SNAPSHOT_TOS_TEST_AK", accessKeySecretEnv: "SNAPSHOT_TOS_TEST_SK" } }, "memsphere/tos-json"));
   // The first Step write reaches TOS but its response is lost.
   const put = transport.put.bind(transport);
   let lost = false;
   transport.put = async (...args: Parameters<typeof put>) => {
     const result = await put(...args);
-    if (!lost && String(args[1]).startsWith("snapshot/step/")) { lost = true; throw new TosRequestError("TOS_DEADLINE"); }
+    if (!lost && String(args[1]).startsWith("snapshot/steps/")) { lost = true; throw new TosRequestError("TOS_DEADLINE"); }
     return result;
   };
-  const created = await createSnapshot(base(s, { targetStores: group("cloud") }));
+  const created = await createSnapshot(base(s, { to: { storeSet: "cloud" } }));
   assert.ok(lost, "the lost response was exercised");
   assert.equal(created.reused, false);
-  const opened = await openSnapshot(s.root, created.ref);
-  assert.equal(opened.run.origin?.snapshot?.sourceRunId, s.runId);
-  assert.equal((await createSnapshot(base(s, { targetStores: group("cloud") }))).reused, true);
+  const target = await openTarget(s, "cloud");
+  assert.equal(((await target.stores.run.get({}, created.runId))!.value as Run).origin?.snapshot?.sourceRunId, s.runId);
+  assert.equal((await createSnapshot(base(s, { to: { storeSet: "cloud" } }))).reused, true);
   const dir = await mkdtemp(join(tmpdir(), "memsphere-snapshot-tos-")); t.after(() => rm(dir, { recursive: true, force: true }));
-  await exportSnapshot(s.root, created.ref, join(dir, "pkg"));
-  assert.equal((await verifyPackage(join(dir, "pkg"))).initialDigest, created.claim.initialDigest);
+  const exported = await exportRun(target.stores, created.runId, join(dir, "pkg"));
+  assert.equal((await verifyRunExport(join(dir, "pkg"))).digest, exported.digest);
 });
 
-test("input group order survives the first publication, a retry after the claim and the initial export", async t => {
+test("input group order survives the first publication, a retry after the claim and an export", async t => {
   const p = await project(t);
   const joined = parseMemoryEntity("procedures", { tag: "!procedure", syntax: graphMemorySyntax, mode: "graph", names: ["order"], defines: ["g"], actions: [
-    ...["Z", "A"].map(id => ({ tag: "!action", id, description: `Produce ${id}`, dependencies: [{ tag: "!dependency", from: "START" }],
-      artifact: { name: "Result", model: { definedBy: "json-schema/draft-07.json", definition: '{"type":"string"}' }, payload: { contentType: "application/json" } } })),
-    { tag: "!action", id: "C", description: "Join", dependencies: [{ tag: "!dependency", from: ["Z", "A"] }],
-      artifact: { name: "Result", model: { definedBy: "json-schema/draft-07.json", definition: '{"type":"string"}' }, payload: { contentType: "application/json" } } }
+    ...["Z", "A"].map(id => ({ tag: "!action", id, description: `Produce ${id}`, dependencies: [{ tag: "!dependency", from: "START" }], artifact })),
+    { tag: "!action", id: "C", description: "Join", dependencies: [{ tag: "!dependency", from: ["Z", "A"] }], artifact }
   ] }) as GraphProcedureMemory;
   const { runId, target } = await p.service.withGraph(async g => {
     let snap = await g.start({ name: "order", procedure: joined });
@@ -206,20 +206,23 @@ test("input group order survives the first publication, a retry after the claim 
     return { runId: snap.run.id, target: snap.steps.find(s => s.source?.actionId === "C")! };
   });
   assert.deepEqual(Object.keys(target.inputs ?? {}), ["Z", "A"], "fixture: the join delivers Z before A");
-  await registerGroup(p.root, "snap", e => `data/snap/${e}`);
-  const request = { root: p.root, now: "2026-11-30T00:00:00.000Z", sourceStores: sourceGroup, targetStores: group("snap"), sourceRunId: runId,
-    locator: { kind: "step", stepId: target.id, attempt: "first" }, tier: "full", requestId: "order-1" };
+  await defineStoreSet(p.root, "snap", runStoreSet({ directory: "data/snap/{{name}}" }));
+  const request = { home: p.home, currentProject: PROJECT, now: "2026-11-30T00:00:00.000Z", from: { project: PROJECT }, to: { storeSet: "snap" }, sourceRunId: runId,
+    at: { kind: "step", stepId: target.id, attempt: "first" }, tier: "full", requestId: "order-1" };
   // The first attempt claims and writes children, then stops before the Run record; the retry finishes from the claim.
   await assert.rejects(createSnapshot({ ...request, beforePublish: async () => { throw Object.assign(new Error("stop"), { code: "INVALID_ARGUMENT" }); } }), /stop/);
   const created = await createSnapshot(request);
-  const { content } = await snapshotContent(p.root, created.ref, "initial");
-  assert.deepEqual(Object.keys(content.records.steps.find(s => s.id === target.id)!.inputs ?? {}), ["Z", "A"], "initial content keeps the order");
-  const opened = await openSnapshot(p.root, created.ref);
-  const stored = (await opened.group.stores.step.get({}, `${created.runId}/${target.id}`))!.value as Step;
+  assert.deepEqual(Object.keys(created.claim.records.steps.find(s => s.id === target.id)!.inputs ?? {}), ["Z", "A"], "the claim keeps the order");
+  const group = await openStoreSetGroup({ project: PROJECT, storeSet: "snap" }, { home: p.home, write: false, label: "Target" });
+  const stored = (await group.stores.step.get({}, `${created.runId}/${target.id}`))!.value as Step;
   assert.deepEqual(Object.keys(stored.inputs ?? {}), ["Z", "A"], "the published Step keeps the order");
+  const dir = await mkdtemp(join(tmpdir(), "memsphere-snapshot-order-")); t.after(() => rm(dir, { recursive: true, force: true }));
+  await exportRun(group.stores, created.runId, join(dir, "pkg"));
+  const exported = JSON.parse(await readFile(join(dir, "pkg", "manifest.json"), "utf8"));
+  assert.deepEqual(Object.keys(exported.records.steps.find((x: Step) => x.id === target.id).inputs), ["Z", "A"], "the export keeps the order");
   // Order is part of the content: the same records with the groups reversed have another digest.
-  const reversed = structuredClone(content);
+  const reversed = structuredClone(created.claim);
   const c = reversed.records.steps.find(x => x.id === target.id)!;
   c.inputs = Object.fromEntries(Object.entries(c.inputs!).reverse());
-  assert.notEqual(initialDigest(reversed), initialDigest(content));
+  assert.notEqual(claimDigest(reversed), claimDigest(created.claim));
 });

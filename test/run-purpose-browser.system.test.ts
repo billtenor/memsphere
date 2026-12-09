@@ -3,12 +3,12 @@ import test from "node:test";
 import type { AddressInfo } from "node:net";
 import { browserScope } from "./helpers/browser.js";
 import { businessFixture } from "./helpers/business-data.js";
-import { openContextControl } from "../src/project/context-control.js";
+import { openNewContextControl } from "./helpers/context-control.js";
 import { readProjectConfig } from "../src/config.js";
 import { createViewServer } from "../src/commands/view.js";
 
 test("Run View filters by purpose and search through shareable URLs and links a replay to its source", { timeout: 90000 }, async t => {
-  const f = await businessFixture(t, {}), service = (await openContextControl(f.root, true))!;
+  const f = await businessFixture(t, {}), service = await openNewContextControl(f.root);
   const business = await service.start("Business order run", "zh-CN", { purpose: "business" });
   const replay = await service.start("Replay of order run", "zh-CN", { purpose: "eval-replay", origin: { parentRunId: business.id } });
   const old = await service.start("Old unlabeled run");
