@@ -137,8 +137,8 @@ test('default rows keep their deadline in full, and only full-only jobs get thir
   const defaults=createCiPlan('default',files,sources).include;
   const full=createCiPlan('full',files,sources).include;
   const regular=new Map(defaults.map(row=>[`${row.os}/${row.suite}`,row.timeoutMinutes]));
-  // Fast layers keep five minutes; the Linux system and end-to-end layers get fifteen.
-  for(const row of defaults) assert.equal(row.timeoutMinutes,['system','e2e'].includes(row.layer)?15:5,`${row.os}/${row.suite}`);
+  // Fast layers keep five minutes; the Linux system and end-to-end layers get ten.
+  for(const row of defaults) assert.equal(row.timeoutMinutes,['system','e2e'].includes(row.layer)?10:5,`${row.os}/${row.suite}`);
   for(const row of full) assert.equal(row.timeoutMinutes,regular.get(`${row.os}/${row.suite}`)??30,`${row.os}/${row.suite}`);
   for(const os of systems){
     const integration=full.filter(row=>row.os===os&&row.layer==='integration');
@@ -148,7 +148,7 @@ test('default rows keep their deadline in full, and only full-only jobs get thir
       const contract=row.suite==='platform'||row.suite.startsWith('platform-');
       assert.equal(row.timeoutMinutes,os==='ubuntu-24.04'||contract?5:30,`${os}/${row.suite}`);
     }
-    for(const row of full.filter(row=>row.os===os&&['system','e2e'].includes(row.layer)))assert.equal(row.timeoutMinutes,os==='ubuntu-24.04'?15:30);
+    for(const row of full.filter(row=>row.os===os&&['system','e2e'].includes(row.layer)))assert.equal(row.timeoutMinutes,os==='ubuntu-24.04'?10:30);
   }
 });
 
@@ -188,7 +188,7 @@ test('system shards cover each file exactly once on every system in full and on 
     for (const row of rows) {
       // Only rows that default skips are labelled full-only.
       assert.equal(row.title, `System tests ${row.shardIndex}/${row.shardCount}${os === 'ubuntu-24.04' ? '' : ' · full only'}`);
-      assert.equal(row.timeoutMinutes, os === 'ubuntu-24.04' ? 15 : 30);
+      assert.equal(row.timeoutMinutes, os === 'ubuntu-24.04' ? 10 : 30);
       assert.equal(row.browser, rowTests(discovered, texts, row).includes(browserFile), 'Chromium only where the shard needs it');
     }
   }

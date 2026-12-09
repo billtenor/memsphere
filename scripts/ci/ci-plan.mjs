@@ -17,8 +17,9 @@ const osContractSuites = ["platform-process", "platform-locks", "platform-cli", 
  * One runner has a fixed CPU count, so the system layer is split across runners.
  * Counts follow each platform's relative cost and the account's concurrent-job
  * limits (macOS has the fewest slots); they are not derived from a duration table.
- * Linux also runs the system layer in default, so it is split widely enough to
- * finish near the slowest default job instead of lengthening every PR.
+ * Linux also runs the system layer in default, which makes PR CI about a minute
+ * longer. Its shards keep the slowest one as short as the Linux job budget allows;
+ * the heaviest single file (about 2.5 minutes) sets the floor that more shards cannot lower.
  */
 export const systemShards = { "ubuntu-24.04": 7, "macos-latest": 2, "windows-latest": 4 };
 /**
@@ -47,7 +48,7 @@ const integrationSuites = (os, profile) => shardedIntegration[os]
  */
 const defaultSystemAndE2eLayers = { "ubuntu-24.04": ["system", "e2e"] };
 /** Job deadlines: fast layers, system and end-to-end layers that default runs, and full-only additions. */
-const timeouts = { fast: 5, systemAndE2e: 15, fullOnly: 30 };
+const timeouts = { fast: 5, systemAndE2e: 10, fullOnly: 30 };
 const shardCount = (os, suite) => suite === "system" ? systemShards[os] : shardedIntegration[os]?.[suite] ?? 1;
 
 /** The files a matrix row executes: its suite selection, narrowed to its shard. */
