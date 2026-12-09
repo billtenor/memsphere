@@ -57,6 +57,7 @@ export const publicDataStoreListEntryItem: z.ZodTypeAny = object({
   model: text,
   kind: oneOf("value", "data"),
   factory: text,
+  source: text,
   status: text,
   errorCode: text.optional()
 });

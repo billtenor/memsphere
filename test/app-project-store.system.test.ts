@@ -321,7 +321,9 @@ test("Settings re-registration assigns a fresh identity and rejects an earlier A
   const removed=await writeProjectConfigDraft({document:initial,expectedRevision:initial.revision,draft:remove,globalConfigPath});
   const recreate=editableProjectConfigDraft(removed);recreate.dataStores!.first=binding;
   const restored=await writeProjectConfigDraft({document:removed,expectedRevision:removed.revision,draft:recreate,globalConfigPath});
-  assert.notEqual(restored.raw.dataStores!.first.registrationId,binding.registrationId);
+  // Identity lives in the binding ledger; re-registration starts a new generation.
+  const before=initial.raw.storeBindings?.first?.generation??binding.registrationId,after=restored.raw.storeBindings?.first?.generation;
+  assert.ok(after);assert.notEqual(after,before);
   await assert.rejects(f.invoke("write",{token:first.token,value:{name:"wrong",count:3}}),{code:"APP_STORE_BINDING_CHANGED"});
   assert.deepEqual((await f.readData({},f.fixture.root,"first","one")).value,{name:"old",count:1});
 });
@@ -523,4 +525,32 @@ test("append failure consumes its input once and releases the binding lock",{tim
     assert.equal((globalThis as Record<string,unknown>).__issue137Streams,1);assert((await readFile(file,"utf8")).startsWith(before));
     await configureApp(context,"example.data",{store:"files"});
   } finally {delete (globalThis as Record<string,unknown>).__issue137Streams;}
+});
+
+test("an App bound to a StoreSet Store keeps its token across a repeated activation and loses it after re-activation",{timeout:30000},async t=>{
+  const f=await valueFixture(t);
+  const {activateDefaultContextControl}=await import("../src/project/store-sets/bootstrap.js");
+  const {previewStoreSet,executeStoreSet}=await import("../src/project/store-sets/activation.js");
+  const {createActivationDeps}=await import("../src/project/store-sets/runtime-deps.js");
+  const {inspectModelArtifactTarget}=await import("../src/project/model-artifact.js");
+  const root=f.fixture.root,deps=createActivationDeps();
+  await activateDefaultContextControl(root,{writer:"project-create"});
+  const apply=async(request:Parameters<typeof previewStoreSet>[2])=>{const {preview}=await previewStoreSet({},root,request,deps);return executeStoreSet({},root,request,preview.digest,deps);};
+  await executeStoreSet({},root,{kind:"create",storeSetId:"biz",definition:{template:{factory:"memsphere/filesystem-json",model:"record.json",config:{directory:"data/{{name}}"}},members:{"biz/expenses":{name:"biz-expenses"}}}},undefined,deps);
+  await apply({kind:"activate",storeSetId:"biz"});
+  await f.configureApp(f.context,"example.app",{store:"biz/expenses"});
+  const first=await f.read();
+  await f.invoke("write",{token:first.binding.token,value:{name:"kept",count:1}});
+  const target=(await inspectModelArtifactTarget(root,"biz/expenses")).target.fingerprint;
+  // Repeating the same activation is a no-op: the token and frozen Procedure targets stay valid.
+  await apply({kind:"activate",storeSetId:"biz"});
+  assert.equal((await f.read()).binding.token,first.binding.token);
+  assert.equal((await inspectModelArtifactTarget(root,"biz/expenses")).target.fingerprint,target);
+  // Deactivating and activating again rebinds the same location under a new generation.
+  await apply({kind:"deactivate",storeSetId:"biz"});
+  await apply({kind:"activate",storeSetId:"biz"});
+  await assert.rejects(f.invoke("write",{token:first.binding.token,value:{name:"stale",count:2}}),{code:"APP_STORE_BINDING_CHANGED"});
+  assert.notEqual((await inspectModelArtifactTarget(root,"biz/expenses")).target.fingerprint,target,"frozen Procedure targets see the change");
+  const again=await f.read();assert.notEqual(again.binding.token,first.binding.token);
+  assert.deepEqual(again.row?.value,{name:"kept",count:1},"the data itself is untouched");
 });

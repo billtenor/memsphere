@@ -6,7 +6,7 @@ import type { Context } from "../data/api/context.js";
 import type { ValueStore, StoredValue } from "../data/api/value-store.js";
 import type { Entity } from "./model-assets.js";
 import type { Artifact, Body, External, NewReviewComment, Ref, ReportInput, Review, Run, Snapshot, Step, StepReviewConfiguration } from "./types.js";
-import { failure } from "./errors.js";
+import { failure, runNotFound } from "./errors.js";
 import { effectiveStep } from "./graph-rewind.js";
 import { GraphRuntime, isGraphRun } from "./graph-runtime.js";
 import { MEMSPHERE_SCHEMA_MODEL } from "../memory/schema-model.js";
@@ -41,7 +41,7 @@ export class ContextControl {
   }
   private async require<T>(entity: Entity, runId: string, entityId: string, context: Context = {}) {
     const row = await this.record<T>(entity, runId, entityId, context);
-    if (!row) throw failure("NOT_FOUND", `${entity} not found: ${entityId}`);
+    if (!row) throw entity === "run" ? runNotFound(entityId) : failure("NOT_FOUND", `${entity} not found: ${entityId}`);
     if (entity === "run" && (row.value as Run).status === "running" && (row.value as Run).archived) throw failure("INVALID_STATE", "Running Run cannot be archived");
     if ((row.value as { id: string }).id !== entityId) throw failure("INVALID_STATE", `Stored identity mismatch: ${entityId}`);
     return row;

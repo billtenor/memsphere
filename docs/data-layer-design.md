@@ -9,6 +9,8 @@
 模型、数据扩展与 CLI、界面及 Memory 如何组合为完整业务功能，见 [App 整体设计](./app-design.md)。App 负责组合和 Project 资源绑定，本文继续定义数据层自身的契约。
 当前 Project 与 CLI 的统一规则：全部模型和元模型 ID 带 `.json` 后缀；禁止跨模型引用，只允许本模型内部复用。模型创建、更新、导入和使用都要求现有 Runtime 支持，不引入草稿或扩展 Runtime；合法但未支持的定义由只读校验明确诊断。CLI 通过 `config.json.dataStores` 显式访问业务 Store，保护系统目录，模型定义被直接绑定时不可替换或删除。filesystem JSON ValueStore 使用操作系统记录锁及持续递增的 revision，原始 filesystem DataStore 只提供无条件写，不提供记录锁或 revision；另有独立 Project 写锁协调模型和配置修改，模型写入中断后由下一条模型写命令先恢复一致状态。CLI 使用 RFC 9535 JSONPath 和 RFC 6902 JSON Patch，所有 list 都支持 limit/cursor。设计中扩展接口的通用能力不能用来绕过这些 Project 规则。
 
+StoreSet 与 ConfigTemplate：业务 Store 的有效绑定来自 `config.json.dataStores` 与生效中 StoreSet 的渲染结果（`src/project/store-sets/effective.ts` 是唯一解析器，`ledger.ts` 的 `planBindingChange`/`commitBindingChange` 是唯一写入边界，台账 `storeBindings` 记录来源与绑定代次，取代旧 registrationId）。渲染由内部纯函数模块 `src/config-template/` 完成：`{{name}}` 插值仅限 JSON 字符串值，整值占位按原类型替换，嵌入占位要求字符串或数字，`\{{` 为字面量；作用域分 override 与 fill，`renderEntries` 按条目返回缺失变量。ConfigTemplate 不感知 Store 与生效，后续 ViewSet/AppSet 等可复用；生效机制目前留在 StoreSet。
+
 ## 1. 目标
 
 Memsphere 的数据层不只负责“把值存下来”，还应当回答：

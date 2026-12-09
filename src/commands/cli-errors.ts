@@ -62,6 +62,23 @@ export function publicCommandError(error: unknown, project?: string): PublicCliE
       runId, stepId: identifier(details.stepId), artifactId: identifier(details.artifactId)
     }, nextAction: cliCommand([...scope, "run", "status", "--run", runId]) };
   }
+  if (code === "NOT_FOUND") {
+    // A missing Run may live in a context_control location that is not active now.
+    const runId = identifier(details.runId);
+    if (runId) return { code, details: { runId }, nextAction: cliCommand([...scope, "data", "store-set", "list"]) };
+  }
+  if (code === "INPUT_UNREADABLE") {
+    const cause = typeof details.cause === "string" && /^[A-Z][A-Z0-9_]{1,39}$/.test(details.cause) ? details.cause : undefined;
+    return { code, details: cause ? { cause } : undefined };
+  }
+  if (code === "OUTPUT_EXISTS" || code === "OUTPUT_PUBLISH_FAILED" || code === "OUTPUT_PUBLISH_UNSUPPORTED") {
+    const temporaryPath = typeof details.temporaryPath === "string" && /^[^\x00-\x1f\x7f-\x9f]{1,4096}$/u.test(details.temporaryPath)
+      ? details.temporaryPath : undefined;
+    const stage = typeof details.stage === "string" && ["inspect", "create", "write", "sync", "close", "link"].includes(details.stage) ? details.stage : undefined;
+    const cause = typeof details.cause === "string" && /^[A-Z][A-Z0-9_]{1,39}$/.test(details.cause) ? details.cause : undefined;
+    const kept = { ...(stage ? { stage } : {}), ...(cause ? { cause } : {}), ...(temporaryPath ? { temporaryPath } : {}) };
+    return { code, details: Object.keys(kept).length ? kept : undefined };
+  }
   if (code === "DATA_DELETED") {
     const value = revision(details.revision);
     return { code, details: value ? { revision: value } : undefined };

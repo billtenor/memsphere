@@ -60,7 +60,7 @@ test('View binds ValueStore, independent CLI manages values, CAS conflict fails 
     // its modules. Bound that warm-up once; every journey action below keeps the
     // 5s budget, which is not meant to absorb cold start on a loaded runner.
     await page.goto(`${origin}/projects/test-project/settings/stores`, { timeout: 20000 });
-    await page.getByRole('button', { name: '新增 TOS Store', exact: true }).waitFor({ timeout: 20000 });
+    await page.getByRole('button', { name: '新增 TOS 存储', exact: true }).waitFor({ timeout: 20000 });
     await page.waitForLoadState('networkidle', { timeout: 20000 });
     setup.check(); page.setDefaultTimeout(5000);
     const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
@@ -68,7 +68,7 @@ test('View binds ValueStore, independent CLI manages values, CAS conflict fails 
     const select = async (path: string, label: string) => { await page.locator(`[data-select-field="${path}"]`).click(); await page.getByRole('option', { name: label, exact: true }).click(); };
     const save = async () => { await page.getByRole('button', { name: '保存', exact: true }).click(); await page.getByRole('button', { name: '确认保存', exact: true }).click(); await page.getByText('配置已保存并生效。', { exact: true }).waitFor(); };
     pendingJourney = (async () => {
-      setup.check(); await page.goto(`${origin}/projects/test-project/settings/stores`); await page.getByRole('button', { name: '新增 TOS Store', exact: true }).click();
+      setup.check(); await page.goto(`${origin}/projects/test-project/settings/stores`); await page.getByRole('button', { name: '新增 TOS 存储', exact: true }).click();
       await select('tosDraft.kind', 'ValueStore'); assert.equal(await page.locator('[data-select-field="tosDraft.mode"]').count(), 0);
       for (const [key, value] of Object.entries({ id: 'values', model: 'record.json', bucket: 'test-bucket', prefix: 'journey/', dataTimeoutMs: '240000', controlTimeoutMs: '180000' })) await page.locator(`[data-field="tosDraft.${key}"]`).fill(value);
       await select('tosDraft.credentials.source', '环境变量');
@@ -105,8 +105,8 @@ test('View binds ValueStore, independent CLI manages values, CAS conflict fails 
       assert.equal((await run(['has', 'item', '--store', 'values'])).exists, false); await run(['create', 'item', '--store', 'values', '--value', '{"name":"recreated","count":5}']);
       assert.notEqual((await run(['read', 'item', '--store', 'values'])).revision, current.revision);
       await page.setViewportSize({ width: 390, height: 844 }); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-      page.once('dialog', dialog => dialog.dismiss()); await page.getByRole('button', { name: '删除 Store values', exact: true }).click(); await row.waitFor({ state: 'attached' });
-      page.once('dialog', dialog => dialog.accept()); await page.getByRole('button', { name: '删除 Store values', exact: true }).click(); await save();
+      page.once('dialog', dialog => dialog.dismiss()); await page.getByRole('button', { name: '删除存储 values', exact: true }).click(); await row.waitFor({ state: 'attached' });
+      page.once('dialog', dialog => dialog.accept()); await page.getByRole('button', { name: '删除存储 values', exact: true }).click(); await save();
       assert.ok(service.objects.has('journey/item.json')); assert.equal(JSON.parse(service.objects.get('journey/item.json')!.bytes.toString()).value.name, 'recreated'); assert.deepEqual(errors, []);
     })();
     await pendingJourney;

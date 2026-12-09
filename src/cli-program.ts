@@ -58,6 +58,7 @@ import {
   migrateMemorySyntaxCommand,
   migrateSchemaContractV2Command
 } from "./commands/migrate.js";
+import { migrateProcedureFlowGraphCommand } from "./commands/migrate-procedure-flow-graph.js";
 import { memoryKinds } from "./memory/kinds.js";
 import {
   runAbandonCommand,
@@ -684,6 +685,46 @@ registerResultAction(addCliOutput(migrate
   .option("--check", "scan and print a read-only migration manifest")
   .option("--write", "stage, validate, back up, and apply the migration")
   .option("--to <syntax>", "target syntax; defaults to the current stable syntax")), migrateMemorySyntaxCommand);
+
+registerResultAction(addCliOutput(migrate
+  .command("procedure-flow-graph")
+  .description("Convert one mode: flow Procedure YAML file into a new mode: graph YAML file. Needs no Project; never overwrites --out. "
+    + "ready only means the structure converted: review the listed notices (references to upstream materials, final, review scopes, "
+    + "strict JSON booleans and numbers, Store bindings, Schema references) before using the result. "
+    + "If the receipt cannot be printed after publishing (OUTPUT_RENDER_FAILED), the file named by savedId is complete; read it directly.")
+  .argument("<input>", "flow Procedure YAML file to read")
+  .requiredOption("--out <file>", "new graph Procedure YAML file to create; refused when the path exists")
+  // A transitional tool: its full guidance lives here rather than in the long-lived syntax rules and docs.
+  .addHelpText("after", `
+Results:
+  ready    --out is written. Each Action keeps its flow step as a graph Action with structural IDs
+           (step_3, step_3_then_1, step_4_do_2); !if/!while become dependencies with "when" conditions.
+  blocked  Nothing is written; the receipt lists the problems found so far with their source paths.
+           Source and conversion problems are reported first; the generated file is checked against
+           graph only after they are fixed, so rerun after each fix.
+  skipped  The input is already a graph Procedure; nothing is written.
+
+Blocking problems:
+  legacy_syntax        no syntax declared; add one such as memsphere-20261027-stable first
+  invalid_flow_input   invalid source structure or field, at the listed path
+  empty_flow           no Actions; empty_defines: no defines (graph requires both)
+  call_unsupported     !call has no graph form; inline the called steps
+  contract_unmappable  an Artifact contract graph cannot express (for example an array without
+                       an element type); follow the detail, usually by adding a schema
+  conversion_defect    a converter bug; changing the input does not help
+
+Notices to review before using a ready file (each carries its own handling):
+  upstream_reference           Steps see only direct dependencies; check text that relies on earlier material
+  condition_boolean_strict     conditions accept only JSON true/false
+  json_number_strict, json_boolean_strict   numbers and booleans must be JSON literals
+  final_removed                select deliverables with run outputs update --add before finishing a Run
+  flow_command_reference       rewrite text that mentions flow-only commands
+  store_binding_unchecked      Store bindings become upsert; default record ID is <runId>--<stepId>
+  schema_reference_unchecked   referenced Schemas are resolved by run start; for a named Schema compare the
+                               declared type and markdown layout with the referenced Schema's root yourself
+  review_scope_changed         regenerate --review-config from the first run start preflight
+`)),
+  (input: string, options: { out?: string }) => migrateProcedureFlowGraphCommand(input, options));
 
 registerResultAction(addCliOutput(migrate
   .command("artifact-contract-v2")

@@ -4,31 +4,17 @@ names:
   - memsphere-run
   - Run
 defines:
-  - "graph 与自由探索均可通过 run external add 登记 Run 的 External；登记不创建或完成 Step、不推进图。External 由 Artifact.dependencies 的 external 引用固定，不由 Step 直接引用，也不成为调度依赖；来源变化须登记新 External。"
-  - "graph report 可用 --depends-on artifact:ID|external:ID 或结构化 --file 的 dependencies 显式补充固定依据；二者互斥，不支持 graph tag 选择器。强制 Step.inputs 始终保留，补充 Artifact 只允许本实例冻结数据/控制来源中已接纳且当前有效的版本，不因显式引用增加调度边。"
-  - "graph 修订省略 dependencies 时继承明确 revisedFrom 前身的补充依赖，显式空数组清空补充集合，非空数组完整替换；强制输入不清空。回溯替代有明确前身时沿用该规则，独立循环实例不猜测继承。同一来源多个实例以具体 trigger/collection 证据核验，空 collect 的条件与控制来源仍可显式引用；证据缺失明确失败。"
-  - "run external add --run R --change C --checkpoint D 经官方固定读取捕获 summary、diff、before/after 正文和 validation 为原始 JSON External，与 --source/--content/--file 互斥。完整构造后复核 D 成功才登记，复核期间变化或损坏失败且不登记半份对象；复核后产生新 checkpoint 不改变已捕获正文。External 是原始依据，不自动代表正式评审通过。"
   - 一次有名称、有状态且可追溯的运行，可执行 Procedure，也可承载 Agent 自由探索。
-  - Procedure 是可复用的流程定义，Run 是一次具体执行。流程执行按 Procedure 的 flow 过程或 graph 依赖展开，自由探索模式围绕逐步形成的产物及其依赖关系展开。
-  - Step 是 Run 中的一次执行。Procedure 的 Step 对应某个 Action；自由探索的 Step 关联一个产物版本。自由探索中的 Artifact 是围绕明确目的组织、可独立阅读或使用，并值得供后续引用、评审、修订或交付保留的一份结果；External 是引用的外部资料，Review 是对产物的评审或反馈。Run 将这些对象组织为同一次运行的上下文。
-  - Runner 是 Memsphere 在当前通用 Agent 框架中的实际执行者。只使用主 Agent 时由主 Agent 执行；启用子 Agent 时，主 Agent 和子 Agent 共同构成 Runner，内部如何分工由 Agent 框架管理。
-  - Action 的 actor 只区分 human 与 agent；human 表示由人完成该步骤，agent 表示由 Runner 执行。
-  - 流程运行的 Memory 快照是本次执行所依据的记忆内容，使执行记录与当时的流程定义相对应。
-  - Run 的 running、done 和 abandoned 分别表示进行中、已完成和已废弃；归档表示结束后的运行收存于历史视图，恢复归档表示重新展示原运行记录。
+  - Procedure 是可复用的流程定义，Run 是一次具体执行。执行 Procedure 时，Run 按 Action 之间的依赖展开；自由探索围绕逐步形成的产物及其依赖关系展开。
+  - Step 是 Run 中的一次执行。执行 Procedure 时，Step 是某个 Action 的一次实例，依赖满足时创建，产物上报并在需要评审时经评审接纳后完成，评审要求修改时在同一 Step 提交修订；自由探索中的 Step 关联一个产物版本。
+  - Artifact 是 Run 中值得保留、供后续引用、评审、修订或交付的一份结果，提交后不可变，修订形成新的 Artifact；External 是登记到 Run 的外部原始资料，只作为依据，不是产物，也不代表已经通过评审；Review 是对产物的评审或反馈，正式评审见 memsphere-artifact-review。
+  - Run 区分调度与依据：Action 的依赖决定 Step 何时执行；产物的 dependencies 记录它实际依据的 Artifact 与 External，供评审和追溯读取，不新增调度关系。依据来源变化时登记新的 External，已提交产物的依据保持不变。
+  - Run 由 Runner 执行，Runner 的含义见 memsphere-runner。Action 的 actor 只区分 human 与 agent；human 表示该步骤由人完成，Runner 等待结果后上报，agent 表示由 Runner 执行。
+  - Run 启动时冻结所依据的 Memory 快照；执行和历史阅读都以快照为准，使运行记录与当时的定义相对应，不受之后的 Memory 修改影响。
+  - Run 的 running、done 和 abandoned 分别表示进行中、已完成和已废弃；废弃保留已有产物与评审记录。自由探索上报产物后仍保持进行，只有 Human 确认成果并同意结束才完成，规则见 memsphere-exploration-artifact-rules。归档表示结束后的运行收存于历史视图，恢复归档表示重新展示原运行记录，二者不改变运行结果。
   - 当前成果是一组代表本次运行结果的 Artifact，其依赖关系解释成果如何形成；历史修订保留先前的产物及其关联。
-  - graph 执行时在依赖满足后立即创建 pending Step；enter 首次转为 running 并返回实际工作 Prompt，重复 enter 复用实例及开始时间，show 只读。正式上报后有评审则 awaiting_review，无评审或评审接纳后 done；评审要求修改回到同一 running Step，修订新建 Artifact 与轮次。
-  - graph 当前只有一个可执行 Step 时自动 enter，多个时展示 Step 概述并由 Agent 显式选择；Continue 由当前 Agent 会话定位，候选评审和修订期间固定 Project、Run、Step，接纳后前台正式进入后继才更新绑定；身份模式 status/wait 不自动 enter。跨 Step 并发由宿主 Agent 框架管理。
-  - "graphFrame 是 Run.frames 的 type: graph 扩展，保存触发、汇合、待物化实例、已分发完成和序号；不另加 mode 或全局业务状态。完成序与创建序分开，collect 固定成员按 Step 创建序排列。"
-  - graph 的 run status 可以恢复和推进；列表、run show、step show、View 详情只读。Run 只有全部 Step 完成且没有未齐 Join 才能 finish，终态归档和恢复保留模型 Store 内的原证据。
-  - 自由探索上报 Artifact 后仍为 running，可在同一 Run 接收反馈与完整修订；Human 明确确认当前成果并同意结束后才进入 done。Agent 结束当前回复等待人工检查与结束 Run 是不同的决定。
-  - graph 的当前有效 Step 与历史 Step 分开判断。回溯以具体 Step ID 追加替代记录，保存实际触发来源；已消费汇合中的独立输入按 processedStepIds 的实际派发顺序恢复，不用创建序或预留完成序猜测。
-  - collect 回溯只收集当前有效的已接纳产物；控制来源独立且成员被替代时，等待替代成员路径完成或条件消除后再释放控制信号。原生空集合仍合法。存在恢复 intent、等待 collect 或有效未完成步骤时不能结束 Run。
-  - 回溯执行保留 Continue 原绑定，新 pending 目标须显式 run step enter；status 恢复、独立分支上报或评审完成均不得自动进入或改绑到该目标；旧上下文提交被拒绝。run status 恢复同一替代 Step 及取消进程 intent，不再次回溯。旧评审草稿、已提交票与材料保留，未提交评审取消；确认旧 Reviewer 进程组退出后才清除取消 intent。
-  - collect 的同一 Action/依赖恢复槽合并所有受影响成员的替代根与具体成员来源；连续回溯独立成员或控制来源时更新同一等待。历史和新控制到达按实际派发顺序保留各来源最新有效信号，普通 dispatch 也须等待，成员接纳或条件消除后只释放一次。等待追踪实际控制来源，并覆盖新条件选中的同一 collect 声明成员及其前置路径，不限于旧集合已有的成员 Action，同时覆盖尚未释放的上游 collect；控制替代路径被条件消除且相关等待收敛后撤销恢复槽，不生成新的 collect 或下游步骤。
-  - collect 的成员集合与当时已观测的成员路径触发来源一起固定，包含 false 条件及空中间聚合；物化重试复用同一集合，来源随历史保留而不随恢复槽清除；同槽历史成员路径与条件来源合并保存在等待中，以支持多个独立条件根连续回溯。回溯空集合的条件来源时，相关聚合及下游退出有效链；影响闭包和等待前沿使用同一具体实例来源，空中间聚合仍派发有效控制时，必须继续等待其后继成员正式完成；历史缺少足够成员或条件来源证据时拒绝相关回溯。
-  - CLI run step rewind 指定 --output json 时，参数与运行时错误也以 stderr 上的结构化 JSON 返回，包含 error.code 和 message，stdout 为空且退出码非零；默认文本输出保留可读诊断。
-  - 自由探索从 run start --name 开始。直接 report 登记已就绪成果；分步撰写用 enter-schema 创建绑定 Step 和草稿。渐进 Review 从已提交产物发起，规则和评审人由所属 Step 配置。
+  - 回溯以新的 Step 替代一个已经开始的 Step；被替代的 Step 及其产物、依赖和评审保留为只读历史，但退出当前有效执行链，受影响的后继按依赖重新执行，独立分支保持进度。回溯只改变 Run 内的执行链，不撤销代码、Git 或外部业务副作用。
+  - 自由探索与 graph Run 的记录保存在 context_control 的五个 Store 中，它们须由一个生效的 StoreSet 完整提供（见 memsphere-store-set）。新 Project 默认生效 context_control-local；没有生效方案时新建 Run 报 CONTEXT_STORE_SET_INACTIVE，用 data store-set activate 恢复；切换到另一组位置后，原有 Run 只在原位置可见，切回即可继续。尚未升级的老 Project 报 STORE_SET_MIGRATION_REQUIRED，先执行 project upgrade。
   - Run 可声明一个主要用途：business 业务执行、eval-authoring 题目提取／发布、eval-replay 答题重放、eval-judging 判分；省略为未分类，历史无值或未知取值按未分类读取并保留原值。Run 还可带少量标签及调用方提供的批次、任务与父 Run 来源。run status 列表与 View Run 列表按同一用途分组（业务、评测、未分类、全部）先过滤再分页并给出总数；已有记录的用途只能经 run purpose set 显式补标，同一次更新写入操作者、时间、原值、新值与依据。
-  - Run 快照（run snapshot）以五个源 Store ID 和五个目标 Store ID 为输入，只依赖 Store 抽象：从源 Run 中目标任务实际依赖的闭包取 Step、Artifact、External 和 Review，按导出时现状原样写入目标 Store，成为一条可读取、评审和继续执行的普通 Run。裁减只按整条记录进行（完整、去掉 Review、只留结构），不解析或改写正文；首版只支持 Store 中的 graph 与自由探索 Run，正文只支持内嵌 content。返工起点须是正式决议为要求修改的轮次；Reviewer 起点的重新分派只作用于新开轮次，后续 Action 仍按 Run 原有 Slot 绑定评审；待评或返工中的业务 Artifact 不能作为起点。清单按快照 Run 实际写入的记录标注纳入或裁减，冻结轮次中缺少的分派记录按缺口列出。自由探索源导出被评产物的全部 Review，定位只决定起点角色。快照创建可同其他创建入口一样携带调用方的批次、任务与父 Run 来源。
-  - 快照的初始题面由目标 External Store 中不可变的认领记录固定，续跑只产生新记录，同一交付引用可反复导出相同的初始题面；补证或更正须以新的请求标识重新生成快照。交付引用列出五个 Store ID 与存储身份，在登记了同一存储的任一 Project 中可解析；快照不复制源 Run 的业务写入目标，需要时由使用方用 run business bind 在自己的 Project 中冻结。
-  - 使用方接入快照时，在自己的 Project 中把源 Run 的五个 Store 用 data store create 登记为普通 Store，再以本 Project 的 context_control/* 作为目标执行 run snapshot create；快照随即成为本 Project 的普通 Run，可按用途列出并用 run step enter、run report 和评审入口继续。
+  - Run 快照（run snapshot create）从一个 Project 的 StoreSet 中的源 Run 生成另一条普通 Run，写入目标 Project 的 StoreSet（省略时都取各自生效的 context_control StoreSet）。内容是起点任务实际依赖的闭包（Step、Artifact、External、Review），按版本身份选取、按现状原样复制，可裁减为完整、去掉 Review、只留结构三档，只按整条记录裁减；无法带出的内容在快照来源中按缺口列出。快照 Run 有新的 run_id，之后的查看、导出与续跑都用普通 Run 入口，run show 显示其快照来源；同一请求标识重试返回同一快照。快照不复制源 Run 的业务写入目标，需要时用 run business bind 在目标 Project 中冻结。
+  - run export 把任意 Run 的当前记录及正文导出为离线目录，run export verify 只用目录自身核对完整性与摘要。

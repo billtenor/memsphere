@@ -707,8 +707,8 @@ test("TOS settings save credentials and a Store binding through real settings AP
     await page.getByRole("button", { name: "保存凭据", exact: true }).click();
     await page.getByText("凭据已保存。", { exact: true }).waitFor();
     assert.equal(await page.locator('[data-field="tosCredential.accessKeySecret"]').count(), 0);
-    await page.locator('[data-view-slot="navigation.secondary"]').getByRole("button", { name: "业务 Store", exact: true }).click();
-    await page.getByRole("button",{name:"新增 TOS Store",exact:true}).click();
+    await page.locator('[data-view-slot="navigation.secondary"]').getByRole("button", { name: "业务存储", exact: true }).click();
+    await page.getByRole("button",{name:"新增 TOS 存储",exact:true}).click();
     const values = { id: "assets", model: "memsphere/run/artifact.json", bucket: "test-bucket", prefix: "assets/" };
     for (const [key, value] of Object.entries(values)) await page.locator(`[data-field="tosDraft.${key}"]`).fill(value);
     await selectTosSetting(page,"tosDraft.credentials.id","test");
@@ -740,7 +740,7 @@ test("TOS settings save credentials and a Store binding through real settings AP
     await page.getByRole("button",{name:"保存凭据",exact:true}).click();
     await page.getByText("凭据已保存。",{exact:true}).waitFor();
     assert.equal(await page.locator('[data-field="tosCredential.accessKeySecret"]').count(),0);
-    await page.locator('[data-view-slot="navigation.secondary"]').getByRole("button",{name:"业务 Store",exact:true}).click();
+    await page.locator('[data-view-slot="navigation.secondary"]').getByRole("button",{name:"业务存储",exact:true}).click();
     await openTosStore(page,"assets");
     await selectTosSetting(page,"tosRef.assets.id","alternate");
     await page.getByRole("button",{name:"保存",exact:true}).click();
@@ -769,7 +769,7 @@ test("TOS raw/env settings survive reload and preserve an unsaved reference afte
   }, async(page,{config},origin)=>{
     await page.setViewportSize({width:390,height:844});
     await page.goto(`${origin}/projects/demo/settings/stores`,{waitUntil:"networkidle"});
-    await page.getByRole("button",{name:"新增 TOS Store",exact:true}).click();
+    await page.getByRole("button",{name:"新增 TOS 存储",exact:true}).click();
     await page.getByText("请先在火山云配置中新增 TOS 凭据。",{exact:true}).waitFor();
     for(const [key,value] of Object.entries({id:"raw-assets",model:"memsphere/run/artifact.json",bucket:"test-bucket",prefix:"raw-assets/"})) await page.locator(`[data-field="tosDraft.${key}"]`).fill(value);
     const beforeEmptySelection=await readFile(config.configPath,"utf8");
@@ -897,7 +897,7 @@ test("TOS credential deletion requires confirmation and removes only the selecte
     assert.equal(await readFile(homeFile,"utf8"),before);
     await page.getByRole("button",{name:"编辑 alternate",exact:true}).click();
     await page.locator('[data-field="tosCredential.accessKeySecret"]').fill("unsaved-secret");
-    page.once("dialog",async dialog=>{assert.match(dialog.message(),/不会删除 Store 或云端数据/);await dialog.accept();});
+    page.once("dialog",async dialog=>{assert.match(dialog.message(),/不会删除存储或云端数据/);await dialog.accept();});
     await page.getByRole("button",{name:"删除凭据 alternate",exact:true}).click();
     await page.getByText("凭据已删除。",{exact:true}).waitFor();
     assert.equal(await page.locator('[data-field="tosCredential.accessKeySecret"]').count(),0);
@@ -938,7 +938,7 @@ test("Store deletion is available while collapsed and only unbinds after confirm
     const origin=new URL(page.url()).origin;
     await page.goto(`${origin}/projects/demo/settings/stores`,{waitUntil:"networkidle"});
     const row=page.locator('details[data-business-store="assets"]');await row.waitFor({state:"attached"});assert.equal(await row.getAttribute("open"),null);
-    const remove=()=>page.getByRole("button",{name:"删除 Store assets",exact:true});
+    const remove=()=>page.getByRole("button",{name:"删除存储 assets",exact:true});
     assert.equal(await remove().isVisible(),true);assert.equal(await remove().evaluate(el=>el.closest("details")),null);
     await assertSettingActionsAligned(row.locator("..").locator(".settings-row-actions"));
     await page.setViewportSize({width:390,height:844});assert.equal(await remove().isVisible(),true);
@@ -961,7 +961,7 @@ test("Store deletion is available while collapsed and only unbinds after confirm
     await page.getByRole("button",{name:"确认保存",exact:true}).click();await page.getByRole("button",{name:"保存",exact:true}).waitFor();
     assert.equal(JSON.parse(await readFile(config.configPath,"utf8")).dataStores?.assets,undefined);
     assert.equal(await readFile(join(config.homeRoot!,"config.json"),"utf8"),homeBefore);
-    await page.reload();await page.getByRole("button",{name:"新增 TOS Store",exact:true}).waitFor();assert.equal(await row.count(),0);
+    await page.reload();await page.getByRole("button",{name:"新增 TOS 存储",exact:true}).waitFor();assert.equal(await row.count(),0);
   });
 });
 

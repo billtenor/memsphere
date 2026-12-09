@@ -1150,6 +1150,11 @@
       "continue",
       "cli-continue-1"
     ],
+    "cli-migrate-procedure-flow-graph-1": [
+      "native",
+      "migrate procedure-flow-graph",
+      "cli-migrate-procedure-flow-graph-1"
+    ],
     "cli-migrate-syntax-1": [
       "native",
       "migrate syntax",
@@ -1620,6 +1625,56 @@
       "run step show",
       "cli-run-step-show-4"
     ],
+    "cli-data-store-set-list-1": [
+      "native",
+      "data store-set list",
+      "cli-data-store-set-list-1"
+    ],
+    "cli-data-store-set-read-1": [
+      "native",
+      "data store-set read",
+      "cli-data-store-set-read-1"
+    ],
+    "cli-data-store-set-create-1": [
+      "native",
+      "data store-set create",
+      "cli-data-store-set-create-1"
+    ],
+    "cli-data-store-set-update-1": [
+      "native",
+      "data store-set update",
+      "cli-data-store-set-update-1"
+    ],
+    "cli-data-store-set-update-2": [
+      "native",
+      "data store-set update",
+      "cli-data-store-set-update-2"
+    ],
+    "cli-data-store-set-remove-1": [
+      "native",
+      "data store-set remove",
+      "cli-data-store-set-remove-1"
+    ],
+    "cli-data-store-set-activate-1": [
+      "native",
+      "data store-set activate",
+      "cli-data-store-set-activate-1"
+    ],
+    "cli-data-store-set-activate-2": [
+      "native",
+      "data store-set activate",
+      "cli-data-store-set-activate-2"
+    ],
+    "cli-data-store-set-deactivate-1": [
+      "native",
+      "data store-set deactivate",
+      "cli-data-store-set-deactivate-1"
+    ],
+    "cli-data-store-set-deactivate-2": [
+      "native",
+      "data store-set deactivate",
+      "cli-data-store-set-deactivate-2"
+    ],
     "cli-run-purpose-set-1": [
       "native",
       "run purpose set",
@@ -1734,7 +1789,7 @@
       "project?": "string"
     },
     "cli-data-store-list-1": {
-      "items": "[{errorCode?:string,factory:string,kind:\"data\"|\"value\",model:string,status:string,storeId:string}]",
+      "items": "[{errorCode?:string,factory:string,kind:\"data\"|\"value\",model:string,source:string,status:string,storeId:string}]",
       "project?": "string",
       "nextCursor?": "string"
     },
@@ -1743,6 +1798,7 @@
       "model": "string",
       "kind": "\"data\"|\"value\"",
       "factory": "string",
+      "source": "string",
       "status": "string",
       "idRule": "string",
       "capabilities": "{conditionalWrite:boolean,edit:boolean,payload:boolean,update:boolean,upsert:boolean,value:boolean}",
@@ -1959,6 +2015,7 @@
       "cliVersion": "string",
       "overall": "\"failed\"|\"not_run\"|\"unchanged\"|\"upgraded\"",
       "models": "{created?:int,retained?:int,status:\"failed\"|\"not_run\"|\"unchanged\"|\"upgraded\",system?:{created:int,retained:int,status:\"installed\"|\"unchanged\"|\"upgraded\",updated:int},updated?:int}",
+      "storeBindings": "{blocked?:{locationNotDefault?:[string],missing?:[string],modelMismatch?:[string],otherFactory?:[string]},case?:\"legacy-default\"|\"zero-binding\",recovery?:\"fix_configuration_then_retry\"|\"move_records_then_retry\"|\"unsupported_backend\",status:\"failed\"|\"not_run\"|\"unchanged\"|\"upgraded\"}",
       "memory": "{branch?:string,changeSet?:{checkpointDigest?:string,id:string,intent:\"system_upgrade\",status:string,validation:\"not_run\"|\"passed\",view:string},created?:int,deleted?:int,integrationStatus?:\"pending\",revision?:string,status:\"failed\"|\"not_run\"|\"unchanged\"|\"upgraded\",updated?:int,worktree?:string}",
       "validation": "\"failed\"|\"not_run\"|\"passed\"",
       "project?": "string",
@@ -2973,6 +3030,17 @@
       "reviewId?": "string",
       "usage?": "string"
     },
+    "cli-migrate-procedure-flow-graph-1": {
+      "status": "\"blocked\"|\"ready\"|\"skipped\"",
+      "input": "string",
+      "out?": "string",
+      "syntax?": "string",
+      "issueCount": "int",
+      "issues": "[{code:string,detail?:string,path:string}]",
+      "noticeCount": "int",
+      "notices": "[{code:string,message:string,paths:[string]}]",
+      "nextAction?": "Action"
+    },
     "cli-migrate-syntax-1": {
       "mode": "\"check\"|\"write\"",
       "migration": "\"artifact-contract-v2\"|\"memory-syntax\"|\"schema-contract-v2\"",
@@ -3089,6 +3157,125 @@
       "runId": "string",
       "source?": "\"agent\"|\"human\""
     },
+    "cli-data-store-set-list-1": {
+      "items": "[{active:boolean,builtin:boolean,storeIds:[string],storeSetId:string}]",
+      "project?": "string",
+      "lastOperation?": "{at:string,digest?:string,kind:string,opId:string}"
+    },
+    "cli-data-store-set-read-1": {
+      "storeSetId": "string",
+      "builtin": "boolean",
+      "active": "boolean",
+      "definition": "content",
+      "members": "[{error?:string,factory?:string,kind?:string,location?:string,model?:string,storeId:string}]",
+      "project?": "string",
+      "parameters?": "map<content>",
+      "missingParameters?": "map<[string]>"
+    },
+    "cli-data-store-set-create-1": {
+      "operation": "string",
+      "storeSetId": "string",
+      "project?": "string",
+      "changes?": "[{after?:{location:string,source:string},before?:{generation:string,location:string,source:string},generationChanges:boolean,storeId:string}]",
+      "deactivated?": "[string]",
+      "warnings?": "{apps:{ids:[string],reason?:string,status:string},procedures:{ids:[string],reason?:string,status:string},runs:{ids:[string],reason?:string,status:string}}",
+      "replayed?": "boolean",
+      "noChange?": "boolean",
+      "opId?": "string",
+      "durability?": "\"confirmed\"|\"unconfirmed\"",
+      "nextAction?": "Action"
+    },
+    "cli-data-store-set-update-1": {
+      "operation": "string",
+      "storeSetId": "string",
+      "project?": "string",
+      "changes?": "[{after?:{location:string,source:string},before?:{generation:string,location:string,source:string},generationChanges:boolean,storeId:string}]",
+      "deactivated?": "[string]",
+      "warnings?": "{apps:{ids:[string],reason?:string,status:string},procedures:{ids:[string],reason?:string,status:string},runs:{ids:[string],reason?:string,status:string}}",
+      "replayed?": "boolean",
+      "noChange?": "boolean",
+      "opId?": "string",
+      "durability?": "\"confirmed\"|\"unconfirmed\"",
+      "nextAction?": "Action"
+    },
+    "cli-data-store-set-update-2": {
+      "operation": "string",
+      "storeSetId": "string",
+      "dryRun": "boolean",
+      "project?": "string",
+      "needsConfirmation": "boolean",
+      "digest": "string",
+      "changes": "[{after?:{location:string,source:string},before?:{generation:string,location:string,source:string},generationChanges:boolean,storeId:string}]",
+      "deactivated": "[string]",
+      "warnings": "{apps:{ids:[string],reason?:string,status:string},procedures:{ids:[string],reason?:string,status:string},runs:{ids:[string],reason?:string,status:string}}",
+      "noChange?": "boolean",
+      "nextAction?": "Action"
+    },
+    "cli-data-store-set-remove-1": {
+      "operation": "string",
+      "storeSetId": "string",
+      "project?": "string",
+      "changes?": "[{after?:{location:string,source:string},before?:{generation:string,location:string,source:string},generationChanges:boolean,storeId:string}]",
+      "deactivated?": "[string]",
+      "warnings?": "{apps:{ids:[string],reason?:string,status:string},procedures:{ids:[string],reason?:string,status:string},runs:{ids:[string],reason?:string,status:string}}",
+      "replayed?": "boolean",
+      "noChange?": "boolean",
+      "opId?": "string",
+      "durability?": "\"confirmed\"|\"unconfirmed\"",
+      "nextAction?": "Action"
+    },
+    "cli-data-store-set-activate-1": {
+      "operation": "string",
+      "storeSetId": "string",
+      "project?": "string",
+      "changes?": "[{after?:{location:string,source:string},before?:{generation:string,location:string,source:string},generationChanges:boolean,storeId:string}]",
+      "deactivated?": "[string]",
+      "warnings?": "{apps:{ids:[string],reason?:string,status:string},procedures:{ids:[string],reason?:string,status:string},runs:{ids:[string],reason?:string,status:string}}",
+      "replayed?": "boolean",
+      "noChange?": "boolean",
+      "opId?": "string",
+      "durability?": "\"confirmed\"|\"unconfirmed\"",
+      "nextAction?": "Action"
+    },
+    "cli-data-store-set-activate-2": {
+      "operation": "string",
+      "storeSetId": "string",
+      "dryRun": "boolean",
+      "project?": "string",
+      "needsConfirmation": "boolean",
+      "digest": "string",
+      "changes": "[{after?:{location:string,source:string},before?:{generation:string,location:string,source:string},generationChanges:boolean,storeId:string}]",
+      "deactivated": "[string]",
+      "warnings": "{apps:{ids:[string],reason?:string,status:string},procedures:{ids:[string],reason?:string,status:string},runs:{ids:[string],reason?:string,status:string}}",
+      "noChange?": "boolean",
+      "nextAction?": "Action"
+    },
+    "cli-data-store-set-deactivate-1": {
+      "operation": "string",
+      "storeSetId": "string",
+      "project?": "string",
+      "changes?": "[{after?:{location:string,source:string},before?:{generation:string,location:string,source:string},generationChanges:boolean,storeId:string}]",
+      "deactivated?": "[string]",
+      "warnings?": "{apps:{ids:[string],reason?:string,status:string},procedures:{ids:[string],reason?:string,status:string},runs:{ids:[string],reason?:string,status:string}}",
+      "replayed?": "boolean",
+      "noChange?": "boolean",
+      "opId?": "string",
+      "durability?": "\"confirmed\"|\"unconfirmed\"",
+      "nextAction?": "Action"
+    },
+    "cli-data-store-set-deactivate-2": {
+      "operation": "string",
+      "storeSetId": "string",
+      "dryRun": "boolean",
+      "project?": "string",
+      "needsConfirmation": "boolean",
+      "digest": "string",
+      "changes": "[{after?:{location:string,source:string},before?:{generation:string,location:string,source:string},generationChanges:boolean,storeId:string}]",
+      "deactivated": "[string]",
+      "warnings": "{apps:{ids:[string],reason?:string,status:string},procedures:{ids:[string],reason?:string,status:string},runs:{ids:[string],reason?:string,status:string}}",
+      "noChange?": "boolean",
+      "nextAction?": "Action"
+    },
     "cli-run-purpose-set-1": {
       "runId": "string",
       "purpose": "string",
@@ -3203,7 +3390,15 @@
         "reviewer-continue-continue-comment-add-1",
         "reviewer-continue-continue-comment-update-1",
         "reviewer-continue-continue-comment-delete-1",
-        "reviewer-continue-continue-submit-1"
+        "reviewer-continue-continue-submit-1",
+        "cli-data-store-set-create-1",
+        "cli-data-store-set-update-1",
+        "cli-data-store-set-update-2",
+        "cli-data-store-set-remove-1",
+        "cli-data-store-set-activate-1",
+        "cli-data-store-set-activate-2",
+        "cli-data-store-set-deactivate-1",
+        "cli-data-store-set-deactivate-2"
       ],
       "fields": {
         "operation": null
@@ -3465,6 +3660,14 @@
       ],
       "fields": {
         "nodes": "[{applicable?:boolean,assertCount?:int,asserts?:[{rulePath:string,text:string}],commentIds?:[string],comments?:[{anchor?:{context?:string,location?:string,sourceHash?:string,submissionId?:string,target?:string,targetRef?:{id:string,kind:\"artifact\"|\"external\"}},body:string,commentId?:string,createdAt?:string,id?:string,severity?:string,updatedAt?:string}],complete:boolean,defines?:[string],hasContent:boolean,isCurrent:boolean,kind?:\"open_review\",name:string,nodeId:string,path?:[string],reasonCommentId?:string,reported:boolean,requiresReport:boolean,ruleResults?:[{commentIds:[string],result:\"not_satisfied\"|\"undetermined\",rulePath:string}],source?:{kind:\"procedure\"|\"schema\"|\"statement\"|\"step\",memoryRef?:string,path:string},suggestCount?:int,suggests?:[{rulePath:string,text:string}]}]"
+      }
+    },
+    {
+      "cases": [
+        "cli-migrate-procedure-flow-graph-1"
+      ],
+      "fields": {
+        "issues": "?[{code:string,detail?:string,path:string}]"
       }
     },
     {

@@ -6,6 +6,7 @@ import test, { type TestContext } from "node:test";
 import { businessFixture, snapshotTree } from "./helpers/business-data.js";
 import { assertModelOperationStamp, commitModelOperation, optionalFileBytes, readModelOperationStamp, recoverModelOperation, withModelMaintenance } from "../src/project/model-operation.js";
 import { withNativeFileLock } from "../src/file-lock.js";
+import { openNewContextControl } from "./helpers/context-control.js";
 
 async function worker(t: TestContext, root: string, request: object) {
   const child = fork(new URL("./fixtures/model-operation-worker.ts", import.meta.url), [root, JSON.stringify(request)], { execArgv: ["--import", "tsx"], stdio: ["ignore", "ignore", "pipe", "ipc"] });
@@ -89,7 +90,7 @@ test("ordinary model operations cannot write business records and the narrow upg
   const f = await businessFixture(t); await f.createStore();
   const path = join(f.root, "data/records/record.json");
   await assert.rejects(withModelMaintenance(f.root, () => commitModelOperation(f.root, "model.update", [{ path, before: undefined, after: Buffer.from("{}") }])) , { code: "MODEL_OPERATION_DAMAGED" });
-  const { openContextControl } = await import("../src/project/context-control.js"); await openContextControl(f.root, true);
+  await openNewContextControl(f.root);
   const metadata = join(f.root, "data/context_control/runs/.memsphere-json-store/invalid.json");
   await assert.rejects(withModelMaintenance(f.root, () => commitModelOperation(f.root, "context-control.outputs-upgrade", [{ path: metadata, before: undefined, after: Buffer.from("{}") }])) , { code: "MODEL_OPERATION_DAMAGED" });
 });

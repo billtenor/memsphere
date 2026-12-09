@@ -15,6 +15,7 @@ import { readConfig, type MemsphereConfig } from "../config.js";
 import { readRun, listRuns } from "../run/store.js";
 import { openContextControl } from "../project/context-control.js";
 import { failure, type ContextControl } from "../context_control/service.js";
+import { runNotFound } from "../context_control/errors.js";
 import { textContent, type Body, type ReportInput } from "../context_control/types.js";
 import { downstream, scopedSnapshot } from "../context_control/graph.js";
 import { emitReviewNodeList, emitReviewNodeResult } from "./review-node-output.js";
@@ -400,7 +401,10 @@ export async function tryContextCommand(operation: string, options: object, scop
 
 export async function contextOnlyCommand(operation: string, options: object, scope?: ContextCommandScope) {
   const result = await tryContextCommand(operation, options, scope);
-  if (!result) throw failure("NOT_FOUND", "Free exploration Run not found");
+  if (!result) {
+    const runId = (options as { run?: unknown }).run;
+    throw typeof runId === "string" ? runNotFound(runId) : failure("NOT_FOUND", "Free exploration Run not found");
+  }
   return result;
 }
 export async function startExploration(options: object) {

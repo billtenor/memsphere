@@ -566,6 +566,15 @@ async function planProjectModelRegistrations(context: Context, input: ProjectMod
       if (typeof binding.model !== "string") throw new TypeError("Invalid business Store model binding");
       binding.model = upgrade(binding.model);
     }
+    // StoreSet templates are never rewritten: refuse when a rendered model would need conversion.
+    if (next.activeStoreSets) {
+      const { projectConfigSchema } = await import("./model.js");
+      const { resolveEffectiveBindings } = await import("./store-sets/effective.js");
+      for (const item of resolveEffectiveBindings(projectConfigSchema.parse(next)).bindings.values()) {
+        if (item.source !== "dataStores" && upgrade(item.binding.model) !== item.binding.model)
+          throw Object.assign(new Error(`StoreSet ${item.source.slice("storeSet:".length)} renders model ${item.binding.model} for ${item.id}, which this upgrade converts; update the StoreSet definition first`), { code: "STORE_SET_MODEL_CONVERSION_REQUIRED" });
+      }
+    }
     if (!isDeepStrictEqual(next, options.config.value)) await put(options.config.path, jsonBytes(next));
   }
   if (upgrading) await validateUpgradeCandidate(context, input, options, records, changes, candidateRuntimes);

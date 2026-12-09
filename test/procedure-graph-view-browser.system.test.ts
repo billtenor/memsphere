@@ -9,9 +9,10 @@ import { createViewServer } from "../src/commands/view.js";
 import { graphMemorySyntax } from "../src/memory/syntax.js";
 import type { GraphProcedureMemory } from "../src/memory/ast.js";
 import { textContent } from "../src/context_control/types.js";
+import { openNewContextControl } from "./helpers/context-control.js";
 
 test("graph View renders Markdown and submits a Human inline opinion inside the Graph dialog", { timeout: 60000 }, async t => {
-  const f = await businessFixture(t, {}), service = (await openContextControl(f.root, true))!;
+  const f = await businessFixture(t, {}), service = (await openNewContextControl(f.root));
   const procedure: GraphProcedureMemory = { tag: "!procedure", syntax: graphMemorySyntax, names: ["browser-graph"], defines: ["Graph review browser contract"], goals: ["Graph goal"], asserts: ["Overall frozen rule"], mode: "graph", actions: [{ tag: "!action", id: "A", description: "Prepare the candidate", asserts: ["Action frozen rule"], dependencies: [{ tag: "!dependency", from: "START" }], artifact: { name: "Candidate", asserts: ["Artifact frozen rule"], model: { definedBy: "raw.json", definition: "{}" }, payload: { contentType: "text/markdown" }, review: ["reviewer"] } }] };
   const start = await service.withGraph(g => g.start({ name: "Graph Human review", procedure, controlPlane: { runner: { permissions: ["artifact.read", "artifact.submit", "decision.decide"] }, actors: { human: { kind: "human", name: "Human", permissions: ["artifact.read", "decision.decide"] } }, acpProviders: {} }, reviewConfiguration: { reviews: { "browser-graph#actions[A]": { policy: "artifact_acceptance.unanimous" } }, slots: { "browser-graph::reviewer": { actorIds: ["human"] } } } }));
   const external = await service.addExternal(start.run.id, "Frozen evidence", { content: textContent("Original evidence body") });
@@ -85,7 +86,7 @@ test("graph View renders Markdown and submits a Human inline opinion inside the 
 });
 
 test("collect dialog lists concrete members without raw JSON and opens the frozen artifact", { timeout:60000 },async t=>{
- const f=await businessFixture(t,{}),service=(await openContextControl(f.root,true))!;
+ const f=await businessFixture(t,{}),service=(await openNewContextControl(f.root));
  const procedure:GraphProcedureMemory={tag:"!procedure",syntax:graphMemorySyntax,names:["collect-browser"],defines:["Collection presentation"],mode:"graph",actions:[{tag:"!action",id:"produce",description:"Prepare the document",dependencies:[{tag:"!dependency",from:"START"}],artifact:{name:"Example document",model:{definedBy:"raw.json",definition:"{}"},payload:{contentType:"text/markdown"}}},{tag:"!action",id:"collect",description:"Collect the document",dependencies:[{tag:"!dependency",from:"produce"}],collect:["produce"]}]};
  const snapshot=await service.withGraph(async g=>{const start=await g.start({name:"Collect presentation",procedure,controlPlane:{runner:{permissions:["artifact.read","artifact.submit"]},actors:{},acpProviders:{}}});await g.enter(start.run.id,start.steps[0].id);await g.report(start.run.id,start.steps[0].id,{text:"# Frozen document"});return g.snapshot(start.run.id);});
  const server=createViewServer(await readProjectConfig("test-project",f.home));await new Promise<void>((resolve,reject)=>{server.once("error",reject);server.listen(0,"127.0.0.1",resolve);});const browser=await browserScope();
@@ -110,7 +111,7 @@ test("collect dialog lists concrete members without raw JSON and opens the froze
 
 test('real graph joins preserve evidence, frozen rules and closed zero-instance dialogs across refresh', {timeout:60000}, async t=>{
  const {serializeMemoryYaml}=await import('../src/memory/serializer.js');
- const f=await businessFixture(t,{}),service=(await openContextControl(f.root,true))!;
+ const f=await businessFixture(t,{}),service=(await openNewContextControl(f.root));
  const make=(id:string,from:string|string[]='START',when?:string)=>({tag:'!action' as const,id,description:`工作 ${id}`,dependencies:[{tag:'!dependency' as const,from,...(when?{when}:{})}],artifact:{name:`产物 ${id}`,model:{definedBy:'raw.json',definition:'{}'},payload:{contentType:'text/markdown'}}});
  const never={...make('never','A','false'),asserts:[{tag:'!ref' as const,target:'statements/frozen-rules'}],artifact:{...make('never').artifact,asserts:['产物层要求'],suggests:[{tag:'!ref' as const,target:'statements/frozen-rules'}]}};
  const procedure:GraphProcedureMemory={tag:'!procedure',syntax:graphMemorySyntax,names:['evidence-browser'],defines:['Evidence'],mode:'graph',actions:[make('A'),make('B'),make('join',['A','B']),make('reject',['A','B'],'false'),never,{tag:'!action',id:'empty',description:'收集尚无产物的来源',dependencies:[{tag:'!dependency',from:'A'}],collect:['never']}]};
@@ -144,7 +145,7 @@ test('real graph joins preserve evidence, frozen rules and closed zero-instance 
 });
 
 test('two executions and a reviewed revision retain exact artifacts and reading state on refresh', {timeout:60000}, async t=>{
- const f=await businessFixture(t,{}),service=(await openContextControl(f.root,true))!;
+ const f=await businessFixture(t,{}),service=(await openNewContextControl(f.root));
  const procedure:GraphProcedureMemory={tag:'!procedure',syntax:graphMemorySyntax,names:['revision-browser'],defines:['Revision'],mode:'graph',actions:[{tag:'!action',id:'A',description:'循环产物',dependencies:[{tag:'!dependency',from:'START'},{tag:'!dependency',from:'A',when:'$contains(artifacts.A, "again")'}],artifact:{name:'产物版本',model:{definedBy:'raw.json',definition:'{}'},payload:{contentType:'text/markdown'},review:['human']}}]};
  const cp={runner:{permissions:['artifact.read','artifact.submit','decision.decide']},actors:{human:{kind:'human' as const,name:'Human',permissions:['artifact.read','decision.decide']}},acpProviders:{}};
  const state=await service.withGraph(async g=>{
@@ -172,7 +173,7 @@ test('two executions and a reviewed revision retain exact artifacts and reading 
 });
 
 test('English Run shows frozen procedure and action rules beside an execution', {timeout:60000}, async t => {
- const f=await businessFixture(t,{}),service=(await openContextControl(f.root,true))!;
+ const f=await businessFixture(t,{}),service=(await openNewContextControl(f.root));
  const procedure:GraphProcedureMemory={tag:'!procedure',syntax:graphMemorySyntax,names:['english-run'],defines:['Frozen definition '+ 'x'.repeat(800)],goals:['Frozen goal'],asserts:['Overall rule'],mode:'graph',actions:[{tag:'!action',id:'A',description:'Prepare',asserts:['Action rule '+ 'y'.repeat(800)],dependencies:[{tag:'!dependency',from:'START'}],artifact:{name:'Document',asserts:['Artifact rule'],model:{definedBy:'raw.json',definition:'{}'},payload:{contentType:'text/plain'}}}]};
  const start=await service.withGraph(g=>g.start({name:'English run',procedure}));
  const config=await readProjectConfig('test-project',f.home);config.language='en';
@@ -184,7 +185,7 @@ test('English Run shows frozen procedure and action rules beside an execution', 
 });
 
 test('closing a loading action prevents its late response from reopening the dialog', {timeout:60000}, async t => {
- const f=await businessFixture(t,{}),service=(await openContextControl(f.root,true))!;
+ const f=await businessFixture(t,{}),service=(await openNewContextControl(f.root));
  const procedure:GraphProcedureMemory={tag:'!procedure',syntax:graphMemorySyntax,names:['delayed-run'],defines:['Delayed'],mode:'graph',actions:[{tag:'!action',id:'A',description:'Prepare',dependencies:[{tag:'!dependency',from:'START'}],artifact:{name:'Document',model:{definedBy:'raw.json',definition:'{}'},payload:{contentType:'text/plain'}}}]};
  const start=await service.withGraph(g=>g.start({name:'Delayed run',procedure}));const server=createViewServer(await readProjectConfig('test-project',f.home));await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));const browser=await browserScope();
  let release!:()=>void,arrive!:()=>void;const gate=new Promise<void>(r=>{release=r;}),entered=new Promise<void>(r=>{arrive=r;});
@@ -194,7 +195,7 @@ test('closing a loading action prevents its late response from reopening the dia
 
 test('missing frozen rule never displays a live namesake and retains artifact review navigation', {timeout:60000}, async t => {
  const {serializeMemoryYaml}=await import('../src/memory/serializer.js');const {mkdir,writeFile}=await import('node:fs/promises');const {join}=await import('node:path');
- const f=await businessFixture(t,{}),service=(await openContextControl(f.root,true))!,ref='statements/rules',memoryRef='procedures/missing-frozen';
+ const f=await businessFixture(t,{}),service=(await openNewContextControl(f.root)),ref='statements/rules',memoryRef='procedures/missing-frozen';
  const procedure:GraphProcedureMemory={tag:'!procedure',syntax:graphMemorySyntax,names:['missing-frozen'],defines:['Frozen description'],asserts:[{tag:'!ref',target:ref}],mode:'graph',actions:[{tag:'!action',id:'A',description:'Prepare',asserts:[{tag:'!ref',target:ref}],dependencies:[{tag:'!dependency',from:'START'}],artifact:{name:'Document',model:{definedBy:'raw.json',definition:'{}'},payload:{contentType:'text/markdown'},review:['human']}}]};
  const statement=`!statement\nsyntax: ${graphMemorySyntax}\nnames: [rules]\ndefines: [Rules]\nasserts: [Frozen rule]\n`;
  const start=await service.withGraph(g=>g.start({name:'Missing frozen',procedure,memorySnapshot:{memories:{[memoryRef]:{memoryRef,payload:{contentType:'application/yaml',content:serializeMemoryYaml(procedure)}},[ref]:{memoryRef:ref,payload:{contentType:'application/yaml',content:statement}}}},controlPlane:{runner:{permissions:['artifact.read','artifact.submit','decision.decide']},actors:{human:{kind:'human',name:'Human',permissions:['artifact.read','decision.decide']}},acpProviders:{}},reviewConfiguration:{reviews:{'missing-frozen#actions[A]':{policy:'artifact_acceptance.unanimous'}},slots:{'missing-frozen::human':{actorIds:['human']}}}}));
@@ -208,7 +209,7 @@ test('missing frozen rule never displays a live namesake and retains artifact re
 
 async function frozenProcedureFixture(t: import('node:test').TestContext) {
  const {serializeMemoryYaml}=await import('../src/memory/serializer.js');const {mkdir,writeFile}=await import('node:fs/promises');const {join}=await import('node:path');
- const f=await businessFixture(t,{}),service=(await openContextControl(f.root,true))!,ref='statements/overall-rules',memoryRef='procedures/frozen-details';
+ const f=await businessFixture(t,{}),service=(await openNewContextControl(f.root)),ref='statements/overall-rules',memoryRef='procedures/frozen-details';
  const procedure:GraphProcedureMemory={tag:'!procedure',syntax:graphMemorySyntax,names:['frozen-details','冻结别名'],defines:['冻结流程定义'],goals:['冻结流程目标'],asserts:['直接总体规则',{tag:'!ref',target:ref}],mode:'graph',actions:[{tag:'!action',id:'A',description:'工作',suggests:['步骤建议',{tag:'!ref',target:ref}],dependencies:[{tag:'!dependency',from:'START'}],artifact:{name:'产物',model:{definedBy:'raw.json',definition:'{}'},payload:{contentType:'text/plain'}}}]};
  const statement=`!statement\nsyntax: ${graphMemorySyntax}\nnames: [overall-rules]\ndefines: [规则来源]\nasserts: [冻结总体引用规则]\nsuggests: [冻结步骤引用建议]\nsections:\n  - !statement\n    names: [上级章节]\n    defines: [上级定义]\n    suggests: [上级建议]\n    sections:\n      - !statement\n        names: [下级章节]\n        defines: [下级定义]\n        suggests: [下级建议]\n`;
  const start=await service.withGraph(g=>g.start({name:'Frozen details',procedure,memorySnapshot:{memories:{[memoryRef]:{memoryRef,payload:{contentType:'application/yaml',content:serializeMemoryYaml(procedure)}},[ref]:{memoryRef:ref,payload:{contentType:'application/yaml',content:statement}}}}}));
@@ -230,7 +231,7 @@ test('Run procedure details can be collapsed and stay collapsed through a refres
 });
 
 test('Run uses compact definition spacing before and after an Action has an execution', {timeout:60000}, async t=>{
- const f=await businessFixture(t,{}),service=(await openContextControl(f.root,true))!;
+ const f=await businessFixture(t,{}),service=(await openNewContextControl(f.root));
  const procedure:GraphProcedureMemory={tag:'!procedure',syntax:graphMemorySyntax,names:['compact-details'],defines:['Compact'],mode:'graph',actions:[{tag:'!action',id:'A',description:'Existing',dependencies:[{tag:'!dependency',from:'START'}],artifact:{name:'Existing result',model:{definedBy:'raw.json',definition:'{}'},payload:{contentType:'text/plain'}}},{tag:'!action',id:'B',description:'Not yet created',dependencies:[{tag:'!dependency',from:'A'}],artifact:{name:'Future result',model:{definedBy:'raw.json',definition:'{}'},payload:{contentType:'text/plain'}}}]};
  const start=await service.withGraph(g=>g.start({name:'Compact',procedure}));const server=createViewServer(await readProjectConfig('test-project',f.home));await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));const browser=await browserScope();
  try{const page=await browser.newPage();await page.goto(`http://127.0.0.1:${(server.address() as AddressInfo).port}/projects/test-project/tasks/${start.run.id}`);const measure=async(selector:string)=>page.locator(selector).evaluate(el=>{const group=el.querySelector('.pg-detail-group')!,title=group.querySelector('.pg-group-title')!,info=group.querySelector('.pg-info')!;return {padding:getComputedStyle(group).padding,margin:getComputedStyle(title).margin,gap:getComputedStyle(info).gap};});

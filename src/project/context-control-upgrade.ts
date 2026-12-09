@@ -1,4 +1,5 @@
 import { readModelRegistrations, modelDefinitionHash } from "./model-registration.js";
+import { deriveBindings } from "./store-sets/effective.js";
 import { automaticOutputs, outputOverrides } from "../context_control/outputs.js";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -29,7 +30,11 @@ const additiveBaselines = {
 export function upgradeContextControlOutputs(root: string, hooks: ModelOperationHooks = {}) {
   return withModelMaintenance(root, () => underContextControlAccess(root, async () => {
     const config = await readBusinessProject(root);
-    if (!config.dataStores?.[storeId("run")]) return undefined;
+    // Applies to filesystem-json context_control groups only (legacy dataStores or an active StoreSet);
+    // TOS groups only ever hold records written in the current format.
+    const derived = deriveBindings(config);
+    if (!derived.get(storeId("run"))) return undefined;
+    if ((["run", "step", "artifact"] as const).some(entity => derived.get(storeId(entity))?.binding.factory !== "memsphere/filesystem-json")) return undefined;
     const assets = readContextControlModels();
     const host = await createProjectModelHost({}, { root, ...config });
     const changes: Array<{ path: string; before: Buffer | undefined; after: Buffer }> = [];
@@ -105,7 +110,7 @@ export function upgradeContextControlOutputs(root: string, hooks: ModelOperation
         cursor = page.nextCursor;
       } while (cursor);
       const runs = await service.listRuns();
-      const opened = { store: service.stores.run, binding: config.dataStores![storeId("run")]!, directory: (await getBusinessBinding(root, storeId("run"))).directory };
+      const opened = { store: service.stores.run, binding: deriveBindings(config).get(storeId("run"))!.binding, directory: (await getBusinessBinding(root, storeId("run"))).directory };
       if (opened.store.kind !== "ValueStore" || opened.binding.factory !== "memsphere/filesystem-json") throw failure("UNSUPPORTED_CAPABILITY", "This upgrade requires filesystem-json");
       const asset = assets.find(a => a.entity === "run")!;
       const { runtime } = await checkModelDefinition({}, { modelRef: asset.id, definition: asset.definition, source: asset.source });

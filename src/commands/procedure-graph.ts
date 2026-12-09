@@ -62,8 +62,12 @@ export async function startGraphIfApplicable(input: { catalog: MemoryCatalog; pr
     controlPlane = { ...controlPlane, actors, actorErrors };
   }
   const service = (await openContextControl(input.root, true))!;
-  return service.withGraph(g => g.start({ name: input.name, language: input.language, procedure: p, memorySnapshot: { memories }, controlPlane, reviewConfiguration: input.reviewConfiguration, ...(input.memorySource ? { memorySource: input.memorySource } : {}), ...(input.classification ? { classification: input.classification } : {}) }));
+  const started = await service.withGraph(g => g.start({ name: input.name, language: input.language, procedure: p, memorySnapshot: { memories }, controlPlane, reviewConfiguration: input.reviewConfiguration, ...(input.memorySource ? { memorySource: input.memorySource } : {}), ...(input.classification ? { classification: input.classification } : {}) }));
+  startedOn.set(started, service);
+  return started;
 }
+/** A started Run enters its first Step through the same context_control Stores it was created in, even if a StoreSet switch lands in between. */
+const startedOn = new WeakMap<Snapshot, NonNullable<Awaited<ReturnType<typeof openContextControl>>>>();
 async function context(project: string, run: string, step: string) {
   let row; try { row = await currentCommandState(); } catch { return undefined; }
   return row?.value.status === "active" && row.value.parameters.project === project && row.value.groupId === run && row.value.parameters.step === step ? row.value : undefined;
@@ -177,7 +181,7 @@ export async function graphNext(g: GraphRuntime, snapshot: Snapshot, project: st
 export async function printGraphStart(snapshot: Snapshot) {
   const config = await readConfig();
   const project = config.project!.name;
-  const service = (await openContextControl(config.scopeRoot))!;
+  const service = startedOn.get(snapshot) ?? (await openContextControl(config.scopeRoot))!;
   const result = await service.withGraph(g => graphNext(g, snapshot, project));
   return printProgress("run start", result, snapshot.run, snapshot.run.id, project);
 }

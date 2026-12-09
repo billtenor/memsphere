@@ -7,6 +7,7 @@ import { openContextControl } from "../src/project/context-control.js";
 import { textContent } from "../src/context_control/types.js";
 import { upgradeContextControlOutputs } from "../src/project/context-control-upgrade.js";
 import { withModelMaintenance } from "../src/project/model-operation.js";
+import { openNewContextControl } from "./helpers/context-control.js";
 
 /** Reconstruct the fixed pre-business-write model before applying older version deltas. */
 function removeGraphBusinessFields(entity: string, model: any) {
@@ -34,7 +35,7 @@ function removeExplorationFields(entity: string, model: any) {
 }
 
 test("adding archive metadata upgrades the known Run definition without rewriting Run records", async t => {
-  const f = await businessFixture(t, {}), s = (await openContextControl(f.root, true))!, run = await s.start("保留版本");
+  const f = await businessFixture(t, {}), s = (await openNewContextControl(f.root)), run = await s.start("保留版本");
   const schemaPath = join(f.root, "models/json-schema/draft-07/memsphere/context_control/run.json");
   const old = JSON.parse(await readFile(new URL("./fixtures/context-control-run-before-graph.json", import.meta.url), "utf8")); delete old.properties.archived;
   await publishFixtureDefinition(f.root, "memsphere/context_control/run.json", JSON.stringify(old));
@@ -46,7 +47,7 @@ test("adding archive metadata upgrades the known Run definition without rewritin
 });
 
 async function oldFixture(t: test.TestContext) {
-  const f = await businessFixture(t, {}), s = (await openContextControl(f.root, true))!;
+  const f = await businessFixture(t, {}), s = (await openNewContextControl(f.root));
   const running = await s.start("running"), done = await s.start("done"), abandoned = await s.start("abandoned");
   const a = (await s.report(running.id, { name: "A", content: textContent("A") })).artifact;
   const b = (await s.report(running.id, { name: "B", content: textContent("B"), dependencies: [{ kind: "artifact", id: a.id }] })).artifact;
@@ -150,7 +151,7 @@ test("upgrading an interrupted stored-output report completes its original roots
 });
 
 test("known archivedAt candidate converts only archived rows and preserves untouched revisions", async t => {
-  const f = await businessFixture(t, {}), s = (await openContextControl(f.root, true))!;
+  const f = await businessFixture(t, {}), s = (await openNewContextControl(f.root));
   const active = await s.start("active"), ended = await s.start("archived"); await s.finish(ended.id);
   const path = join(f.root, "data/context_control/runs", `${ended.id}.json`);
   const row = JSON.parse(await readFile(path, "utf8")); row.value.archivedAt = "2026-10-25T00:00:00.000Z";
@@ -171,7 +172,7 @@ test("known archivedAt candidate converts only archived rows and preserves untou
 });
 
 test("graph model upgrade preserves existing records and revisions", async t => {
-  const f = await businessFixture(t, {}), service = (await openContextControl(f.root, true))!;
+  const f = await businessFixture(t, {}), service = (await openNewContextControl(f.root));
   const run = await service.start("existing exploration");
   const report = await service.report(run.id, { name: "Existing artifact", content: textContent("keep me") });
   const beforeRun = await service.stores.run.get({}, run.id);
@@ -186,7 +187,7 @@ test("graph model upgrade preserves existing records and revisions", async t => 
 
 
 test("making idle timeout optional upgrades the known definition without rewriting Runs", async t => {
-  const f = await businessFixture(t, {}), s = (await openContextControl(f.root, true))!;
+  const f = await businessFixture(t, {}), s = (await openNewContextControl(f.root));
   const run = await s.start("idle timeout migration");
   const path = join(f.root, "models/json-schema/draft-07/memsphere/context_control/run.json");
   const old = JSON.parse(await readFile(new URL("./fixtures/context-control-run-before-rewind.json", import.meta.url), "utf8"));
@@ -202,7 +203,7 @@ test("making idle timeout optional upgrades the known definition without rewriti
 });
 
 for (const [entity, version] of [["run", "before-rewind"], ["review", "before-rewind"], ["run", "before-job"]] as const) test(`rewind upgrade preserves ${entity} ${version} records and revisions`, async t => {
- const f = await businessFixture(t, {}), s = (await openContextControl(f.root,true))!;
+ const f = await businessFixture(t, {}), s = (await openNewContextControl(f.root));
  const run = await s.start("prior rewind model");
  const artifact=(await s.report(run.id,{name:"old",content:textContent("before rewind")})).artifact;
  const review={id:"historical-review",artifactId:artifact.id,reviewer:{role:"reviewer",source:"human"},status:"submitted",createdAt:new Date().toISOString(),comments:[{id:"historical-comment",body:"preserve this comment",createdAt:new Date().toISOString()}]};
@@ -217,7 +218,7 @@ for (const [entity, version] of [["run", "before-rewind"], ["review", "before-re
 });
 
 for (const fixtureName of ["context-control-review-before-job.json", "context-control-review-before-members.json", "context-control-review-before-nodes.json", "context-control-review-master-release.json", "context-control-review-rewind-release.json"]) test(`known Review upgrade from ${fixtureName} preserves historical Comment IDs and revisions`, async t => {
-  const f = await businessFixture(t, {}), service = (await openContextControl(f.root, true))!;
+  const f = await businessFixture(t, {}), service = (await openNewContextControl(f.root));
   const run = await service.start("historical review"), artifact = (await service.report(run.id, { name: "A", content: textContent("A") })).artifact;
   const id = "review-history", key = `${run.id}/${id}`;
   await service.stores.review.create({}, key, { id, roundId: "historical-round", artifactId: artifact.id, reviewer: { role: "runner" }, status: "submitted", createdAt: new Date().toISOString(), endedAt: new Date().toISOString(), comments: [{ id: "comment-original", body: "Keep history", createdAt: new Date().toISOString(), severity: "suggestion" }], vote: { value: "approve" } });
@@ -233,7 +234,7 @@ for (const fixtureName of ["context-control-review-before-job.json", "context-co
 
 
 for(const entity of ["run","review"] as const)test(`Tracked Job name upgrade preserves ${entity} records from the preceding enrolled-Job schema`,async t=>{
- const f=await businessFixture(t,{}),service=(await openContextControl(f.root,true))!,run=await service.start("enrolled job model");
+ const f=await businessFixture(t,{}),service=(await openNewContextControl(f.root)),run=await service.start("enrolled job model");
  const before=await service.stores.run.get({},run.id),path=join(f.root,"data/context_control/runs",`${run.id}.json`),bytes=await readFile(path,"utf8");
  const model=JSON.parse(await readFile(new URL(`../reserved-models/context-control/${entity}.json`,import.meta.url),"utf8"));
  removeGraphBusinessFields(entity, model);
@@ -249,7 +250,7 @@ for(const entity of ["run","review"] as const)test(`Tracked Job name upgrade pre
 });
 
 test("explicit Schema model upgrade preserves existing records and rejects implicit upgrades", async t => {
-  const f = await businessFixture(t, {}), service = (await openContextControl(f.root, true))!;
+  const f = await businessFixture(t, {}), service = (await openNewContextControl(f.root));
   const run = await service.start("before Schema support");
   const reported = await service.report(run.id, { name: "Existing", content: textContent("Keep exact history") });
   const { readContextControlModels, definitionHash } = await import("../src/context_control/model-assets.js");
@@ -274,7 +275,7 @@ test("explicit Schema model upgrade preserves existing records and rejects impli
 });
 
 test("known numeric draft revision is converted by the explicit context model upgrade", async t => {
-  const f = await businessFixture(t, {}), service = (await openContextControl(f.root, true))!;
+  const f = await businessFixture(t, {}), service = (await openNewContextControl(f.root));
   const run = await service.start("legacy draft revision");
   const reported = await service.report(run.id, { name: "draft", content: textContent("draft") });
   const id = `${run.id}/${reported.artifact.stepId}`;
@@ -294,7 +295,7 @@ test("known numeric draft revision is converted by the explicit context model up
 test("explicit graph Store model upgrade accepts the previous shipped definitions without rewriting records", async t => {
   const { readContextControlModels, definitionHash } = await import("../src/context_control/model-assets.js");
   const f = await businessFixture(t, {});
-  const service = (await openContextControl(f.root, true))!;
+  const service = (await openNewContextControl(f.root));
   const run = await service.start("Before graph Store support");
   const report = await service.report(run.id, { name: "History", content: textContent("unchanged") });
   const expectedHashes = {
@@ -320,7 +321,7 @@ test("explicit graph Store model upgrade accepts the previous shipped definition
 
 test("exploration model upgrade keeps previous Steps, Artifacts and light Reviews intact", async t => {
   const { readContextControlModels, definitionHash } = await import("../src/context_control/model-assets.js");
-  const f = await businessFixture(t, {}), service = (await openContextControl(f.root, true))!;
+  const f = await businessFixture(t, {}), service = (await openNewContextControl(f.root));
   const run = await service.start("Existing exploration");
   const { artifact } = await service.report(run.id, { name: "Existing", content: textContent("Keep this content") });
   await service.review(run.id, artifact.id, "human", ["Existing feedback"]);

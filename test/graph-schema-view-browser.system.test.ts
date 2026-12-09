@@ -8,9 +8,10 @@ import { openContextControl } from "../src/project/context-control.js";
 import { readProjectConfig } from "../src/config.js";
 import { createViewServer } from "../src/commands/view.js";
 import type { GraphProcedureMemory } from "../src/memory/ast.js";
+import { openNewContextControl } from "./helpers/context-control.js";
 
 async function prepareDraft(t: test.TestContext) {
-  const f = await businessFixture(t, {}), service = (await openContextControl(f.root, true))!;
+  const f = await businessFixture(t, {}), service = (await openNewContextControl(f.root));
   const procedure: GraphProcedureMemory = { tag: "!procedure", syntax: "memsphere-20261027-stable", mode: "graph", names: ["schema-browser"], defines: ["Draft preview"], actions: [{ tag: "!action", id: "write", description: "Write a report", dependencies: [{ tag: "!dependency", from: "START" }], artifact: { name: "Report", model: { definedBy: "memsphere/schema.json", definition: "!schema\nsyntax: memsphere-20261027-stable\ntype: object\nformat: {name: markdown, layout: outline}\nfields: [Summary, !schema {name: Risks, type: number}]\n" }, payload: { contentType: "text/markdown" } } }] };
   const state = await service.withGraph(async g => {
     const start = await g.start({ name: "Schema browser", procedure }), run = start.run.id, step = start.steps[0].id;
@@ -105,7 +106,7 @@ test("graph draft diagnostics refresh and clear with the positioned draft valida
 });
 
 test("reopening a revised Schema Step shows its current draft while the preceding submission remains selectable", { timeout: 60000 }, async t => {
-  const f = await businessFixture(t, {}), service = (await openContextControl(f.root, true))!;
+  const f = await businessFixture(t, {}), service = (await openNewContextControl(f.root));
   const procedure: GraphProcedureMemory = { tag: "!procedure", syntax: "memsphere-20261027-stable", mode: "graph", names: ["schema-revision-browser"], defines: ["Revision preview"], actions: [{ tag: "!action", id: "write", description: "Revise report", dependencies: [{ tag: "!dependency", from: "START" }], artifact: { name: "Report", model: { definedBy: "memsphere/schema.json", definition: "!schema\nsyntax: memsphere-20261027-stable\ntype: object\nformat: {layout: outline}\nfields: [Summary, Risks]\n" }, payload: { contentType: "text/markdown" }, review: ["approval"] } }] };
   const state = await service.withGraph(async g => {
     const started = await g.start({ name: "Revision browser", procedure, controlPlane: { runner: { permissions: ["artifact.read", "artifact.write", "artifact.submit", "decision.decide"] }, actors: { human: { kind: "human", name: "Human", permissions: ["artifact.read", "decision.decide"] } }, acpProviders: {} }, reviewConfiguration: { reviews: { "schema-revision-browser#actions[write]": { policy: "artifact_acceptance.unanimous" } }, slots: { "schema-revision-browser::approval": { actorIds: ["human"] } } } });

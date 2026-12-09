@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import { join } from "node:path";
 import { after } from "node:test";
 import { openContextControl } from "../../src/project/context-control.js";
+import { activateDefaultContextControl } from "../../src/project/store-sets/bootstrap.js";
 import { businessFixture, type FixtureContext } from "./business-data.js";
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -15,6 +16,7 @@ let baseline: Promise<string> | undefined;
 function installedBaseline() {
   return baseline ??= (async () => {
     const f = await businessFixture({ signal: baselineController.signal, after: cleanup => { cleanups.push(cleanup); } }, {});
+    await activateDefaultContextControl(f.root, { writer: "project-create" });
     await openContextControl(f.root, true);
     return f.root;
   })();

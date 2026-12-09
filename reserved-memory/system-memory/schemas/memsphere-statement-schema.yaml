@@ -8,7 +8,7 @@ defines:
   - 定义 memsphere !statement Memory 的合法内容结构和递归章节规则。
 asserts:
   - 根节点必须使用 !statement 标签，只允许 syntax、name/names、defines、asserts、suggests 和 sections 字段。
-  - "syntax 必须填写 memsphere-20260721-stable；嵌套 Statement 不得声明 syntax。"
+  - syntax 声明使用的不可变语法版本，支持的版本由 memsphere-yaml-syntax-rules 定义；嵌套 Statement 不得声明 syntax。
   - name 与 names 必须且只能使用一个；顶层规范名称必须是 1–120 字符的小写 ASCII kebab-case。names 的后续成员是别名，可以使用 Unicode 和内部空格，但不得包含首尾空白、控制字符或 `/`，且全部名称不得重复。
   - defines 如出现必须是由非空字符串组成的非空数组，不允许 !ref 或匿名结构。
   - asserts 与 suggests 可以包含非空字符串或指向 Statement 的 !ref；引用分别只引入目标的有效规则或有效建议。
