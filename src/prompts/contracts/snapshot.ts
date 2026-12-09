@@ -1,7 +1,19 @@
-import { action, bool, integer, text } from "./types.js";
+import { action, bool, integer, list, text } from "./types.js";
 import { receipt } from "./types.js";
 
 export const snapshotContracts = {
+  "run tag add": [
+    receipt("cli-run-tag-add-1", "成功",
+      { rule: "只给 runId、修改后的全部标签与是否实际修改。" }, {
+      runId: text, tags: list(text), changed: bool,
+    }),
+  ],
+  "run tag remove": [
+    receipt("cli-run-tag-remove-1", "成功",
+      { rule: "只给 runId、修改后的全部标签与是否实际修改。" }, {
+      runId: text, tags: list(text), changed: bool,
+    }),
+  ],
   "run snapshot create": [
     receipt("cli-run-snapshot-create-1", "已生成或复用同一请求的快照",
       { rule: "给新 Run ID、所在 Project 与 StoreSet、是否复用、档位和整体完整性；不含源记录、正文、存储位置或凭据。来源明细按 run show 读取。" }, {

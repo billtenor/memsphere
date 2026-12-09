@@ -60,7 +60,7 @@ type Source = Awaited<ReturnType<typeof graphSource>>;
 const base = (s: Source, extra: Partial<Parameters<typeof createSnapshot>[0]> = {}) => ({
   home: s.home, currentProject: PROJECT, now: "2026-11-30T00:00:00.000Z",
   from: { project: PROJECT }, to: { storeSet: "snap" }, sourceRunId: s.runId,
-  at: { kind: "step", stepId: s.target.id, attempt: "first" }, tier: "full", requestId: "req-1", purpose: "eval-replay", ...extra
+  at: { kind: "step", stepId: s.target.id, attempt: "first" }, tier: "full", requestId: "req-1", tags: ["eval"], ...extra
 });
 const openStoreSet = async (home: string, storeSet: string) => openResolvedGroup(await resolveStoreSetGroup({ project: PROJECT, storeSet }, { home, label: "Target" }), false);
 const openTarget = (s: Source, storeSet = "snap") => openStoreSet(s.home, storeSet);
@@ -79,10 +79,10 @@ test("a snapshot is written to the target StoreSet as a new Run that records its
   assert.ok(Object.values(sourceStores).every(value => /^sha256:[0-9a-f]{64}$/.test(value)), "records name source storage by digest only");
   assert.ok(!JSON.stringify(run).includes(s.root), "records carry no host paths");
   assert.ok(claimExternalId && digest && requestDigest);
-  assert.equal(run.purpose, "eval-replay");
+  assert.deepEqual(run.tags, ["eval"]);
   // The source Run is unchanged and the target holds no record of it.
   assert.equal(await target.stores.run.get({}, s.runId), undefined);
-  assert.equal(((await s.service.findRun(s.runId)) as Run).purpose, undefined);
+  assert.equal(((await s.service.findRun(s.runId)) as Run).tags, undefined);
 });
 
 test("retrying the same request returns the same Run, and changed parameters conflict", async t => {

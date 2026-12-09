@@ -1460,19 +1460,17 @@ async function handleRequest(
         filter = parseRunListFilter({
           status: url.searchParams.get("status")?.trim() || undefined,
           archived: url.searchParams.get("archived") === "true",
-          purpose: url.searchParams.get("purpose")?.trim() || undefined,
           tags: url.searchParams.getAll("tag").filter(Boolean),
           search: url.searchParams.get("q") ?? undefined
         });
       } catch (error) { sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) }); return; }
       const activeLegacy = await listRunSummaries(config.runsRoot);
       const archivedLegacy = (await listRunSummaries(join(config.archiveRoot, "runs"))).map(run => ({ ...run, archived: true, readOnly: true }));
-      // Legacy flow Runs have no purpose metadata and read as uncategorized.
-      const legacyRuns = [...activeLegacy, ...archivedLegacy].map(run => ({ ...run, purpose: "uncategorized" as const }));
+      // Legacy flow Runs have no tags; a tag filter never matches them.
+      const legacyRuns = [...activeLegacy, ...archivedLegacy];
       const contextRuns = await viewCache.contextRunSummaries(config);
       assertUniqueRunSources(legacyRuns, contextRuns);
       const runs = [...legacyRuns, ...contextRuns].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-      // Context summaries already carry the resolved purpose; filter on that resolved value.
       const filtered = filterRuns(runs.map(run => ({ ...run, name: run.name ?? run.id, archived: Boolean("archived" in run && run.archived) })), filter);
       const total = filtered.length;
       const rawLimit=url.searchParams.get("limit");
@@ -1511,17 +1509,18 @@ async function handleRequest(
     return;
   }
 
-  const runPurposeMatch = url.pathname.match(/^\/api\/runs\/([^/]+)\/purpose$/);
-  if (request.method === "POST" && runPurposeMatch) {
+  const runTagsMatch = url.pathname.match(/^\/api\/runs\/([^/]+)\/tags$/);
+  if (request.method === "POST" && runTagsMatch) {
     // Same write gate as Settings: loopback, or a valid operator token off loopback.
     if (!authorizeSettingsRequest(request, response, config, options, true)) return;
-    if (!contextLocation) { sendJson(response, 404, { error: "Only Store-backed Runs carry a purpose" }); return; }
+    if (!contextLocation) { sendJson(response, 404, { error: "Only Store-backed Runs have tags", code: "NOT_FOUND" }); return; }
     try {
-      const body = await readJsonBody<{ purpose?: unknown; reason?: unknown; note?: unknown }>(request);
-      if (typeof body.purpose !== "string" || typeof body.reason !== "string" || (body.note !== undefined && typeof body.note !== "string")) throw new Error("purpose and reason must be strings");
-      const viaToken = !isLoopbackHost(config.view.host);
-      const result = await contextLocation.service.setPurpose(contextLocation.run.id, { purpose: body.purpose, reason: body.reason, entry: "view", auth: viaToken ? "operator-token" : "loopback", operator: viaToken ? "view-operator" : "view-local", ...(body.note !== undefined ? { note: body.note } : {}) });
-      sendJson(response, 200, { runId: result.run.id, purpose: result.run.purpose, changed: result.changed, ...(result.previous !== undefined && result.changed ? { previousPurpose: result.previous } : {}) });
+      const body = await readJsonBody<{ add?: unknown; remove?: unknown }>(request);
+      const list = (value: unknown, name: string) => { if (value === undefined) return undefined; if (!Array.isArray(value) || value.some(v => typeof v !== "string")) throw Object.assign(new Error(`${name} must be a list of tags`), { code: "INVALID_ARGUMENT" }); return value as string[]; };
+      const extra = Object.keys(body).filter(key => key !== "add" && key !== "remove");
+      if (extra.length) throw Object.assign(new Error(`Unknown request fields: ${extra.join(", ")}`), { code: "INVALID_ARGUMENT" });
+      const result = await contextLocation.service.setTags(contextLocation.run.id, { add: list(body.add, "add"), remove: list(body.remove, "remove") });
+      sendJson(response, 200, { runId: result.run.id, tags: result.run.tags ?? [], changed: result.changed });
     } catch (error) { sendJson(response, 400, { error: error instanceof Error ? error.message : String(error), code: (error as { code?: string }).code }); }
     return;
   }

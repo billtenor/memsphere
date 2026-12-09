@@ -7,10 +7,10 @@ import { openNewContextControl } from "./helpers/context-control.js";
 import { readProjectConfig } from "../src/config.js";
 import { createViewServer } from "../src/commands/view.js";
 
-test("Run View filters by purpose and search through shareable URLs and links a replay to its source", { timeout: 90000 }, async t => {
+test("Run View filters by tag and search through shareable URLs, and a tag in the detail opens its filtered list", { timeout: 90000 }, async t => {
   const f = await businessFixture(t, {}), service = await openNewContextControl(f.root);
-  const business = await service.start("Business order run", "zh-CN", { purpose: "business" });
-  const replay = await service.start("Replay of order run", "zh-CN", { purpose: "eval-replay", origin: { parentRunId: business.id } });
+  const business = await service.start("Business order run", "zh-CN", { tags: ["business"] });
+  const replay = await service.start("Replay of order run", "zh-CN", { tags: ["eval", "mr-4"], origin: { parentRunId: business.id } });
   const old = await service.start("Old unlabeled run");
   const config = await readProjectConfig("test-project", f.home);
   const server = createViewServer(config);
@@ -25,34 +25,33 @@ test("Run View filters by purpose and search through shareable URLs and links a 
     catch (error) { t.diagnostic((await page.locator("body").innerText()).slice(0, 4000)); throw error; }
   };
 
-  // A shared URL selects the evaluation group.
-  await page.goto(`${origin}/projects/test-project/tasks?purpose=eval`);
+  // A shared URL selects one tag; rows show their tags.
+  await page.goto(`${origin}/projects/test-project/tasks?tag=eval`);
   await diagnose(() => row(replay.id).waitFor({ state: "visible" }));
   assert.equal(await row(business.id).count(), 0);
   assert.equal(await row(old.id).count(), 0);
-  assert.match(await row(replay.id).innerText(), /答题重放/);
+  assert.match(await row(replay.id).innerText(), /eval · mr-4/);
 
-  // Navigation switches the group and keeps it in the URL.
-  await diagnose(() => page.getByText("用途 · 未分类", { exact: true }).click());
+  // The active tag filter appears in the navigation; selecting it clears the filter.
+  await diagnose(() => page.getByText("标签 · eval", { exact: true }).click());
   await diagnose(() => row(old.id).waitFor({ state: "visible" }));
-  assert.equal(new URL(page.url()).searchParams.get("purpose"), "uncategorized");
-  assert.equal(await row(replay.id).count(), 0);
+  assert.equal(new URL(page.url()).searchParams.get("tag"), null);
 
-  // Search combines with the group and is reflected in the URL.
-  await page.goto(`${origin}/projects/test-project/tasks`);
-  await diagnose(() => row(business.id).waitFor({ state: "visible" }));
+  // Search is reflected in the URL.
   await page.getByRole("searchbox").or(page.getByRole("textbox", { name: "按名称或 ID 筛选" })).first().fill("order");
   await diagnose(() => page.waitForURL(url => url.searchParams.get("q") === "order"));
   await diagnose(() => row(old.id).waitFor({ state: "detached" }));
   assert.equal(await row(business.id).count(), 1);
   assert.equal(await row(replay.id).count(), 1);
 
-  // The replay detail shows its purpose and links to its source Run, keeping the list query.
-  await page.goto(`${origin}/projects/test-project/tasks/${replay.id}?purpose=eval`);
+  // The detail shows the tags; the parent link keeps the list query; a tag opens the list filtered by it.
+  await page.goto(`${origin}/projects/test-project/tasks/${replay.id}?tag=mr-4`);
   const facts = page.locator(".run-classification");
   await diagnose(() => facts.waitFor({ state: "visible" }));
-  assert.match(await facts.innerText(), /答题重放/);
   await facts.getByRole("link", { name: business.id }).click();
-  await diagnose(() => page.waitForURL(url => url.pathname.endsWith(`/tasks/${business.id}`) && url.searchParams.get("purpose") === "eval"));
-  await diagnose(() => page.locator(".run-classification").filter({ hasText: "业务执行" }).waitFor());
+  await diagnose(() => page.waitForURL(url => url.pathname.endsWith(`/tasks/${business.id}`) && url.searchParams.get("tag") === "mr-4"));
+  await diagnose(() => page.locator(".run-classification").getByRole("link", { name: "business" }).click());
+  await diagnose(() => page.waitForURL(url => url.pathname.endsWith("/tasks") && url.searchParams.get("tag") === "business"));
+  await diagnose(() => row(business.id).waitFor({ state: "visible" }));
+  assert.equal(await row(replay.id).count(), 0);
 });

@@ -73,7 +73,7 @@ ${artifact("C result")}
   const ok = (project: string, args: string[]) => { const r = cli(project, args); assert.equal(r.status, 0, `${args.join(" ")}\n${r.stderr}`); return r; };
 
   // Source: A and B done, C not started.
-  const runId = ok("source", ["run", "start", "journey-chain", "--name", "business run", "--purpose", "business", "--output", "json"]).json().runId as string;
+  const runId = ok("source", ["run", "start", "journey-chain", "--name", "business run", "--tag", "business", "--output", "json"]).json().runId as string;
   const steps = (project: string, id: string) => ok(project, ["run", "show", "--run", id, "--output", "json"]).json().steps as Array<{ id: string; actionId: string; status: string }>;
   for (const action of ["A", "B"]) {
     const step = steps("source", runId).find(s => s.actionId === action && s.status !== "done")!;
@@ -85,7 +85,7 @@ ${artifact("C result")}
   // Consumer: snapshot from the source Project's active StoreSet into its own, one request per tier.
   const at = JSON.stringify({ kind: "step", stepId: stepC, attempt: "first" });
   const create = (tier: string) => ok("consumer", ["run", "snapshot", "create", "--from-project", "source", "--source-run", runId, "--snapshot-at", at,
-    "--tier", tier, "--request-id", `journey-${tier}`, "--purpose", "eval-replay", "--output", "json"]).json() as { runId: string; completeness: string };
+    "--tier", tier, "--request-id", `journey-${tier}`, "--tag", "eval", "--output", "json"]).json() as { runId: string; completeness: string };
   const full = create("full"), noReview = create("no-review"), structure = create("structure");
   assert.deepEqual([full.completeness, noReview.completeness, structure.completeness], ["complete", "complete", "trimmed_only"]);
 
@@ -95,7 +95,7 @@ ${artifact("C result")}
   assert.equal(show(full.runId).run.snapshot.sourceRunId, runId);
   assert.deepEqual(steps("consumer", structure.runId).map(s => [s.actionId, s.status]), [["A", "pending"]]);
   assert.deepEqual(steps("consumer", full.runId).filter(s => s.status === "done").map(s => s.actionId).sort(), ["A", "B"]);
-  assert.equal(ok("consumer", ["run", "status", "--purpose", "eval", "--output", "json"]).json().total, 3);
+  assert.equal(ok("consumer", ["run", "status", "--tag", "eval", "--output", "json"]).json().total, 3);
 
   // Export, continue the full snapshot, export again: each export is the Run's state at that moment.
   const exportRun = (id: string, name: string) => {
@@ -112,7 +112,7 @@ ${artifact("C result")}
   const after = await exportRun(full.runId, "after");
   assert.ok(after.records.artifacts.some((a: { stepId: string }) => a.stepId === stepC), "the export after continuing holds the new result");
 
-  // The source Run is untouched and keeps its purpose.
+  // The source Run is untouched and keeps its tags.
   assert.notEqual(steps("source", runId).find(s => s.id === stepC)!.status, "done");
-  assert.equal(ok("source", ["run", "status", "--purpose", "business", "--output", "json"]).json().total, 1);
+  assert.equal(ok("source", ["run", "status", "--tag", "business", "--output", "json"]).json().total, 1);
 });

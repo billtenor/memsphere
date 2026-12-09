@@ -30,8 +30,7 @@ type RefreshableViewMount = ViewMount & { refresh(): Promise<void> };
 
 const zh: Readonly<Record<string, string>> = Object.freeze({
   run: "运行", running: "运行中", done: "已完成", abandoned: "已废弃",
-  purpose: "用途", purposeAll: "全部用途", purposeBusiness: "业务", purposeEval: "评测", purposeUncategorized: "未分类", source: "来源", sourceSnapshot: "快照来源", filterRuns: "按名称或 ID 筛选", findRun: "查找 Run…",
-  "purpose:business": "业务执行", "purpose:eval-authoring": "题目提取／发布", "purpose:eval-replay": "答题重放", "purpose:eval-judging": "判分", "purpose:uncategorized": "未分类",
+  tags: "标签", tagFilter: "标签", source: "来源", sourceSnapshot: "快照来源", filterRuns: "按名称或 ID 筛选", findRun: "查找 Run…",
   loading: "加载中…", empty: "当前状态下没有 Run。", choose: "选择一个 Run 查看详情。",
   runNotFound: "未找到这个运行。运行记录来自当前生效的上下文控制存储集；如果刚切换过，请在“设置 → 业务存储”中检查当前生效的存储集并切回原来的存储集。",
   retry: "重试", refresh: "刷新", archive: "归档", abandon: "废弃", review: "产物评审", jumpCurrent: "跳到当前步骤",
@@ -67,8 +66,7 @@ const zh: Readonly<Record<string, string>> = Object.freeze({
 
 const en: Readonly<Record<string, string>> = Object.freeze({
   run: "Runs", running: "Running", done: "Done", abandoned: "Abandoned",
-  purpose: "Purpose", purposeAll: "All purposes", purposeBusiness: "Business", purposeEval: "Evaluation", purposeUncategorized: "Uncategorized", source: "Source", sourceSnapshot: "Snapshot of", filterRuns: "Filter by name or ID", findRun: "Find a run…",
-  "purpose:business": "Business", "purpose:eval-authoring": "Question authoring", "purpose:eval-replay": "Answer replay", "purpose:eval-judging": "Judging", "purpose:uncategorized": "Uncategorized",
+  tags: "Tags", tagFilter: "Tag", source: "Source", sourceSnapshot: "Snapshot of", filterRuns: "Filter by name or ID", findRun: "Find a run…",
   loading: "Loading…", empty: "No runs in this status.", choose: "Choose a run to inspect.",
   runNotFound: "Run not found. Run records come from the active StoreSet; if it was just switched, check the active StoreSet in Settings → Business Stores and switch back to the original location.",
   retry: "Retry", refresh: "Refresh", archive: "Archive", abandon: "Abandon", review: "Artifact review", jumpCurrent: "Jump to current step",
@@ -151,9 +149,9 @@ export default defineViewPlugin<RunConfig>({
     if (!ctx.router || !ctx.ui || !ctx.theme) throw new Error("Run View requires router, theme, and ui services");
     const navigate:Navigate=target=>ctx.router!.navigate(target);
     const routes: RunRoutes = {
-      index: ctx.router.register({ id: "index", path: "/tasks", query: ["status", "purpose", "q"] }),
-      detail: ctx.router.register({ id: "detail", path: "/tasks/:runId", query: ["status", "purpose", "q"] }),
-      review: ctx.router.register({ id: "artifact-review", path: "/tasks/:runId/artifact-reviews/:reviewId", query: ["status", "purpose", "q", "round", "material"] })
+      index: ctx.router.register({ id: "index", path: "/tasks", query: ["status", "tag", "q"] }),
+      detail: ctx.router.register({ id: "detail", path: "/tasks/:runId", query: ["status", "tag", "q"] }),
+      review: ctx.router.register({ id: "artifact-review", path: "/tasks/:runId/artifact-reviews/:reviewId", query: ["status", "tag", "q", "round", "material"] })
     };
     const runDetailCache = new Map<string, Json>();
     const summaries = new RunSummaryRequests();
@@ -335,7 +333,7 @@ function registerRunSecondary(
     value: {
       title: { text: tr(config, "run") },
       icon: { kind: "system", name: "play-circle" },
-      items: runNavigationItems(config, routes, { query: { status: selectedStatus, purpose: ctx.router?.location.query.purpose, q: ctx.router?.location.query.q } })
+      items: runNavigationItems(config, routes, { query: { status: selectedStatus, tag: ctx.router?.location.query.tag, q: ctx.router?.location.query.q } })
     }
   });
 }
@@ -364,7 +362,7 @@ function createRunSecondaryPublisher(ctx: ViewPluginContext, config: Readonly<Ru
   return (location, badges = {}, heading, actions = []) => {
     const selectedStatus = normalizedRunStatus(location.query.status);
     const route = location.routeKey?.endsWith(":detail") || location.pathname.includes("/artifact-reviews/") ? routes.detail : routes.index;
-    const key = `${route.key}:${selectedStatus}:${location.query.purpose ?? ""}:${location.query.q ?? ""}:${JSON.stringify(badges)}:${JSON.stringify(heading ?? {})}:${actions.map(action => `${action.id}:${action.stateKey}`).join("|")}`;
+    const key = `${route.key}:${selectedStatus}:${location.query.tag ?? ""}:${location.query.q ?? ""}:${JSON.stringify(badges)}:${JSON.stringify(heading ?? {})}:${actions.map(action => `${action.id}:${action.stateKey}`).join("|")}`;
     if (key === lastKey) return;
     lastKey = key;
     const previous = dispose;
@@ -583,7 +581,7 @@ class RunApplication {
   readonly #renderArtifact: (input: unknown) => HTMLElement;
   readonly #summaries: RunSummaryRequests | undefined;
   #loadGeneration = 0;
-  #runs: Json[] = []; #detail: Json | null = null; #status = "running"; #purpose = "all"; #q = ""; #poll = 0; #busy = false;
+  #runs: Json[] = []; #detail: Json | null = null; #status = "running"; #tag = ""; #q = ""; #poll = 0; #busy = false;
   #detailError = ""; #detailErrorRunId = "";
   readonly #reviewOnly:boolean;
   readonly #runDetailCache: Map<string, Json>;
@@ -598,7 +596,7 @@ class RunApplication {
     this.#root=root; this.#portal=portal; this.#config=config; this.#routes=routes; this.#route=route; this.#controller=controller;this.#navigate=navigate;this.#ui=ui;this.#runDetailCache=runDetailCache;this.#reviewOnly=reviewOnly;this.#onListChange=onListChange;this.#renderArtifact=renderArtifact;
     this.#reviewSession=new ArtifactReviewSession({config,ui,controller,root,request:path=>this.#request(path),detail:()=>this.#detail,route:()=>this.#route});
     this.#status = normalizedRunStatus(route.query.status);
-    this.#purpose = normalizedRunPurpose(route.query.purpose); this.#q = route.query.q ?? "";
+    this.#tag = route.query.tag?.trim() ?? ""; this.#q = route.query.q ?? "";
     this.#summaries = summaries;
   }
   get status(): string { return this.#status; }
@@ -613,7 +611,7 @@ class RunApplication {
     return {
       title: { text: displayName(this.#detail) },
       subtitle: { text: this.#detail.representation === "context-control" ? tr(this.#config, String(this.#detail.status)) : `${tr(this.#config, String(this.#detail.status ?? "running"))} · ${String(this.#detail.id ?? "")}` },
-      breadcrumbs: [{ label: { text: tr(this.#config,"run") }, route: this.#routes.index.to(undefined, { query: listQuery(this.#status, this.#purpose, this.#q) }) }]
+      breadcrumbs: [{ label: { text: tr(this.#config,"run") }, route: this.#routes.index.to(undefined, { query: listQuery(this.#status, this.#tag, this.#q) }) }]
     };
   }
   headerActions(): readonly PublishedRunHeaderAction[] {
@@ -667,14 +665,14 @@ class RunApplication {
   detachDetail(root: HTMLElement): void { if (this.#detailRoot === root) this.#detailRoot = null; }
   async #loadReviewRun(runId:string):Promise<void>{this.#detail=this.#runDetailCache.get(runId)??{id:runId};}
   async updateRoute(route: RouteLocation): Promise<void> {
-    const previousStatus = `${this.#status}|${this.#purpose}|${this.#q}`;
+    const previousStatus = `${this.#status}|${this.#tag}|${this.#q}`;
     this.#route = route;
     if (this.#reviewOnly) return;
     if(route.projected){if(this.#detail?.id!==route.params.runId)this.#detail=null;this.#render();return;}
     this.#status = normalizedRunStatus(route.query.status);
-    this.#purpose = normalizedRunPurpose(route.query.purpose); this.#q = route.query.q ?? "";
+    this.#tag = route.query.tag?.trim() ?? ""; this.#q = route.query.q ?? "";
     const runId = route.params.runId;
-    if (previousStatus !== `${this.#status}|${this.#purpose}|${this.#q}`) {
+    if (previousStatus !== `${this.#status}|${this.#tag}|${this.#q}`) {
       this.#detail = null;
       this.#detailError = "";
       this.#detailErrorRunId = "";
@@ -740,8 +738,8 @@ class RunApplication {
   }
   #listCursor="";#listLoading=false;
   async #loadSummaries(initial=false,more=false):Promise<void>{
-    const status=this.#status,listKey=`${status}|${this.#purpose}|${this.#q}`;this.#listLoading=true;this.#onListChange();
-    try{const query=new URLSearchParams({representation:"summary",...(status==="archived"?{archived:"true"}:{status}),...(this.#purpose!=="all"?{purpose:this.#purpose}:{}),...(this.#q?{q:this.#q}:{})});
+    const status=this.#status,listKey=`${status}|${this.#tag}|${this.#q}`;this.#listLoading=true;this.#onListChange();
+    try{const query=new URLSearchParams({representation:"summary",...(status==="archived"?{archived:"true"}:{status}),...(this.#tag?{tag:this.#tag}:{}),...(this.#q?{q:this.#q}:{})});
       const path=`/api/runs?${query}`,cached=initial?await this.#summaries?.peek(projectApiUrl(this.#config,path),this.#createdAt):undefined;
       query.set("limit","30");
       // Cursors are opaque and bound to the filter; a cached full list has none, so fetch the first page's cursor first.
@@ -749,13 +747,13 @@ class RunApplication {
       if(cursor===CACHED_LIST_CURSOR){const first=await this.#request(`/api/runs?${query}`);cursor=first.nextCursor??"";}
       if(cursor)query.set("cursor",cursor);
       const payload=cached??(more&&!cursor?{runs:[]}:await this.#request(`/api/runs?${query}`));
-      // A response for an older status, purpose or search must not replace the current list.
-      if(this.#controller.signal.aborted||listKey!==`${this.#status}|${this.#purpose}|${this.#q}`)return;
+      // A response for an older status, tag or search must not replace the current list.
+      if(this.#controller.signal.aborted||listKey!==`${this.#status}|${this.#tag}|${this.#q}`)return;
       const rows=payload.runs??[],page=rows.slice(0,30);
       this.#runs=more?[...new Map([...this.#runs,...page].map((r:Json)=>[r.id,r])).values()]:page;
       this.#listCursor=payload.nextCursor??(rows.length>30?CACHED_LIST_CURSOR:"");
     }catch(error){if(!this.#controller.signal.aborted)console.error("Unable to load Run list",error);}
-    finally{if(listKey===`${this.#status}|${this.#purpose}|${this.#q}`){this.#listLoading=false;this.#onListChange();}}
+    finally{if(listKey===`${this.#status}|${this.#tag}|${this.#q}`){this.#listLoading=false;this.#onListChange();}}
   }
   async #load(runId?:string,options:{adoptStatus?:boolean;replaceMoved?:boolean}={}):Promise<string|undefined>{
     const generation=++this.#loadGeneration,route=this.#route;
@@ -814,7 +812,7 @@ class RunApplication {
         for (const child of [...this.#detailRoot.children]) if (child.tagName !== "STYLE") child.remove();
         const main = createPageLayout("run-workspace"); main.style.setProperty("--mem-page-layout-inset", "0px"); main.append(this.#contextGraph.element); this.#detailRoot.append(main);
       }
-      // Purpose, tags and source belong to Store-backed Runs; show them above the graph and rebuild on every update.
+      // Tags and source belong to Store-backed Runs; show them above the graph and rebuild on every update.
       const host = this.#contextGraph.element.parentElement!;
       host.querySelector(":scope > .run-classification")?.remove();
       host.insertBefore(this.#renderClassification(this.#detail), this.#contextGraph.element);
@@ -837,7 +835,7 @@ class RunApplication {
     return {
       label: { text: `${tr(this.#config, "run")} · ${tr(this.#config, this.#status)}` },
       filter: { label: { text: tr(this.#config, "filterRuns") }, placeholder: { text: tr(this.#config, "findRun") }, value: this.#q,
-        onInput: async (value: string) => { await this.#navigate(this.#routes.index.to(undefined, { query: listQuery(this.#status, this.#purpose, value.trim()) })); } },
+        onInput: async (value: string) => { await this.#navigate(this.#routes.index.to(undefined, { query: listQuery(this.#status, this.#tag, value.trim()) })); } },
       header: {
         eyebrow: { text: tr(this.#config, "run") },
         title: { text: tr(this.#config, this.#status) },
@@ -854,16 +852,15 @@ class RunApplication {
           const id = String(run.id);
           const destructive = run.status === "running";
           const review = run.reviewProgress as Json | undefined;
-          const purposeText = tr(this.#config, `purpose:${run.purpose ?? "uncategorized"}`);
           return {
             id,
             title: { text: displayName(run) },
-            badge: run.purpose && run.purpose !== "uncategorized" ? { text: purposeText } : undefined,
+            badge: Array.isArray(run.tags) && run.tags.length ? { text: run.tags.join(" · ") } : undefined,
             meta: { text: typeof run.eventCount === "number" && Number.isFinite(run.eventCount) ? `${shortId(id)} · ${run.eventCount}` : shortId(id) },
             description: review?.id ? { text: `${tr(this.#config, "reviewProgress")} ${review.submitted ?? 0}/${review.total ?? 0}` } : undefined,
             icon: { kind: "system" as const, name: run.status === "running" ? "play-circle" : run.status === "done" ? "check-circle" : "archive" },
             selected: id === this.#detail?.id,
-            route: this.#routes.detail.to({ runId: id }, { query: listQuery(this.#status, this.#purpose, this.#q) }),
+            route: this.#routes.detail.to({ runId: id }, { query: listQuery(this.#status, this.#tag, this.#q) }),
             trailingActions: run.readOnly ? undefined : [{
               label: { text: tr(this.#config, destructive ? "abandon" : "archive") },
               icon: { kind: "system" as const, name: "archive" },
@@ -878,7 +875,7 @@ class RunApplication {
     this.#busy=true;
     try {
       if (this.#route.params.runId !== id) {
-        await this.#navigate(this.#routes.detail.to({runId:id}, { query: listQuery(this.#status, this.#purpose, this.#q) }));
+        await this.#navigate(this.#routes.detail.to({runId:id}, { query: listQuery(this.#status, this.#tag, this.#q) }));
         return;
       }
       try{const payload=await this.#request(`/api/runs/${encodeURIComponent(id)}`);this.#detail=this.#rememberRun(payload.run);this.#detailError="";this.#detailErrorRunId="";}
@@ -925,7 +922,7 @@ class RunApplication {
     detail.querySelector(".run-detail-content")?.dispatchEvent(new Event("disclosure-state-restored"));
     return detail;
   }
-  /** Purpose, tags and source of a Run; the source links to its detail when it is in this Project. */
+  /** Tags and source of a Run. Each tag links to the list filtered by it; a parent Run in this Project links to its detail. */
   #renderClassification(run: Json): HTMLElement {
     const facts = document.createElement("dl"); facts.className = "run-classification";
     const row = (label: string, value: Node | string) => {
@@ -933,8 +930,15 @@ class RunApplication {
       const dd = document.createElement("dd"); dd.append(value);
       facts.append(dt, dd);
     };
-    row(tr(this.#config, "purpose"), tr(this.#config, `purpose:${["business", "eval-authoring", "eval-replay", "eval-judging"].includes(String(run.purpose)) ? run.purpose : "uncategorized"}`));
-    if (Array.isArray(run.tags) && run.tags.length) row("Tags", run.tags.join(", "));
+    if (Array.isArray(run.tags) && run.tags.length) {
+      const list = document.createElement("span");
+      for (const tag of run.tags.map(String)) {
+        const link = document.createElement("a"); link.textContent = tag; link.href = "#"; link.className = "run-tag";
+        link.addEventListener("click", event => { event.preventDefault(); void this.#navigate(this.#routes.index.to(undefined, { query: listQuery(this.#status, tag, "") })); });
+        list.append(link, " ");
+      }
+      row(tr(this.#config, "tags"), list);
+    }
     const origin = run.origin as Json | undefined;
     // A snapshot's source usually lives in another Project; it is shown as text, not as a link into this one.
     if (origin?.snapshot) row(tr(this.#config, "sourceSnapshot"), `${String(origin.snapshot.sourceProject)} / ${String(origin.snapshot.sourceStoreSet)} / ${String(origin.snapshot.sourceRunId)}`);
@@ -943,7 +947,7 @@ class RunApplication {
       const link = document.createElement("a");
       link.textContent = String(sourceId);
       link.href = "#";
-      link.addEventListener("click", event => { event.preventDefault(); void this.#navigate(this.#routes.detail.to({ runId: String(sourceId) }, { query: listQuery(this.#status, this.#purpose, this.#q) })); });
+      link.addEventListener("click", event => { event.preventDefault(); void this.#navigate(this.#routes.detail.to({ runId: String(sourceId) }, { query: listQuery(this.#status, this.#tag, this.#q) })); });
       row(tr(this.#config, "source"), link);
     }
     return facts;
@@ -1326,21 +1330,13 @@ function runDetailError(config: Readonly<RunConfig>, error: unknown): string {
 function tr(config: Readonly<RunConfig>, key: string): string { const candidate=config.messages?.[key];return typeof candidate==="string"?candidate:((config.locale||document.documentElement.lang).startsWith("en")?en:zh)[key]||key; }
 function projectApiUrl(config: Readonly<RunConfig>, path: string): string { return path.startsWith("/api/") && config.projectApiBase ? `${config.projectApiBase}${path.slice(4)}` : path; }
 function normalizedRunStatus(value: unknown): string { return ["running", "done", "abandoned", "archived"].includes(String(value)) ? String(value) : "running"; }
-const RUN_PURPOSE_GROUPS = ["all", "business", "eval", "uncategorized"] as const;
-/** Evaluation sub-purposes are also shareable filters; they combine with status and search like the groups. */
-const RUN_EVAL_PURPOSES = ["eval-authoring", "eval-replay", "eval-judging"] as const;
 const CACHED_LIST_CURSOR = "\u0000cached";
-function normalizedRunPurpose(value: unknown): string { return ([...RUN_PURPOSE_GROUPS, ...RUN_EVAL_PURPOSES] as readonly string[]).includes(String(value)) ? String(value) : "all"; }
-/** Shareable list state: status, purpose group and search all live in the URL; defaults are omitted. */
-function listQuery(status: string, purpose = "all", q = ""): Record<string, string> {
-  return { ...(status === "running" ? {} : { status }), ...(purpose === "all" ? {} : { purpose }), ...(q ? { q } : {}) };
-}
-function purposeGroupLabel(config: Readonly<RunConfig>, group: string): string {
-  if ((RUN_EVAL_PURPOSES as readonly string[]).includes(group)) return `${tr(config, "purposeEval")} · ${tr(config, `purpose:${group}`)}`;
-  return tr(config, group === "all" ? "purposeAll" : group === "business" ? "purposeBusiness" : group === "eval" ? "purposeEval" : "purposeUncategorized");
+/** Shareable list state: status, tag filter and search all live in the URL; defaults are omitted. */
+function listQuery(status: string, tag = "", q = ""): Record<string, string> {
+  return { ...(status === "running" ? {} : { status }), ...(tag ? { tag } : {}), ...(q ? { q } : {}) };
 }
 function runNavigationItems(config: Readonly<RunConfig>, routes: RunRoutes, location: { query: Readonly<Record<string, string | undefined>> }, badges: Readonly<Record<string, number>> = {}) {
-  const status = normalizedRunStatus(location.query.status), purpose = normalizedRunPurpose(location.query.purpose), q = location.query.q ?? "";
+  const status = normalizedRunStatus(location.query.status), tag = location.query.tag?.trim() ?? "", q = location.query.q ?? "";
   return [
     ...["running", "done", "abandoned", "archived"].map(item => ({
       id: item,
@@ -1348,15 +1344,16 @@ function runNavigationItems(config: Readonly<RunConfig>, routes: RunRoutes, loca
       icon: { kind: "system" as const, name: item === "running" ? "play-circle" : item === "done" ? "check-circle" : "archive" },
       badge: badges[item] ? { text: String(badges[item]) } : undefined,
       selected: status === item,
-      route: routes.index.to(undefined, { query: listQuery(item, purpose, q) })
+      route: routes.index.to(undefined, { query: listQuery(item, tag, q) })
     })),
-    ...[...RUN_PURPOSE_GROUPS, ...RUN_EVAL_PURPOSES].map(group => ({
-      id: `purpose-${group}`,
-      label: { text: `${tr(config, "purpose")} · ${purposeGroupLabel(config, group)}` },
-      icon: { kind: "system" as const, name: group.startsWith("eval") ? "seal-check" : group === "business" ? "cube" : group === "uncategorized" ? "dots-three" : "sliders-horizontal" },
-      selected: purpose === group,
-      route: routes.index.to(undefined, { query: listQuery(status, group, q) })
-    }))
+    // The active tag filter is shown as one entry; selecting it again clears the filter.
+    ...(tag ? [{
+      id: "tag-filter",
+      label: { text: `${tr(config, "tagFilter")} · ${tag}` },
+      icon: { kind: "system" as const, name: "sliders-horizontal" },
+      selected: true,
+      route: routes.index.to(undefined, { query: listQuery(status, "", q) })
+    }] : [])
   ];
 }
 function displayName(run:Json):string{return String(run.name||run.procedureName||run.id||"");}function shortId(id:string):string{return String(id||"").replace(/^run-/,"").slice(0,18);}

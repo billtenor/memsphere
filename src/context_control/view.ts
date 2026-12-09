@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { runPurposeView } from "./purpose.js";
 import type { ContextControl } from "./service.js";
 import type { Run, Snapshot, Step } from "./types.js";
 import type { MemsphereConfig } from "../config.js";
@@ -20,7 +19,7 @@ import { MEMSPHERE_SCHEMA_MODEL } from "../memory/schema-model.js";
 export function contextRunSummary(run: Run & { unavailable?: boolean; error?: string }) {
   return { id:run.id,name:run.name,status:run.status,language:run.language,createdAt:run.createdAt,...(run.unavailable?{unavailable:true,error:run.error}:{}),representation: "context-control", procedureName: "", updatedAt: run.endedAt ?? run.createdAt,
     archived: Boolean(run.archived), readOnly: Boolean(run.archived || run.unavailable),
-    purpose: runPurposeView(run), ...(run.tags?.length ? { tags: run.tags } : {}), ...(run.origin ? { origin: run.origin } : {}) };
+    ...(run.tags?.length ? { tags: run.tags } : {}), ...(run.origin ? { origin: run.origin } : {}) };
 }
 
 

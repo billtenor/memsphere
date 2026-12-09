@@ -792,8 +792,7 @@ export const publicRunReviewShowCommentsItem: z.ZodTypeAny = object({
 export const publicRunStatusRunsItem: z.ZodTypeAny = object({
   runId: text,
   name: text,
-  status: text,
-  purpose: text.optional()
+  status: text
 });
 
 export const publicMigrateSyntaxIssuesItem: z.ZodTypeAny = object({

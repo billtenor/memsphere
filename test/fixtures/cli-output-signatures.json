@@ -1675,11 +1675,6 @@
       "data store-set deactivate",
       "cli-data-store-set-deactivate-2"
     ],
-    "cli-run-purpose-set-1": [
-      "native",
-      "run purpose set",
-      "cli-run-purpose-set-1"
-    ],
     "cli-run-snapshot-create-1": [
       "native",
       "run snapshot create",
@@ -1699,6 +1694,16 @@
       "native",
       "run export verify",
       "cli-run-export-verify-1"
+    ],
+    "cli-run-tag-add-1": [
+      "native",
+      "run tag add",
+      "cli-run-tag-add-1"
+    ],
+    "cli-run-tag-remove-1": [
+      "native",
+      "run tag remove",
+      "cli-run-tag-remove-1"
     ]
   },
   "fields": {
@@ -2964,7 +2969,7 @@
       "nextAction?": "Action"
     },
     "cli-run-status-7": {
-      "runs": "[{name:string,purpose?:string,runId:string,status:string}]",
+      "runs": "[{name:string,runId:string,status:string}]",
       "nextCursor?": "string",
       "total?": "int"
     },
@@ -3271,12 +3276,6 @@
       "noChange?": "boolean",
       "nextAction?": "Action"
     },
-    "cli-run-purpose-set-1": {
-      "runId": "string",
-      "purpose": "string",
-      "previousPurpose?": "string",
-      "changed": "boolean"
-    },
     "cli-run-snapshot-create-1": {
       "runId": "string",
       "project": "string",
@@ -3301,6 +3300,16 @@
       "digest": "string",
       "materialCount": "int",
       "valid": "boolean"
+    },
+    "cli-run-tag-add-1": {
+      "runId": "string",
+      "tags": "[string]",
+      "changed": "boolean"
+    },
+    "cli-run-tag-remove-1": {
+      "runId": "string",
+      "tags": "[string]",
+      "changed": "boolean"
     }
   },
   "outputOverrides": [

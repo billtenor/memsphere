@@ -1,8 +1,7 @@
 import { artifactImpact, artifactItems, emitExplorationStep, explorationReceipt, lightReviewDetail,
   lightReviewPage, previewResult, publicLightReview, runReference } from "./exploration-output.js";
 import { filterRuns, isFilterEmpty, parseRunListFilter, runListFilterScope, type RunListRow } from "../context_control/run-query.js";
-import { runPurposeView } from "../context_control/purpose.js";
-import type { RunClassification } from "../context_control/purpose.js";
+import type { RunClassification } from "../context_control/labels.js";
 import { invalidCliOptions } from "./cli-errors.js";
 import { emitSchemaExport, emitSchemaWriting } from "./schema-output.js";
 import { tryReviewerResource } from "../acp/reviewer-resources.js";
@@ -29,7 +28,7 @@ import { explorationReviewView, readArtifactReviewForRunner } from "../context_c
 import { dispatchArtifactReviewAgents } from "../acp/dispatcher.js";
 import { reviewNodeProgress } from "../review-nodes.js";
 
-export type Options = { purpose?: string; search?: string; archived?: boolean; candidates?: boolean; checkpoint?: string; position?: string; count?: string; force?: boolean; authorization?: string; sessionStateId?: string; add?: string[]; remove?: string[]; run?: string; name?: string; target?: string; artifact?: string | string[]; artifactFile?: string; file?: string; content?: string; contentType?: string; revisedFrom?: string; tag?: string[]; dependsOn?: string[]; external?: string; review?: string; reviewer?: string; comment?: string[]; commentFile?: string; source?: string; reason?: string; reasonFile?: string; root?: string; for?: string; out?: string; output?: "text" | "json"; change?: string; reviewConfig?: string; step?: string; assignment?: string; writeOptions?: string; revisionSummary?: string; revisionSummaryFile?: string; actor?: string;
+export type Options = { search?: string; archived?: boolean; candidates?: boolean; checkpoint?: string; position?: string; count?: string; force?: boolean; authorization?: string; sessionStateId?: string; add?: string[]; remove?: string[]; run?: string; name?: string; target?: string; artifact?: string | string[]; artifactFile?: string; file?: string; content?: string; contentType?: string; revisedFrom?: string; tag?: string[]; dependsOn?: string[]; external?: string; review?: string; reviewer?: string; comment?: string[]; commentFile?: string; source?: string; reason?: string; reasonFile?: string; root?: string; for?: string; out?: string; output?: "text" | "json"; change?: string; reviewConfig?: string; step?: string; assignment?: string; writeOptions?: string; revisionSummary?: string; revisionSummaryFile?: string; actor?: string;
   schemaName?: string; asserts?: string[]; suggests?: string[]; clearAsserts?: boolean; clearSuggests?: boolean; clearReviewer?: boolean; progressive?: boolean; node?: string; all?: boolean; commentId?: string; sessionRow?: CommandStateRow; limit?: string; cursor?: string };
 export type ContextCommandScope = { config: MemsphereConfig; service: ContextControl };
 const requireOption = (value: string | undefined, name: string) => { if (!value?.trim()) throw failure("INVALID_ARGUMENT", `${name} is required`); return value; };
@@ -473,7 +472,7 @@ export async function contextRunList(options: object) {
   const o = options as Options; const config = await readConfig(); const service = await openContextControl(config.scopeRoot);
   const [legacy, archived, current] = await Promise.all([listRuns(config.runsRoot), listRuns(join(config.archiveRoot, "runs")), service?.listRunEntries() ?? []]);
   if (current.some(entry => [...legacy, ...archived].some(old => old.id === entry.id))) throw failure("AMBIGUOUS_RUN", "Run ID exists in both storage sources");
-  const filter = parseRunListFilter({ purpose: o.purpose, tags: o.tag, search: o.search, archived: o.archived ? true : undefined });
+  const filter = parseRunListFilter({ tags: o.tag, search: o.search, archived: o.archived ? true : undefined });
   // Without --archived the established scope stays: active legacy Runs plus unarchived model Runs.
   const archivedLegacy = filter.archived ? (await listRuns(join(config.archiveRoot, "runs"))).map(run => ({ ...run, archived: true })) : [];
   const rows: RunListRow[] = [...legacy, ...archivedLegacy, ...current.filter(e => filter.archived || !e.run?.archived).map(e =>
@@ -481,9 +480,7 @@ export async function contextRunList(options: object) {
   )].map(run => ({ ...run, name: run.name ?? run.id }));
   const filtered = filterRuns(rows, filter).sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
   const page = paginateCliItems(filtered.map(run => ({
-    runId: run.id, name: previewText(run.name, 110).text, status: run.status,
-    // Uncategorized is the default; omit it to keep the list within its output budget.
-    ...(runPurposeView(run) === "uncategorized" ? {} : { purpose: runPurposeView(run) })
+    runId: run.id, name: previewText(run.name, 110).text, status: run.status
   })), { limit: o.limit, cursor: o.cursor }, { command: "run.status", scope: { project: config.project?.name ?? null }, filters: runListFilterScope(filter) }, "summary");
   // The total adds information only for a filtered or paginated list (every page of it, including the last); an unfiltered single page already shows every Run.
   const total = page.nextCursor || o.cursor || !isFilterEmpty(filter) ? { total: filtered.length } : {};

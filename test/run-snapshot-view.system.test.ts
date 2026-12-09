@@ -43,7 +43,7 @@ async function fixture(t: TestContext) {
     const response = await fetch(`${base}/api/projects/${PROJECT}/run-snapshots`, { method: "POST", headers: { "content-type": "application/json", origin: base }, body: JSON.stringify(body) });
     return { status: response.status, json: await response.json() as Record<string, any> };
   };
-  const request = { from: { project: PROJECT }, to: { storeSet: "snap" }, sourceRunId: runId, at: { kind: "step", stepId: target, attempt: "first" }, tier: "full", requestId: "view-1", purpose: "eval-replay" };
+  const request = { from: { project: PROJECT }, to: { storeSet: "snap" }, sourceRunId: runId, at: { kind: "step", stepId: target, attempt: "first" }, tier: "full", requestId: "view-1", tags: ["eval"] };
   return { base, post, request, runId };
 }
 
@@ -64,7 +64,7 @@ test("the View snapshot API shares the CLI request contract and returns the new 
 
 test("the View snapshot API rejects mistyped fields without creating anything", async t => {
   const f = await fixture(t);
-  for (const bad of [{ ...f.request, purpose: 7 }, { ...f.request, tags: "mr-4" }, { ...f.request, requestId: 12 }, { ...f.request, extra: true }, { ...f.request, from: {} }, { ...f.request, to: { storeSet: 3 } }]) {
+  for (const bad of [{ ...f.request, purpose: "eval-replay" }, { ...f.request, tags: "mr-4" }, { ...f.request, tags: [7] }, { ...f.request, requestId: 12 }, { ...f.request, extra: true }, { ...f.request, from: {} }, { ...f.request, to: { storeSet: 3 } }]) {
     const response = await f.post(bad);
     assert.equal(response.status, 400, JSON.stringify(bad));
     assert.equal(response.json.code, "INVALID_ARGUMENT");

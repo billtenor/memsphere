@@ -53,7 +53,7 @@ export function restartBindings(round: ReviewRound, actorId?: string): NonNullab
 }
 
 /** Build the new Run in memory through the runtime's import operations and return its records. */
-export async function replaySnapshot(input: { source: SourceRecords; plan: SelectionPlan; runId: string; name: string; createdAt: string; extra: Pick<Run, "purpose" | "tags" | "origin"> }): Promise<RunRecords> {
+export async function replaySnapshot(input: { source: SourceRecords; plan: SelectionPlan; runId: string; name: string; createdAt: string; extra: Pick<Run, "tags" | "origin"> }): Promise<RunRecords> {
   const { source, plan, runId } = input;
   const stores = memoryStores();
   const service = new ContextControl(stores, noContentReader);

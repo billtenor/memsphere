@@ -8,7 +8,7 @@ export const runSummarySchema = z.object({
 }).strict();
 
 export const runPageSchema = z.object({
-  runs: z.array(runSummarySchema.extend({ purpose: z.string().optional() })),
+  runs: z.array(runSummarySchema),
   total: z.number().int().nonnegative().optional(),
   nextCursor: z.string().optional()
 }).strict();

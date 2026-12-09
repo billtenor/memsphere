@@ -26,10 +26,8 @@ export type Run = {
   reviewConfig?: { reviewPolicies: RunReviewConfiguration["reviews"]; reviewBindings: RunReviewConfiguration["slots"] };
   frames?: Array<{ id: string; type: "graph"; graphFrame: GraphFrame }>;
   /** Stored as written; readers map values outside RUN_PURPOSES to "uncategorized". */
-  purpose?: string;
   tags?: string[];
   origin?: RunOrigin;
-  purposeAudit?: PurposeAuditEntry[];
 };
 export type RunOrigin = {
   batchId?: string; taskId?: string; parentRunId?: string;
@@ -40,7 +38,6 @@ export type RunOrigin = {
     claimExternalId: string; claimDigest: string; requestDigest: string;
   };
 };
-export type PurposeAuditEntry = { at: string; entry: "cli" | "view"; auth: "local" | "loopback" | "operator-token"; operator: string; note?: string; from?: string; to: string; reason: string };
 export type StepResult = { mode: "produce"; id: string } | { mode: "collect"; items: Record<string, string[]> };
 export type StepReviewConfiguration = {
   asserts?: string[]; suggests?: string[]; reviewer?: string;

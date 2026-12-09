@@ -1,5 +1,5 @@
 import type { GraphBusinessStores } from "./business-artifact.js";
-import { applyPurposeBackfill, type RunClassification } from "./purpose.js";
+import { applyTagChange, type RunClassification } from "./labels.js";
 import { automaticOutputs, deriveOutputs, outputOverrides } from "./outputs.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { Context } from "../data/api/context.js";
@@ -588,16 +588,13 @@ export class ContextControl {
     }
     await this.create("run", runId, structuredClone(input.run));
   }
-  /**
-   * Explicit purpose backfill. Purpose and its audit entry change in one CAS
-   * update; a concurrent change fails as a whole and the caller re-reads.
-   * Works for active, finished and archived Runs without restoring them.
-   */
-  async setPurpose(runId: string, input: Omit<Parameters<typeof applyPurposeBackfill>[1], "at">): Promise<{ run: Run; changed: boolean; previous?: string }> {
+  /** Add or remove tags of any Store-backed Run (active, finished or archived) in one CAS update. */
+  async setTags(runId: string, change: { add?: string[]; remove?: string[] }): Promise<{ run: Run; changed: boolean }> {
     const row = await this.require<Run>("run", runId, runId);
-    const next = applyPurposeBackfill(row.value, { ...input, at: this.runtime.now() });
-    if (!next) return { run: row.value, changed: false, previous: row.value.purpose };
+    const next = applyTagChange(row.value, change);
+    if (!next) return { run: row.value, changed: false };
     await this.update("run", runId, row, next);
-    return { run: next, changed: true, previous: row.value.purpose };
+    return { run: next, changed: true };
   }
+
 }

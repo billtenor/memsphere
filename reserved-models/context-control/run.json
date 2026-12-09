@@ -278,12 +278,6 @@
         "additionalProperties": false
       }
     },
-    "purpose": {
-      "type": "string",
-      "title": "用途",
-      "description": "本次运行的主要用途。新建入口只接受 business（业务执行）、eval-authoring（题目提取／发布）、eval-replay（答题重放）、eval-judging（判分）；省略表示未分类。历史记录中的其他取值按未分类读取并保留原值。",
-      "minLength": 1
-    },
     "tags": {
       "type": "array",
       "title": "标签",
@@ -411,79 +405,6 @@
         }
       },
       "additionalProperties": false
-    },
-    "purposeAudit": {
-      "type": "array",
-      "title": "用途补标记录",
-      "description": "每次显式补标用途的审计记录，按时间追加，不修改历史条目。",
-      "items": {
-        "type": "object",
-        "properties": {
-          "at": {
-            "$ref": "#/definitions/Timestamp",
-            "title": "时间",
-            "description": "补标时间。"
-          },
-          "entry": {
-            "type": "string",
-            "enum": [
-              "cli",
-              "view"
-            ],
-            "title": "入口",
-            "description": "执行补标的入口。"
-          },
-          "auth": {
-            "type": "string",
-            "enum": [
-              "local",
-              "loopback",
-              "operator-token"
-            ],
-            "title": "授权方式",
-            "description": "local 表示本机 CLI；loopback、operator-token 表示 View 写入门禁实际通过的方式。"
-          },
-          "operator": {
-            "type": "string",
-            "minLength": 1,
-            "title": "操作者",
-            "description": "CLI 为本机用户名；View 为 view-local 或 view-operator。"
-          },
-          "note": {
-            "type": "string",
-            "minLength": 1,
-            "title": "操作者说明",
-            "description": "命令中可选填写的说明。"
-          },
-          "from": {
-            "type": "string",
-            "minLength": 1,
-            "title": "原值",
-            "description": "补标前的用途；未分类时省略。"
-          },
-          "to": {
-            "type": "string",
-            "minLength": 1,
-            "title": "新值",
-            "description": "补标后的用途。"
-          },
-          "reason": {
-            "type": "string",
-            "minLength": 1,
-            "title": "依据",
-            "description": "补标依据。"
-          }
-        },
-        "required": [
-          "at",
-          "entry",
-          "auth",
-          "operator",
-          "to",
-          "reason"
-        ],
-        "additionalProperties": false
-      }
     }
   },
   "required": [

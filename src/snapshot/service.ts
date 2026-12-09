@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { failure } from "../context_control/errors.js";
-import { parseRunClassification } from "../context_control/purpose.js";
+import { parseRunClassification } from "../context_control/labels.js";
 import { readStableRun } from "../context_control/stable-read.js";
 import { claimExternalId, publishSnapshot, requestDigest, type Claim, type ClaimContent, type SnapshotManifest, type SnapshotRequest } from "./publish.js";
 import { replaySnapshot } from "./replay.js";
@@ -12,7 +12,7 @@ export type CreateSnapshotInput = {
   home?: string; currentProject?: string; now: string;
   from: StoreSetRef; to?: StoreSetRef;
   sourceRunId: string; at: unknown; tier: string;
-  requestId: string; name?: string; purpose?: string; tags?: string[];
+  requestId: string; name?: string; tags?: string[];
   /** Caller-provided origin (batch, task, parent Run); the snapshot source is recorded by the command itself. */
   origin?: { batchId?: string; taskId?: string; parentRunId?: string };
   /** Test hook: runs after all child records are written, before the Run record. */
@@ -26,7 +26,7 @@ const storeSetRef = z.object({ project: z.string().trim().min(1).optional(), sto
 const createRequestSchema = z.object({
   from: storeSetRef.extend({ project: z.string().trim().min(1) }), to: storeSetRef.optional(),
   sourceRunId: z.string().trim().min(1), at: z.unknown(), tier: z.string().optional(), requestId: z.string(),
-  name: z.string().optional(), purpose: z.string().optional(), tags: z.array(z.string()).optional(),
+  name: z.string().optional(), tags: z.array(z.string()).optional(),
   origin: z.object({ batchId: z.string().optional(), taskId: z.string().optional(), parentRunId: z.string().optional() }).strict().optional()
 }).strict();
 export type SnapshotCreateRequest = Omit<CreateSnapshotInput, "home" | "currentProject" | "now" | "beforePublish">;
@@ -35,7 +35,7 @@ export function parseSnapshotCreateRequest(value: unknown): SnapshotCreateReques
   if (!parsed.success) throw failure("INVALID_ARGUMENT", `Invalid snapshot request: ${parsed.error.issues.map(i => `${i.path.join(".") || "(request)"}: ${i.message}`).join("; ")}`);
   const r = parsed.data;
   return { from: r.from, ...(r.to ? { to: r.to } : {}), sourceRunId: r.sourceRunId, at: r.at, tier: r.tier ?? "full", requestId: r.requestId,
-    ...(r.name !== undefined ? { name: r.name } : {}), ...(r.purpose !== undefined ? { purpose: r.purpose } : {}), ...(r.tags !== undefined ? { tags: r.tags } : {}), ...(r.origin !== undefined ? { origin: r.origin } : {}) };
+    ...(r.name !== undefined ? { name: r.name } : {}), ...(r.tags !== undefined ? { tags: r.tags } : {}), ...(r.origin !== undefined ? { origin: r.origin } : {}) };
 }
 
 /** Parse the --snapshot-at JSON text. */
@@ -55,7 +55,7 @@ export async function createSnapshot(input: CreateSnapshotInput) {
   if (!SNAPSHOT_TIERS.includes(input.tier as SnapshotTier)) throw failure("INVALID_ARGUMENT", `--tier must be one of ${SNAPSHOT_TIERS.join(", ")}`);
   const tier = input.tier as SnapshotTier;
   const locator = parseLocator(input.at);
-  const classification = parseRunClassification({ purpose: input.purpose, tags: input.tags, origin: input.origin });
+  const classification = parseRunClassification({ tags: input.tags, origin: input.origin });
   const sourceGroup = await resolveStoreSetGroup(input.from, { home: input.home, currentProject: input.currentProject, label: "Source" });
   const targetGroup = await resolveStoreSetGroup(input.to ?? {}, { home: input.home, currentProject: input.currentProject, label: "Target" });
   // Checked before anything is opened or created: a snapshot never writes into, under or above its source storage.
@@ -64,7 +64,7 @@ export async function createSnapshot(input: CreateSnapshotInput) {
   const source = await openResolvedGroup(sourceGroup, false), target = await openResolvedGroup(targetGroup, true);
   const runId = snapshotRunId(target, input.requestId);
   const name = input.name?.trim();
-  const request: SnapshotRequest = { sourceRunId: input.sourceRunId, sourceStores: source.identities, locator, tier, ...name ? { name } : {}, ...classification.purpose ? { purpose: classification.purpose } : {}, ...classification.tags ? { tags: classification.tags } : {}, ...classification.origin ? { origin: classification.origin } : {} };
+  const request: SnapshotRequest = { sourceRunId: input.sourceRunId, sourceStores: source.identities, locator, tier, ...name ? { name } : {}, ...classification.tags ? { tags: classification.tags } : {}, ...classification.origin ? { origin: classification.origin } : {} };
   const result = await publishSnapshot(target.stores, runId, request, async (): Promise<ClaimContent> => {
     const records = await readStableRun(source.stores, input.sourceRunId, () => failure("SNAPSHOT_SOURCE_NOT_FOUND", `Run ${input.sourceRunId} is not in StoreSet ${source.storeSet} of Project ${source.project}; snapshots support Store-backed graph and free exploration Runs`));
     const plan = selectSnapshot(records, locator, tier);

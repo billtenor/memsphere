@@ -1,5 +1,5 @@
 import { graphArtifactCollection, graphBindingResult, graphContractDetail, graphRewindResult, graphStepDetail, publicBindings } from "./graph-output.js";
-import type { RunClassification } from "../context_control/purpose.js";
+import type { RunClassification } from "../context_control/labels.js";
 import { emitSchemaExport, emitSchemaWriting } from "./schema-output.js";
 import { reviewReceipt } from "./review-output.js";
 import { exportArtifactBytes } from "./run.js";

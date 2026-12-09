@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { RunClassification } from "./purpose.js";
+import type { RunClassification } from "./labels.js";
 import { parseArtifactWriteOptions, type ModelArtifactWriteOptions } from "../project/model-artifact.js";
 import { schemaRuntime } from "./schema-contract.js";
 import type { GraphBusinessStores } from "./business-artifact.js";
@@ -1044,7 +1044,7 @@ export class GraphRuntime {
 
   /** Create a Run from a frozen snapshot without reading the current Project or dispatching START. */
   async importRun(input: { id: string; name: string; language: Run["language"]; createdAt: string; memoryRef: string; memorySnapshot: NonNullable<Run["memorySnapshot"]>;
-    permissionConfig?: Run["permissionConfig"]; reviewConfig?: Run["reviewConfig"]; schemaContracts?: Run["schemaContracts"]; extra?: Pick<Run, "purpose" | "tags" | "origin"> }): Promise<void> {
+    permissionConfig?: Run["permissionConfig"]; reviewConfig?: Run["reviewConfig"]; schemaContracts?: Run["schemaContracts"]; extra?: Pick<Run, "tags" | "origin"> }): Promise<void> {
     const run: Run = { id: input.id, name: input.name, language: input.language, status: "running", createdAt: input.createdAt, memoryRef: input.memoryRef, memorySnapshot: structuredClone(input.memorySnapshot),
       ...(input.permissionConfig ? { permissionConfig: structuredClone(input.permissionConfig) } : {}),
       ...(input.reviewConfig ? { reviewConfig: structuredClone(input.reviewConfig) } : {}),

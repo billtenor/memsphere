@@ -1,6 +1,6 @@
 import { registerResultAction, bindCliOutputs } from "./commands/output.js";
 import { businessBindFacts, runExportFacts, runExportVerifyFacts, snapshotCreateFacts } from "./commands/run-snapshot.js";
-import { runPurposeSetFacts } from "./commands/run-purpose.js";
+import { runTagAddFacts, runTagRemoveFacts } from "./commands/run-tag.js";
 import { registerReviewNodeCommands, reviewNodeCommand } from "./commands/review-nodes.js";
 import { withConfigReadScope } from "./config-read-scope.js";
 import { installReviewerCommands, inReviewerSession } from "./acp/reviewer-commands.js";
@@ -341,7 +341,6 @@ registerResultAction(run
   .option("--file <path>", "Procedure YAML file instead of a procedure name")
   .option("--change <id>", "Procedure only: validated candidate Memory in an active ChangeSet")
   .option("--review-config <path>", "Procedure only: bind formal Review Slots")
-  .option("--purpose <purpose>", "Run purpose: business, eval-authoring, eval-replay or eval-judging; omit for uncategorized")
   .option("--tag <tag>", "Run tag for an experiment, MR or batch; repeatable", (value: string, previous: string[] = []) => [...previous, value])
   .option("--origin-batch <id>", "caller-provided batch identity")
   .option("--origin-task <id>", "caller-provided task identity")
@@ -624,19 +623,20 @@ registerResultAction(run
   .command("status")
   .description("Show either Run mode's status or list recent Runs.")
   .option("--run <id>", "run id")
-  .option("--purpose <group>", "list only: business, eval, uncategorized, all, or one purpose")
   .option("--tag <tag>", "list only: require this tag; repeatable", (value: string, previous: string[] = []) => [...previous, value])
   .option("--search <text>", "list only: match Run ID or name")
   .option("--archived", "list only: list archived Runs instead of active ones"), runStatusCommand);
 
-registerResultAction(addCliOutput(run.command("purpose").description("Backfill a Run's purpose with an audit record.")
-  .command("set"))
-  .description("Set the purpose of one Store-backed Run; records operator, time, previous value, new value and reason.")
+const runTag = run.command("tag").description("Add or remove free-form tags of a Run; tags are the caller's own labels.");
+const tagOption = (value: string, previous: string[] = []) => [...previous, value];
+registerResultAction(addCliOutput(runTag.command("add")
+  .description("Add tags to one Store-backed Run (active, finished or archived).")
   .requiredOption("--run <id>", "run id")
-  .requiredOption("--purpose <purpose>", "business, eval-authoring, eval-replay or eval-judging")
-  .option("--reason <text>", "why this purpose is correct")
-  .option("--reason-file <path>", "read the reason from a file")
-  .option("--operator-note <text>", "optional note about the operator"), runPurposeSetFacts);
+  .requiredOption("--tag <tag>", "tag to add; repeatable", tagOption)), runTagAddFacts);
+registerResultAction(addCliOutput(runTag.command("remove")
+  .description("Remove tags from one Store-backed Run.")
+  .requiredOption("--run <id>", "run id")
+  .requiredOption("--tag <tag>", "tag to remove; repeatable", tagOption)), runTagRemoveFacts);
 
 const snapshot = run.command("snapshot").description("Create a Run from another Run's dependency closure, between StoreSets.");
 registerResultAction(addCliOutput(snapshot.command("create")
@@ -650,7 +650,6 @@ registerResultAction(addCliOutput(snapshot.command("create")
   .requiredOption("--request-id <id>", "caller-saved request ID; the same ID retries the same snapshot")
   .option("--tier <tier>", "full, no-review or structure", "full")
   .option("--name <name>", "name of the new Run")
-  .option("--purpose <purpose>", "purpose of the new Run")
   .option("--tag <tag>", "tag of the new Run; repeatable", (value: string, previous: string[] = []) => [...previous, value])
   .option("--origin-batch <id>", "caller-provided batch identity")
   .option("--origin-task <id>", "caller-provided task identity")

@@ -67,7 +67,7 @@ ${artifact("B result")}
 test("a snapshot of another Project's Run becomes an ordinary Run of this Project, shown, continued and exported by its run_id", async t => {
   const { root, dirs, cli } = await projects(t);
   const source = (args: string[]) => cli("source", args), consumer = (args: string[]) => cli("consumer", args);
-  const started = source(["run", "start", "snapshot-chain", "--name", "business run", "--purpose", "business", "--output", "json"]);
+  const started = source(["run", "start", "snapshot-chain", "--name", "business run", "--tag", "business", "--output", "json"]);
   assert.equal(started.status, 0, started.stderr);
   const runId = started.json().runId as string;
   const steps = (project: (args: string[]) => ReturnType<typeof cli>, id: string) => project(["run", "show", "--run", id, "--output", "json"]).json().steps as Array<{ id: string; actionId: string; status: string }>;
@@ -78,7 +78,7 @@ test("a snapshot of another Project's Run becomes an ordinary Run of this Projec
 
   const at = JSON.stringify({ kind: "step", stepId: stepB, attempt: "first" });
   const createArgs = ["run", "snapshot", "create", "--from-project", "source", "--source-run", runId, "--snapshot-at", at, "--request-id", "req-1",
-    "--purpose", "eval-replay", "--origin-batch", "batch-1", "--parent-run", runId, "--output", "json"];
+    "--tag", "eval", "--origin-batch", "batch-1", "--parent-run", runId, "--output", "json"];
   const created = consumer(createArgs);
   assert.equal(created.status, 0, created.stderr);
   const facts = created.json();
@@ -92,19 +92,19 @@ test("a snapshot of another Project's Run becomes an ordinary Run of this Projec
   const retried = consumer(createArgs);
   assert.equal(retried.status, 0, retried.stderr);
   assert.deepEqual([retried.json().runId, retried.json().reused], [snapshotRun, true]);
-  const conflict = consumer([...createArgs.filter(a => a !== "eval-replay" && a !== "--purpose"), "--tier", "structure"]);
+  const conflict = consumer([...createArgs, "--tier", "structure"]);
   assert.notEqual(conflict.status, 0);
   assert.match(conflict.stderr + conflict.stdout, /SNAPSHOT_REQUEST_CONFLICT/);
   const badAt = consumer(["run", "snapshot", "create", "--from-project", "source", "--source-run", runId, "--snapshot-at", "{not json", "--request-id", "req-x", "--output", "json"]);
   assert.notEqual(badAt.status, 0);
 
-  // run show displays the snapshot source; the snapshot is listed by purpose; the source keeps its own.
+  // run show displays the snapshot source; the snapshot is listed by its tag; the source keeps its own tags.
   const shown = consumer(["run", "show", "--run", snapshotRun, "--output", "json"]);
   assert.equal(shown.status, 0, shown.stderr);
   assert.deepEqual(shown.json().run.snapshot, { sourceProject: "source", sourceStoreSet: "context_control-local", sourceRunId: runId, start: "first", tier: "full", completeness: "complete" });
   assert.equal(source(["run", "show", "--run", runId, "--output", "json"]).json().run.snapshot, undefined, "an ordinary Run has no snapshot source");
-  assert.deepEqual(consumer(["run", "status", "--purpose", "eval", "--output", "json"]).json().runs.map((r: { runId: string }) => r.runId), [snapshotRun]);
-  assert.equal(source(["run", "status", "--purpose", "business", "--output", "json"]).json().total, 1);
+  assert.deepEqual(consumer(["run", "status", "--tag", "eval", "--output", "json"]).json().runs.map((r: { runId: string }) => r.runId), [snapshotRun]);
+  assert.equal(source(["run", "status", "--tag", "business", "--output", "json"]).json().total, 1);
 
   // Continue through the normal entry; the source Run is untouched.
   assert.equal(consumer(["run", "step", "enter", "--run", snapshotRun, "--step", stepB]).status, 0);
@@ -126,9 +126,12 @@ test("a snapshot of another Project's Run becomes an ordinary Run of this Projec
   const sourceExport = source(["run", "export", "--run", runId, "--out", join(root, "source-export"), "--output", "json"]);
   assert.equal(sourceExport.status, 0, sourceExport.stderr);
 
-  // Purpose backfill still works on the source.
-  const backfill = source(["run", "purpose", "set", "--run", runId, "--purpose", "eval-authoring", "--reason", "fixture correction", "--output", "json"]);
-  assert.equal(backfill.status, 0, backfill.stderr);
-  assert.deepEqual(backfill.json(), { runId, purpose: "eval-authoring", previousPurpose: "business", changed: true });
-  assert.notEqual(source(["run", "purpose", "set", "--run", runId, "--purpose", "evaluation", "--reason", "x", "--output", "json"]).status, 0);
+  // Tags change at any time, on the source and on the snapshot alike.
+  const tagged = source(["run", "tag", "add", "--run", runId, "--tag", "reviewed", "--output", "json"]);
+  assert.equal(tagged.status, 0, tagged.stderr);
+  assert.deepEqual(tagged.json(), { runId, tags: ["business", "reviewed"], changed: true });
+  const untagged = consumer(["run", "tag", "remove", "--run", snapshotRun, "--tag", "eval", "--output", "json"]);
+  assert.deepEqual(untagged.json(), { runId: snapshotRun, tags: [], changed: true });
+  assert.equal(consumer(["run", "status", "--tag", "eval", "--output", "json"]).json().total, 0);
+  assert.notEqual(source(["run", "tag", "add", "--run", runId, "--tag", " bad", "--output", "json"]).status, 0);
 });

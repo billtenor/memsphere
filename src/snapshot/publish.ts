@@ -12,7 +12,7 @@ export const claimExternalId = (runId: string) => `${CLAIM_EXTERNAL_PREFIX}-${ru
 /** Normalized request: what makes two create calls "the same request". */
 export type SnapshotRequest = {
   sourceRunId: string; sourceStores: Record<Entity, string>; locator: SnapshotLocator; tier: SnapshotTier;
-  name?: string; purpose?: string; tags?: string[]; origin?: { batchId?: string; taskId?: string; parentRunId?: string };
+  name?: string; tags?: string[]; origin?: { batchId?: string; taskId?: string; parentRunId?: string };
 };
 
 export type SnapshotManifest = {

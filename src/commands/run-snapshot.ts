@@ -10,7 +10,7 @@ import { cliCommand, commandFacts } from "./output.js";
 export type SnapshotCreateOptions = {
   fromProject?: string; fromStoreSet?: string; toProject?: string; toStoreSet?: string;
   sourceRun?: string; snapshotAt?: string; tier?: string; requestId?: string;
-  name?: string; purpose?: string; tag?: string[]; originBatch?: string; originTask?: string; parentRun?: string;
+  name?: string; tag?: string[]; originBatch?: string; originTask?: string; parentRun?: string;
   output?: "text" | "json";
 };
 export type RunExportOptions = { run?: string; out?: string; output?: "text" | "json" };
@@ -30,7 +30,7 @@ export async function snapshotCreateFacts(options: SnapshotCreateOptions) {
     from: { project: required(options.fromProject, "--from-project"), ...(options.fromStoreSet !== undefined ? { storeSet: options.fromStoreSet } : {}) },
     ...(options.toProject !== undefined || options.toStoreSet !== undefined ? { to: { ...(options.toProject !== undefined ? { project: options.toProject } : {}), ...(options.toStoreSet !== undefined ? { storeSet: options.toStoreSet } : {}) } } : {}),
     sourceRunId: required(options.sourceRun, "--source-run"), at: parseSnapshotAt(options.snapshotAt), tier: options.tier, requestId: required(options.requestId, "--request-id"),
-    ...(options.name !== undefined ? { name: options.name } : {}), ...(options.purpose !== undefined ? { purpose: options.purpose } : {}), ...(options.tag !== undefined ? { tags: options.tag } : {}),
+    ...(options.name !== undefined ? { name: options.name } : {}), ...(options.tag !== undefined ? { tags: options.tag } : {}),
     ...(options.originBatch !== undefined || options.originTask !== undefined || options.parentRun !== undefined
       ? { origin: { ...(options.originBatch !== undefined ? { batchId: options.originBatch } : {}), ...(options.originTask !== undefined ? { taskId: options.originTask } : {}), ...(options.parentRun !== undefined ? { parentRunId: options.parentRun } : {}) } } : {})
   });

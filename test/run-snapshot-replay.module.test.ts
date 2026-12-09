@@ -37,7 +37,7 @@ async function records(service: ContextControl, runId: string): Promise<SourceRe
 
 async function snapshot(src: SourceRecords, locator: SnapshotLocator, tier: SnapshotTier = "full") {
   const plan = selectSnapshot(src, locator, tier);
-  const out = await replaySnapshot({ source: src, plan, runId: "run-snapshot-1", name: "copy", createdAt: "2026-11-30T00:00:00.000Z", extra: { purpose: "eval-replay" } });
+  const out = await replaySnapshot({ source: src, plan, runId: "run-snapshot-1", name: "copy", createdAt: "2026-11-30T00:00:00.000Z", extra: { tags: ["eval"] } });
   // Reopen the produced records with the normal runtime: they must form a readable, continuable Run.
   const stores = Object.fromEntries(ENTITIES.map(e => [e, new MemoryValueStore(storeId(e), modelId(e))])) as unknown as Stores;
   const key = (e: string, id: string) => e === "run" ? id : `run-snapshot-1/${id}`;
@@ -63,7 +63,7 @@ test("a first-execution start keeps only the actual dependency closure and leave
   assert.equal(snap.steps.find(s => s.id === target.id)?.status, "pending");
   assert.equal(snap.steps.filter(s => s.source?.actionId === "D").length, 0, "downstream of the target is not imported");
   assert.deepEqual(snap.artifacts.map(a => a.id).sort(), src.artifacts.filter(a => ["A", "B"].includes(src.steps.find(s => s.id === a.stepId)!.source!.actionId)).map(a => a.id).sort());
-  assert.equal(out.run.purpose, "eval-replay");
+  assert.deepEqual(out.run.tags, ["eval"]);
   // The target runs through the normal entry and its result schedules the downstream Step.
   const done = await service.withGraph(g => produce(g, "run-snapshot-1", target.id, "C-new"));
   assert.equal(done.step.status, "done");

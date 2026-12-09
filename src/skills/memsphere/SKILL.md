@@ -182,11 +182,11 @@ Agent Reviewer 收到节点提示时，系统已冻结材料并建树，按当�
 - 代提交前核对当前 Run/Round/Assignment 与 Human Draft 无冲突；意见写为严格 JSON array（无意见用 `[]`），使用返回的 `run review submit-for-human`，提供 `--comments-file` 与 `--authorization-note-file`。不覆盖 Human 草稿或已有票；成功后继续 wait，并在需要时另投 Runner 票。具体参数查该命令 Help。
 - 后续轮次需换参与者时，先 `run binding show --run <id>`，再 `run binding update --run <id> --slot <procedure::slot> --actor <id>` 或 `--skip`。只选 Run 已冻结 Actor；不改当前/历史轮次。正式 Artifact 意见绑定当时 Submission；Memory 修改意见另走 ChangeSet。
 
-### 用途分类与 Run 快照
+### Run 标签与快照
 
-`run start` 可用 `--purpose business|eval-authoring|eval-replay|eval-judging`、可重复的 `--tag` 及 `--origin-batch/--origin-task/--parent-run` 记录用途与来源；省略用途即未分类，未知取值拒绝。`run status` 列表用 `--purpose business|eval|uncategorized|all|<用途>`、`--tag`、`--search`、`--archived` 筛选，返回筛选范围的 `total`。已有 Run 只能经 `run purpose set --run R --purpose P --reason <依据>` 显式补标，不批量猜测。
+`run start`、自由探索与 `run snapshot create` 可用可重复的 `--tag` 和 `--origin-batch/--origin-task/--parent-run` 记录调用方自定的标签与来源，Memsphere 不解释标签含义。之后用 `run tag add|remove --run R --tag X` 随时增减标签（已结束、已归档的 Run 也可以）。`run status --tag X`（可与 `--search`、`--archived` 组合）先过滤再分页，并返回筛选范围的 `total`。
 
-`run snapshot create --from-project P [--from-store-set S] [--to-project Q] [--to-store-set T] --source-run R --snapshot-at '<JSON>' --request-id ID [--tier full|no-review|structure]` 从 P 的 StoreSet（省略时为 P 生效的 context_control StoreSet）中的源 Run 生成一条新的普通 Run，写入目标 Project（省略为当前 Project）的 StoreSet。`--snapshot-at` 直接给起点 JSON：`{"kind":"step","stepId":…,"attempt":"first"}`、`{"kind":"step","stepId":…,"attempt":{"rework":roundId}}`、`{"kind":"review","reviewId":…}` 或 `{"kind":"artifact","artifactId":…}`。同一 `--request-id` 重试返回同一快照，换参数报冲突；名称、用途、标签与 `--origin-batch/--origin-task/--parent-run` 也属于请求。之后按回执中的 run_id 使用普通入口：`run show` 显示快照来源，`run step enter`、`run report`、评审入口继续执行。`run export --run R --out DIR` 把 Store 中的 graph 或自由探索 Run 的当前记录与正文导出为目录（legacy flow Run 不支持），`run export verify --dir DIR` 只用目录自身核验。快照按依赖闭包原样复制现有记录，不判断摘录能否投喂。快照 Run 需要业务写入时先 `run business bind --run R --action A`。
+`run snapshot create --from-project P [--from-store-set S] [--to-project Q] [--to-store-set T] --source-run R --snapshot-at '<JSON>' --request-id ID [--tier full|no-review|structure]` 从 P 的 StoreSet（省略时为 P 生效的 context_control StoreSet）中的源 Run 生成一条新的普通 Run，写入目标 Project（省略为当前 Project）的 StoreSet。`--snapshot-at` 直接给起点 JSON：`{"kind":"step","stepId":…,"attempt":"first"}`、`{"kind":"step","stepId":…,"attempt":{"rework":roundId}}`、`{"kind":"review","reviewId":…}` 或 `{"kind":"artifact","artifactId":…}`。同一 `--request-id` 重试返回同一快照，换参数报冲突；名称、标签与 `--origin-batch/--origin-task/--parent-run` 也属于请求。之后按回执中的 run_id 使用普通入口：`run show` 显示快照来源，`run step enter`、`run report`、评审入口继续执行。`run export --run R --out DIR` 把 Store 中的 graph 或自由探索 Run 的当前记录与正文导出为目录（legacy flow Run 不支持），`run export verify --dir DIR` 只用目录自身核验。快照按依赖闭包原样复制现有记录，不判断摘录能否投喂。快照 Run 需要业务写入时先 `run business bind --run R --action A`。
 
 ### 废弃与归档
 

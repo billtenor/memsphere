@@ -66,7 +66,7 @@ export function createContextRunReader(projectRoot: string, options: { isolateCo
           const run = row.value as Run;
           if (run.id !== item.id) throw failure("INVALID_STATE", `Stored identity mismatch: ${item.id}`);
           if (run.status === "running" && run.archived) throw failure("INVALID_STATE", "Running Run cannot be archived");
-          const summary:Run={id:run.id,name:run.name,status:run.status,language:run.language,createdAt:run.createdAt,endedAt:run.endedAt,archived:run.archived,purpose:run.purpose,tags:run.tags,origin:run.origin};
+          const summary:Run={id:run.id,name:run.name,status:run.status,language:run.language,createdAt:run.createdAt,endedAt:run.endedAt,archived:run.archived,tags:run.tags,origin:run.origin};
           if(before&&before===await stamp(item.id))records.set(item.id,{stamp:before,run:summary});
           runs.push(summary);
         } catch (error) {
