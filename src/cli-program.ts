@@ -656,7 +656,7 @@ registerResultAction(addCliOutput(snapshot.command("create")
   .option("--origin-task <id>", "caller-provided task identity")
   .option("--parent-run <id>", "Run that produced this Run")), snapshotCreateFacts);
 const runExport = registerResultAction(addCliOutput(run.command("export")
-  .description("Export a Store-backed Run's current records and bodies into a new directory.")
+  .description("Export a graph or free exploration Run's current records and bodies into a new directory (legacy flow Runs are not supported).")
   .option("--run <id>", "run id")
   .option("--out <dir>", "new directory to create")), runExportFacts);
 registerResultAction(addCliOutput(runExport.command("verify")
