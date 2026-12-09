@@ -3,6 +3,7 @@ import { readConfig } from "../config.js";
 import { failure } from "../context_control/errors.js";
 import { exportRun, verifyRunExport } from "../context_control/run-export.js";
 import { openContextControl } from "../project/context-control.js";
+import { withContextControlAccess } from "../project/context-control-access.js";
 import { createSnapshot, parseSnapshotAt, parseSnapshotCreateRequest, summarizeClaim } from "../snapshot/service.js";
 import { cliCommand, commandFacts } from "./output.js";
 
@@ -36,7 +37,8 @@ export async function snapshotCreateFacts(options: SnapshotCreateOptions) {
   const result = await createSnapshot({ home: config.homeRoot, currentProject: config.project?.name, now: new Date().toISOString(), ...request });
   const summary = summarizeClaim(result.claim);
   return commandFacts(() => snapshotCreateSchema.parse({ runId: result.runId, project: result.project, storeSet: result.storeSet, reused: result.reused, tier: summary.tier, completeness: summary.completeness,
-    nextAction: cliCommand(["--project", result.project, "run", "show", "--run", result.runId]) }), { locale: config.language });
+    // The Run is readable through ordinary Run commands only while its StoreSet is the active one.
+    ...(result.active ? { nextAction: cliCommand(["--project", result.project, "run", "show", "--run", result.runId]) } : {}) }), { locale: config.language });
 }
 
 async function runStores() {
@@ -48,7 +50,8 @@ async function runStores() {
 
 export async function runExportFacts(options: RunExportOptions) {
   const { config, stores } = await runStores();
-  const result = await exportRun(stores, required(options.run, "--run"), required(options.out, "--out"));
+  const runId = required(options.run, "--run"), out = required(options.out, "--out");
+  const result = await withContextControlAccess(config.scopeRoot, () => exportRun(stores, runId, out));
   return commandFacts(() => runExportSchema.parse({ runId: result.runId, digest: result.digest, materialCount: result.materialCount }), { locale: config.language });
 }
 

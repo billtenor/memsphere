@@ -57,6 +57,9 @@ test("the View snapshot API shares the CLI request contract and returns the new 
   assert.deepEqual([again.json.runId, again.json.reused], [created.json.runId, true], "the same request is reused");
   const conflict = await f.post({ ...f.request, tier: "structure", origin: { batchId: "batch-7", parentRunId: f.runId } });
   assert.equal(conflict.status, 400); assert.equal(conflict.json.code, "SNAPSHOT_REQUEST_CONFLICT");
+  // A Project's View writes only into its own Project.
+  const elsewhere = await f.post({ ...f.request, requestId: "view-2", to: { project: "another-project", storeSet: "snap" } });
+  assert.equal(elsewhere.status, 403); assert.equal(elsewhere.json.code, "PERMISSION_DENIED");
 });
 
 test("the View snapshot API rejects mistyped fields without creating anything", async t => {

@@ -1,13 +1,12 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { failure } from "../context_control/errors.js";
-import { ENTITIES } from "../context_control/model-assets.js";
 import { parseRunClassification } from "../context_control/purpose.js";
 import { readStableRun } from "../context_control/stable-read.js";
 import { claimExternalId, publishSnapshot, requestDigest, type Claim, type ClaimContent, type SnapshotManifest, type SnapshotRequest } from "./publish.js";
 import { replaySnapshot } from "./replay.js";
 import { parseLocator, reconcileManifest, selectSnapshot, SNAPSHOT_TIERS, type SnapshotTier } from "./select.js";
-import { groupIdentity, openStoreSetGroup, projectFingerprint, type OpenedGroup, type StoreSetRef } from "./stores.js";
+import { groupIdentity, groupsOverlap, openResolvedGroup, resolveStoreSetGroup, storeConfigFingerprint, type ResolvedGroup, type StoreSetRef } from "./stores.js";
 
 export type CreateSnapshotInput = {
   home?: string; currentProject?: string; now: string;
@@ -46,7 +45,7 @@ export function parseSnapshotAt(text: string | undefined): unknown {
 }
 
 /** Run ID derived from the target storage and the request ID; the request ID is scoped to that storage. */
-export function snapshotRunId(target: Pick<OpenedGroup, "identities">, requestId: string): string {
+export function snapshotRunId(target: Pick<ResolvedGroup, "identities">, requestId: string): string {
   const hex = createHash("sha256").update(JSON.stringify([groupIdentity(target), requestId])).digest("hex");
   return `run-${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 }
@@ -57,11 +56,12 @@ export async function createSnapshot(input: CreateSnapshotInput) {
   const tier = input.tier as SnapshotTier;
   const locator = parseLocator(input.at);
   const classification = parseRunClassification({ purpose: input.purpose, tags: input.tags, origin: input.origin });
-  const source = await openStoreSetGroup(input.from, { home: input.home, currentProject: input.currentProject, write: false, label: "Source" });
-  const target = await openStoreSetGroup(input.to ?? {}, { home: input.home, currentProject: input.currentProject, write: true, label: "Target" });
-  const sourcePrint = await projectFingerprint(source.project, input.home), targetPrint = await projectFingerprint(target.project, input.home);
-  for (const entity of ENTITIES) for (const other of ENTITIES)
-    if (source.identities[entity] === target.identities[other]) throw failure("SNAPSHOT_STORE_SET_INVALID", `The target StoreSet ${target.storeSet} uses the same storage as the source StoreSet ${source.storeSet}; a snapshot never writes back to its source`);
+  const sourceGroup = await resolveStoreSetGroup(input.from, { home: input.home, currentProject: input.currentProject, label: "Source" });
+  const targetGroup = await resolveStoreSetGroup(input.to ?? {}, { home: input.home, currentProject: input.currentProject, label: "Target" });
+  // Checked before anything is opened or created: a snapshot never writes into, under or above its source storage.
+  if (groupsOverlap(sourceGroup, targetGroup)) throw failure("SNAPSHOT_STORE_SET_INVALID", `The target StoreSet ${targetGroup.storeSet} overlaps the storage of the source StoreSet ${sourceGroup.storeSet}; a snapshot never writes back to its source`);
+  const sourcePrint = await storeConfigFingerprint(sourceGroup.project, input.home), targetPrint = await storeConfigFingerprint(targetGroup.project, input.home);
+  const source = await openResolvedGroup(sourceGroup, false), target = await openResolvedGroup(targetGroup, true);
   const runId = snapshotRunId(target, input.requestId);
   const name = input.name?.trim();
   const request: SnapshotRequest = { sourceRunId: input.sourceRunId, sourceStores: source.identities, locator, tier, ...name ? { name } : {}, ...classification.purpose ? { purpose: classification.purpose } : {}, ...classification.tags ? { tags: classification.tags } : {}, ...classification.origin ? { origin: classification.origin } : {} };
@@ -77,11 +77,11 @@ export async function createSnapshot(input: CreateSnapshotInput) {
       start: plan.start, completeness: actual.completeness, items: actual.items, edges: plan.edges };
     return { manifest, records: run };
   }, async () => {
-    if (await projectFingerprint(source.project, input.home) !== sourcePrint || await projectFingerprint(target.project, input.home) !== targetPrint)
+    if (await storeConfigFingerprint(source.project, input.home) !== sourcePrint || await storeConfigFingerprint(target.project, input.home) !== targetPrint)
       throw failure("SNAPSHOT_STORE_SET_CHANGED", "A StoreSet configuration changed during creation; nothing was published, retry with the same --request-id");
     await input.beforePublish?.();
   });
-  return { runId, reused: result.reused, project: target.project, storeSet: target.storeSet, claim: result.claim };
+  return { runId, reused: result.reused, project: target.project, storeSet: target.storeSet, active: target.active, claim: result.claim };
 }
 
 export function summarizeClaim(claim: Claim) {

@@ -9,7 +9,7 @@ import { parseMemoryEntity } from "../src/memory/store.js";
 import { graphMemorySyntax } from "../src/memory/syntax.js";
 import type { GraphProcedureMemory } from "../src/memory/ast.js";
 import { createSnapshot } from "../src/snapshot/service.js";
-import { openStoreSetGroup } from "../src/snapshot/stores.js";
+import { openResolvedGroup, resolveStoreSetGroup } from "../src/snapshot/stores.js";
 import { claimDigest } from "../src/snapshot/publish.js";
 import { exportRun, verifyRunExport } from "../src/context_control/run-export.js";
 import type { Run, Step } from "../src/context_control/types.js";
@@ -62,7 +62,8 @@ const base = (s: Source, extra: Partial<Parameters<typeof createSnapshot>[0]> = 
   from: { project: PROJECT }, to: { storeSet: "snap" }, sourceRunId: s.runId,
   at: { kind: "step", stepId: s.target.id, attempt: "first" }, tier: "full", requestId: "req-1", purpose: "eval-replay", ...extra
 });
-const openTarget = (s: Source, storeSet = "snap") => openStoreSetGroup({ project: PROJECT, storeSet }, { home: s.home, write: false, label: "Target" });
+const openStoreSet = async (home: string, storeSet: string) => openResolvedGroup(await resolveStoreSetGroup({ project: PROJECT, storeSet }, { home, label: "Target" }), false);
+const openTarget = (s: Source, storeSet = "snap") => openStoreSet(s.home, storeSet);
 
 test("a snapshot is written to the target StoreSet as a new Run that records its source", async t => {
   const s = await graphSource(t);
@@ -75,6 +76,8 @@ test("a snapshot is written to the target StoreSet as a new Run that records its
   assert.deepEqual(source, { sourceProject: PROJECT, sourceStoreSet: "context_control-local", sourceRunId: s.runId,
     start: "first", at: JSON.stringify({ kind: "step", stepId: s.target.id, attempt: "first" }), tier: "full", completeness: "complete" });
   assert.equal(Object.keys(sourceStores).length, 5);
+  assert.ok(Object.values(sourceStores).every(value => /^sha256:[0-9a-f]{64}$/.test(value)), "records name source storage by digest only");
+  assert.ok(!JSON.stringify(run).includes(s.root), "records carry no host paths");
   assert.ok(claimExternalId && digest && requestDigest);
   assert.equal(run.purpose, "eval-replay");
   // The source Run is unchanged and the target holds no record of it.
@@ -115,7 +118,15 @@ test("the target cannot be the source storage, and unknown Projects or StoreSets
   await assert.rejects(createSnapshot(base(s, { from: { project: "nowhere" } })), (e: { code?: string }) => e.code === "SNAPSHOT_PROJECT_NOT_FOUND");
   await assert.rejects(createSnapshot(base(s, { sourceRunId: "run-missing" })), (e: { code?: string }) => e.code === "SNAPSHOT_SOURCE_NOT_FOUND");
   await defineStoreSet(s.root, "needs-vars", runStoreSet({ directory: "{{place}}/{{name}}" }));
-  await assert.rejects(createSnapshot(base(s, { to: { storeSet: "needs-vars" } })), /missing parameters: place/);
+  await assert.rejects(createSnapshot(base(s, { to: { storeSet: "needs-vars" } })), /needs parameters \(place\)/);
+  // A target nested inside the source storage overlaps it, even though the paths differ.
+  await defineStoreSet(s.root, "nested", runStoreSet({ directory: "data/context_control/runs/{{name}}" }));
+  await assert.rejects(createSnapshot(base(s, { to: { storeSet: "nested" } })), /overlaps the storage of the source/);
+  assert.equal(await readdir(join(s.root, "data", "context_control", "runs")).then(names => names.includes("runs")), false, "nothing is created before the overlap check");
+  // A target that activation would refuse (inside the Project's Memory) is refused before anything is written.
+  await defineStoreSet(s.root, "in-memory", runStoreSet({ directory: "memory/{{name}}" }));
+  await assert.rejects(createSnapshot(base(s, { to: { storeSet: "in-memory" } })), (e: { code?: string; message: string }) => e.code === "SNAPSHOT_STORE_SET_INVALID" && /cannot hold Run records/.test(e.message));
+  assert.equal(await readdir(join(s.root, "memory")).then(names => names.includes("runs")), false);
 });
 
 test("any Run exports to a directory that verifies offline, and tampering is detected", async t => {
@@ -213,7 +224,7 @@ test("input group order survives the first publication, a retry after the claim 
   await assert.rejects(createSnapshot({ ...request, beforePublish: async () => { throw Object.assign(new Error("stop"), { code: "INVALID_ARGUMENT" }); } }), /stop/);
   const created = await createSnapshot(request);
   assert.deepEqual(Object.keys(created.claim.records.steps.find(s => s.id === target.id)!.inputs ?? {}), ["Z", "A"], "the claim keeps the order");
-  const group = await openStoreSetGroup({ project: PROJECT, storeSet: "snap" }, { home: p.home, write: false, label: "Target" });
+  const group = await openStoreSet(p.home, "snap");
   const stored = (await group.stores.step.get({}, `${created.runId}/${target.id}`))!.value as Step;
   assert.deepEqual(Object.keys(stored.inputs ?? {}), ["Z", "A"], "the published Step keeps the order");
   const dir = await mkdtemp(join(tmpdir(), "memsphere-snapshot-order-")); t.after(() => rm(dir, { recursive: true, force: true }));
