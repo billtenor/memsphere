@@ -45,9 +45,9 @@ const integrationSuites = (os, profile) => shardedIntegration[os]
  * end-to-end test fails before merge. Other systems run these layers only in
  * full, keeping PR CI short.
  */
-const defaultSystemLayers = { "ubuntu-24.04": ["system", "e2e"] };
-/** Job deadlines: fast default layers, Linux system layers in both profiles, and full-only additions. */
-const timeouts = { fast: 5, linuxSystem: 15, fullOnly: 30 };
+const defaultSystemAndE2eLayers = { "ubuntu-24.04": ["system", "e2e"] };
+/** Job deadlines: fast layers, system and end-to-end layers that default runs, and full-only additions. */
+const timeouts = { fast: 5, systemAndE2e: 15, fullOnly: 30 };
 const shardCount = (os, suite) => suite === "system" ? systemShards[os] : shardedIntegration[os]?.[suite] ?? 1;
 
 /** The files a matrix row executes: its suite selection, narrowed to its shard. */
@@ -61,16 +61,16 @@ export function createCiPlan(profile, files, sources) {
   if (!selectTests(files, sources, "unit").length) throw new Error("No unit tests discovered");
   const unknown = files.filter(file => !isUnitTest(file) && !isModuleTest(file) && !isIntegrationTest(file) && !isSystemTest(file) && !isE2ETest(file));
   if (unknown.length) throw new Error(`Tests need an explicit layer suffix: ${unknown.join(", ")}`);
-  const include = systems.flatMap(os => ["unit", "module", ...(profile === "full" ? ["system", "e2e"] : defaultSystemLayers[os] ?? []), ...integrationSuites(os, profile)].flatMap(suite => {
+  const include = systems.flatMap(os => ["unit", "module", ...(profile === "full" ? ["system", "e2e"] : defaultSystemAndE2eLayers[os] ?? []), ...integrationSuites(os, profile)].flatMap(suite => {
     const selected = selectTests(files, sources, suite);
     if (!selected.length) return [];
-    const systemLayer = ["system", "e2e"].includes(suite);
-    const runsInDefault = ["unit", "module"].includes(suite) || osContractSuites.includes(suite) || (defaultIntegration[os] ?? []).includes(suite) || (defaultSystemLayers[os] ?? []).includes(suite);
+    const systemOrE2e = ["system", "e2e"].includes(suite);
+    const runsInDefault = ["unit", "module"].includes(suite) || osContractSuites.includes(suite) || (defaultIntegration[os] ?? []).includes(suite) || (defaultSystemAndE2eLayers[os] ?? []).includes(suite);
     const layer = ["unit", "module", "system", "e2e"].includes(suite) ? suite : "integration";
-    const timeoutMinutes = !runsInDefault ? timeouts.fullOnly : systemLayer ? timeouts.linuxSystem : timeouts.fast;
+    const timeoutMinutes = !runsInDefault ? timeouts.fullOnly : systemOrE2e ? timeouts.systemAndE2e : timeouts.fast;
     const count = Math.min(shardCount(os, suite), selected.length);
     return Array.from({ length: count }, (_, position) => {
-      const row = { os, suite, layer, title: testSuites[suite].title + (count > 1 ? ` ${position + 1}/${count}` : "") + (systemLayer && !runsInDefault ? " · full only" : ""),
+      const row = { os, suite, layer, title: testSuites[suite].title + (count > 1 ? ` ${position + 1}/${count}` : "") + (systemOrE2e && !runsInDefault ? " · full only" : ""),
         shardIndex: position + 1, shardCount: count, timeoutMinutes };
       // Chromium is installed only for rows whose own files drive a browser.
       row.browser = !["unit", "module"].includes(suite) && rowTests(files, sources, row).some(file => sources[file].includes("helpers/browser") || /from ["']playwright["']/.test(sources[file]));

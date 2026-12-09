@@ -100,7 +100,7 @@ test('default runs system and end-to-end tests only on Linux while full runs eve
 });
 
 
-test('system jobs take their deadline from the plan and the packaged job stays full-only', () => {
+test('system jobs run in default and take their deadline from the plan, while the packaged job keeps thirty minutes', () => {
   assert.equal(workflow.jobs['windows-package-smoke']['timeout-minutes'],30);
   const job=workflow.jobs['system-tests'];
   assert.equal(job['timeout-minutes'],'${{ matrix.timeoutMinutes }}');
@@ -171,7 +171,7 @@ test('shards split a sorted selection round-robin so each file runs in exactly o
   for (const invalid of ['0/2', '3/2', '1/0', '1', 'a/b', '1/2/3', '-1/2']) assert.throws(() => parseShard(invalid), /Invalid test shard/);
 });
 
-test('system shards keep exactly-once coverage on every system full runs and on Linux in default', () => {
+test('system shards cover each file exactly once on every system in full and on Linux in default', () => {
   const systemFiles = Array.from({ length: 10 }, (_, index) => `case-${index}.system.test.ts`);
   const browserFile = 'case-0.system.test.ts';
   const discovered = [...files.filter(file => !file.endsWith('.system.test.ts')), ...systemFiles];
