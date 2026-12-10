@@ -288,6 +288,15 @@ test("rules and Schemas frozen with the Run must still be what the graph Procedu
   assert.match(changed.runs[0].issues[2].detail!, /Schema rules/);
   await writeFile(join(p.memoryRoot, "statements", "style.yaml"), original);
 
+  // A referenced Statement that cannot be read is reported as unreadable, not as a changed definition.
+  const failing = { read: async (reference: string, kind: string) => {
+    if (kind === "statements") throw new Error("permission denied");
+    return p.project.read(reference, kind);
+  } };
+  const unreadable = await migrate(p, { mode: "check" }, { procedure: { project: failing } });
+  assert.deepEqual(unreadable.runs[0].issues.map(i => [i.code, i.path]), [["procedure_unavailable", "statements/style"]]);
+  assert.match(unreadable.runs[0].issues[0].detail!, /cannot be read: permission denied/);
+
   // A step that was never executed is compared as strictly as one that was.
   const procedure = await readFile(join(p.memoryRoot, "procedures", "rules.yaml"), "utf8");
   await writeFile(join(p.memoryRoot, "procedures", "rules.yaml"), procedure.replace("action: appendix", "action: Appendix with tables"));
@@ -302,6 +311,29 @@ test("rules and Schemas frozen with the Run must still be what the graph Procedu
   assert.deepEqual(executed(s), [["step_1", "# Summary\n\nShort.\n"], ["step_2", "# Points\n\nOne.\n"], ["step_3", "false"]]);
   assert.deepEqual(Object.keys(s.run.schemaContracts ?? {}).sort(), ["step_1", "step_2"]);
   assert.ok(s.run.memorySnapshot!.memories["statements/style"], "referenced Statements are frozen with the converted Run");
+});
+
+test("rule entries an older v3 record stored as ruleId (local:<path> or <source>#<path>) compare like rulePath ones", async t => {
+  const p = await rulesProject(t);
+  const run = await p.start("rules");
+  for (const value of ["# Summary\n\nShort.\n", "# Points\n\nOne.\n", "false"]) await p.report(run.id, value);
+  const { writeFile } = await import("node:fs/promises");
+  const path = join(p.runsRoot, run.id, `${run.id}.json`);
+  let rewritten = 0;
+  const older = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(older);
+    if (!value || typeof value !== "object") return value;
+    const entry = value as Record<string, unknown>;
+    if (entry.kind === "rule" && typeof entry.rulePath === "string") {
+      rewritten++;
+      return { kind: "rule", text: entry.text, ruleId: entry.source ? `${entry.source}#${entry.rulePath}` : `local:${entry.rulePath}` };
+    }
+    return Object.fromEntries(Object.entries(entry).map(([key, item]) => [key, older(item)]));
+  };
+  await writeFile(path, JSON.stringify(older(JSON.parse(await readFile(path, "utf8")))));
+  assert.ok(rewritten > 0, "the fixture stores rule entries");
+  assert.deepEqual((await migrate(p, { mode: "check" })).runs.map(r => [r.status, r.issues]), [["ready", []]]);
+  assert.deepEqual((await migrate(p, { mode: "write" })).runs.map(r => [r.status, r.issues]), [["converted", []]]);
 });
 
 const SIMPLE = `!procedure

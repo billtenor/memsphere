@@ -126,6 +126,10 @@ test("the receipt matches its public contract, names the target and points each 
   assert.deepEqual(one.nextAction?.args, ["migrate", "run-flow-graph", "--write", ...to, "--run", "a", "--procedure", "p.yaml"]);
   const failed = runFlowGraphReceipt({ mode: "write", runs: [outcome("a", "failed", { stage: "publish", issues: [{ code: "write_failed" }], effects: { graphPublished: false } })] }, target, undefined, { runIds: ["a"], procedure: "p.yaml" });
   assert.deepEqual((failed.runs[0] as { nextAction?: { args: string[] } }).nextAction?.args, ["migrate", "run-flow-graph", "--write", ...to, "--run", "a", "--procedure", "p.yaml"]);
+  // A failure in a --check is retried with --check: following the receipt never turns a read-only call into a write.
+  const checkFailed = runFlowGraphReceipt({ mode: "check", runs: [outcome("a", "failed", { stage: "check", issues: [{ code: "check_failed" }], effects: { graphPublished: false } })] }, target);
+  contract.parse(checkFailed);
+  assert.deepEqual((checkFailed.runs[0] as { nextAction?: { args: string[] } }).nextAction?.args, ["migrate", "run-flow-graph", "--check", ...to, "--run", "a"]);
   assert.equal(runFlowGraphReceipt({ mode: "check", runs: [outcome("d", "blocked")] }, target).nextAction, undefined);
 });
 

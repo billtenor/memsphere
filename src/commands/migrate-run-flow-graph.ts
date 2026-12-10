@@ -84,14 +84,15 @@ export function runFlowGraphReceipt(result: MigrationResult, target: RunFlowGrap
   const next = result.mode === "check" && pending ? command("--write") : result.mode === "write" && retry ? command("--check") : undefined;
   return {
     mode: result.mode, target, runCount: result.runs.length, summary: summarize(result),
-    runs: result.runs.map(run => publicRun(run, command)),
+    runs: result.runs.map(run => publicRun(run, result.mode, command)),
     ...(next ? { nextAction: next } : {})
   };
 }
 
-function publicRun(run: RunOutcome, command: (mode: "--check" | "--write", runId?: string) => ReturnType<typeof cliCommand>) {
+function publicRun(run: RunOutcome, mode: MigrationResult["mode"], command: (mode: "--check" | "--write", runId?: string) => ReturnType<typeof cliCommand>) {
   // An unknown Run record write is verified with --check first; any other failure is retried for that Run.
-  const retry = run.status !== "failed" ? undefined : command(run.effects?.graphPublished === "unknown" ? "--check" : "--write", run.runId);
+  // A --check stays read-only: its failures are retried with --check.
+  const retry = run.status !== "failed" ? undefined : command(mode === "check" || run.effects?.graphPublished === "unknown" ? "--check" : "--write", run.runId);
   return {
     runId: run.runId, status: run.status, ...(run.targetRunId ? { targetRunId: run.targetRunId } : {}),
     ...(run.reused ? { reused: true } : {}), ...(run.archived ? { archived: true } : {}),

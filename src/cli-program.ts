@@ -732,6 +732,8 @@ Target:
   again always lands on the same id. The new Run is readable with ordinary Run commands in the target
   Project while the target StoreSet is its active one, e.g.
     memsphere --project <target> run show --run <targetRunId>
+  While --write runs, do not archive or restore the legacy Runs or switch the target's StoreSet;
+  a detected StoreSet switch stops the batch and the remaining Runs fail with store_set_changed.
 
 Which graph Procedure is used:
   1. --procedure <file>, when given (for example the output of migrate procedure-flow-graph for
@@ -755,8 +757,9 @@ Blocking problems:
   run_not_finished      the Run is running, or its Workers may still be running; finish it or retry later
   invalid_run_record    a damaged or missing file, two layouts of the same Run, or the same id under
                         runs/ and archives/runs/ (an archive or restore did not finish)
-  procedure_unavailable no graph Procedure was found or the Project one cannot be read; convert the
-                        version this Run used with migrate procedure-flow-graph and pass it with --procedure
+  procedure_unavailable no graph Procedure was found, or the Project one or a Statement or Schema it
+                        references cannot be read; convert the version this Run used with
+                        migrate procedure-flow-graph and pass it with --procedure, or fix the Project Memory
   procedure_mismatch    the graph Procedure differs from what the Run froze, at the listed path
   call_unsupported      the Run calls another Procedure; graph has no !call
   run_id_conflict       the target already holds targetRunId, and it was not exported from this legacy

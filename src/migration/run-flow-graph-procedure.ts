@@ -178,19 +178,23 @@ async function chooseProcedure(source: LegacyRunSource, input: ProcedureInput, f
 }
 
 /** Freeze the Procedure and everything it references, exactly as a graph start would. */
-async function freezeMemories(procedure: GraphProcedureMemory, lookup: Lookup): Promise<{ memories: SelectedProcedure["memories"]; missing: string[] }> {
+async function freezeMemories(procedure: GraphProcedureMemory, lookup: Lookup): Promise<{ memories: SelectedProcedure["memories"]; missing: string[]; unreadable: Array<{ reference: string; message: string }> }> {
   const memoryRef = `procedures/${procedure.names[0]}`;
   const memories: SelectedProcedure["memories"] = {};
   const missing: string[] = [];
+  // A read failure is not a missing Memory: it is reported as it is, never as a changed definition.
+  const unreadable: Array<{ reference: string; message: string }> = [];
   const freeze = async (reference: string, entity?: MemoryEntity): Promise<void> => {
-    if (memories[reference] || missing.includes(reference)) return;
-    const value = entity ?? await lookup(reference).catch(() => undefined);
+    if (memories[reference] || missing.includes(reference) || unreadable.some(item => item.reference === reference)) return;
+    let value: MemoryEntity | undefined;
+    try { value = entity ?? await lookup(reference); }
+    catch (error) { unreadable.push({ reference, message: (error as Error)?.message ?? String(error) }); return; }
     if (!value) { missing.push(reference); return; }
     memories[reference] = { memoryRef: reference, payload: { contentType: "application/yaml", content: serializeMemoryYaml(value) } };
     for (const target of collectMemoryReferenceTargets(value)) await freeze(target);
   };
   await freeze(memoryRef, procedure as MemoryEntity);
-  return { memories, missing };
+  return { memories, missing, unreadable };
 }
 
 // ---------------------------------------------------------------------------
@@ -267,14 +271,16 @@ export async function selectGraphProcedure(source: LegacyRunSource, input: Proce
   const procedure = chosen.procedure;
   const lookup: Lookup = frozen ? frozen.lookup : async reference => {
     const kind = reference.split("/", 1)[0];
-    return kind === "statements" || kind === "schemas" || kind === "procedures" ? input.project?.read(reference, kind).catch(() => undefined) : undefined;
+    return kind === "statements" || kind === "schemas" || kind === "procedures" ? input.project?.read(reference, kind) : undefined;
   };
   const issues: ProcedureIssue[] = [];
   const mismatch = (path: string, detail: string) => issues.push({ code: "procedure_mismatch", path, detail });
   if (procedure.names[0] !== run.procedureName) mismatch("$.names", `The graph Procedure is ${procedure.names[0]}, the Run executed ${run.procedureName}`);
 
   const memoryRef = `procedures/${procedure.names[0]}`;
-  const { memories, missing } = await freezeMemories(procedure, lookup);
+  const { memories, missing, unreadable } = await freezeMemories(procedure, lookup);
+  if (unreadable.length) return { ok: false, issues: unreadable.map(({ reference, message }) => ({ code: "procedure_unavailable", path: reference,
+    detail: `Referenced ${reference} cannot be read: ${message}; fix the Project Memory (memsphere validate) and rerun` })) };
   for (const reference of missing) mismatch(reference, `Referenced ${reference} is not in ${frozen ? "the Memory frozen with this Run" : "the current Project"}`);
   const statement = async (reference: string) => {
     const memory = memories[reference];

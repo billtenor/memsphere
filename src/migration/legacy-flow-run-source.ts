@@ -236,6 +236,22 @@ const issuePath = (id: string, path: (string | number)[]) => `${id}.json${path.l
  * Read and classify one legacy Run. Never writes. Worker exit is checked with the same rule as legacy
  * archiving: when it cannot be confirmed the Run counts as not finished.
  */
+/**
+ * Older v3 records identify a rule entry by `ruleId` ("local:<path>" or "<source>#<path>"); later ones by `rulePath` and
+ * an optional `source`, which graph uses. Rewritten wherever a rule tree is stored (Steps, every Schema node in plan,
+ * snapshots, events and Review submissions), the same way flow reads them; inline Artifact values are left untouched.
+ */
+function normalizeRuleEntries(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(normalizeRuleEntries);
+  if (!value || typeof value !== "object") return value;
+  const object = value as Record<string, unknown>, keys = Object.keys(object);
+  if (object.kind === "rule" && typeof object.text === "string" && typeof object.ruleId === "string" && keys.length === 3) {
+    const ruleId = object.ruleId, split = ruleId.indexOf("#");
+    return { kind: "rule", text: object.text, rulePath: split >= 0 ? ruleId.slice(split + 1) : ruleId.replace(/^local:/, ""), ...(split >= 0 ? { source: ruleId.slice(0, split) } : {}) };
+  }
+  return Object.fromEntries(keys.map(key => [key, key === "value" ? object[key] : normalizeRuleEntries(object[key])]));
+}
+
 export async function readLegacyRun(entry: LegacyRunEntry, options: { probe?: (pid: number) => void } = {}): Promise<LegacyReadResult> {
   if (entry.issues.length) return { ok: false, issues: entry.issues };
   let files: Map<string, Uint8Array>;
@@ -255,7 +271,7 @@ export async function readLegacyRun(entry: LegacyRunEntry, options: { probe?: (p
   if (version === 1 || version === 2 || version === undefined) return blocked([{ code: "legacy_run_contract", path: issuePath(entry.id, ["contractVersion"]),
     detail: `contractVersion ${version ?? "(none, version 1)"} predates the frozen Review and control plane data this conversion needs; the Run stays readable through flow` }]);
   if (record.status === "running") return blocked([{ code: "run_not_finished", path: issuePath(entry.id, ["status"]), detail: "Finish or abandon the Run with flow first" }]);
-  const parsed = v3Run.safeParse(raw);
+  const parsed = v3Run.safeParse(normalizeRuleEntries(raw));
   if (!parsed.success) return blocked(parsed.error.issues.slice(0, 5).map(issue => ({ code: "invalid_run_record" as const, path: issuePath(entry.id, issue.path), detail: issue.message })));
   const run = parsed.data;
   if (run.id !== entry.id) return blocked([{ code: "invalid_run_record", path: issuePath(entry.id, ["id"]), detail: `The record id ${run.id} differs from its location ${entry.id}` }]);
