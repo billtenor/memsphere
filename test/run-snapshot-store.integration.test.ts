@@ -12,7 +12,7 @@ import { createSnapshot } from "../src/snapshot/service.js";
 import { openResolvedGroup, resolveStoreSetGroup } from "../src/snapshot/stores.js";
 import { claimDigest } from "../src/snapshot/publish.js";
 import { exportRun, verifyRunExport } from "../src/context_control/run-export.js";
-import type { Run, Step } from "../src/context_control/types.js";
+import { textContent, type Run, type Step } from "../src/context_control/types.js";
 
 const PROJECT = "test-project";
 const artifact = { name: "Result", model: { definedBy: "json-schema/draft-07.json", definition: '{"type":"string"}' }, payload: { contentType: "application/json" } };
@@ -259,4 +259,14 @@ test("a Run whose body is kept outside the Store is not exported", async t => {
   await s.service.stores.external.create({}, `${s.runId}/external-ref`, { id: "external-ref", runId: s.runId, source: "user", capturedAt: "2026-11-30T00:00:00.000Z", contentRef: { storeId: "elsewhere", dataId: "x", sha256: "0".repeat(64) } });
   await assert.rejects(exportRun(s.service.stores, s.runId, join(dir, "pkg")), (e: { code?: string; message: string }) => e.code === "RUN_EXPORT_INVALID" && /contentRef/.test(e.message));
   assert.equal(await readdir(dir).then(names => names.length), 0, "nothing is written");
+});
+
+test("export and verification count one material per body entry, also when entries share a file", async t => {
+  const p = await project(t);
+  const run = await p.service.start("shared bodies");
+  for (const name of ["first", "second"]) await p.service.report(run.id, { name, content: textContent("same body") });
+  const dir = await mkdtemp(join(tmpdir(), "memsphere-run-export-shared-")); t.after(() => rm(dir, { recursive: true, force: true }));
+  const exported = await exportRun(p.service.stores, run.id, join(dir, "pkg"));
+  assert.equal((await readdir(join(dir, "pkg", "materials"))).length, 1, "fixture: both bodies share one file");
+  assert.deepEqual([exported.materialCount, (await verifyRunExport(join(dir, "pkg"))).materialCount], [2, 2]);
 });

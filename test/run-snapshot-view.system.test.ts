@@ -44,7 +44,7 @@ async function fixture(t: TestContext) {
     return { status: response.status, json: await response.json() as Record<string, any> };
   };
   const request = { from: { project: PROJECT }, to: { storeSet: "snap" }, sourceRunId: runId, at: [{ artifactId: target, stage: "reviewed" }], mode: "full", requestId: "view-1", tags: ["eval"] };
-  return { base, post, request, runId };
+  return { base, post, request, runId, service };
 }
 
 test("the View snapshot API shares the CLI request contract and returns the new Run's location", async t => {
@@ -93,4 +93,9 @@ test("any Run exports through the View with each material read from the Run's co
     assert.equal(createHash("sha256").update(bytes).digest("hex"), body.sha256);
   }
   assert.equal((await fetch(`${f.base}/api/projects/${PROJECT}/runs/run-missing/export`)).status, 404);
+  // A body kept outside the Store is refused here exactly as by run export.
+  await f.service.stores.external.create({}, `${f.runId}/external-ref`, { id: "external-ref", runId: f.runId, source: "user", capturedAt: "2026-11-30T00:00:00.000Z", contentRef: { storeId: "elsewhere", dataId: "x", sha256: "0".repeat(64) } });
+  const refused = await fetch(`${f.base}/api/projects/${PROJECT}/runs/${f.runId}/export`);
+  const body = await refused.json() as { code?: string; bodies?: unknown };
+  assert.deepEqual([refused.status, body.code, body.bodies], [400, "RUN_EXPORT_INVALID", undefined]);
 });

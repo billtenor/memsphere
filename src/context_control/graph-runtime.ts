@@ -848,14 +848,6 @@ export class GraphRuntime {
     const row = await this.step(run, stepId); const step = structuredClone(row.value); const action = this.action(run, step);
     if (action.artifact?.store && this.writeLock.getStore() !== runId)
       return this.withBusinessLock(runId, () => this.report(runId, stepId, input));
-    // A Run built by snapshot import has no business target yet: it is frozen on the
-    // first business write, exactly as run start freezes it, under the business lock.
-    if (action.artifact?.store && !own(run.businessTargets ?? {}, action.id)) {
-      const latest = await this.run(runId), value = structuredClone(latest.value);
-      (value.businessTargets ??= Object.create(null))[action.id] = await this.businessStores().freeze(action.artifact.store, resolvedArtifact(value, action.id, action.artifact));
-      await this.saveRun(latest, value);
-      return this.report(runId, stepId, input);
-    }
     if (!action.artifact || step.status !== "running") throw failure("STEP_NOT_RUNNING", `Step ${stepId} is ${step.status}; enter it before reporting`);
     if (step.frames?.length) throw Object.assign(failure("RECOVERY_REQUIRED", "A saved submission must be recovered before reporting again"), { details: { runId, stepId, artifactId: step.frames[0].submissionFrame.artifact.id, recoveryCommand: `memsphere run status --run ${runId}` } });
     if ([input.text, input.content, input.contentRef].filter(v => v !== undefined).length !== 1) throw failure("INVALID_ARGUMENT", "Provide exactly one Artifact body");
@@ -904,8 +896,11 @@ export class GraphRuntime {
     const dependencies = [...new Map([...Object.values(step.inputs ?? {}).flat(), ...extra].map(r => [`${r.kind}:${r.id}`, r])).values()];
     for (const ref of dependencies) if (ref.kind === "artifact") await this.contentValue(run, ref.id);
     const options = input.writeOptions === undefined ? undefined : parseArtifactWriteOptions(input.writeOptions);
-    const target = own(run.businessTargets ?? {}, action.id) ? run.businessTargets![action.id] : undefined;
-    if (action.artifact.store && !target) throw failure("INVALID_STATE", "Frozen business Store target missing");
+    // A Run built by snapshot import has no business target yet. It is resolved here exactly
+    // as run start freezes it, and saved only once this report is a valid business candidate.
+    const unfrozen = Boolean(action.artifact.store) && !own(run.businessTargets ?? {}, action.id);
+    const target = unfrozen ? await this.businessStores().freeze(action.artifact.store!, resolvedArtifact(run, action.id, action.artifact))
+      : own(run.businessTargets ?? {}, action.id) ? run.businessTargets![action.id] : undefined;
     if (!target && options !== undefined) throw failure("INVALID_ARGUMENT", "--write-options requires an Artifact business Store");
     let business: Artifact["business"];
     if (target) {
@@ -922,6 +917,13 @@ export class GraphRuntime {
       const valueJson = JSON.stringify(value);
       if (valueJson === undefined) throw failure("CONTENT_INVALID", "Business value cannot be encoded");
       business = { destination, sha256: checked.sha256, valueJson };
+      if (unfrozen) {
+        const latest = await this.run(runId), value = structuredClone(latest.value);
+        if (own(value.businessTargets ?? {}, action.id)) throw failure("REVISION_CONFLICT", "Business target was frozen concurrently; report again");
+        (value.businessTargets ??= Object.create(null))[action.id] = structuredClone(target);
+        await this.saveRun(latest, value);
+        (run.businessTargets ??= Object.create(null))[action.id] = structuredClone(target);
+      }
       body = { content: { model: structuredClone(action.artifact.model), payload: { contentType: checked.contentType, content: Buffer.from(checked.bytes).toString("utf8") } } };
     }
     const artifact: Artifact = { id: draft?.value.id ?? newId("artifact"), stepId, name: action.artifact.name, status: "submitted", tags: ["default"], dependencies, ...body, ...(business ? { business } : {}),

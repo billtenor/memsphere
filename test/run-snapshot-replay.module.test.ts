@@ -232,6 +232,25 @@ test("a rewind is carried only with both its ends; the replacement's actual inpu
   assert.deepEqual(b[0].inputs?.A, [{ kind: "artifact", id: newA }]);
 });
 
+test("a cut taken before a rewind keeps the state at that point: the later rewind is not carried", async t => {
+  const f = await source(t);
+  const { runId, oldA, oldStep } = await f.use(async g => {
+    let snap = await g.start({ name: "before rewind", procedure: procedure([action("A"), action("B", "A")]) });
+    const a1 = await produce(g, snap.run.id, pendingOf(snap.steps, "A")[0].id, "a-v1");
+    snap = (await produce(g, snap.run.id, pendingOf(a1.snapshot.steps, "B")[0].id, "b-v1")).snapshot;
+    const rewound = await g.rewind(snap.run.id, a1.step.id, "redo A");
+    await produce(g, snap.run.id, rewound.replacementStepId, "a-v2");
+    return { runId: snap.run.id, oldA: a1.artifact.id, oldStep: a1.step.id };
+  });
+  const src = await records(f.service, runId);
+  const { snap } = await snapshot(src, [{ artifactId: oldA, stage: "reviewed" }], "full");
+  assert.equal(snap.run.frames![0].graphFrame.rewinds?.length ?? 0, 0);
+  assert.deepEqual(doneOf(snap.steps, "A").map(s => s.id), [oldStep], "the cut's instance is the effective A; the replacement is not carried");
+  const b = pendingOf(snap.steps, "B");
+  assert.equal(b.length, 1);
+  assert.deepEqual(b[0].inputs?.A, [{ kind: "artifact", id: oldA }]);
+});
+
 test("a collect on the dependency path keeps its membership; a member trigger without a Step is carried too", async t => {
   const f = await source(t);
   const runId = await f.use(async g => {

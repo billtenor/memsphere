@@ -41,7 +41,10 @@ export async function readRunForExport(stores: Record<Entity, ValueStore>, runId
   return claim ? { ...records, externals: records.externals.filter(e => e.id !== claim) } : records;
 }
 
+/** The export manifest of every entry (CLI directory and View); an export always holds its records' bodies itself. */
 export function exportManifest(records: RunRecordSet) {
+  const external = [...records.artifacts, ...records.externals].find(r => r.contentRef);
+  if (external) throw failure("RUN_EXPORT_INVALID", `${"stepId" in external ? "Artifact" : "External"} ${external.id} keeps its body outside the Store (contentRef); Runs with such bodies cannot be exported`);
   return { format: RUN_EXPORT_FORMAT, formatVersion: 1, runId: records.run.id, digest: digestOf(records), records, bodies: bodyIndex(records) };
 }
 
@@ -55,9 +58,6 @@ const STAGED_MANIFEST = ".manifest.json.staged";
  */
 export async function exportRun(stores: Record<Entity, ValueStore>, runId: string, out: string) {
   const records = await readRunForExport(stores, runId);
-  // An export directory always holds its records' bodies itself.
-  const external = [...records.artifacts, ...records.externals].find(r => r.contentRef);
-  if (external) throw failure("RUN_EXPORT_INVALID", `${"stepId" in external ? "Artifact" : "External"} ${external.id} keeps its body outside the Store (contentRef); Runs with such bodies cannot be exported`);
   const manifest = exportManifest(records), materials = materialsOf(records);
   const target = resolve(out);
   await mkdir(dirname(target), { recursive: true });
@@ -77,7 +77,8 @@ export async function exportRun(stores: Record<Entity, ValueStore>, runId: strin
     else if (!created) throw Object.assign(failure("RUN_EXPORT_INVALID", `Export directory ${out} was created but could not be inspected; remove it and export again`), { cause: error });
     throw error;
   }
-  return { runId, out: target, digest: manifest.digest, materialCount: materials.length };
+  // Counted like verification: one per body entry, even when entries share a material file.
+  return { runId, out: target, digest: manifest.digest, materialCount: manifest.bodies.length };
 }
 
 /**

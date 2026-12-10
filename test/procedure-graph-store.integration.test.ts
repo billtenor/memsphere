@@ -575,6 +575,9 @@ test("a Run without a frozen business target (as a snapshot builds it) freezes i
   const { businessTargets, ...unfrozen } = row.value as { businessTargets?: unknown };
   assert.ok(businessTargets, "fixture: run start froze the target");
   await service.stores.run.update({}, runId, unfrozen);
+  // A report that is not a valid candidate leaves the target unfrozen.
+  await assert.rejects(service.withGraph(g => g.report(runId, id, { text: JSON.stringify({ title: "no name" }) })));
+  assert.equal(((await service.stores.run.get({}, runId))!.value as { businessTargets?: unknown }).businessTargets, undefined, "a failed report freezes nothing");
   const done = await service.withGraph(g => g.report(runId, id, { text: JSON.stringify({ name: "late" }) }));
   assert.equal(done.step.status, "done");
   assert.deepEqual(((await service.stores.run.get({}, runId))!.value as { businessTargets?: unknown }).businessTargets, businessTargets, "the same target run start would freeze");
