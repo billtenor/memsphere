@@ -25,14 +25,16 @@ export function resolveSessionModelOption(
   const candidates = flattenModelChoices(option);
   const byValue = candidates.find(candidate => candidate.value === model);
   if (byValue) return byValue;
-  const byLabel = candidates.filter(candidate => candidate.label === model);
-  if (byLabel.length === 1) return byLabel[0]!;
+  // A display name outranks a route-qualified label, so a model whose own name
+  // contains "/" is never mistaken for another route's model.
   const byName = candidates.filter(candidate => candidate.name === model);
   if (byName.length === 1) return byName[0]!;
   const available = candidates.map(candidate => candidate.label).join(", ") || "none";
   if (byName.length > 1) {
     throw modelInvalid(`model "${model}" is offered by several routes; use <route>/<model>. Available: ${available}`);
   }
+  const byLabel = candidates.filter(candidate => candidate.label === model);
+  if (byLabel.length === 1) return byLabel[0]!;
   throw modelInvalid(`model "${model}" is not offered by the Provider. Available: ${available}`);
 }
 

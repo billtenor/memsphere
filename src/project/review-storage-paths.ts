@@ -1,26 +1,23 @@
-import { getBusinessBinding } from "./business-stores.js";
+import { getBusinessBindingsFromSnapshot } from "./business-stores.js";
 import { canonicalPath } from "./model-storage-paths.js";
 import { projectPaths } from "./paths.js";
 import { CONTEXT_CONTROL_STORE_IDS } from "./store-sets/definitions.js";
 
 /**
- * Local directories a Reviewer's Session launcher writes formal comments and
- * votes to: the runs root, the Project `.runtime` lock directory and the
- * directories of the bound local context_control Stores, taken through the
- * same validated binding entry that opening those Stores uses (remote Stores
- * have no local directory). Physical paths; nothing is created.
+ * Local directories that hold the Project's review storage: the runs root,
+ * the Project `.runtime` lock directory and the directories of the bound local
+ * context_control Stores. They cover every Run, Step, Artifact, External and
+ * Review record of the Project, not only the current assignment's; a
+ * sandboxing Provider uses them as its extra writable roots so the Reviewer's
+ * Session launcher can record formal comments and votes, while assignment and
+ * Attempt checks stay in the launcher's Review commands. Store locations come
+ * from one validated binding snapshot, the same checks that opening those
+ * Stores applies; remote Stores have no local directory. Physical paths;
+ * nothing is created.
  */
 export async function resolveReviewStorageDirectories(project: { scopeRoot: string; runsRoot: string }): Promise<string[]> {
-  const storeDirectories: string[] = [];
-  for (const id of CONTEXT_CONTROL_STORE_IDS) {
-    try {
-      const { location } = await getBusinessBinding(project.scopeRoot, id);
-      if (location.kind === "filesystem") storeDirectories.push(location.directory);
-    } catch (error) {
-      // A Project whose runs are not kept in context_control Stores has none.
-      if ((error as { code?: string }).code !== "STORE_NOT_FOUND") throw error;
-    }
-  }
+  const bindings = await getBusinessBindingsFromSnapshot(project.scopeRoot, CONTEXT_CONTROL_STORE_IDS);
+  const storeDirectories = bindings.flatMap(({ location }) => location.kind === "filesystem" ? [location.directory] : []);
   const roots = await Promise.all([project.runsRoot, projectPaths(project.scopeRoot).runtimeRoot, ...storeDirectories].map(canonicalPath));
   return [...new Set(roots)];
 }

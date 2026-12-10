@@ -37,15 +37,20 @@ const app = acp
     return process.env.FAKE_MODEL_SET ? { sessionId, configOptions: fakeModelOptions(fakeModelValue("flash")) } : { sessionId };
   })
   .onRequest(acp.methods.agent.session.setConfigOption, async ({ params, signal }) => {
-    await recordModelEvent(`set ${params.configId}=${params.value}`);
     const behavior = process.env.FAKE_MODEL_SET;
+    // Watch for cancellation before the request becomes observable in the log.
+    const cancelled = new Promise(resolve => {
+      if (signal.aborted) resolve(undefined);
+      else signal.addEventListener("abort", resolve, { once: true });
+    });
+    await recordModelEvent(`set ${params.configId}=${params.value}`);
     if (behavior === "reject") throw acp.RequestError.invalidParams({ value: params.value }, "unknown model option");
     if (behavior === "internal") throw new Error("synthetic config store failure");
     if (behavior === "hang") {
       // Outlive the termination grace period and answer the cancellation with
       // a result, so the client must not treat a late answer as startup success.
       process.on("SIGTERM", () => undefined);
-      await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+      await cancelled;
       await recordModelEvent("cancelled");
     }
     return { configOptions: fakeModelOptions(behavior === "ignore" ? fakeModelValue("flash") : params.value) };

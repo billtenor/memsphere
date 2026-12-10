@@ -220,6 +220,13 @@ test("Session model resolution matches an option value, a unique model name, or 
   assert.equal(resolveSessionModelOption(modelOptions, "deepseek-official/deepseek-v4-flash").value, "[\"deepseek-official\",\"deepseek-v4-flash\"]");
   const flat = [{ id: "model", name: "Model", type: "select" as const, currentValue: "a", options: [{ value: "a", name: "model-a" }] }];
   assert.equal(resolveSessionModelOption(flat, "model-a").value, "a");
+  // A display name that looks like "<route>/<model>" outranks that route's label.
+  const colliding = [{ id: "model", name: "Model", type: "select" as const, currentValue: "x", options: [
+    { group: "lab", name: "Lab", options: [{ value: "own", name: "volc-coding/deepseek-v4-pro" }] },
+    { group: "volc-coding", name: "Ark", options: [{ value: "routed", name: "deepseek-v4-pro" }] }
+  ] }];
+  assert.equal(resolveSessionModelOption(colliding, "volc-coding/deepseek-v4-pro").value, "own");
+  assert.equal(resolveSessionModelOption(colliding, "deepseek-v4-pro").value, "routed");
 });
 
 test("Session model resolution rejects missing options, unknown models, and names shared by several routes", () => {
