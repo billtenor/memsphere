@@ -340,6 +340,8 @@ Managed 系统升级使用专用 ChangeSet，校验后发布，无差异不创�
 
 flow Procedure 转 graph 用 `memsphere migrate procedure-flow-graph <input> --out <file>`，转换结果、提示项与阻塞问题的处理见 `memsphere migrate procedure-flow-graph --help`。
 
+flow Run 转 graph 用 `memsphere migrate run-flow-graph --check|--write`，详见 `--help`。
+
 ### 修复历史 Run 的 Memory 清单
 
 旧 Run 因缺 Memory manifest 无法读取/归档时，按诊断先检查 `scripts/backfill-run-memory-manifest.mjs --run-file <json>`，明确需要修复的记录才加 `--write`，不批量改历史。已有 Worker 未确认退出或归档失败时，先处理诊断再重试。
