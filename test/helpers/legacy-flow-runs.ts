@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
@@ -90,6 +91,25 @@ export async function legacyProject(t: TestContext, options: { projectRoot?: str
   const graph = await contextModuleFixture(t);
   return { root, memoryRoot, runsRoot, archiveRoot, write, project, start, report, vote, delegatedVote, runnerVote, abandon, graph,
     target: { open: async () => graph.stores, fingerprint: async () => "store-set" } };
+}
+
+/**
+ * Digest of every path and file content under a folder (missing folder: empty), to prove a tree was not written.
+ * Top-level entries named in `skip` (such as the CLI's `.runtime` folder) are left out.
+ */
+export async function treeDigest(root: string, skip: string[] = []): Promise<string> {
+  const hash = createHash("sha256");
+  const visit = async (directory: string, prefix: string) => {
+    const names = await readdir(directory).catch(() => [] as string[]);
+    for (const name of names.sort()) {
+      if (!prefix && skip.includes(name)) continue;
+      const path = join(directory, name), relative = `${prefix}${name}`;
+      if ((await lstat(path)).isDirectory()) { hash.update(`d:${relative}\n`); await visit(path, `${relative}/`); }
+      else hash.update(`f:${relative}:${createHash("sha256").update(await readFile(path)).digest("hex")}\n`);
+    }
+  };
+  await visit(root, "");
+  return hash.digest("hex");
 }
 
 export function reviewFor(procedure: string, steps: string[], slots: Record<string, string[]>): RunReviewConfiguration {

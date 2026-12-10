@@ -3,10 +3,8 @@ import test from "node:test";
 import { fingerprintFiles, flowBoolean, type LegacyRunSource, type LegacyStep } from "../src/migration/legacy-flow-run-source.js";
 import { adaptFrozenTree, firstDifference } from "../src/migration/run-flow-graph-procedure.js";
 import { convertArtifactContent } from "../src/migration/run-flow-graph-history.js";
-import { exitCode, summarize, type MigrationResult } from "../src/migration/run-flow-graph.js";
+import { exitCode, migratedRunId, summarize, type MigrationResult } from "../src/migration/run-flow-graph.js";
 import { migrateRunFlowGraphCommand, runFlowGraphReceipt } from "../src/commands/migrate-run-flow-graph.js";
-import { publicCommandError } from "../src/commands/cli-errors.js";
-import { acceptsPublicError } from "../src/prompts/contracts/errors.js";
 import { migrateContracts } from "../src/prompts/contracts/migrate.js";
 import { z } from "zod";
 
@@ -83,49 +81,57 @@ const outcome = (runId: string, status: MigrationResult["runs"][number]["status"
   ({ runId, status, issues: [], notices: [], ...extra });
 
 test("the summary counts each status of its mode and the exit code is non-zero while anything is blocked or failed", () => {
-  const check: MigrationResult = { mode: "check", runs: [outcome("a", "ready"), outcome("b", "resumable"), outcome("c", "ready")] };
-  assert.deepEqual(summarize(check), { ready: 2, resumable: 1, blocked: 0, failed: 0 });
+  const check: MigrationResult = { mode: "check", runs: [outcome("a", "ready"), outcome("b", "converted", { reused: true }), outcome("c", "ready")] };
+  assert.deepEqual(summarize(check), { ready: 2, converted: 1, blocked: 0, failed: 0 });
   assert.equal(exitCode(check), 0);
-  const write: MigrationResult = { mode: "write", runs: [outcome("a", "converted"), outcome("b", "resumed"), outcome("c", "blocked")] };
-  assert.deepEqual(summarize(write), { converted: 1, resumed: 1, blocked: 1, failed: 0 });
+  const write: MigrationResult = { mode: "write", runs: [outcome("a", "converted"), outcome("b", "converted", { reused: true }), outcome("c", "blocked")] };
+  assert.deepEqual(summarize(write), { converted: 2, blocked: 1, failed: 0 });
   assert.equal(exitCode(write), 1);
   assert.equal(exitCode({ mode: "write", runs: [outcome("a", "failed")] }), 1);
   assert.equal(exitCode({ mode: "write", runs: [] }), 0);
 });
 
-test("the receipt matches its public contract and points each failure at a retry, or at --check when the write result is unknown", () => {
-  const contract = z.object(migrateContracts["migrate run-flow-graph"][0].fields).strict();
-  const write = runFlowGraphReceipt({ mode: "write", manifest: "m/manifest.jsonl", runs: [
-    outcome("a", "converted", { backup: "m/backup/a", notices: [{ code: "agent_attempts_not_kept", message: "m", paths: ["step_1"] }] }),
-    outcome("b", "failed", { archived: true, stage: "publish", issues: [{ code: "write_failed", detail: "lost" }], effects: { graphPublished: "unknown", sourceLocation: "original" } }),
-    outcome("c", "failed", { stage: "move", issues: [{ code: "write_failed", detail: "busy" }], effects: { graphPublished: true, sourceLocation: "original" } }),
-    outcome("d", "blocked", { issues: [{ code: "procedure_mismatch", path: "flow[1] -> step_1", detail: "x" }] })
-  ] }, "demo");
-  contract.parse(write);
-  const runs = write.runs as Array<{ runId: string; nextAction?: { args: string[] } }>;
-  assert.deepEqual(runs.map(run => run.nextAction?.args), [undefined,
-    ["--project", "demo", "migrate", "run-flow-graph", "--check", "--run", "b"],
-    ["--project", "demo", "migrate", "run-flow-graph", "--write", "--run", "c"], undefined]);
-  assert.deepEqual(write.nextAction?.args, ["--project", "demo", "migrate", "run-flow-graph", "--check"]);
-  assert.deepEqual(write.summary, { converted: 1, resumed: 0, blocked: 1, failed: 2 });
+test("the target Run id is derived from the source Project and the legacy Run id only", () => {
+  const id = migratedRunId("source", "run-1");
+  assert.match(id, /^run-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  assert.equal(migratedRunId("source", "run-1"), id);
+  assert.notEqual(migratedRunId("other", "run-1"), id);
+  assert.notEqual(migratedRunId("source", "run-2"), id);
+});
 
-  const check = runFlowGraphReceipt({ mode: "check", runs: [outcome("a", "ready"), outcome("d", "blocked")] });
+test("the receipt matches its public contract, names the target and points each failure at a retry, or at --check when the write result is unknown", () => {
+  const contract = z.object(migrateContracts["migrate run-flow-graph"][0].fields).strict();
+  const target = { project: "archive", storeSet: "legacy" };
+  const write = runFlowGraphReceipt({ mode: "write", runs: [
+    outcome("a", "converted", { targetRunId: "run-new-a", notices: [{ code: "agent_attempts_not_kept", message: "m", paths: ["step_1"] }] }),
+    outcome("b", "failed", { targetRunId: "run-new-b", archived: true, stage: "publish", issues: [{ code: "write_failed", detail: "lost" }], effects: { graphPublished: "unknown" } }),
+    outcome("c", "failed", { stage: "publish", issues: [{ code: "write_failed", detail: "busy" }], effects: { graphPublished: false } }),
+    outcome("d", "blocked", { issues: [{ code: "procedure_mismatch", path: "flow[1] -> step_1", detail: "x" }] }),
+    outcome("e", "converted", { targetRunId: "run-new-e", reused: true })
+  ] }, target, "demo", true);
+  contract.parse(write);
+  assert.deepEqual(write.target, target);
+  const runs = write.runs as Array<{ runId: string; targetRunId?: string; reused?: boolean; graphPublished?: unknown; nextAction?: { args: string[] } }>;
+  const scope = ["--project", "demo", "migrate", "run-flow-graph"], to = ["--to-project", "archive", "--to-store-set", "legacy"];
+  assert.deepEqual(runs.map(run => run.nextAction?.args), [undefined, [...scope, "--check", ...to, "--run", "b"], [...scope, "--write", ...to, "--run", "c"], undefined, undefined]);
+  assert.deepEqual(runs.map(run => [run.targetRunId, run.reused, run.graphPublished]),
+    [["run-new-a", undefined, undefined], ["run-new-b", undefined, "unknown"], [undefined, undefined, false], [undefined, undefined, undefined], ["run-new-e", true, undefined]]);
+  assert.deepEqual(write.nextAction?.args, [...scope, "--check", ...to]);
+  assert.deepEqual(write.summary, { converted: 2, blocked: 1, failed: 2 });
+
+  const check = runFlowGraphReceipt({ mode: "check", runs: [outcome("a", "ready"), outcome("d", "blocked")] }, { project: "archive", storeSet: "default" });
   contract.parse(check);
-  assert.deepEqual(check.nextAction?.args, ["migrate", "run-flow-graph", "--write"]);
-  assert.equal(runFlowGraphReceipt({ mode: "check", runs: [outcome("d", "blocked")] }).nextAction, undefined);
+  assert.deepEqual(check.nextAction?.args, ["migrate", "run-flow-graph", "--write", "--to-project", "archive"]);
+  assert.equal(runFlowGraphReceipt({ mode: "check", runs: [outcome("d", "blocked")] }, target).nextAction, undefined);
 });
 
 test("argument rules are checked before the Project is read", async () => {
   const code = (error: unknown) => (error as { code?: string }).code;
-  for (const options of [{}, { check: true, write: true }]) await assert.rejects(migrateRunFlowGraphCommand(options), (error: unknown) => code(error) === "INVALID_ARGUMENT");
-  await assert.rejects(migrateRunFlowGraphCommand({ check: true, procedure: "p.yaml" }), (error: unknown) => code(error) === "INVALID_ARGUMENT");
-  await assert.rejects(migrateRunFlowGraphCommand({ check: true, procedure: "p.yaml", run: ["a", "b"] }), (error: unknown) => code(error) === "INVALID_ARGUMENT");
-  await assert.rejects(migrateRunFlowGraphCommand({ check: true, procedure: "/nonexistent/memsphere/p.yaml", run: ["a"] }), (error: unknown) => code(error) === "INPUT_UNREADABLE");
-});
-
-test("a held migration lock is a public error that names only the lock file", () => {
-  const error = Object.assign(new Error("locked"), { code: "MIGRATION_LOCKED", details: { path: "/p/migrations/run-flow-graph.lock", holder: { pid: 1 } } });
-  const publicError = publicCommandError(error);
-  assert.deepEqual(publicError, { code: "MIGRATION_LOCKED", details: { path: "/p/migrations/run-flow-graph.lock" } });
-  assert.ok(acceptsPublicError(publicError));
+  const path = (error: unknown) => (error as { issues?: Array<{ path: string[] }> }).issues?.[0]?.path[0];
+  for (const options of [{ toProject: "q" }, { check: true, write: true, toProject: "q" }]) await assert.rejects(migrateRunFlowGraphCommand(options), (error: unknown) => code(error) === "INVALID_ARGUMENT");
+  await assert.rejects(migrateRunFlowGraphCommand({ check: true }), (error: unknown) => code(error) === "INVALID_ARGUMENT" && path(error) === "--to-project");
+  await assert.rejects(migrateRunFlowGraphCommand({ check: true, toProject: " " }), (error: unknown) => code(error) === "INVALID_ARGUMENT" && path(error) === "--to-project");
+  await assert.rejects(migrateRunFlowGraphCommand({ check: true, toProject: "q", procedure: "p.yaml" }), (error: unknown) => code(error) === "INVALID_ARGUMENT");
+  await assert.rejects(migrateRunFlowGraphCommand({ check: true, toProject: "q", procedure: "p.yaml", run: ["a", "b"] }), (error: unknown) => code(error) === "INVALID_ARGUMENT");
+  await assert.rejects(migrateRunFlowGraphCommand({ check: true, toProject: "q", procedure: "/nonexistent/memsphere/p.yaml", run: ["a"] }), (error: unknown) => code(error) === "INPUT_UNREADABLE");
 });

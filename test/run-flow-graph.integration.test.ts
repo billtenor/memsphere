@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { access, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { legacyProject, reviewFor } from "./helpers/legacy-flow-runs.js";
-import { migrateRunFlowGraph, type MigrationEnv, type MigrationOptions } from "../src/migration/run-flow-graph.js";
+import { legacyProject, reviewFor, treeDigest } from "./helpers/legacy-flow-runs.js";
+import { migratedRunId, migrateRunFlowGraph, type MigrationEnv, type MigrationOptions } from "../src/migration/run-flow-graph.js";
 import { projectGraphRound } from "../src/context_control/graph-review.js";
 import { readRun } from "../src/run/store.js";
 import type { Snapshot } from "../src/context_control/types.js";
@@ -15,10 +15,12 @@ import type { Snapshot } from "../src/context_control/types.js";
 
 const exists = (path: string) => access(path).then(() => true, () => false);
 type Project = Awaited<ReturnType<typeof legacyProject>>;
-const env = (p: Project, extra: Partial<MigrationEnv> = {}): MigrationEnv => ({ projectRoot: p.root, runsRoot: p.runsRoot, archiveRoot: p.archiveRoot, target: p.target,
-  procedure: { project: p.project }, now: () => new Date("2026-12-10T08:00:00.000Z"), probe: () => { throw Object.assign(new Error("gone"), { code: "ESRCH" }); }, ...extra });
+const SOURCE = "source-project";
+const env = (p: Project, extra: Partial<MigrationEnv> = {}): MigrationEnv => ({ sourceProject: SOURCE, runsRoot: p.runsRoot, archiveRoot: p.archiveRoot, target: p.target,
+  procedure: { project: p.project }, probe: () => { throw Object.assign(new Error("gone"), { code: "ESRCH" }); }, ...extra });
 const migrate = (p: Project, options: MigrationOptions, extra: Partial<MigrationEnv> = {}) => migrateRunFlowGraph(env(p, extra), options);
-const snapshot = (p: Project, runId: string): Promise<Snapshot> => p.graph.service.withGraph(g => g.snapshot(runId));
+/** The converted graph Run of a legacy Run, read from the target. */
+const snapshot = (p: Project, legacyRunId: string): Promise<Snapshot> => p.graph.service.withGraph(g => g.snapshot(migratedRunId(SOURCE, legacyRunId)));
 const content = (s: Snapshot, id: string) => s.artifacts.find(a => a.id === id)!.content!.payload.content;
 /** Accepted Steps in completion order as [Action id, accepted content]. */
 const executed = (s: Snapshot) => s.steps.filter(step => step.status === "done").sort((a, b) => a.completionSequence! - b.completionSequence!)
@@ -59,18 +61,17 @@ test("sequence, if/elseif/else, a loop run several times and an if without else 
   const legacy = await readRun(p.runsRoot, run.id);
   assert.equal(legacy.status, "done");
 
+  const source = await treeDigest(p.root);
+  const targetRunId = migratedRunId(SOURCE, run.id);
+  assert.match(targetRunId, /^run-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  assert.notEqual(targetRunId, run.id);
   const check = await migrate(p, { mode: "check" });
-  assert.deepEqual(check.runs.map(r => [r.runId, r.status, r.issues]), [[run.id, "ready", []]]);
-  assert.ok(await exists(join(p.runsRoot, run.id)), "check never moves anything");
+  assert.deepEqual(check.runs.map(r => [r.runId, r.status, r.targetRunId, r.issues]), [[run.id, "ready", targetRunId, []]]);
+  assert.deepEqual(await p.graph.service.listRuns(), [], "check creates nothing in the target");
 
   const write = await migrate(p, { mode: "write" });
-  assert.deepEqual(write.runs.map(r => [r.runId, r.status, r.issues]), [[run.id, "converted", []]]);
-  const backup = write.runs[0].backup!;
-  assert.equal(backup, join(p.root, "migrations", "run-flow-graph", "20261210T080000Z", "backup", run.id));
-  assert.ok(await exists(join(backup, `${run.id}.json`)));
-  assert.equal(await exists(join(p.runsRoot, run.id)), false);
-  const manifest = (await readFile(write.manifest!, "utf8")).trim().split("\n").map(line => JSON.parse(line));
-  assert.deepEqual(manifest.map(m => [m.runId, m.status]), [[run.id, "converted"]]);
+  assert.deepEqual(write.runs.map(r => [r.runId, r.status, r.targetRunId, r.reused, r.issues]), [[run.id, "converted", targetRunId, undefined, []]]);
+  assert.equal(await treeDigest(p.root), source, "the legacy Run stays exactly as it was");
 
   const s = await snapshot(p, run.id);
   assert.deepEqual(executed(s), [
@@ -78,7 +79,7 @@ test("sequence, if/elseif/else, a loop run several times and an if without else 
     ["step_3", "true"], ["step_3_do_1", "w1"], ["step_3", "true"], ["step_3_do_1", "w2"], ["step_3", "false"],
     ["step_4", "false"], ["step_5", "r"]
   ]);
-  assert.deepEqual([s.run.id, s.run.name, s.run.status, s.run.language, s.run.createdAt, s.run.endedAt], [run.id, "paths run", "done", "en", legacy.createdAt, legacy.updatedAt]);
+  assert.deepEqual([s.run.id, s.run.name, s.run.status, s.run.language, s.run.createdAt, s.run.endedAt], [targetRunId, "paths run", "done", "en", legacy.createdAt, legacy.updatedAt]);
   assert.deepEqual(s.steps.filter(step => step.status !== "done"), []);
   // Every Step's times come from the flow record: created when its predecessor was accepted, ended at its own acceptance.
   const first = s.steps.find(step => step.source!.actionId === "step_1")!;
@@ -87,8 +88,10 @@ test("sequence, if/elseif/else, a loop run several times and an if without else 
   const result = s.steps.find(step => step.source!.actionId === "step_5")!;
   assert.deepEqual(s.outputArtifactIds, [(result.artifact as { id: string }).id]);
 
-  // Running again is safe: the converted Run is no longer a legacy Run.
-  assert.deepEqual((await migrate(p, { mode: "write" })).runs, []);
+  // Running again finds the same export and writes nothing.
+  for (const mode of ["check", "write"] as const)
+    assert.deepEqual((await migrate(p, { mode })).runs.map(r => [r.status, r.targetRunId, r.reused]), [["converted", targetRunId, true]], mode);
+  assert.equal(await treeDigest(p.root), source);
 });
 
 test("a reviewed step keeps every Round, the rejected submission, comments, votes and the Runner's delegated vote", async t => {
@@ -193,8 +196,7 @@ test("an archived Run stays archived with its terminal status; an unnamed Run is
   assert.deepEqual(write.runs.map(r => [r.status, r.archived, r.issues]), [["converted", true, []]]);
   const s = await snapshot(p, run.id);
   assert.deepEqual([s.run.status, s.run.archived, s.run.name, s.run.language], ["done", true, run.id, "zh-CN"]);
-  assert.equal(await exists(join(p.archiveRoot, "runs", run.id)), false);
-  assert.ok(await exists(join(write.runs[0].backup!, ".archive.json")));
+  assert.ok(await exists(join(p.archiveRoot, "runs", run.id, ".archive.json")), "the legacy Run stays archived where it was");
 });
 
 test("legacy, running and inconsistent records are blocked with their problem codes and left in place", async t => {
@@ -350,6 +352,13 @@ test("without a frozen snapshot the current graph Procedure must match; --proced
   const other = await simpleRun(t);
   await rm(join(other.p.memoryRoot, "procedures", "simple.yaml"));
   assert.deepEqual(issues(await migrate(other.p, { mode: "check" })), [["procedure_unavailable", "procedures/simple"]]);
+  assert.match((await migrate(other.p, { mode: "check" })).runs[0].issues[0].detail!, /No graph Procedure simple was found/);
+
+  // An unreadable Project Memory is reported as such, not as a Procedure that still needs converting.
+  const unreadable = { read: async () => { throw new Error("standard memory store could not be loaded"); } };
+  const blocked = await migrate(other.p, { mode: "check" }, { procedure: { project: unreadable } });
+  assert.deepEqual(issues(blocked), [["procedure_unavailable", "procedures/simple"]]);
+  assert.match(blocked.runs[0].issues[0].detail!, /cannot be read: standard memory store could not be loaded/);
 });
 
 test("a Run whose frozen Procedure calls another Procedure is blocked as call_unsupported", async t => {

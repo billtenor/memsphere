@@ -48,7 +48,7 @@ const invalid = (path: string, detail: string) => new HistoryError({ code: "inva
 
 export const NOTICE_MESSAGES: Record<string, string> = {
   schema_writing_not_kept: "Only the final assembled and accepted Schema Artifact is kept; field-by-field writing, Repeat counts and skips are not.",
-  agent_attempts_not_kept: "Agent Reviewer execution attempts and activity logs are not converted; the activity logs stay in the backup.",
+  agent_attempts_not_kept: "Agent Reviewer execution attempts and activity logs are not converted; the activity logs stay in the legacy Run.",
   binding_history_not_kept: "The history of Review Slot binding changes is not kept; each Round keeps the bindings it was reviewed with.",
   abandonment_initiator_not_kept: "graph records only the source and reason of an abandonment; who abandoned the Run is not kept.",
   direct_dependencies_only: "A flow step could read every earlier material; a converted Artifact records only the Artifacts of the dependency that triggered its Step.",
@@ -86,18 +86,19 @@ function actionContract(selected: SelectedProcedure, action: GraphAction): Actio
   return { spec, contentType: spec.payload.contentType, model };
 }
 
-export async function rebuildHistory(source: LegacyRunSource, selected: SelectedProcedure): Promise<HistoryResult> {
-  try { return { ok: true, history: await rebuild(source, selected) }; }
+/** `runId` is the graph Run id the history is rebuilt under; source paths in issues keep the legacy Run id. */
+export async function rebuildHistory(source: LegacyRunSource, selected: SelectedProcedure, runId: string): Promise<HistoryResult> {
+  try { return { ok: true, history: await rebuild(source, selected, runId) }; }
   catch (error) {
     if (error instanceof HistoryError) return { ok: false, issues: [error.issue] };
     throw error;
   }
 }
 
-async function rebuild(source: LegacyRunSource, selected: SelectedProcedure): Promise<RunHistory> {
-  const run = source.run, runId = run.id, fp = source.fingerprint;
+async function rebuild(source: LegacyRunSource, selected: SelectedProcedure, runId: string): Promise<RunHistory> {
+  const run = source.run, fp = source.fingerprint;
   const ident = (kind: string, ...parts: unknown[]) => `${kind}-${sha(JSON.stringify([fp, kind, ...parts])).slice(0, 32)}`;
-  const at = (...path: (string | number)[]) => `${runId}.json:${path.map(p => typeof p === "number" ? `[${p}]` : `.${p}`).join("").replace(/^\./, "")}`;
+  const at = (...path: (string | number)[]) => `${run.id}.json:${path.map(p => typeof p === "number" ? `[${p}]` : `.${p}`).join("").replace(/^\./, "")}`;
   const procedureName = selected.procedure.names[0];
   const actions = new Map(selected.procedure.actions.map(action => [action.id, action]));
   const notices = new Map<string, string[]>();

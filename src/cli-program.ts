@@ -714,62 +714,62 @@ Notices to review before using a ready file (each carries its own handling):
 
 registerResultAction(addCliOutput(migrate
   .command("run-flow-graph")
-  .description("Convert the Project's finished legacy flow Runs (done, abandoned, archived) into graph Runs with the same id, "
-    + "keeping their path, Artifacts, review history and terminal state, then move each converted legacy Run into a backup. "
-    + "--check writes nothing; --write converts every ready Run, finishes interrupted ones and leaves blocked ones untouched. "
-    + "Exits non-zero while any Run is blocked or failed.")
+  .description("Export the current Project's finished legacy flow Runs (done, abandoned, archived) as graph Runs into a StoreSet "
+    + "of another Project, keeping their path, Artifacts, review history and terminal state. The legacy Runs stay as they are; "
+    + "nothing in the current Project is written. --check writes nothing anywhere; --write exports every ready Run and leaves "
+    + "blocked ones out. Exits non-zero while any Run is blocked or failed.")
   .option("--check", "list what --write would do; never writes or creates anything")
-  .option("--write", "convert, publish and back up; one Run at a time, each all-or-nothing")
+  .option("--write", "convert and publish into the target; one Run at a time, each all-or-nothing")
+  .option("--to-project <project>", "target Project (required); must not be the current Project")
+  .option("--to-store-set <id>", "target StoreSet; default: that Project's active context_control StoreSet")
   .option("--run <id>", "only this legacy Run; repeatable", (value: string, previous: string[] = []) => [...previous, value])
   .option("--procedure <file>", "graph Procedure YAML to convert against instead of the frozen or Project one; needs exactly one --run")
   // A transitional tool: its full guidance lives here rather than in the long-lived syntax rules and docs.
   .addHelpText("after", `
+Target:
+  The target StoreSet is resolved and opened as in run snapshot create. Each exported Run gets a new id
+  (targetRunId) derived from the current Project and the legacy Run id, so exporting the same legacy Run
+  again always lands on the same id. The new Run is readable with ordinary Run commands in the target
+  Project while the target StoreSet is its active one, e.g.
+    memsphere --project <target> run show --run <targetRunId>
+
 Which graph Procedure is used:
   1. --procedure <file>, when given (for example the output of migrate procedure-flow-graph for
      the version this Run used);
   2. the Run's frozen Memory, when it was started with one: its flow Procedure is converted on the fly;
-  3. the Project's current graph Procedure with the same name.
+  3. the current Project's graph Procedure with the same name.
   The graph Procedure must still describe every frozen step of the Run, executed or not: structure,
   instructions, actors, Artifacts, review slots, Store bindings, rules and Schemas. Any difference is
   procedure_mismatch; Statements and Schemas the Run froze are compared as they were frozen.
 
 Results per Run:
-  ready      (--check) can be converted
-  resumable  (--check) converted earlier but the move into the backup did not finish; --write finishes it
-  converted  (--write) published as a graph Run and moved into the backup
-  resumed    (--write) an earlier interrupted conversion was finished
+  ready      (--check) can be exported
+  converted  published in the target as targetRunId; "reused": the target already held this export of
+             the same legacy Run, unchanged, with the same Procedure, and nothing was written
   blocked    nothing was written; fix the listed problems and rerun
-  failed     the write stopped; "stage" and "effects" say how far it got; follow nextAction
+  failed     the write stopped; "stage" says where and "graphPublished" whether the Run record was
+             written (true, false, or "unknown"); follow nextAction
 
 Blocking problems:
   legacy_run_contract   a contract v1/v2 Run; it stays read-only and is not converted
   run_not_finished      the Run is running, or its Workers may still be running; finish it or retry later
   invalid_run_record    a damaged or missing file, two layouts of the same Run, or the same id under
                         runs/ and archives/runs/ (an archive or restore did not finish)
-  procedure_unavailable no graph Procedure was found; convert the version this Run used with
-                        migrate procedure-flow-graph and pass it with --procedure
+  procedure_unavailable no graph Procedure was found or the Project one cannot be read; convert the
+                        version this Run used with migrate procedure-flow-graph and pass it with --procedure
   procedure_mismatch    the graph Procedure differs from what the Run froze, at the listed path
   call_unsupported      the Run calls another Procedure; graph has no !call
-  run_id_conflict       a graph Run with this id exists and was not converted from this legacy Run
-                        as it is now (its files or archive state changed); both are kept
+  run_id_conflict       the target already holds targetRunId, and it was not exported from this legacy
+                        Run as it is now (its files or archive state changed, or another Procedure was
+                        used); the target is kept as it is
 
 Notices (history that graph does not keep): schema_writing_not_kept, agent_attempts_not_kept,
 binding_history_not_kept, abandonment_initiator_not_kept, direct_dependencies_only,
 comment_anchor_dropped. Each carries its message and paths.
 
-Backup and recovery:
-  Each converted legacy Run is moved to
-    <Project>/migrations/run-flow-graph/<timestamp>/backup/<runId>/
-  and every written or failed Run is appended to manifest.jsonl in the same folder. The manifest is a
-  record only. Nothing is overwritten: an existing backup path stops that Run.
-  A failure before the graph Run record is written leaves no visible graph Run; rerun --write.
-  graphPublished "unknown": the write result of the Run record is unknown; run --check first, it reads
-  the Stores again and reports the Run as resumable or ready.
-  Until an interrupted Run is resumed, run status may report the id twice (AMBIGUOUS_RUN).
-
-Do not archive or restore legacy Runs while a migration runs. Only one --write runs at a time per
-Project (MIGRATION_LOCKED); if the process holding <Project>/migrations/run-flow-graph.lock is gone,
-delete that file and run again.
+Recovery:
+  The Run record is written last, so a failure before it leaves no visible Run in the target; rerun
+  --write, which cleans up what the failed attempt left. graphPublished "unknown": run --check first.
 `)),
   (options: RunFlowGraphOptions) => migrateRunFlowGraphCommand(options));
 

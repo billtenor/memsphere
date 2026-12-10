@@ -3043,10 +3043,10 @@
     },
     "cli-migrate-run-flow-graph-1": {
       "mode": "\"check\"|\"write\"",
+      "target": "{project:string,storeSet:string}",
       "runCount": "int",
-      "summary": "{blocked:int,converted?:int,failed:int,ready?:int,resumable?:int,resumed?:int}",
-      "runs": "[{archived?:true,backup?:string,effects?:{graphPublished:\"unknown\"|boolean,sourceLocation:\"backup\"|\"original\"|\"partial\"},issues:[{code:string,detail?:string,path?:string}],nextAction?:Action,notices:[{code:string,message:string,paths:[string]}],runId:string,stage?:\"build\"|\"check\"|\"move\"|\"publish\",status:\"blocked\"|\"converted\"|\"failed\"|\"ready\"|\"resumable\"|\"resumed\"}]",
-      "manifest?": "string",
+      "summary": "{blocked:int,converted:int,failed:int,ready?:int}",
+      "runs": "[{archived?:true,graphPublished?:\"unknown\"|boolean,issues:[{code:string,detail?:string,path?:string}],nextAction?:Action,notices:[{code:string,message:string,paths:[string]}],reused?:true,runId:string,stage?:\"build\"|\"check\"|\"publish\",status:\"blocked\"|\"converted\"|\"failed\"|\"ready\",targetRunId?:string}]",
       "nextAction?": "Action"
     },
     "cli-migrate-syntax-1": {

@@ -230,12 +230,6 @@ export async function readLegacyFiles(entry: Pick<LegacyRunEntry, "id" | "mainPa
   return files;
 }
 
-/** The current fingerprint of a legacy Run on disk, or undefined when it can no longer be read there. */
-export async function currentFingerprint(entry: LegacyRunEntry): Promise<string | undefined> {
-  if (!await exists(entry.mainPath)) return undefined;
-  return fingerprintFiles(await readLegacyFiles(entry));
-}
-
 const issuePath = (id: string, path: (string | number)[]) => `${id}.json${path.length ? ":" + path.map(p => typeof p === "number" ? `[${p}]` : `.${p}`).join("").replace(/^\./, "") : ""}`;
 
 /**

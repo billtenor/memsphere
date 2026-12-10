@@ -340,7 +340,7 @@ Managed 系统升级使用专用 ChangeSet，校验后发布，无差异不创�
 
 flow Procedure 转 graph 用 `memsphere migrate procedure-flow-graph <input> --out <file>`，转换结果、提示项与阻塞问题的处理见 `memsphere migrate procedure-flow-graph --help`。
 
-flow Run 转 graph 用 `memsphere migrate run-flow-graph --check|--write`，详见 `--help`。
+flow Run 转 graph 并导出到另一个 Project 用 `memsphere migrate run-flow-graph --check|--write --to-project <project>`（源 Run 只读），详见 `--help`。
 
 ### 修复历史 Run 的 Memory 清单
 

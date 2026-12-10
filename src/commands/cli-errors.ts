@@ -71,10 +71,6 @@ export function publicCommandError(error: unknown, project?: string): PublicCliE
     const cause = typeof details.cause === "string" && /^[A-Z][A-Z0-9_]{1,39}$/.test(details.cause) ? details.cause : undefined;
     return { code, details: cause ? { cause } : undefined };
   }
-  if (code === "MIGRATION_LOCKED") {
-    const path = typeof details.path === "string" && /^[^\x00-\x1f\x7f-\x9f]{1,4096}$/u.test(details.path) ? details.path : undefined;
-    return { code, details: path ? { path } : undefined };
-  }
   if (code === "OUTPUT_EXISTS" || code === "OUTPUT_PUBLISH_FAILED" || code === "OUTPUT_PUBLISH_UNSUPPORTED") {
     const temporaryPath = typeof details.temporaryPath === "string" && /^[^\x00-\x1f\x7f-\x9f]{1,4096}$/u.test(details.temporaryPath)
       ? details.temporaryPath : undefined;

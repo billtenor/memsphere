@@ -7,28 +7,26 @@ const procedureFlowGraphNotice = object({ code: text, message: text, paths: list
 
 const runFlowGraphRun = object({
   runId: text,
-  status: oneOf("ready", "resumable", "blocked", "converted", "resumed", "failed"),
+  status: oneOf("ready", "blocked", "converted", "failed"),
+  targetRunId: text.optional(),
+  reused: yes.optional(),
   archived: yes.optional(),
   issues: list(object({ code: text, path: text.optional(), detail: text.optional() })),
   notices: list(procedureFlowGraphNotice),
-  stage: oneOf("check", "build", "publish", "move").optional(),
-  effects: object({ graphPublished: either(bool, oneOf("unknown")), sourceLocation: oneOf("original", "partial", "backup") }).optional(),
-  backup: text.optional(),
+  stage: oneOf("check", "build", "publish").optional(),
+  graphPublished: either(bool, oneOf("unknown")).optional(),
   nextAction: action.optional(),
 });
 
 export const migrateContracts = {
   "migrate run-flow-graph": [
     receipt("cli-migrate-run-flow-graph-1", "成功",
-      { rule: "逐条列出每个 legacy flow Run 的结果与原因；check 给出 ready/resumable/blocked/failed 汇总，write 给出 converted/resumed/blocked/failed 汇总；converted/resumed 给出备份路径，write 有写入时给出 manifest；failed 给出阶段、已产生的影响与重试或核验命令；存在 blocked 或 failed 时以非零状态退出；禁止迁移器内部状态。" }, {
+      { rule: "逐条列出每个 legacy flow Run 的结果与原因，源 Run 只读；给出目标 Project 与 StoreSet；check 给出 ready/converted/blocked/failed 汇总，write 给出 converted/blocked/failed 汇总；每个 Run 给出目标中的新 Run id，复用已有转换结果时标明；failed 给出阶段、Run 记录是否已发布与重试或核验命令；存在 blocked 或 failed 时以非零状态退出；禁止迁移器内部状态。" }, {
       mode: oneOf("check", "write"),
+      target: object({ project: text, storeSet: text }),
       runCount: integer,
-      summary: object({
-        ready: integer.optional(), resumable: integer.optional(), converted: integer.optional(), resumed: integer.optional(),
-        blocked: integer, failed: integer,
-      }),
+      summary: object({ ready: integer.optional(), converted: integer, blocked: integer, failed: integer }),
       runs: list(runFlowGraphRun),
-      manifest: text.optional(),
       nextAction: action.optional(),
     }),
   ],

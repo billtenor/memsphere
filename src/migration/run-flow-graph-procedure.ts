@@ -166,10 +166,14 @@ async function chooseProcedure(source: LegacyRunSource, input: ProcedureInput, f
       }
     }
   }
-  const current = await input.project?.read(name, "procedures").catch(() => undefined);
+  // A missing Procedure reads as undefined; any other read failure (for example an unreadable Project Memory) is
+  // reported as it is, so it is not mistaken for a Procedure that still needs converting.
+  let readFailure: string | undefined;
+  const current = await input.project?.read(name, "procedures").catch((error: unknown) => { readFailure = (error as Error)?.message ?? String(error); return undefined; });
   if (current?.tag === "!procedure" && current.mode === "graph") return { ok: true, procedure: current as GraphProcedureMemory, source: "project" };
   return { ok: false, issues: [{ code: "procedure_unavailable", path: `procedures/${name}`,
-    detail: current ? `The Project Procedure ${name} is still a flow Procedure; convert the version this Run used with memsphere migrate procedure-flow-graph and pass it with --procedure`
+    detail: readFailure ? `The Project Procedure ${name} cannot be read: ${readFailure}; fix the Project Memory (memsphere validate), or pass the graph Procedure this Run used with --procedure`
+      : current ? `The Project Procedure ${name} is still a flow Procedure; convert the version this Run used with memsphere migrate procedure-flow-graph and pass it with --procedure`
       : `No graph Procedure ${name} was found; convert the flow Procedure this Run used with memsphere migrate procedure-flow-graph and pass it with --procedure` }] };
 }
 
