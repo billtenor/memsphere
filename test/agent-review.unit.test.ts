@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { getAgentReviewProvider } from "../src/acp/provider.js";
-import { approveAgentPermission, runAgentReviewAcpSession } from "../src/acp/client.js";
+import { runAgentReviewAcpSession } from "../src/acp/client.js";
+import { approveAgentPermission } from "../src/acp/reviewer-permission.js";
 import type { ControlPlaneActor } from "../src/control-plane/index.js";
 
 
@@ -31,6 +32,7 @@ test("Traex Provider fixes the ACP process to workspace-write non-interactive ex
   assert.deepEqual(launch.args, [
     "--sandbox", "workspace-write",
     "--ask-for-approval", "never",
+    "-c", "sandbox_workspace_write.network_access=true",
     "-c", "model=\"review-model\"",
     "acp", "serve"
   ]);
@@ -107,7 +109,7 @@ test("Qwen, Kimi, and Codex Providers build their managed ACP launches", () => {
   });
   assert.deepEqual(codex.args, []);
   assert.equal(codex.env.NO_BROWSER, "1");
-  assert.equal(codex.env.INITIAL_AGENT_MODE, "read-only");
+  assert.equal(codex.env.INITIAL_AGENT_MODE, "agent");
   assert.deepEqual(JSON.parse(codex.env.CODEX_CONFIG ?? "{}"), { model: "gpt-5.5" });
 });
 

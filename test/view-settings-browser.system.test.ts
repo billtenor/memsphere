@@ -185,7 +185,7 @@ test("Settings browser preserves omitted sections and stays responsive", async (
     assert.equal(await page.getByRole("button", { name: "重新检测", exact: true }).count(), 0);
     assert.equal(
       await traexProvider.locator(".settings-provider-preview").textContent(),
-      "实际启动：traex --sandbox workspace-write --ask-for-approval never -c 'model=\"<参与者模型>\"' --verbose acp serve"
+      "实际启动：traex --sandbox workspace-write --ask-for-approval never -c sandbox_workspace_write.network_access=true -c 'model=\"<参与者模型>\"' --verbose acp serve"
     );
     await resetProvider.click();
     traexProvider = page.locator(".settings-provider").filter({ hasText: "traex" }).first();
@@ -201,7 +201,7 @@ test("Settings browser preserves omitted sections and stays responsive", async (
     assert.equal(
       await codexProvider.locator(".settings-provider-preview").textContent(),
       "实际启动：'CODEX_CONFIG={\"model\":\"<参与者模型>\"}' NO_BROWSER=1 "
-        + "INITIAL_AGENT_MODE=read-only codex-acp"
+        + "INITIAL_AGENT_MODE=agent codex-acp"
     );
 
     await page.getByRole("button", { name: "界面服务", exact: true }).click();

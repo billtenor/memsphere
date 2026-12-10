@@ -5,7 +5,7 @@ import { taskSchema } from "../src/daemon/tasks.js";
 import { parseWindowsNodeShim } from "../src/runner/queue-command.js";
 import { stripRunnerEnvironment } from "../src/runner/agent-types.js";
 import { isClaudeNotificationPlatform } from "../src/runner/claude-notifications.js";
-import { answerClaudePermission, claudeReviewerSession } from "../src/acp/claude-reviewer.js";
+import { claude } from "../src/acp/providers/claude.js";
 import { acpProviderConfigSchema } from "../src/control-plane/schema.js";
 
 
@@ -57,26 +57,16 @@ test("Claude local inbox notifications are available on Linux", () => {
   assert.equal(isClaudeNotificationPlatform("darwin"), false);
 });
 
-test("Claude Reviewer rejects permission requests that reach the client and keeps auto-mode session options", () => {
-  const request = (options: Array<{ optionId: string; name: string; kind: "allow_once" | "allow_always" | "reject_once" | "reject_always" }>, sessionId = "review-session") => ({
-    sessionId,
-    options,
-    toolCall: { toolCallId: "tool", kind: "execute" as const, rawInput: { command: "git status" } }
-  });
-  const allow = { optionId: "allow", name: "Yes", kind: "allow_once" as const };
-  const rejectOnce = { optionId: "reject", name: "No", kind: "reject_once" as const };
-  const rejectAlways = { optionId: "never", name: "Never", kind: "reject_always" as const };
-  assert.deepEqual(answerClaudePermission(request([allow, rejectAlways, rejectOnce]), "review-session"), { outcome: { outcome: "selected", optionId: "reject" } });
-  assert.deepEqual(answerClaudePermission(request([allow, rejectAlways]), "review-session"), { outcome: { outcome: "selected", optionId: "never" } });
-  assert.deepEqual(answerClaudePermission(request([allow]), "review-session"), { outcome: { outcome: "cancelled" } });
-  assert.deepEqual(answerClaudePermission(request([allow, rejectOnce], "other"), "review-session"), { outcome: { outcome: "cancelled" } });
-  assert.deepEqual(answerClaudePermission(request([allow, rejectOnce]), undefined), { outcome: { outcome: "cancelled" } });
-  const options = (claudeReviewerSession("/work", "model")._meta as { claudeCode: { options: Record<string, unknown> } }).claudeCode.options;
+test("Claude Reviewer session keeps auto-mode options without tool whitelists or MCP servers", () => {
+  const request = claude.session.newSessionRequest("/work", "model");
+  const options = (request._meta as { claudeCode: { options: Record<string, unknown> } }).claudeCode.options;
   assert.equal(options.tools, undefined);
   assert.equal(options.settings, undefined);
   assert.equal(options.allowDangerouslySkipPermissions, false);
+  assert.equal(options.strictMcpConfig, true);
   assert.equal(options.model, "model");
-  assert.deepEqual(claudeReviewerSession("/work", "model").mcpServers, []);
+  assert.deepEqual(request.mcpServers, []);
+  assert.equal(claude.session.requiredMode, "auto");
 });
 
 test("Claude Reviewer configuration restricts adapter arguments and environment overrides", () => {

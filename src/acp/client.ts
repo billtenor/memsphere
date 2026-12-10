@@ -5,7 +5,7 @@ import { Readable, Writable } from "node:stream";
 import type * as acp from "@agentclientprotocol/sdk";
 import type { AgentReviewProviderLaunch } from "./provider.js";
 import { spawnCommand, terminateProcessTree } from "../platform-process.js";
-import { answerClaudePermission, assertClaudeAdapter, claudeReviewerPermissionMode, claudeReviewerSession } from "./claude-reviewer.js";
+import { answerReviewerPermission, effectiveSessionMode, requiredModeFailure } from "./reviewer-permission.js";
 
 export type AgentReviewAcpSession = {
   protocolVersion: number;
@@ -20,7 +20,8 @@ export async function runAgentReviewAcpSession(input: {
   launch: AgentReviewProviderLaunch;
   signal?: AbortSignal;
   prompt: string;
-  reminder: string;
+  /** Reminder for a turn that ended unsubmitted; told whether a permission request was denied in it. */
+  reminder: string | ((context: { permissionDenied: boolean }) => string);
   workspaceRoot: string;
   isSubmitted(): Promise<boolean>;
   assertLaunchValid?(): Promise<void>;
@@ -29,6 +30,8 @@ export async function runAgentReviewAcpSession(input: {
   onSession(metadata: Omit<AgentReviewAcpSession, "stopReason" | "stderr">): Promise<void>;
   onUpdate?(update: acp.SessionUpdate): void | Promise<void>;
   onPrompt?(kind: "initial" | "reminder", prompt: string): void | Promise<void>;
+  /** Provider diagnostics worth keeping with the Attempt (adapter identity, denials, mode changes). */
+  onDiagnostic?(kind: string, message: string): void;
 }, dependencies: { spawn?: typeof spawnAgent } = {}): Promise<AgentReviewAcpSession> {
   input.signal?.throwIfAborted();
   const acp = await import("@agentclientprotocol/sdk");
@@ -121,32 +124,50 @@ export async function runAgentReviewAcpSession(input: {
   try {
     await waitForSpawn(process, startupSignal);
     await input.assertLaunchValid?.();
-    const stream = acp.ndJsonStream(
+    const runtime = input.launch.runtime;
+    const sessionHooks = runtime?.permissionControl === "provider_enforced" ? runtime.session : undefined;
+    let reviewSessionId: string | undefined;
+    let permissionDenied = false;
+    // Mode updates per session, recorded from the framed message stream before
+    // the SDK dispatches them: the SDK resolves a response as soon as it is read
+    // but hands notifications to asynchronous handlers, so an update sent just
+    // before a set_mode response could otherwise be recorded after it.
+    const reportedModes = new Map<string, string>();
+    const rawStream = acp.ndJsonStream(
       Writable.toWeb(process.stdin) as WritableStream<Uint8Array>,
       Readable.toWeb(process.stdout) as ReadableStream<Uint8Array>
     );
-    const claude = input.launch.provider === "claude";
-    let reviewSessionId: string | undefined;
-    // Mode updates per session: claude-agent-acp reports a downgrade (for example
-    // auto -> acceptEdits on a model without auto) before answering set_mode, and
-    // sends nothing when the switch takes effect as requested.
-    const reportedModes = new Map<string, string>();
+    const stream = {
+      writable: rawStream.writable,
+      readable: rawStream.readable.pipeThrough(new TransformStream<acp.AnyMessage, acp.AnyMessage>({
+        transform(message, controller) {
+          const mode = currentModeUpdate(message);
+          if (mode) {
+            if (reviewSessionId && mode.sessionId === reviewSessionId && reportedModes.get(mode.sessionId) !== mode.modeId) {
+              input.onDiagnostic?.("mode_changed", `Provider session switched to permission mode '${mode.modeId}'`);
+            }
+            reportedModes.set(mode.sessionId, mode.modeId);
+          }
+          controller.enqueue(message);
+        }
+      }))
+    };
     const result = await acp
       .client({ name: "memsphere" })
       .onRequest(acp.methods.client.session.requestPermission, ({ params }) => {
         markActivity();
-        return claude
-          ? answerClaudePermission(params, reviewSessionId)
-          : approveAgentPermission(params.options);
+        const answer = answerReviewerPermission(runtime, params, reviewSessionId);
+        if (answer.denied) {
+          permissionDenied = true;
+          const tool = params.toolCall.title ?? params.toolCall.toolCallId;
+          input.onDiagnostic?.("permission_denied", answer.denied.optionId === null
+            ? `Permission request for '${tool}' answered as cancelled: ${answer.denied.reason}`
+            : `Permission request for '${tool}' denied with option '${answer.denied.optionId}'`);
+        }
+        return answer.response;
       })
       .onNotification(acp.methods.client.session.update, async ({ params }) => {
         markActivity();
-        if (params.update.sessionUpdate === "current_mode_update") {
-          reportedModes.set(params.sessionId, params.update.currentModeId);
-          if (claude && params.sessionId === reviewSessionId && params.update.currentModeId !== claudeReviewerPermissionMode) {
-            transport.abort(new Error(`agent_provider_unsupported: Claude Reviewer left ${claudeReviewerPermissionMode} permission mode (now ${params.update.currentModeId})`));
-          }
-        }
         await input.onUpdate?.(params.update);
       })
       .onRequest(acp.methods.client.fs.readTextFile, ({ params }) => {
@@ -162,25 +183,30 @@ export async function runAgentReviewAcpSession(input: {
         if (initialized.protocolVersion !== acp.PROTOCOL_VERSION) {
           throw new Error(`acp_protocol_mismatch: expected ${acp.PROTOCOL_VERSION}, received ${initialized.protocolVersion}`);
         }
+        input.onDiagnostic?.("agent", `ACP adapter ${initialized.agentInfo?.name ?? "(unnamed)"} ${initialized.agentInfo?.version ?? "(no version)"}`);
         const cwd = resolve(input.launch.cwd);
-        if (claude) assertClaudeAdapter(initialized.agentInfo);
-        const builder = claude
-          ? context.buildSession(claudeReviewerSession(cwd, input.launch.model))
-          : context.buildSession(cwd);
+        sessionHooks?.assertAgent?.(initialized.agentInfo);
+        const sessionRequest = sessionHooks?.newSessionRequest?.(cwd, input.launch.model);
+        const builder = sessionRequest ? context.buildSession(sessionRequest) : context.buildSession(cwd);
         return builder.withSession(async (session) => {
-          if (claude) {
-            const unavailable = `agent_provider_unsupported: Claude Reviewer ${claudeReviewerPermissionMode} permission mode is unavailable; the model may not support it or Claude settings may disable it`;
-            if (!session.modes?.availableModes.some(mode => mode.id === claudeReviewerPermissionMode)) throw new Error(unavailable);
-            if (session.modes.currentModeId !== claudeReviewerPermissionMode) {
+          const requiredMode = sessionHooks?.requiredMode;
+          if (requiredMode) {
+            const failure = (effectiveMode?: string) => requiredModeFailure({
+              provider: input.launch.provider, requiredMode, hint: sessionHooks.requiredModeHint, effectiveMode
+            });
+            if (!session.modes?.availableModes.some(mode => mode.id === requiredMode)) throw failure(session.modes?.currentModeId);
+            let assumed = session.modes.currentModeId;
+            if (assumed !== requiredMode) {
               reportedModes.delete(session.sessionId);
               await context.request(acp.methods.agent.session.setMode, {
-                sessionId: session.sessionId, modeId: claudeReviewerPermissionMode
+                sessionId: session.sessionId, modeId: requiredMode
               }, { cancellationSignal: startupSignal });
-              const effective = reportedModes.get(session.sessionId) ?? claudeReviewerPermissionMode;
-              if (effective !== claudeReviewerPermissionMode) throw new Error(`${unavailable} (effective mode: ${effective})`);
+              assumed = requiredMode;
             }
-            reviewSessionId = session.sessionId;
+            const effective = effectiveSessionMode(reportedModes.get(session.sessionId), assumed);
+            if (effective !== requiredMode) throw failure(effective);
           }
+          reviewSessionId = session.sessionId;
           startupTimeout.dispose();
           idleTimeout = input.launch.idleTimeoutMs === null ? undefined : createTimeoutWatchdog(
             input.launch.idleTimeoutMs,
@@ -210,9 +236,13 @@ export async function runAgentReviewAcpSession(input: {
           let response = outcome.response;
           if (!(await input.isSubmitted())) {
             idleTimeout?.touch();
+            const reminder = typeof input.reminder === "string"
+              ? input.reminder
+              : input.reminder({ permissionDenied });
+            permissionDenied = false;
             outcome = await promptUntilSubmission(
               session,
-              input.reminder,
+              reminder,
               "reminder",
               runtimeSignal,
               input.waitForSubmission,
@@ -222,7 +252,8 @@ export async function runAgentReviewAcpSession(input: {
             response = outcome.response;
           }
           if (!(await input.isSubmitted())) {
-            throw new Error(`agent_submission_missing: ACP Agent ended with ${response.stopReason} without run review submit`);
+            const denial = permissionDenied ? " after a permission request was denied" : "";
+            throw new Error(`agent_submission_missing: ACP Agent ended with ${response.stopReason}${denial} without run review submit`);
           }
           return { ...metadata, stopReason: response.stopReason };
         });
@@ -439,12 +470,13 @@ function timeoutReason(...watchdogs: Array<TimeoutWatchdog | undefined>): AgentT
   return undefined;
 }
 
-export function approveAgentPermission(options: acp.PermissionOption[]): acp.RequestPermissionResponse {
-  const allow = options.find((option) => option.kind === "allow_always")
-    ?? options.find((option) => option.kind === "allow_once");
-  return allow
-    ? { outcome: { outcome: "selected", optionId: allow.optionId } }
-    : { outcome: { outcome: "cancelled" } };
+function currentModeUpdate(message: unknown): { sessionId: string; modeId: string } | undefined {
+  if (!message || typeof message !== "object") return undefined;
+  const { method, params } = message as { method?: unknown; params?: unknown };
+  if (method !== "session/update" || !params || typeof params !== "object") return undefined;
+  const { sessionId, update } = params as { sessionId?: unknown; update?: { sessionUpdate?: unknown; currentModeId?: unknown } };
+  if (typeof sessionId !== "string" || update?.sessionUpdate !== "current_mode_update" || typeof update.currentModeId !== "string") return undefined;
+  return { sessionId, modeId: update.currentModeId };
 }
 
 async function readWorkspaceTextFile(

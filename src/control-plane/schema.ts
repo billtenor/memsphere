@@ -133,21 +133,15 @@ function providerInstanceInputSchema(type: AcpProviderType) {
   });
 }
 
-export const acpProviderConfigSchema = z.object({
-  traex: providerInstanceFileSchema("traex").optional(),
-  qwen: providerInstanceFileSchema("qwen").optional(),
-  kimi: providerInstanceFileSchema("kimi").optional(),
-  codex: providerInstanceFileSchema("codex").optional(),
-  claude: providerInstanceFileSchema("claude").optional()
-}).strict();
+function providerKeyedSchema<T extends z.ZodTypeAny>(entry: (type: AcpProviderType) => T) {
+  return z.object(Object.fromEntries(
+    acpProviderTypes.map(type => [type, entry(type).optional()])
+  ) as Record<AcpProviderType, z.ZodOptional<T>>).strict();
+}
 
-const providerInstancesInputSchema = z.object({
-  traex: providerInstanceInputSchema("traex").optional(),
-  qwen: providerInstanceInputSchema("qwen").optional(),
-  kimi: providerInstanceInputSchema("kimi").optional(),
-  codex: providerInstanceInputSchema("codex").optional(),
-  claude: providerInstanceInputSchema("claude").optional()
-}).strict();
+export const acpProviderConfigSchema = providerKeyedSchema(providerInstanceFileSchema);
+
+const providerInstancesInputSchema = providerKeyedSchema(providerInstanceInputSchema);
 
 export function resolveAcpProviders(config: Record<string, unknown> = {}) {
   const providers = defaultAcpProviderInstances();

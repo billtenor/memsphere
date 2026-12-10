@@ -106,3 +106,24 @@ for(const version of ['artifact-review-v1','artifact-review-v2'])for(const local
  const initial=await buildArtifactReviewerPrompt({context,locale,promptVersion:version}),reminder=buildArtifactReviewerReminder(locale,version);
  for(const prompt of [initial,reminder]){assert.match(prompt,/\$MEMSPHERE_CLI/);assert.doesNotMatch(prompt,/\bmemsphere (?:run|memory|continue)\b/);}
 });
+for (const version of ["artifact-review-v1", "artifact-review-v2", "artifact-review-v3"]) for (const locale of ["zh-CN", "en"] as const) {
+  test(`${version} ${locale} states the Provider's permission class and a denial in the reminder`, async t => {
+    const f = await reviewNodeFixture(t, false), context = await reviews.readArtifactReviewForActor(f.input);
+    if (version !== "artifact-review-v3") { delete context.assignment.nodeTree; delete context.assignment.nodeStates; }
+    const enforcedText = locale === "en" ? /operations that need human confirmation are denied/ : /需要人工确认的操作会被拒绝/;
+    const unrestrictedText = locale === "en" ? /approves every operation automatically/ : /自动放行全部操作/;
+    const deniedText = locale === "en" ? /The previous operation needed human confirmation and was denied/ : /上一操作需要人工确认，已被拒绝/;
+    const enforced = await buildArtifactReviewerPrompt({ context, locale, promptVersion: version, permissionControl: "provider_enforced" });
+    const unrestricted = await buildArtifactReviewerPrompt({ context, locale, promptVersion: version, permissionControl: "unrestricted" });
+    assert.match(enforced, enforcedText);
+    assert.doesNotMatch(enforced, unrestrictedText);
+    assert.match(unrestricted, unrestrictedText);
+    assert.doesNotMatch(unrestricted, enforcedText);
+    for (const prompt of [enforced, unrestricted]) assert.doesNotMatch(prompt, /read-only shell|只读 Shell/i);
+    assert.match(buildArtifactReviewerReminder(locale, version, { permissionControl: "provider_enforced", permissionDenied: true }), deniedText);
+    assert.doesNotMatch(buildArtifactReviewerReminder(locale, version, { permissionControl: "provider_enforced", permissionDenied: false }), deniedText);
+    if (version === "artifact-review-v3") {
+      assert.match(buildArtifactReviewerReminder(locale, version, { permissionControl: "unrestricted" }), unrestrictedText);
+    }
+  });
+}
