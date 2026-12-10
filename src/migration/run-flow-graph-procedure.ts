@@ -107,24 +107,40 @@ export function adaptFrozenTree(name: string, steps: LegacyStep[]): Adapted {
 
 type Lookup = (reference: string) => Promise<MemoryEntity | undefined>;
 
-function frozenIndex(source: LegacyRunSource) {
+/**
+ * The Run's Memory manifest decides which frozen files belong to it, as flow reads them (memory/run-provider.ts);
+ * other files in the directory are ignored. A listed Statement or Schema that cannot be parsed blocks the Run with
+ * its path and reason instead of being reported as missing.
+ */
+function frozenIndex(source: LegacyRunSource): { ok: true; lookup: Lookup; flowProcedures: Array<{ path: string; text: string }> } | { ok: false; issues: ProcedureIssue[] } {
+  const run = source.run;
+  const at = `${run.id}.json:memorySnapshot.files`;
+  if (!Array.isArray(run.memorySnapshot?.files)) return { ok: false, issues: [{ code: "invalid_run_record", path: at, detail: "The Run froze its Memory without a file manifest; backfill it with scripts/backfill-run-memory-manifest.mjs first" }] };
   const entities = new Map<string, MemoryEntity>();
   const flowProcedures: Array<{ path: string; text: string }> = [];
-  for (const [path, bytes] of [...source.files.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+  const issues: ProcedureIssue[] = [];
+  const prefix = `${run.id}/`;
+  for (const id of run.memorySnapshot!.files) {
+    const path = id.startsWith(prefix) ? id.slice(prefix.length) : id;
     const match = /^memory\/(procedures|statements|schemas)\/.+\.ya?ml$/i.exec(path);
     if (!match) continue;
+    const bytes = source.files.get(path);
+    if (!bytes) { issues.push({ code: "invalid_run_record", path: id, detail: "A file of the Memory manifest is missing" }); continue; }
     const text = Buffer.from(bytes).toString("utf8");
     if (match[1] === "procedures") { flowProcedures.push({ path, text }); continue; }
     try {
       const entity = parseMemoryEntity(match[1] as "statements" | "schemas", parseMemoryYaml(text));
       for (const name of entity.names) if (!entities.has(`${match[1]}/${name}`)) entities.set(`${match[1]}/${name}`, entity);
-    } catch { /* an unreadable file only matters when it is referenced; then it is reported as not found */ }
+    } catch (error) {
+      issues.push({ code: "invalid_run_record", path: id, detail: `The frozen Memory file cannot be parsed: ${(error as Error)?.message ?? String(error)}` });
+    }
   }
+  if (issues.length) return { ok: false, issues };
   const lookup: Lookup = async reference => {
     const parsed = parseLogicalMemoryReference(reference);
     return parsed ? entities.get(`${parsed.kind}/${parsed.name}`) : undefined;
   };
-  return { lookup, flowProcedures };
+  return { ok: true, lookup, flowProcedures };
 }
 
 function identityNames(procedure: FlowProcedureSource): string[] {
@@ -137,7 +153,8 @@ function identityNames(procedure: FlowProcedureSource): string[] {
 // Selection.
 // ---------------------------------------------------------------------------
 
-async function chooseProcedure(source: LegacyRunSource, input: ProcedureInput, frozen: ReturnType<typeof frozenIndex> | undefined):
+type FrozenIndex = Extract<ReturnType<typeof frozenIndex>, { ok: true }>;
+async function chooseProcedure(source: LegacyRunSource, input: ProcedureInput, frozen: FrozenIndex | undefined):
   Promise<{ ok: true; procedure: GraphProcedureMemory; source: ProcedureSource } | { ok: false; issues: ProcedureIssue[] }> {
   const name = source.run.procedureName;
   const graphOf = (text: string, path: string): { ok: true; procedure: GraphProcedureMemory } | { ok: false; issues: ProcedureIssue[] } => {
@@ -265,7 +282,9 @@ export async function selectGraphProcedure(source: LegacyRunSource, input: Proce
   const expectation = convertFlowProcedure(adapted.procedure);
   if (!expectation.procedure) return { ok: false, issues: expectation.issues.map(issue => ({ code: issue.code, path: issue.path, ...(issue.detail ? { detail: issue.detail } : {}) })) };
 
-  const frozen = run.memorySnapshot ? frozenIndex(source) : undefined;
+  const index = run.memorySnapshot ? frozenIndex(source) : undefined;
+  if (index && !index.ok) return index;
+  const frozen = index;
   const chosen = await chooseProcedure(source, input, frozen);
   if (!chosen.ok) return chosen;
   const procedure = chosen.procedure;

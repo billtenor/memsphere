@@ -363,6 +363,22 @@ test("a Run that froze its Memory is converted from that snapshot even after the
   assert.match(s.run.memorySnapshot!.memories["procedures/simple"].payload.content, /mode: graph[\s\S]*actor: human/, "the graph form of the frozen flow Procedure is frozen with the Run");
 });
 
+test("the frozen Memory is what the Run's manifest lists: an unlisted file is ignored and a listed one that cannot be parsed blocks the Run", async t => {
+  const { writeFile } = await import("node:fs/promises");
+  const { p, run } = await simpleRun(t, true);
+  // Sorted before the listed file, with the same name but another actor: it must not stand in for the frozen Procedure.
+  await writeFile(join(p.runsRoot, run.id, "memory", "procedures", "aaa-stray.yaml"), SIMPLE.replace("actor: human, ", ""));
+  assert.deepEqual((await migrate(p, { mode: "check" })).runs.map(r => [r.status, r.issues]), [["ready", []]]);
+
+  const rules = await rulesProject(t);
+  const frozen = await rules.start("rules", { frozenMemory: true });
+  for (const value of ["# Summary\n\nShort.\n", "# Points\n\nOne.\n", "false"]) await rules.report(frozen.id, value);
+  await writeFile(join(rules.runsRoot, frozen.id, "memory", "statements", "style.yaml"), "!statement\nname: [unclosed\n");
+  const blocked = await migrate(rules, { mode: "check" });
+  assert.deepEqual(blocked.runs[0].issues.map(i => [i.code, i.path]), [["invalid_run_record", `${frozen.id}/memory/statements/style.yaml`]]);
+  assert.match(blocked.runs[0].issues[0].detail!, /cannot be parsed/);
+});
+
 test("without a frozen snapshot the current graph Procedure must match; --procedure replaces it and is checked the same way", async t => {
   const { p, run } = await simpleRun(t);
   const { rm } = await import("node:fs/promises");

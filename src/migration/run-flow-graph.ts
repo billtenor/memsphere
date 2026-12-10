@@ -15,8 +15,11 @@ import { rebuildHistory, type HistoryNotice, type RunHistory } from "./run-flow-
 /**
  * Use case of `memsphere migrate run-flow-graph`: per legacy flow Run of the source Project, check, build the graph
  * Run in memory and publish it, under a new Run id, into the graph Run Stores of another Project (Run record last).
- * The source is only read. Each Run is independent and all-or-nothing; the published Run carries a claim External
- * naming its legacy source, so a rerun of the same source is recognised and anything else under that id conflicts.
+ * The source is only read. Each Run is independent. A Run becomes visible only when its Run record is written, after
+ * every planned record; a failed attempt can leave the claim and some child records behind, invisible to Run reads,
+ * which the next run of the same source reuses or cleans from the claim. The claim External names the legacy source,
+ * so a rerun of the same source is recognised and anything else under that id conflicts. Runs on the same target Run
+ * are expected one at a time; concurrent writers of one target Run are not guarded against.
  */
 
 export type MigrationIssue = { code: string; path?: string; detail?: string };

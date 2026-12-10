@@ -719,7 +719,7 @@ registerResultAction(addCliOutput(migrate
     + "nothing in the current Project is written. --check writes nothing anywhere; --write exports every ready Run and leaves "
     + "blocked ones out. Exits non-zero while any Run is blocked or failed.")
   .option("--check", "list what --write would do; never writes or creates anything")
-  .option("--write", "convert and publish into the target; one Run at a time, each all-or-nothing")
+  .option("--write", "convert and publish into the target, one Run at a time; a Run becomes visible only once fully written")
   .option("--to-project <project>", "target Project (required); must not be the current Project")
   .option("--to-store-set <id>", "target StoreSet; default: that Project's active context_control StoreSet")
   .option("--run <id>", "only this legacy Run; repeatable", (value: string, previous: string[] = []) => [...previous, value])
