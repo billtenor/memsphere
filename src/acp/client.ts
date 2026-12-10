@@ -184,9 +184,13 @@ export async function runAgentReviewAcpSession(input: {
               if (startupSignal.aborted) throw error;
               throw modelInvalid(`the Provider rejected model ${choice.label}: ${error instanceof Error ? error.message : String(error)}`);
             }
+            // A cancelled request may still resolve when the Provider answers
+            // the cancellation with a result; startup has failed regardless.
+            startupSignal.throwIfAborted();
             assertSessionModelApplied(response.configOptions, choice);
             await input.onModelSelected?.(choice);
           }
+          startupSignal.throwIfAborted();
           startupTimeout.dispose();
           idleTimeout = input.launch.idleTimeoutMs === null ? undefined : createTimeoutWatchdog(
             input.launch.idleTimeoutMs,

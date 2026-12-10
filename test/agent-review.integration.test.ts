@@ -596,8 +596,9 @@ test("ACP Client bounds a pending model selection by the startup timeout and nev
   const result = await runModelSelectionSession("hang", { model: "deepseek-v4-pro", startupTimeoutMs: 4_000 });
   assert("error" in result);
   assert.match(result.error.message, /^agent_startup_timeout: startup exceeded 4000ms/);
-  // The hanging Provider answers nothing, so whether the timeout lands before
-  // or after it logs the request depends on load; the contract is no prompt.
+  // The hanging Provider outlives the termination grace period and answers the
+  // cancellation with the requested model; that late answer must not let the
+  // client continue to the prompt.
   assert.equal(result.events.includes("prompt"), false);
 });
 

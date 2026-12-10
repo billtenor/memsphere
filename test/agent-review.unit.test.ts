@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { resolve } from "node:path";
 import { deepseekReviewerPatchPath, getAgentReviewProvider } from "../src/acp/provider.js";
 import { assertSessionModelApplied, resolveSessionModelOption } from "../src/acp/session-model.js";
 import { approveAgentPermission, runAgentReviewAcpSession } from "../src/acp/client.js";
@@ -149,7 +150,7 @@ test("DeepSeek Provider launches the ACP profile with user patches before the ma
   assert.deepEqual(JSON.parse(launch.env.MEMSPHERE_DSH_WRITABLE_ROOTS ?? "null"), ["/data/memsphere/projects/p/runs"]);
   assert.equal(launch.model, "deepseek-v4-pro");
   assert.equal(launch.modelSelection, "session_config_option");
-  assert.equal(launch.cwd, "/workspace/attempt");
+  assert.equal(launch.cwd, resolve("/workspace/attempt"));
 });
 
 test("DeepSeek Provider forwards DEEPSEEK_API_KEY from the Memsphere process but no other secret", () => {
