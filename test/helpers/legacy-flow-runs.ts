@@ -26,11 +26,14 @@ export const controlPlane: ControlPlaneConfig = {
   }
 } as ControlPlaneConfig;
 
-/** `projectRoot` runs the flow Runs inside an existing Project (for Store-bound Artifacts); otherwise a temp folder is used. */
-export async function legacyProject(t: TestContext, options: { projectRoot?: string } = {}) {
+/**
+ * `projectRoot` runs the flow Runs inside an existing Project (for Store-bound Artifacts); otherwise a temp folder is
+ * used. `roots` takes that Project's configured Memory, runs and archive folders (system tests use the real CLI on them).
+ */
+export async function legacyProject(t: TestContext, options: { projectRoot?: string; roots?: { memoryRoot: string; runsRoot: string; archiveRoot: string } } = {}) {
   const root = options.projectRoot ?? await mkdtemp(join(tmpdir(), "memsphere-run-flow-graph-"));
   if (!options.projectRoot) t.after(() => rm(root, { recursive: true, force: true }));
-  const memoryRoot = join(root, "memory"), runsRoot = join(root, "runs"), archiveRoot = join(root, "archives");
+  const { memoryRoot, runsRoot, archiveRoot } = options.roots ?? { memoryRoot: join(root, "memory"), runsRoot: join(root, "runs"), archiveRoot: join(root, "archives") };
   for (const kind of ["procedures", "statements", "schemas"]) await mkdir(join(memoryRoot, kind), { recursive: true });
   const write = async (kind: string, file: string, yaml: string) => writeFile(join(memoryRoot, kind, `${file}.yaml`), withCurrentMemorySyntax(yaml));
 
