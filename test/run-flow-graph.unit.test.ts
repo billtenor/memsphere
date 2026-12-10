@@ -131,6 +131,9 @@ test("the receipt matches its public contract, names the target and points each 
   contract.parse(checkFailed);
   assert.deepEqual((checkFailed.runs[0] as { nextAction?: { args: string[] } }).nextAction?.args, ["migrate", "run-flow-graph", "--check", ...to, "--run", "a"]);
   assert.equal(runFlowGraphReceipt({ mode: "check", runs: [outcome("d", "blocked")] }, target).nextAction, undefined);
+  // A --check with some Runs ready and others not checked suggests checking again, never writing the whole scope.
+  const mixed = runFlowGraphReceipt({ mode: "check", runs: [outcome("a", "ready"), outcome("b", "failed", { stage: "check", issues: [{ code: "check_failed" }], effects: { graphPublished: false } })] }, target);
+  assert.deepEqual(mixed.nextAction?.args, ["migrate", "run-flow-graph", "--check", ...to]);
 });
 
 test("argument rules are checked before the Project is read", async () => {
@@ -141,5 +144,4 @@ test("argument rules are checked before the Project is read", async () => {
   await assert.rejects(migrateRunFlowGraphCommand({ check: true, toProject: " " }), (error: unknown) => code(error) === "INVALID_ARGUMENT" && path(error) === "--to-project");
   await assert.rejects(migrateRunFlowGraphCommand({ check: true, toProject: "q", procedure: "p.yaml" }), (error: unknown) => code(error) === "INVALID_ARGUMENT");
   await assert.rejects(migrateRunFlowGraphCommand({ check: true, toProject: "q", procedure: "p.yaml", run: ["a", "b"] }), (error: unknown) => code(error) === "INVALID_ARGUMENT");
-  await assert.rejects(migrateRunFlowGraphCommand({ check: true, toProject: "q", procedure: "/nonexistent/memsphere/p.yaml", run: ["a"] }), (error: unknown) => code(error) === "INPUT_UNREADABLE");
 });

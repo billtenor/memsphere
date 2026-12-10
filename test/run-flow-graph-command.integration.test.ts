@@ -81,6 +81,14 @@ test("--to-store-set exports into that StoreSet of the target; its folders are c
   assert.equal(await treeDigest(f.root), source);
 });
 
+test("an unreadable --procedure file is reported before the Project is read", async t => {
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const dir = await mkdtemp(join(tmpdir(), "run-flow-graph-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await assert.rejects(migrateRunFlowGraphCommand({ check: true, toProject: "q", procedure: join(dir, "missing.yaml"), run: ["a"] }), (error: any) => error.code === "INPUT_UNREADABLE");
+});
+
 test("the target must be another Project", async t => {
   const { f, migrate } = await exportable(t);
   const source = await treeDigest(f.root);

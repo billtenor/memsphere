@@ -81,7 +81,8 @@ export function runFlowGraphReceipt(result: MigrationResult, target: RunFlowGrap
     ...(runId ? ["--run", runId] : (scope.runIds ?? []).flatMap(id => ["--run", id])), ...procedure]);
   const pending = result.runs.some(run => run.status === "ready");
   const retry = result.runs.some(run => run.status === "failed");
-  const next = result.mode === "check" && pending ? command("--write") : result.mode === "write" && retry ? command("--check") : undefined;
+  // A --check whose checks did not all finish is checked again before anything is written.
+  const next = retry ? command("--check") : result.mode === "check" && pending ? command("--write") : undefined;
   return {
     mode: result.mode, target, runCount: result.runs.length, summary: summarize(result),
     runs: result.runs.map(run => publicRun(run, result.mode, command)),
