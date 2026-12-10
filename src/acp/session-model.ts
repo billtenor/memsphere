@@ -56,6 +56,19 @@ export function modelInvalid(reason: string): Error {
   return new Error(`${sessionModelInvalidPrefix} ${reason}`);
 }
 
+/**
+ * A model-selection request that failed for a reason other than the Provider
+ * refusing the value. Carries its own code so that wording in the Provider's
+ * message (for example "invalid model registry state") cannot make it look
+ * like an unavailable model.
+ */
+export const sessionModelRequestFailedPrefix = "agent_session_model_request_failed:";
+
+export function modelRequestFailed(label: string, error: unknown): Error {
+  const detail = error instanceof Error ? error.message : String(error);
+  return new Error(`${sessionModelRequestFailedPrefix} setting model ${label} failed: ${detail}`, { cause: error });
+}
+
 function findModelOption(configOptions: readonly acp.SessionConfigOption[] | null | undefined) {
   const selects = (configOptions ?? []).filter(
     (entry): entry is Extract<acp.SessionConfigOption, { type: "select" }> => entry.type === "select"

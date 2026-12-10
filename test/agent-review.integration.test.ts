@@ -603,7 +603,7 @@ test("ACP Client fails model selection without prompting when the model cannot b
 test("ACP Client keeps a non-rejection model request failure out of the model-invalid class", async () => {
   const result = await runModelSelectionSession("internal", { model: "deepseek-v4-pro" });
   assert("error" in result);
-  assert.doesNotMatch(result.error.message, /agent_provider_model_invalid/);
+  assert.match(result.error.message, /^agent_session_model_request_failed: .*invalid model registry state/);
   assert.deepEqual(result.events, ["set model=[\"volc-coding\",\"deepseek-v4-pro\"]"]);
   assert.deepEqual(result.selected, []);
 });
@@ -631,39 +631,52 @@ test("ACP Client stops a model selection cancelled with the Attempt and never pr
   assert.deepEqual(result.selected, []);
 });
 
-test("ACP Agent Reviewer records an unavailable session model as a session-stage model failure", async () => {
-  await withAgentReviewFixture("approve", async ({ configPath, runsRoot, runId }) => {
-    const review = currentArtifactReview(await readRun(runsRoot, runId));
-    assert(review);
-    const round = review.rounds[0];
-    const assignment = round.assignments[0];
-    await runArtifactReviewAgentWorker({
-      config: configPath,
-      review: review.id,
-      round: round.id,
-      assignment: artifactReviewAssignmentId(assignment),
-      nodeExecutable: process.execPath,
-      cliEntrypoint: fakeCli,
-      providerResolver: () => ({
-        id: "deepseek",
-        buildLaunch(input) {
-          const launch = fakeAgentReviewProvider.buildLaunch(input);
-          return {
-            ...launch,
-            env: { ...launch.env, FAKE_MODEL_SET: "ok" },
-            model: "deepseek-v9",
-            modelSelection: "session_config_option"
-          };
-        }
-      })
+test("ACP Agent Reviewer records each model-selection failure on the formal Attempt without prompting", async () => {
+  for (const [behavior, model, code, message, attempted] of [
+    [undefined, "deepseek-v4-pro", "agent_provider_model_invalid", /did not expose a model option/, false],
+    ["ok", "deepseek-v9", "agent_provider_model_invalid", /Available: volc-coding\/deepseek-v4-flash, volc-coding\/deepseek-v4-pro/, false],
+    ["reject", "deepseek-v4-pro", "agent_provider_model_invalid", /rejected model volc-coding\/deepseek-v4-pro: .*unknown model option/, true],
+    // The Provider's wording mentions an invalid model, yet the request failed
+    // for another reason; it must not be filed as an unavailable model.
+    ["internal", "deepseek-v4-pro", "agent_session_failed", /^agent_session_model_request_failed: setting model volc-coding\/deepseek-v4-pro failed: .*invalid model registry state/, true]
+  ] as const) {
+    await withAgentReviewFixture("approve", async ({ configPath, runsRoot, runId }) => {
+      const review = currentArtifactReview(await readRun(runsRoot, runId));
+      assert(review);
+      const round = review.rounds[0];
+      const assignment = round.assignments[0];
+      const log = join(dirname(configPath), "model.log");
+      await runArtifactReviewAgentWorker({
+        config: configPath,
+        review: review.id,
+        round: round.id,
+        assignment: artifactReviewAssignmentId(assignment),
+        nodeExecutable: process.execPath,
+        cliEntrypoint: fakeCli,
+        providerResolver: () => ({
+          id: "deepseek",
+          buildLaunch(input) {
+            const launch = fakeAgentReviewProvider.buildLaunch(input);
+            return {
+              ...launch,
+              env: { ...launch.env, FAKE_MODEL_LOG: log, ...(behavior ? { FAKE_MODEL_SET: behavior } : {}) },
+              model,
+              modelSelection: "session_config_option"
+            };
+          }
+        })
+      });
+      const failed = currentArtifactReview(await readRun(runsRoot, runId))?.rounds[0].assignments[0];
+      const label = `${behavior ?? "no model option"}/${model}`;
+      assert.equal(failed?.status, "failed", label);
+      assert.equal(failed?.attempts?.[0]?.failure?.code, code, label);
+      assert.equal(failed?.attempts?.[0]?.failure?.stage, "session", label);
+      assert.equal(failed?.attempts?.[0]?.failure?.category, "provider", label);
+      assert.match(failed?.attempts?.[0]?.failure?.message ?? "", message, label);
+      const events = (await readFile(log, "utf8").catch(() => "")).trim().split("\n").filter(Boolean);
+      assert.deepEqual(events, attempted ? [`set model=${JSON.stringify(["volc-coding", "deepseek-v4-pro"])}`] : [], label);
     });
-    const failed = currentArtifactReview(await readRun(runsRoot, runId))?.rounds[0].assignments[0];
-    assert.equal(failed?.status, "failed");
-    assert.equal(failed?.attempts?.[0]?.failure?.code, "agent_provider_model_invalid");
-    assert.equal(failed?.attempts?.[0]?.failure?.stage, "session");
-    assert.equal(failed?.attempts?.[0]?.failure?.category, "provider");
-    assert.match(failed?.attempts?.[0]?.failure?.message ?? "", /Available: volc-coding\/deepseek-v4-flash, volc-coding\/deepseek-v4-pro/);
-  });
+  }
 });
 
 test("Agent Review try-run shows the DeepSeek Harness launch with the review storage it may write", async () => {

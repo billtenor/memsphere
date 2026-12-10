@@ -20,7 +20,7 @@ import { resolveReviewStorageDirectories } from "../project/review-storage-paths
 import { buildArtifactReviewerPrompt, buildArtifactReviewerReminder } from "./prompt.js";
 import { getAgentReviewProvider, type AgentReviewProvider } from "./provider.js";
 import { AcpProviderConfigurationError } from "./validation.js";
-import { sessionModelInvalidPrefix } from "./session-model.js";
+import { sessionModelInvalidPrefix, sessionModelRequestFailedPrefix } from "./session-model.js";
 import { resolvePromptLocale } from "../prompts/index.js";
 import { assertWindowsPrerequisites } from "../windows-prerequisites.js";
 
@@ -246,6 +246,9 @@ function classifyAgentFailure(error: unknown): ArtifactReviewAgentFailure {
   }
   if (message.startsWith(sessionModelInvalidPrefix)) {
     return { stage: "session", code: "agent_provider_model_invalid", message, category: "provider" };
+  }
+  if (message.startsWith(sessionModelRequestFailedPrefix)) {
+    return { stage: "session", code: "agent_session_failed", message, category: "provider" };
   }
   if (/listen EPERM|EACCES/i.test(message)) {
     return { stage: "session", code: "agent_environment_failed", message, category: "environment" };

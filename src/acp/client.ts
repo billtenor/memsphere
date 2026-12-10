@@ -6,7 +6,7 @@ import type * as acp from "@agentclientprotocol/sdk";
 import type { AgentReviewProviderLaunch } from "./provider.js";
 import { spawnCommand, terminateProcessTree } from "../platform-process.js";
 import { assertClaudeAdapter, authorizeClaudeTool, claudeReviewerSession } from "./claude-reviewer.js";
-import { assertSessionModelApplied, modelInvalid, resolveSessionModelOption, type SessionModelChoice } from "./session-model.js";
+import { assertSessionModelApplied, modelInvalid, modelRequestFailed, resolveSessionModelOption, type SessionModelChoice } from "./session-model.js";
 
 export type AgentReviewAcpSession = {
   protocolVersion: number;
@@ -181,10 +181,13 @@ export async function runAgentReviewAcpSession(input: {
                 sessionId: session.sessionId, configId: choice.configId, value: choice.value
               }, { cancellationSignal: startupSignal });
             } catch (error) {
-              // Only an invalid-params answer is the Provider refusing this
-              // value; other request failures keep their own classification.
-              if (startupSignal.aborted || !(error instanceof acp.RequestError) || error.code !== -32602) throw error;
-              throw modelInvalid(`the Provider rejected model ${choice.label}: ${error.message}`);
+              // Cancellation, timeout and transport loss keep their own failure.
+              if (startupSignal.aborted) throw error;
+              // Only an invalid-params answer is the Provider refusing this value.
+              if (error instanceof acp.RequestError && error.code === -32602) {
+                throw modelInvalid(`the Provider rejected model ${choice.label}: ${error.message}`);
+              }
+              throw modelRequestFailed(choice.label, error);
             }
             // A cancelled request may still resolve when the Provider answers
             // the cancellation with a result; startup has failed regardless.
