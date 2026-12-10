@@ -240,6 +240,22 @@ test("full needs every earlier version; a source that lacks one (a direct snapsh
   assert.equal(direct.artifacts.find(a => a.id === a2)?.revisedFrom, a1, "a dangling earlier-version reference is kept as it is");
 });
 
+test("without review, a submitted cut completes in its source order like a reviewed one", async t => {
+  const f = await source(t);
+  const runId = await f.use(async g => {
+    let snap = await g.start({ name: "mixed stages", procedure: procedure([action("A"), action("B"), action("C", ["A", "B"])]) });
+    snap = (await produce(g, snap.run.id, pendingOf(snap.steps, "B")[0].id, "b")).snapshot;
+    snap = (await produce(g, snap.run.id, pendingOf(snap.steps, "A")[0].id, "a")).snapshot;
+    return snap.run.id;
+  });
+  const src = await records(f.service, runId);
+  const [a, b] = [doneOf(src.steps, "A")[0], doneOf(src.steps, "B")[0]];
+  // B finished first; it is cut at "submitted", A at "reviewed". Without review both mean accepted as submitted.
+  const { snap } = await snapshot(src, [{ artifactId: resultOf(a), stage: "reviewed" }, { artifactId: resultOf(b), stage: "submitted" }]);
+  const [na, nb] = [doneOf(snap.steps, "A")[0], doneOf(snap.steps, "B")[0]];
+  assert.ok(nb.completionSequence! < na.completionSequence!, "B still completes before A");
+});
+
 test("a rewind is carried only with both its ends; the replacement's actual input is used", async t => {
   const f = await source(t);
   const { runId, oldA, newA } = await f.use(async g => {
@@ -385,6 +401,9 @@ test("an older-format collect source is the collect whose members match the reco
   // A collect with the same members cannot be told apart: refused, not guessed.
   const twin = { ...structuredClone(real), id: "step-twin-collect", completionSequence: 99 };
   assert.throws(() => selectSnapshot({ ...older, steps: [...older.steps, twin] }, cut, "direct"), code("SNAPSHOT_SOURCE_CORRUPT"));
+  // ...but only when the snapshot needs that trigger: a cut that does not reach it is unaffected.
+  const a = doneOf(src.steps, "A")[0];
+  assert.equal(selectSnapshot({ ...older, steps: [...older.steps, twin] }, [{ artifactId: resultOf(a), stage: "reviewed" }], "direct").plans[a.id].kind, "accepted");
 });
 
 test("a single-source dependency fires once per output: an earlier output whose task is not carried is scheduled again", async t => {
@@ -407,6 +426,25 @@ test("a single-source dependency fires once per output: an earlier output whose 
   const d = pendingOf(snap.steps, "D");
   assert.equal(d.length, 1, "the D that consumed the first C is scheduled again");
   assert.deepEqual(d[0].inputs?.C, [{ kind: "artifact", id: c1 }]);
+});
+
+test("a collect member reached only through control keeps its producer's Artifact", async t => {
+  const f = await source(t);
+  const runId = await f.use(async g => {
+    // B reads X but its condition is false; A starts on its own. gather collects A and B.
+    const conditional: GraphAction = { ...action("B", "X"), dependencies: [{ tag: "!dependency", from: "X", when: "false" } as GraphAction["dependencies"][number]] };
+    const gather: GraphAction = { tag: "!action", id: "gather", description: "Gather", dependencies: [{ tag: "!dependency", from: "stop" }], collect: ["B", "A"] };
+    let snap = await g.start({ name: "control only", procedure: procedure([action("X"), action("A"), conditional, action("stop", "A"), gather, action("summary", "gather")]) });
+    for (const id of ["X", "A", "stop", "summary"]) snap = (await produce(g, snap.run.id, pendingOf(snap.steps, id)[0].id, id)).snapshot;
+    return snap.run.id;
+  });
+  const src = await records(f.service, runId);
+  const summary = doneOf(src.steps, "summary")[0], x = doneOf(src.steps, "X")[0];
+  for (const mode of ["direct", "full"] as const) {
+    const { snap } = await snapshot(src, [{ artifactId: resultOf(summary), stage: "reviewed" }], mode);
+    assert.ok(snap.artifacts.some(a => a.id === resultOf(x)), `${mode}: X's result is carried`);
+    assert.equal(snap.steps.filter(s => s.status !== "done").length, 0, `${mode}: nothing is scheduled again`);
+  }
 });
 
 test("Externals in the closure are carried; a body kept outside the Store is refused", async t => {

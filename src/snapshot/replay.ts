@@ -50,17 +50,16 @@ export async function replaySnapshot(input: { source: SourceRecords; plan: Selec
       permissionConfig: source.run.permissionConfig, reviewConfig: source.run.reviewConfig, schemaContracts: source.run.schemaContracts, extra: input.extra });
     for (const external of plan.externals) await graph.importExternal(runId, external);
     for (const trigger of plan.triggers) if (!trigger.stepId) await graph.importTrigger(runId, trigger);
-    // Steps are created in source creation order; finished Steps then complete in source completion order,
-    // so the completion sequence that later dispatch follows matches the source.
+    // Steps are created in source creation order, then completed in source completion order: every Step that
+    // completes on import (accepted, collect, and a candidate accepted at once because its Action has no review)
+    // finished in the source too, so ordering all of them by the source sequence keeps later dispatch in order.
     const importedSteps = new Set<string>(), created = new Set<string>();
     for (const step of plan.steps) {
       await graph.importStep(runId, { step, trigger: triggerOf.get(step.id)!, importedStepIds: importedSteps, importedTriggerIds: importedTriggers });
       importedSteps.add(step.id);
     }
-    const finished = plan.steps.filter(s => plan.plans[s.id].kind === "accepted" || plan.plans[s.id].kind === "collect")
-      .sort((a, b) => (a.completionSequence ?? Infinity) - (b.completionSequence ?? Infinity));
-    const open = plan.steps.filter(s => !finished.includes(s));
-    for (const step of [...finished, ...open]) {
+    const rank = (step: Step) => plan.plans[step.id].kind === "superseded" ? Infinity : step.completionSequence ?? Number.MAX_SAFE_INTEGER;
+    for (const step of [...plan.steps].sort((a, b) => rank(a) - rank(b))) {
       const how = plan.plans[step.id];
       if (how.kind === "collect") { await graph.importCollect(runId, step.id, (step.artifact as { items: Record<string, string[]> }).items, step.endedAt); continue; }
       if (how.kind === "superseded") { await graph.importSuperseded(runId, step.id, { step, history: { rounds: how.rounds, reviews: how.reviews } }); continue; }
@@ -85,4 +84,11 @@ export function verifyReplay(plan: SelectionPlan, run: RunRecords): void {
   const artifacts = new Map(run.artifacts.map(a => [a.id, a])), externals = new Map(run.externals.map(e => [e.id, e]));
   if (artifacts.size !== plan.artifacts.length || plan.artifacts.some(a => !same(artifacts.get(a.id), a))) throw failure("INVALID_STATE", "Replay did not carry the selected Artifacts as they are");
   if (externals.size !== plan.externals.length || plan.externals.some(e => !same(externals.get(e.id), { ...e, runId: run.run.id }))) throw failure("INVALID_STATE", "Replay did not carry the selected Externals as they are");
+  const reviews = new Set(run.reviews.map(r => r.id));
+  if (plan.reviews.some(r => !reviews.has(r.id))) throw failure("INVALID_STATE", "Replay did not carry the selected Reviews");
+  // Every trigger names Steps of this Run: the one it created and the ones whose outputs fired it.
+  const steps = new Set(run.steps.map(s => s.id));
+  for (const trigger of run.run.frames?.find(f => f.type === "graph")?.graphFrame.triggers ?? [])
+    for (const id of [trigger.stepId, ...Object.values(trigger.arrivals ?? {}).map(a => a.kind === "start" ? undefined : a.stepId)])
+      if (id && !steps.has(id)) throw failure("INVALID_STATE", `Replay left trigger ${trigger.id} naming a Step outside the Run: ${id}`);
 }

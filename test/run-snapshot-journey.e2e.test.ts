@@ -10,7 +10,8 @@ import { activateDefaultContextControl } from "../src/project/store-sets/bootstr
 import { withCurrentMemorySyntax } from "./helpers/memory.js";
 
 // Journey scope: the built CLI in an isolated Home shared by a source and a consumer Project, each with its default
-// context_control StoreSet active; the consumer snapshots the source Project's Run into its own StoreSet and continues it.
+// context_control StoreSet active; the consumer snapshots the source Project's Run into its own StoreSet and continues
+// it, then snapshots into a StoreSet it has not activated, switches to it, and shows, continues and exports there.
 const builtCliPath = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
 
 const artifact = (name: string) => `    artifact:
@@ -113,6 +114,26 @@ ${artifact("C result")}
   assert.equal(steps("consumer", full.runId).find(s => s.id === newC.id)!.status, "done");
   const after = await exportRun(full.runId, "after");
   assert.ok(after.records.artifacts.some((a: { stepId: string }) => a.stepId === newC.id), "the export after continuing holds the new result");
+
+  // A StoreSet the consumer has not activated receives a snapshot; after switching to it, the Run is shown,
+  // continued and exported through the normal entries.
+  const members = Object.fromEntries(["run", "step", "artifact", "external", "review"].map(entity => [`context_control/${entity}s`, { entity, name: `${entity}s` }]));
+  const definition = join(root, "eval-runs.json");
+  await writeFile(definition, JSON.stringify({ template: { factory: "memsphere/filesystem-json", model: "memsphere/context_control/{{entity}}.json", config: { directory: "data/eval-runs/{{name}}" } }, members }));
+  ok("consumer", ["data", "store-set", "create", "eval-runs", "--file", definition, "--output", "json"]);
+  const switched = ok("consumer", ["run", "snapshot", "create", "--from-project", "source", "--source-run", runId, "--snapshot-at", JSON.stringify(cuts),
+    "--mode", "direct", "--to-store-set", "eval-runs", "--request-id", "journey-switch", "--output", "json"]).json() as { runId: string; storeSet: string };
+  assert.equal(switched.storeSet, "eval-runs");
+  assert.notEqual(cli("consumer", ["run", "show", "--run", switched.runId, "--output", "json"]).status, 0, "not visible before the switch");
+  const activate = ["data", "store-set", "activate", "eval-runs", "--replace", "context_control-local", "--output", "json"];
+  const digest = ok("consumer", [...activate, "--dry-run"]).json().digest as string;
+  ok("consumer", [...activate, "--confirm", digest]);
+  assert.deepEqual(show(switched.runId).run.snapshot, { sourceProject: "source", sourceStoreSet: "context_control-local", sourceRunId: runId, at: cuts, mode: "direct" });
+  const switchedC = steps("consumer", switched.runId).find(s => s.actionId === "C" && s.status !== "done")!;
+  ok("consumer", ["run", "step", "enter", "--run", switched.runId, "--step", switchedC.id]);
+  ok("consumer", ["run", "report", "--run", switched.runId, "--step", switchedC.id, "--artifact", '"C after the switch"']);
+  const switchedExport = await exportRun(switched.runId, "switched");
+  assert.ok(switchedExport.records.artifacts.some((a: { stepId: string }) => a.stepId === switchedC.id));
 
   // The source Run is untouched and keeps its tags.
   assert.notEqual(steps("source", runId).find(s => s.id === stepC)!.status, "done");
