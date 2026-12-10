@@ -73,17 +73,19 @@ test("a snapshot of another Project's Run becomes an ordinary Run of this Projec
   const steps = (project: (args: string[]) => ReturnType<typeof cli>, id: string) => project(["run", "show", "--run", id, "--output", "json"]).json().steps as Array<{ id: string; actionId: string; status: string }>;
   const stepA = steps(source, runId).find(s => s.actionId === "A")!.id;
   assert.equal(source(["run", "step", "enter", "--run", runId, "--step", stepA]).status, 0);
-  assert.equal(source(["run", "report", "--run", runId, "--step", stepA, "--artifact", '"a"']).status, 0);
+  const reportedA = source(["run", "report", "--run", runId, "--step", stepA, "--artifact", '"a"', "--output", "json"]);
+  assert.equal(reportedA.status, 0, reportedA.stderr);
+  const artifactA = reportedA.json().artifactId as string;
   const stepB = steps(source, runId).find(s => s.actionId === "B")!.id;
 
-  const at = JSON.stringify({ kind: "step", stepId: stepB, attempt: "first" });
-  const createArgs = ["run", "snapshot", "create", "--from-project", "source", "--source-run", runId, "--snapshot-at", at, "--request-id", "req-1",
+  const cuts = [{ artifactId: artifactA, stage: "reviewed" }];
+  const createArgs = ["run", "snapshot", "create", "--from-project", "source", "--source-run", runId, "--snapshot-at", JSON.stringify(cuts), "--mode", "full", "--request-id", "req-1",
     "--tag", "eval", "--output", "json"];
   const created = consumer(createArgs);
   assert.equal(created.status, 0, created.stderr);
   const facts = created.json();
-  assert.deepEqual({ project: facts.project, storeSet: facts.storeSet, reused: facts.reused, tier: facts.tier, completeness: facts.completeness },
-    { project: "consumer", storeSet: "context_control-local", reused: false, tier: "full", completeness: "complete" });
+  assert.deepEqual({ project: facts.project, storeSet: facts.storeSet, reused: facts.reused, mode: facts.mode },
+    { project: "consumer", storeSet: "context_control-local", reused: false, mode: "full" });
   assert.ok(!created.stdout.includes(dirs.source) && !created.stdout.includes(root), "the receipt exposes no host paths");
   const snapshotRun = facts.runId as string;
   assert.notEqual(snapshotRun, runId);
@@ -92,25 +94,33 @@ test("a snapshot of another Project's Run becomes an ordinary Run of this Projec
   const retried = consumer(createArgs);
   assert.equal(retried.status, 0, retried.stderr);
   assert.deepEqual([retried.json().runId, retried.json().reused], [snapshotRun, true]);
-  const conflict = consumer([...createArgs, "--tier", "no-review"]);
+  const conflict = consumer(createArgs.map(arg => arg === "full" ? "direct" : arg));
   assert.notEqual(conflict.status, 0);
   assert.match(conflict.stderr + conflict.stdout, /SNAPSHOT_REQUEST_CONFLICT/);
-  const badAt = consumer(["run", "snapshot", "create", "--from-project", "source", "--source-run", runId, "--snapshot-at", "{not json", "--request-id", "req-x", "--output", "json"]);
+  const badAt = consumer(["run", "snapshot", "create", "--from-project", "source", "--source-run", runId, "--snapshot-at", "{not json", "--mode", "full", "--request-id", "req-x", "--output", "json"]);
   assert.notEqual(badAt.status, 0);
+  const noMode = consumer(["run", "snapshot", "create", "--from-project", "source", "--source-run", runId, "--snapshot-at", JSON.stringify(cuts), "--request-id", "req-y", "--output", "json"]);
+  assert.notEqual(noMode.status, 0, "--mode is required");
+  const tier = consumer([...createArgs.map(arg => arg === "req-1" ? "req-z" : arg), "--tier", "full"]);
+  assert.notEqual(tier.status, 0, "--tier no longer exists");
+  const badCut = consumer(["run", "snapshot", "create", "--from-project", "source", "--source-run", runId, "--snapshot-at", JSON.stringify([{ artifactId: artifactA }]), "--mode", "full", "--request-id", "req-w", "--output", "json"]);
+  assert.match(badCut.stderr + badCut.stdout, /SNAPSHOT_LOCATOR_INVALID/);
 
   // run show displays the snapshot source; the snapshot is listed by its tag; the source keeps its own tags.
   const shown = consumer(["run", "show", "--run", snapshotRun, "--output", "json"]);
   assert.equal(shown.status, 0, shown.stderr);
-  assert.deepEqual(shown.json().run.snapshot, { sourceProject: "source", sourceStoreSet: "context_control-local", sourceRunId: runId, start: "first", tier: "full", completeness: "complete" });
+  assert.deepEqual(shown.json().run.snapshot, { sourceProject: "source", sourceStoreSet: "context_control-local", sourceRunId: runId, at: cuts, mode: "full" });
   assert.equal(source(["run", "show", "--run", runId, "--output", "json"]).json().run.snapshot, undefined, "an ordinary Run has no snapshot source");
   assert.deepEqual(consumer(["run", "status", "--tag", "eval", "--output", "json"]).json().runs.map((r: { runId: string }) => r.runId), [snapshotRun]);
   assert.equal(source(["run", "status", "--tag", "business", "--output", "json"]).json().total, 1);
 
-  // Continue through the normal entry; the source Run is untouched.
-  assert.equal(consumer(["run", "step", "enter", "--run", snapshotRun, "--step", stepB]).status, 0);
-  const reported = consumer(["run", "report", "--run", snapshotRun, "--step", stepB, "--artifact", '"b from replay"', "--output", "json"]);
+  // Continue through the normal entry: B, which the cut does not carry, is a new task; the source Run is untouched.
+  const newB = steps(consumer, snapshotRun).find(s => s.actionId === "B")!;
+  assert.deepEqual([newB.status, newB.id === stepB], ["pending", false]);
+  assert.equal(consumer(["run", "step", "enter", "--run", snapshotRun, "--step", newB.id]).status, 0);
+  const reported = consumer(["run", "report", "--run", snapshotRun, "--step", newB.id, "--artifact", '"b from replay"', "--output", "json"]);
   assert.equal(reported.status, 0, reported.stderr);
-  assert.equal(steps(consumer, snapshotRun).find(s => s.id === stepB)!.status, "done");
+  assert.equal(steps(consumer, snapshotRun).find(s => s.id === newB.id)!.status, "done");
   assert.notEqual(steps(source, runId).find(s => s.id === stepB)!.status, "done");
 
   // Export by run_id and verify offline; the export holds the continued result and the snapshot source.
@@ -121,7 +131,7 @@ test("a snapshot of another Project's Run becomes an ordinary Run of this Projec
   assert.equal(verified.status, 0, verified.stderr);
   assert.equal(verified.json().digest, exported.json().digest);
   const manifest = JSON.parse(await readFile(join(out, "manifest.json"), "utf8"));
-  assert.ok(manifest.records.artifacts.some((a: { stepId: string }) => a.stepId === stepB));
+  assert.ok(manifest.records.artifacts.some((a: { stepId: string }) => a.stepId === newB.id));
   assert.deepEqual({ sourceRunId: manifest.records.run.origin.snapshot.sourceRunId, keys: Object.keys(manifest.records.run.origin) }, { sourceRunId: runId, keys: ["snapshot"] });
   const sourceExport = source(["run", "export", "--run", runId, "--out", join(root, "source-export"), "--output", "json"]);
   assert.equal(sourceExport.status, 0, sourceExport.stderr);

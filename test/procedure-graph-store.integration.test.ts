@@ -568,3 +568,15 @@ test("a Store provided by an active StoreSet receives graph artifact.store write
   assert.equal(opened.source, "storeSet:biz");
   assert.deepEqual((await opened.store.get({}, "one"))?.value, { name: "from graph" });
 });
+
+test("a Run without a frozen business target (as a snapshot builds it) freezes it on its first business write", async t => {
+  const { service, runId, id, store } = await fixture(t);
+  const row = (await service.stores.run.get({}, runId))!;
+  const { businessTargets, ...unfrozen } = row.value as { businessTargets?: unknown };
+  assert.ok(businessTargets, "fixture: run start froze the target");
+  await service.stores.run.update({}, runId, unfrozen);
+  const done = await service.withGraph(g => g.report(runId, id, { text: JSON.stringify({ name: "late" }) }));
+  assert.equal(done.step.status, "done");
+  assert.deepEqual(((await service.stores.run.get({}, runId))!.value as { businessTargets?: unknown }).businessTargets, businessTargets, "the same target run start would freeze");
+  assert.equal((await store.list({}, {})).items.length, 1);
+});

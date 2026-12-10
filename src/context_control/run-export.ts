@@ -55,6 +55,9 @@ const STAGED_MANIFEST = ".manifest.json.staged";
  */
 export async function exportRun(stores: Record<Entity, ValueStore>, runId: string, out: string) {
   const records = await readRunForExport(stores, runId);
+  // An export directory always holds its records' bodies itself.
+  const external = [...records.artifacts, ...records.externals].find(r => r.contentRef);
+  if (external) throw failure("RUN_EXPORT_INVALID", `${"stepId" in external ? "Artifact" : "External"} ${external.id} keeps its body outside the Store (contentRef); Runs with such bodies cannot be exported`);
   const manifest = exportManifest(records), materials = materialsOf(records);
   const target = resolve(out);
   await mkdir(dirname(target), { recursive: true });

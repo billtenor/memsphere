@@ -32,8 +32,8 @@ export type Run = {
 export type RunOrigin = {
   snapshot?: {
     sourceProject: string; sourceStoreSet: string; sourceRunId: string; sourceStores: Record<string, string>;
-    /** Start mode and the start locator as given (JSON). */
-    start: string; at: string; tier: string; completeness: string;
+    /** The cut list as given (JSON, sorted by Artifact ID) and the snapshot mode. */
+    at: string; mode: "full" | "direct";
     claimExternalId: string; claimDigest: string; requestDigest: string;
   };
 };

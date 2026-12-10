@@ -1,17 +1,17 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { failure } from "../context_control/errors.js";
-import { parseRunClassification } from "../context_control/labels.js";
+import { MAX_RUN_TAGS, parseRunClassification } from "../context_control/labels.js";
 import { readStableRun } from "../context_control/stable-read.js";
 import { claimExternalId, publishSnapshot, requestDigest, type Claim, type ClaimContent, type SnapshotManifest, type SnapshotRequest } from "./publish.js";
-import { replaySnapshot } from "./replay.js";
-import { parseLocator, reconcileManifest, selectSnapshot, SNAPSHOT_TIERS, type SnapshotTier } from "./select.js";
+import { replaySnapshot, verifyReplay } from "./replay.js";
+import { parseCuts, selectSnapshot, SNAPSHOT_MODES, type SnapshotMode } from "./select.js";
 import { groupIdentity, groupsOverlap, openResolvedGroup, resolveStoreSetGroup, storeConfigFingerprint, type ResolvedGroup, type StoreSetRef } from "./stores.js";
 
 export type CreateSnapshotInput = {
   home?: string; currentProject?: string; now: string;
   from: StoreSetRef; to?: StoreSetRef;
-  sourceRunId: string; at: unknown; tier: string;
+  sourceRunId: string; at: unknown; mode: string;
   requestId: string; name?: string; tags?: string[];
   /** Test hook: runs after all child records are written, before the Run record. */
   beforePublish?: () => Promise<void>;
@@ -23,7 +23,7 @@ const storeSetRef = z.object({ project: z.string().trim().min(1).optional(), sto
 /** The one create-request shape shared by the CLI and the View API; unknown or mistyped fields are rejected, never coerced. */
 const createRequestSchema = z.object({
   from: storeSetRef.extend({ project: z.string().trim().min(1) }), to: storeSetRef.optional(),
-  sourceRunId: z.string().trim().min(1), at: z.unknown(), tier: z.string().optional(), requestId: z.string(),
+  sourceRunId: z.string().trim().min(1), at: z.unknown(), mode: z.string(), requestId: z.string(),
   name: z.string().optional(), tags: z.array(z.string()).optional()
 }).strict();
 export type SnapshotCreateRequest = Omit<CreateSnapshotInput, "home" | "currentProject" | "now" | "beforePublish">;
@@ -31,14 +31,14 @@ export function parseSnapshotCreateRequest(value: unknown): SnapshotCreateReques
   const parsed = createRequestSchema.safeParse(value);
   if (!parsed.success) throw failure("INVALID_ARGUMENT", `Invalid snapshot request: ${parsed.error.issues.map(i => `${i.path.join(".") || "(request)"}: ${i.message}`).join("; ")}`);
   const r = parsed.data;
-  return { from: r.from, ...(r.to ? { to: r.to } : {}), sourceRunId: r.sourceRunId, at: r.at, tier: r.tier ?? "full", requestId: r.requestId,
+  return { from: r.from, ...(r.to ? { to: r.to } : {}), sourceRunId: r.sourceRunId, at: r.at, mode: r.mode, requestId: r.requestId,
     ...(r.name !== undefined ? { name: r.name } : {}), ...(r.tags !== undefined ? { tags: r.tags } : {}) };
 }
 
 /** Parse the --snapshot-at JSON text. */
 export function parseSnapshotAt(text: string | undefined): unknown {
   if (!text?.trim()) throw failure("INVALID_ARGUMENT", "--snapshot-at is required");
-  try { return JSON.parse(text); } catch { throw failure("INVALID_ARGUMENT", "--snapshot-at must be a JSON object, for example {\"kind\":\"step\",\"stepId\":\"step-…\",\"attempt\":\"first\"}"); }
+  try { return JSON.parse(text); } catch { throw failure("INVALID_ARGUMENT", "--snapshot-at must be a JSON list, for example [{\"artifactId\":\"artifact-…\",\"stage\":\"reviewed\"}]"); }
 }
 
 /** Run ID derived from the target storage and the request ID; the request ID is scoped to that storage. */
@@ -49,32 +49,35 @@ export function snapshotRunId(target: Pick<ResolvedGroup, "identities">, request
 
 export async function createSnapshot(input: CreateSnapshotInput) {
   if (!REQUEST_ID.test(input.requestId)) throw failure("INVALID_ARGUMENT", "--request-id must be 1–128 characters of letters, digits, '.', '_' or '-'");
-  if (!SNAPSHOT_TIERS.includes(input.tier as SnapshotTier)) throw failure("INVALID_ARGUMENT", `--tier must be one of ${SNAPSHOT_TIERS.join(", ")}`);
-  const tier = input.tier as SnapshotTier;
-  const locator = parseLocator(input.at);
+  if (!SNAPSHOT_MODES.includes(input.mode as SnapshotMode)) throw failure("INVALID_ARGUMENT", `--mode must be one of ${SNAPSHOT_MODES.join(", ")}`);
+  const mode = input.mode as SnapshotMode;
+  const cuts = parseCuts(input.at).sort((a, b) => a.artifactId < b.artifactId ? -1 : a.artifactId > b.artifactId ? 1 : 0);
   const classification = parseRunClassification({ tags: input.tags });
   const sourceGroup = await resolveStoreSetGroup(input.from, { home: input.home, currentProject: input.currentProject, label: "Source" });
   const targetGroup = await resolveStoreSetGroup(input.to ?? {}, { home: input.home, currentProject: input.currentProject, label: "Target" });
   // Checked before anything is opened or created: a snapshot never writes into, under or above its source storage.
   if (groupsOverlap(sourceGroup, targetGroup)) throw failure("SNAPSHOT_STORE_SET_INVALID", `The target StoreSet ${targetGroup.storeSet} overlaps the storage of the source StoreSet ${sourceGroup.storeSet}; a snapshot never writes back to its source`);
   const sourcePrint = await storeConfigFingerprint(sourceGroup.project, input.home), targetPrint = await storeConfigFingerprint(targetGroup.project, input.home);
-  const source = await openResolvedGroup(sourceGroup, false), target = await openResolvedGroup(targetGroup, true);
+  // The source is opened only when the request has no claim yet: a retry finishes from the claim without it.
+  const target = await openResolvedGroup(targetGroup, true);
   const runId = snapshotRunId(target, input.requestId);
   const name = input.name?.trim();
-  const request: SnapshotRequest = { sourceRunId: input.sourceRunId, sourceStores: source.identities, locator, tier, ...name ? { name } : {}, ...classification.tags ? { tags: classification.tags } : {} };
+  const request: SnapshotRequest = { sourceRunId: input.sourceRunId, sourceStores: sourceGroup.identities, cuts, mode, ...name ? { name } : {}, ...classification.tags ? { tags: classification.tags } : {} };
   const result = await publishSnapshot(target.stores, runId, request, async (): Promise<ClaimContent> => {
+    const source = await openResolvedGroup(sourceGroup, false);
     const records = await readStableRun(source.stores, input.sourceRunId, () => failure("SNAPSHOT_SOURCE_NOT_FOUND", `Run ${input.sourceRunId} is not in StoreSet ${source.storeSet} of Project ${source.project}; snapshots support Store-backed graph and free exploration Runs`));
-    const plan = selectSnapshot(records, locator, tier);
+    const plan = selectSnapshot(records, cuts, mode);
+    // Source tags come along; tags given with the request are added once.
+    const tags = [...new Set([...(records.run.tags ?? []), ...(classification.tags ?? [])])];
+    if (tags.length > MAX_RUN_TAGS) throw failure("INVALID_ARGUMENT", `The snapshot would carry ${tags.length} tags (source and given together); a Run accepts at most ${MAX_RUN_TAGS}`);
     const run = await replaySnapshot({ source: records, plan, runId, name: request.name ?? `${records.run.name} · snapshot`, createdAt: input.now,
-      extra: { ...classification, origin: { snapshot: { sourceProject: source.project, sourceStoreSet: source.storeSet, sourceRunId: input.sourceRunId, sourceStores: source.identities,
-        start: plan.start.mode, at: JSON.stringify(locator), tier, completeness: "pending", claimExternalId: claimExternalId(runId), claimDigest: "", requestDigest: requestDigest(request) } } } });
-    const actual = reconcileManifest(plan.items, run);
-    run.run.origin!.snapshot!.completeness = actual.completeness.result;
-    const manifest: SnapshotManifest = { format: "memsphere-run-snapshot", formatVersion: 1, request, requestDigest: requestDigest(request), claimedAt: input.now,
-      start: plan.start, completeness: actual.completeness, items: actual.items, edges: plan.edges };
+      extra: { ...tags.length ? { tags } : {}, origin: { snapshot: { sourceProject: source.project, sourceStoreSet: source.storeSet, sourceRunId: input.sourceRunId, sourceStores: source.identities,
+        at: JSON.stringify(cuts), mode, claimExternalId: claimExternalId(runId), claimDigest: "", requestDigest: requestDigest(request) } } } });
+    verifyReplay(plan, run);
+    const manifest: SnapshotManifest = { format: "memsphere-run-snapshot", formatVersion: 1, request, requestDigest: requestDigest(request), claimedAt: input.now };
     return { manifest, records: run };
   }, async () => {
-    if (await storeConfigFingerprint(source.project, input.home) !== sourcePrint || await storeConfigFingerprint(target.project, input.home) !== targetPrint)
+    if (await storeConfigFingerprint(sourceGroup.project, input.home) !== sourcePrint || await storeConfigFingerprint(target.project, input.home) !== targetPrint)
       throw failure("SNAPSHOT_STORE_SET_CHANGED", "A StoreSet configuration changed during creation; nothing was published, retry with the same --request-id");
     await input.beforePublish?.();
   });
@@ -82,6 +85,5 @@ export async function createSnapshot(input: CreateSnapshotInput) {
 }
 
 export function summarizeClaim(claim: Claim) {
-  return { start: claim.manifest.start.mode, tier: claim.manifest.request.tier, sourceRunId: claim.manifest.request.sourceRunId,
-    completeness: claim.manifest.completeness.result, counts: claim.manifest.completeness.counts };
+  return { sourceRunId: claim.manifest.request.sourceRunId, at: claim.manifest.request.cuts, mode: claim.manifest.request.mode };
 }

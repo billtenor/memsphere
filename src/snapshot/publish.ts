@@ -4,22 +4,20 @@ import { ENTITIES, type Entity } from "../context_control/model-assets.js";
 import { textContent, type External, type Run } from "../context_control/types.js";
 import type { ValueStore } from "../data/api/value-store.js";
 import type { RunRecords } from "./replay.js";
-import type { ManifestEdge, ManifestItem, SelectionPlan, SnapshotLocator, SnapshotTier } from "./select.js";
+import type { SnapshotCut, SnapshotMode } from "./select.js";
 
 export const CLAIM_EXTERNAL_PREFIX = "external-snapshot-claim";
 export const claimExternalId = (runId: string) => `${CLAIM_EXTERNAL_PREFIX}-${runId.replace(/^run-/, "")}`;
 
 /** Normalized request: what makes two create calls "the same request". */
 export type SnapshotRequest = {
-  sourceRunId: string; sourceStores: Record<Entity, string>; locator: SnapshotLocator; tier: SnapshotTier;
+  sourceRunId: string; sourceStores: Record<Entity, string>; cuts: SnapshotCut[]; mode: SnapshotMode;
   name?: string; tags?: string[];
 };
 
 export type SnapshotManifest = {
   format: "memsphere-run-snapshot"; formatVersion: 1;
   request: SnapshotRequest; requestDigest: string; claimedAt: string;
-  start: SelectionPlan["start"]; completeness: SelectionPlan["completeness"];
-  items: ManifestItem[]; edges: ManifestEdge[];
 };
 /**
  * Claim content: the manifest plus a full copy of every record written at publication.
@@ -133,6 +131,11 @@ export async function publishSnapshot(stores: Stores, runId: string, request: Sn
     for (const step of records.steps) await ensure(stores, "step", runId, step);
     for (const artifact of records.artifacts) await ensure(stores, "artifact", runId, artifact);
     for (const review of records.reviews) await ensure(stores, "review", runId, review);
+    // The Run is published only over records the target returns exactly as claimed.
+    for (const entity of ENTITIES) if (entity !== "run") for (const value of records[`${entity}s` as "steps"] as Array<{ id: string }>) {
+      const stored = (await stores[entity].get({}, key(entity, runId, value.id)))?.value;
+      if (orderedJson(stored) !== orderedJson(value)) throw failure("SNAPSHOT_REQUEST_CONFLICT", `Target returned a different ${entity} ${value.id} than the claim holds`);
+    }
   } catch (error) {
     const raced = await published(); if (raced) return raced;
     throw error;

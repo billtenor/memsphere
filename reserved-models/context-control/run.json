@@ -327,29 +327,20 @@
                 "minLength": 1
               }
             },
-            "start": {
-              "type": "string",
-              "minLength": 1,
-              "title": "起点类型",
-              "description": "first、rework、review、artifact-review、artifact-accepted、exploration-artifact 或 exploration-review。"
-            },
             "at": {
               "type": "string",
               "minLength": 1,
-              "title": "起点定位",
-              "description": "创建时给出的起点定位（JSON）。"
+              "title": "切片点",
+              "description": "创建时给出的切片点列表（JSON，按 Artifact ID 排序），每项为 artifactId 与 stage（submitted 或 reviewed）。"
             },
-            "tier": {
+            "mode": {
               "type": "string",
-              "minLength": 1,
-              "title": "裁减档位",
-              "description": "full 或 no-review。"
-            },
-            "completeness": {
-              "type": "string",
-              "minLength": 1,
-              "title": "完整性",
-              "description": "complete、trimmed_only 或 incomplete。"
+              "enum": [
+                "full",
+                "direct"
+              ],
+              "title": "快照方式",
+              "description": "full：同时带上每个被带入 Artifact 的早期版本；direct：只带切片点实际依赖的版本。"
             },
             "claimExternalId": {
               "type": "string",
@@ -375,10 +366,8 @@
             "sourceStoreSet",
             "sourceRunId",
             "sourceStores",
-            "start",
             "at",
-            "tier",
-            "completeness",
+            "mode",
             "claimExternalId",
             "claimDigest",
             "requestDigest"

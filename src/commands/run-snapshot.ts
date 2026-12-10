@@ -9,14 +9,14 @@ import { cliCommand, commandFacts } from "./output.js";
 
 export type SnapshotCreateOptions = {
   fromProject?: string; fromStoreSet?: string; toProject?: string; toStoreSet?: string;
-  sourceRun?: string; snapshotAt?: string; tier?: string; requestId?: string;
+  sourceRun?: string; snapshotAt?: string; mode?: string; requestId?: string;
   name?: string; tag?: string[];
   output?: "text" | "json";
 };
 export type RunExportOptions = { run?: string; out?: string; output?: "text" | "json" };
 export type RunExportVerifyOptions = { dir?: string; output?: "text" | "json" };
 
-export const snapshotCreateSchema = z.object({ runId: z.string(), project: z.string(), storeSet: z.string(), reused: z.boolean(), tier: z.string(), completeness: z.string(), nextAction: z.unknown().optional() }).strict();
+export const snapshotCreateSchema = z.object({ runId: z.string(), project: z.string(), storeSet: z.string(), reused: z.boolean(), mode: z.string(), nextAction: z.unknown().optional() }).strict();
 export const runExportSchema = z.object({ runId: z.string(), digest: z.string(), materialCount: z.number().int().nonnegative() }).strict();
 export const runExportVerifySchema = z.object({ runId: z.string(), digest: z.string(), materialCount: z.number().int().nonnegative(), valid: z.literal(true) }).strict();
 
@@ -27,12 +27,12 @@ export async function snapshotCreateFacts(options: SnapshotCreateOptions) {
   const request = parseSnapshotCreateRequest({
     from: { project: required(options.fromProject, "--from-project"), ...(options.fromStoreSet !== undefined ? { storeSet: options.fromStoreSet } : {}) },
     ...(options.toProject !== undefined || options.toStoreSet !== undefined ? { to: { ...(options.toProject !== undefined ? { project: options.toProject } : {}), ...(options.toStoreSet !== undefined ? { storeSet: options.toStoreSet } : {}) } } : {}),
-    sourceRunId: required(options.sourceRun, "--source-run"), at: parseSnapshotAt(options.snapshotAt), tier: options.tier, requestId: required(options.requestId, "--request-id"),
+    sourceRunId: required(options.sourceRun, "--source-run"), at: parseSnapshotAt(options.snapshotAt), mode: required(options.mode, "--mode"), requestId: required(options.requestId, "--request-id"),
     ...(options.name !== undefined ? { name: options.name } : {}), ...(options.tag !== undefined ? { tags: options.tag } : {})
   });
   const result = await createSnapshot({ home: config.homeRoot, currentProject: config.project?.name, now: new Date().toISOString(), ...request });
   const summary = summarizeClaim(result.claim);
-  return commandFacts(() => snapshotCreateSchema.parse({ runId: result.runId, project: result.project, storeSet: result.storeSet, reused: result.reused, tier: summary.tier, completeness: summary.completeness,
+  return commandFacts(() => snapshotCreateSchema.parse({ runId: result.runId, project: result.project, storeSet: result.storeSet, reused: result.reused, mode: summary.mode,
     // The Run is readable through ordinary Run commands only while its StoreSet is the active one.
     ...(result.active ? { nextAction: cliCommand(["--project", result.project, "run", "show", "--run", result.runId]) } : {}) }), { locale: config.language });
 }
