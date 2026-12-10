@@ -90,7 +90,7 @@ export async function legacyProject(t: TestContext, options: { projectRoot?: str
   /** Graph Stores standing in for the Project's active StoreSet. */
   const graph = await contextModuleFixture(t);
   return { root, memoryRoot, runsRoot, archiveRoot, write, project, start, report, vote, delegatedVote, runnerVote, abandon, graph,
-    target: { open: async () => graph.stores, fingerprint: async () => "store-set" } };
+    target: { baseline: "store-set", open: async () => graph.stores, fingerprint: async () => "store-set" } };
 }
 
 /**

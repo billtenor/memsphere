@@ -41,7 +41,8 @@ export type MigrationResult = { mode: "check" | "write"; runs: RunOutcome[] };
  * The target graph Run Stores. `open(false)` never creates anything (undefined: no Stores there yet);
  * `open(true)` may create them and is called only right before the first publication.
  */
-export type GraphTarget = { open(write: boolean): Promise<ImportStores | undefined>; fingerprint(): Promise<string> };
+/** `baseline` is the target Project's Store configuration fingerprint, sampled before the target StoreSet was resolved. */
+export type GraphTarget = { baseline: string; open(write: boolean): Promise<ImportStores | undefined>; fingerprint(): Promise<string> };
 /** Test-only fault points; production callers never pass them. */
 export type MigrationHooks = {
   stores?: (stores: ImportStores) => ImportStores;
@@ -235,11 +236,19 @@ export async function migrateRunFlowGraph(env: MigrationEnv, options: MigrationO
   const write = options.mode === "write";
   const wrap = (opened: ImportStores | undefined) => opened && env.hooks?.stores ? env.hooks.stores(opened) : opened;
   // Target Stores are created only when a Run is actually published; --check never creates them.
+  // Every write is checked against the configuration seen before the target was resolved, so a switch at any
+  // later point (before or after opening) stops the batch before that write.
+  const storeSet = env.target.baseline;
+  const switched = async () => {
+    if (await env.target.fingerprint() === storeSet) return;
+    stopped = "The target StoreSet configuration changed during the migration; rerun it";
+    throw new RunFailure("publish", stopped);
+  };
   let stores = wrap(await env.target.open(false));
-  let storeSet = write && stores ? await env.target.fingerprint() : undefined;
   const writableStores = async () => {
-    if (!stores) { stores = wrap(await env.target.open(true)); storeSet = await env.target.fingerprint(); }
+    if (!stores) stores = wrap(await env.target.open(true));
     if (!stores) throw new RunFailure("publish", "The target has no graph Run Stores to publish into");
+    await switched();
     return stores;
   };
   const runs: RunOutcome[] = [];
@@ -278,7 +287,7 @@ export async function migrateRunFlowGraph(env: MigrationEnv, options: MigrationO
     if (!write) return { ...base, notices: built.notices, status: "ready" };
     try {
       await publish(await writableStores(), claim, built.records, read.source.run.endedAt, async () => {
-        if (await env.target.fingerprint() !== storeSet) { stopped = "The target StoreSet configuration changed during the migration; rerun it"; throw new RunFailure("publish", stopped); }
+        await switched();
         await env.hooks?.beforePublish?.(entry.id);
       });
     } catch (error) {

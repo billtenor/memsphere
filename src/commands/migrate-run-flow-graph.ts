@@ -39,7 +39,8 @@ export async function migrateRunFlowGraphCommand(options: RunFlowGraphOptions) {
   if (!config.project) throw invalid("run this command inside a Project", "project_required", "--project");
   const sourceProject = config.project.name;
   if (toProject === sourceProject) throw invalid("--to-project must name another Project; the source Project is never written", "target_is_source", "--to-project");
-  // The same target resolution and opening as run snapshot.
+  // The same target resolution and opening as run snapshot; the configuration is fingerprinted before resolving.
+  const baseline = await storeConfigFingerprint(toProject, config.homeRoot);
   const group = await resolveStoreSetGroup({ project: toProject, ...(options.toStoreSet !== undefined ? { storeSet: options.toStoreSet } : {}) },
     { home: config.homeRoot, currentProject: sourceProject, label: "Target" });
   const catalog = createMemoryCatalogForConfig(config);
@@ -58,6 +59,7 @@ export async function migrateRunFlowGraphCommand(options: RunFlowGraphOptions) {
         // Reading never creates a Store location: a target StoreSet whose locations do not exist yet holds nothing.
         open: async write => write ? (await openResolvedGroup(group, true)).stores
           : (await openResolvedGroup(group, false).catch((error: { code?: string }) => { if (error?.code === "SNAPSHOT_SOURCE_NOT_FOUND") return undefined; throw error; }))?.stores,
+        baseline,
         fingerprint: () => storeConfigFingerprint(group.project, config.homeRoot)
       },
       procedure: { project }

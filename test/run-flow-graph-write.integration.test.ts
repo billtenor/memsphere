@@ -181,11 +181,20 @@ test("before publication a changed legacy Run cleans its own earlier attempt; re
 test("a StoreSet switch during the migration stops it; the current and later Runs fail and nothing is published", async t => {
   const { p, ids } = await finished(t, 2);
   let calls = 0;
-  const result = await migrate(p, { mode: "write" }, { target: { open: p.target.open, fingerprint: async () => (calls++ === 0 ? "a" : "b") } });
+  const result = await migrate(p, { mode: "write" }, { target: { baseline: "a", open: p.target.open, fingerprint: async () => (calls++ === 0 ? "a" : "b") } });
   assert.deepEqual(result.runs.map(r => r.status), ["failed", "failed"]);
   assert.deepEqual(result.runs.map(r => r.issues[0].code), ["write_failed", "store_set_changed"]);
   for (const id of ids) assert.ok(await exists(join(p.runsRoot, id, `${id}.json`)));
   assert.deepEqual(await p.graph.service.listRuns(), []);
+});
+
+test("a StoreSet switched after the target was resolved stops the batch before anything is written", async t => {
+  const { p } = await finished(t, 2);
+  // The configuration already differs from the one seen before resolving when the target is opened.
+  const result = await migrate(p, { mode: "write" }, { target: { baseline: "a", open: p.target.open, fingerprint: async () => "b" } });
+  assert.deepEqual(result.runs.map(r => [r.status, r.issues[0].code]), [["failed", "write_failed"], ["failed", "store_set_changed"]]);
+  assert.deepEqual(await p.graph.service.listRuns(), []);
+  for (const entity of ["external", "step", "artifact", "review"] as const) assert.deepEqual((await p.graph.stores[entity].list({}, { limit: 10 })).items, [], entity);
 });
 
 test("the legacy-file layout converts and stays as it is", async t => {
@@ -230,7 +239,7 @@ test("--check and a --write that publishes nothing never create target Stores; a
   const record = join(p.runsRoot, id, `${id}.json`), original = await readFile(record, "utf8");
   await writeFile(record, JSON.stringify({ ...JSON.parse(original), contractVersion: 2 }));
   const opened: boolean[] = [];
-  const recording = { open: async (write: boolean) => { opened.push(write); return undefined; }, fingerprint: async () => "x" };
+  const recording = { baseline: "x", open: async (write: boolean) => { opened.push(write); return undefined; }, fingerprint: async () => "x" };
   assert.deepEqual(statuses(await migrate(p, { mode: "write" }, { target: recording })), [[id, "blocked"]]);
   await writeFile(record, original);
   assert.deepEqual(statuses(await migrate(p, { mode: "check" }, { target: recording })), [[id, "ready"]]);
