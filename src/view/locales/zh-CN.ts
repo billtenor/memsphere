@@ -157,6 +157,10 @@ export const zhCNViewMessages = {
   "settings.runnerClaudeSyncHelp": "Claude Code 异步通知仅支持 Linux。可使用同步等待。",
   "settings.provider.installHelp.claude": "安装 @agentclientprotocol/claude-agent-acp 适配器，并认证 Claude Code。",
   "settings.provider.windowsReason.claude": "原生 Windows 上的 Claude 评审者工具与进程生命周期仍待验证。",
+  "settings.provider.installHelp.deepseek": "使用此提供方前，请安装 @deepseek-ai/dsh（已验证 0.2.2-rc.5，需要 Node.js 24.9+），并在 dsh 中配置模型路由与凭据。",
+  "settings.provider.windowsReason.deepseek": "DeepSeek Harness 在 Windows 上额外可写目录只作用于文件工具、不作用于子进程；Memsphere ACP 端到端验证仍待完成。",
+  "settings.provider.managedPatch": "Memsphere 评审沙箱补丁",
+  "settings.provider.sessionModel": "模型在 ACP 会话中设置",
 
   "settings.optionalActorName": "选填，未填时显示 ID",
   "settings.registrationMigrationRequired": "已有模型登记数据，需要重新校验并明确确认迁移。",

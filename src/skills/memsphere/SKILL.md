@@ -287,7 +287,7 @@ Home config.json 的 language 支持 zh-CN/en，缺省 zh-CN，同时影响 Agen
 
 配置中心分 Home 与当前 Project：Home 维护语言、View 服务、ACP Provider、主题/界面组合；Project 维护 Store、Control Plane、Runner 和 Human/Agent Actor。按 scope 审阅 diff 后保存；host/port 或界面组合变化需重启 View，语言保存后下一次加载生效。Actor 权限使用 Catalog，Memsphere Permission 不等于操作系统或网络授权。 设置页删除和卸载先弹出确认，取消不修改草稿。
 
-Agent Actor 指向 Home ACP Provider 实例和可选 model，Provider 当前支持 traex/qwen/kimi/codex/claude；安装、认证和账户由 Provider 自己负责。Human Actor 不配置 system_prompt。Provider 的非托管参数、非敏感环境变量及 timeout 在 Home 配置，工作目录与托管安全参数由运行时管理。
+Agent Actor 指向 Home ACP Provider 实例和可选 model，Provider 当前支持 traex/qwen/kimi/codex/claude/deepseek；安装、认证和账户由 Provider 自己负责。deepseek 即 DeepSeek Harness（`@deepseek-ai/dsh`，已验证 0.2.2-rc.5，需 Node.js 24.9+），模型路由与凭据在 dsh 自身 profile 中配置，Actor 的 model 写模型名或 `<路由>/<模型名>`；其 args 只接受绝对路径的 `--patch`（按条目整体替换 dsh 配置）；评审沙箱除 Attempt 工作目录外只额外放行当前 Project 的 runs、`.runtime` 和本地 context_control Store 目录（目录级放行覆盖该 Project 全部评审记录；分派与 Attempt 校验仍由 Session launcher 的评审命令执行）。dsh 走 DeepSeek 官方 API 时默认随请求上传会话日志，可在 dsh 设置中关闭。Human Actor 不配置 system_prompt。Provider 的非托管参数、非敏感环境变量及 timeout 在 Home 配置，工作目录与托管安全参数由运行时管理。
 
 单个 Provider 或 Actor 配置无效时，Run 查询、其他 Actor 和无关设置仍可用。显式绑定或启动受影响的评审时，按诊断修复相关条目。设置保存无关修改时保留已有的无效条目，新提交的条目仍需通过校验。旧 Run 使用冻结配置，CLI 不支持其中的 Provider 类型时仍可查询该 Run，启动对应 Agent 才报错。
 

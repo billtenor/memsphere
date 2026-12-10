@@ -6,6 +6,7 @@ import type * as acp from "@agentclientprotocol/sdk";
 import type { AgentReviewProviderLaunch } from "./provider.js";
 import { spawnCommand, terminateProcessTree } from "../platform-process.js";
 import { assertClaudeAdapter, authorizeClaudeTool, claudeReviewerSession } from "./claude-reviewer.js";
+import { assertSessionModelApplied, modelInvalid, modelRequestFailed, resolveSessionModelOption, type SessionModelChoice } from "./session-model.js";
 
 export type AgentReviewAcpSession = {
   protocolVersion: number;
@@ -29,6 +30,7 @@ export async function runAgentReviewAcpSession(input: {
   onSession(metadata: Omit<AgentReviewAcpSession, "stopReason" | "stderr">): Promise<void>;
   onUpdate?(update: acp.SessionUpdate): void | Promise<void>;
   onPrompt?(kind: "initial" | "reminder", prompt: string): void | Promise<void>;
+  onModelSelected?(choice: SessionModelChoice): void | Promise<void>;
 }, dependencies: { spawn?: typeof spawnAgent } = {}): Promise<AgentReviewAcpSession> {
   input.signal?.throwIfAborted();
   const acp = await import("@agentclientprotocol/sdk");
@@ -169,6 +171,31 @@ export async function runAgentReviewAcpSession(input: {
             }
             reviewSessionId = session.sessionId;
           }
+          if (input.launch.modelSelection === "session_config_option" && input.launch.model) {
+            // Part of startup: bounded by the startup timeout and Attempt
+            // cancellation, and completed before any prompt is sent.
+            const choice = resolveSessionModelOption(session.newSessionResponse.configOptions, input.launch.model);
+            let response: acp.SetSessionConfigOptionResponse;
+            try {
+              response = await context.request(acp.methods.agent.session.setConfigOption, {
+                sessionId: session.sessionId, configId: choice.configId, value: choice.value
+              }, { cancellationSignal: startupSignal });
+            } catch (error) {
+              // Cancellation, timeout and transport loss keep their own failure.
+              if (startupSignal.aborted) throw error;
+              // Only an invalid-params answer is the Provider refusing this value.
+              if (error instanceof acp.RequestError && error.code === -32602) {
+                throw modelInvalid(`the Provider rejected model ${choice.label}: ${error.message}`);
+              }
+              throw modelRequestFailed(choice.label, error);
+            }
+            // A cancelled request may still resolve when the Provider answers
+            // the cancellation with a result; startup has failed regardless.
+            startupSignal.throwIfAborted();
+            assertSessionModelApplied(response.configOptions, choice);
+            await input.onModelSelected?.(choice);
+          }
+          startupSignal.throwIfAborted();
           startupTimeout.dispose();
           idleTimeout = input.launch.idleTimeoutMs === null ? undefined : createTimeoutWatchdog(
             input.launch.idleTimeoutMs,

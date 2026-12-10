@@ -1,4 +1,4 @@
-import { basename } from "node:path";
+import { basename, posix } from "node:path";
 import type { AcpProviderType } from "./catalog.js";
 
 export class AcpProviderConfigurationError extends Error {
@@ -24,6 +24,14 @@ export function validateAcpProviderConfiguration(input: {
       }
     }
   }
+  if (input.type === "deepseek") {
+    for (const name of Object.keys(input.env ?? {})) {
+      // MEMSPHERE_* names are reserved for every Provider already.
+      if (name.toUpperCase() === "DSH_PERMISSION_MODE") {
+        throw new AcpProviderConfigurationError("env", `DeepSeek Harness reviewer sandbox setting ${name} is managed by Memsphere`);
+      }
+    }
+  }
   return normalizeProviderArgs(input.type, input.args);
 }
 
@@ -40,6 +48,8 @@ export function normalizeProviderArgs(type: AcpProviderType, configuredArgs: rea
     case "claude":
       if (configuredArgs.length) throw invalidArgs("Claude Reviewer launch arguments are managed by Memsphere");
       return [];
+    case "deepseek":
+      return normalizeDeepseekArgs(configuredArgs);
   }
 }
 
@@ -103,6 +113,36 @@ function normalizeKimiArgs(configuredArgs: readonly string[]): string[] {
 function normalizeCodexArgs(configuredArgs: readonly string[]): string[] {
   const args = [...configuredArgs];
   rejectManagedArgs(args, ["--version", "-V", "--help", "-h"], "Codex");
+  return args;
+}
+
+/**
+ * An absolute path that names the same file from any working directory. On
+ * Windows that requires a drive letter or a UNC share: `\\x` and `C:x` depend
+ * on the current drive or its current directory.
+ */
+export function isFixedAbsolutePath(path: string, platform: NodeJS.Platform = process.platform): boolean {
+  return platform === "win32"
+    ? /^[A-Za-z]:[\\/]/.test(path) || /^[\\/]{2}[^\\/]+[\\/]+[^\\/]+/.test(path)
+    : posix.isAbsolute(path);
+}
+
+// DeepSeek Harness' ACP profile accepts no app options; the only user-facing
+// launcher option is --patch, which layers extra dsh profile configuration.
+// Relative paths are rejected because dispatch and try-run use different cwds.
+function normalizeDeepseekArgs(configuredArgs: readonly string[]): string[] {
+  const args: string[] = [];
+  for (let index = 0; index < configuredArgs.length; index += 1) {
+    const arg = configuredArgs[index]!;
+    let path: string | undefined;
+    if (arg === "--patch") path = configuredArgs[++index];
+    else if (arg.startsWith("--patch=")) path = arg.slice("--patch=".length);
+    else throw invalidArgs(`DeepSeek Harness only accepts '--patch <absolute path>' arguments; '${arg}' is not allowed`);
+    if (!path || !isFixedAbsolutePath(path)) {
+      throw invalidArgs("DeepSeek Harness '--patch' requires an absolute file path");
+    }
+    args.push("--patch", path);
+  }
   return args;
 }
 

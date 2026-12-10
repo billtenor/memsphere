@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ControlPlaneActor } from "../control-plane/index.js";
 import type { AcpProviderType } from "./catalog.js";
 import { validateAcpProviderConfiguration } from "./validation.js";
@@ -19,6 +20,12 @@ export type AgentReviewProviderLaunch = {
   maxRuntimeMs: number | null;
   promptVersion: string;
   model?: string;
+  /**
+   * How the configured model reaches the Agent. Absent means the launch
+   * arguments or environment already carry it; "session_config_option" means
+   * the ACP client must select it on the new session before the first prompt.
+   */
+  modelSelection?: "session_config_option";
 };
 
 export type AgentReviewProvider = {
@@ -27,7 +34,15 @@ export type AgentReviewProvider = {
     actor: AgentActor;
     workspaceRoot: string;
     sessionEnv: Record<string, string>;
+    /**
+     * Physical directories outside the workspace that the Reviewer's Session
+     * launcher writes to. Resolved only for Providers that declare
+     * `sandboxesReviewStorage`; empty for all others.
+     */
+    reviewWritableRoots: readonly string[];
   }): AgentReviewProviderLaunch;
+  /** The Provider sandboxes writes and must be told where the review storage is. */
+  sandboxesReviewStorage?: true;
 };
 
 const providers = new Map<string, AgentReviewProvider>();
@@ -153,6 +168,29 @@ registerAgentReviewProvider({
       CLAUDE_AGENT_ACP_PROTOCOL: "v1",
       DISABLE_AUTOUPDATER: "1"
     });
+  }
+});
+
+export const deepseekReviewerPatchPath = fileURLToPath(new URL("./deepseek-reviewer.patch.yml", import.meta.url));
+
+registerAgentReviewProvider({
+  id: "deepseek",
+  sandboxesReviewStorage: true,
+  buildLaunch(input) {
+    const env: NodeJS.ProcessEnv = {};
+    for (const name of ["DEEPSEEK_API_KEY", "DSH_HOME"]) {
+      if (!input.actor.agent.env[name] && process.env[name]) env[name] = process.env[name];
+    }
+    // User --patch layers come first so the managed sandbox overlay wins.
+    const launch = commonLaunch("deepseek", input, [
+      "--profile", "acp",
+      ...configuredArgs("deepseek", input),
+      "--patch", deepseekReviewerPatchPath
+    ], {
+      ...env,
+      MEMSPHERE_DSH_WRITABLE_ROOTS: JSON.stringify(input.reviewWritableRoots)
+    });
+    return { ...launch, modelSelection: "session_config_option" };
   }
 });
 

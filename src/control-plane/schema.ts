@@ -138,7 +138,8 @@ export const acpProviderConfigSchema = z.object({
   qwen: providerInstanceFileSchema("qwen").optional(),
   kimi: providerInstanceFileSchema("kimi").optional(),
   codex: providerInstanceFileSchema("codex").optional(),
-  claude: providerInstanceFileSchema("claude").optional()
+  claude: providerInstanceFileSchema("claude").optional(),
+  deepseek: providerInstanceFileSchema("deepseek").optional()
 }).strict();
 
 const providerInstancesInputSchema = z.object({
@@ -146,7 +147,8 @@ const providerInstancesInputSchema = z.object({
   qwen: providerInstanceInputSchema("qwen").optional(),
   kimi: providerInstanceInputSchema("kimi").optional(),
   codex: providerInstanceInputSchema("codex").optional(),
-  claude: providerInstanceInputSchema("claude").optional()
+  claude: providerInstanceInputSchema("claude").optional(),
+  deepseek: providerInstanceInputSchema("deepseek").optional()
 }).strict();
 
 export function resolveAcpProviders(config: Record<string, unknown> = {}) {

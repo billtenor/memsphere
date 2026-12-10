@@ -1,4 +1,4 @@
-export const acpProviderTypes = ["traex", "qwen", "kimi", "codex", "claude"] as const;
+export const acpProviderTypes = ["traex", "qwen", "kimi", "codex", "claude", "deepseek"] as const;
 export const claudeAcpPackageName = "@agentclientprotocol/claude-agent-acp";
 
 export type AcpProviderType = typeof acpProviderTypes[number];
@@ -79,6 +79,17 @@ const definitions: Record<AcpProviderType, AcpProviderDefinition> = {
     windowsSupport: {
       status: "experimental",
       reason: "Claude Reviewer tool and lifecycle validation on native Windows is pending."
+    }
+  },
+  deepseek: {
+    type: "deepseek",
+    name: "DeepSeek Harness",
+    defaultCommand: "dsh",
+    versionArgs: ["--version"],
+    installHelp: "Install @deepseek-ai/dsh (verified with 0.2.2-rc.5, requires Node.js 24.9+) and configure its model route and credentials before using this Provider.",
+    windowsSupport: {
+      status: "experimental",
+      reason: "On Windows, DeepSeek Harness applies extra writable directories to file tools but not to subprocesses; Memsphere ACP end-to-end validation is pending."
     }
   }
 };

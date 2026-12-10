@@ -16,9 +16,11 @@ import {
 import { runAgentReviewAcpSession } from "./client.js";
 import { AgentActivityRecorder } from "./activity.js";
 import { createAgentReviewCliRuntime } from "./cli-runtime.js";
+import { resolveReviewStorageDirectories } from "../project/review-storage-paths.js";
 import { buildArtifactReviewerPrompt, buildArtifactReviewerReminder } from "./prompt.js";
 import { getAgentReviewProvider, type AgentReviewProvider } from "./provider.js";
 import { AcpProviderConfigurationError } from "./validation.js";
+import { sessionModelInvalidPrefix, sessionModelRequestFailedPrefix } from "./session-model.js";
 import { resolvePromptLocale } from "../prompts/index.js";
 import { assertWindowsPrerequisites } from "../windows-prerequisites.js";
 
@@ -154,6 +156,7 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
     const launch = provider.buildLaunch({
       actor,
       workspaceRoot,
+      reviewWritableRoots: provider.sandboxesReviewStorage ? await resolveReviewStorageDirectories(config) : [],
       sessionEnv: {
         TMPDIR: workspaceRoot,
         TMP: workspaceRoot,
@@ -196,6 +199,7 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
         activity.recordLifecycle("connected", "ACP session connected");
       },
       onUpdate: (update) => activity.recordSessionUpdate(update),
+      onModelSelected: (choice) => activity.recordLifecycle("model", `Session model set to ${choice.label} (${choice.value})`),
       onPrompt: (kind, text) => activity.recordPrompt(kind, text)
     });
     activity.recordLifecycle(result.stopReason === "submitted" ? "submitted" : "stopped", "Agent review stopped");
@@ -239,6 +243,18 @@ function classifyAgentFailure(error: unknown): ArtifactReviewAgentFailure {
       message,
       category: "provider"
     };
+  }
+  if (message.startsWith(sessionModelInvalidPrefix)) {
+    return { stage: "session", code: "agent_provider_model_invalid", message, category: "provider" };
+  }
+  if (message.startsWith(sessionModelRequestFailedPrefix)) {
+    // Only an explicit rejection (handled above) means the model is invalid;
+    // any other failure of the request keeps the class of its own cause, so
+    // auth, connection and protocol failures stay distinguishable.
+    const cause = classifyAgentFailure((error as Error).cause);
+    return cause.code === "agent_provider_model_invalid"
+      ? { stage: "session", code: "agent_session_failed", message, category: "provider" }
+      : { ...cause, message };
   }
   if (/listen EPERM|EACCES/i.test(message)) {
     return { stage: "session", code: "agent_environment_failed", message, category: "environment" };

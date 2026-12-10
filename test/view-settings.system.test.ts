@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import test from "node:test";
 import type { MemsphereConfig } from "../src/config.js";
 import { createViewServer } from "../src/commands/view.js";
@@ -108,7 +108,8 @@ test("loopback Settings validates same-origin JSON and rejects cross-origin requ
       "qwen",
       "kimi",
       "codex",
-      "claude"
+      "claude",
+      "deepseek"
     ]);
 
     payload.config.acp_providers = { traex: {} };
@@ -130,7 +131,8 @@ test("loopback Settings validates same-origin JSON and rejects cross-origin requ
       "qwen",
       "kimi",
       "codex",
-      "claude"
+      "claude",
+      "deepseek"
     ]);
     assert(detection.results.every((result) =>
       ["installed", "version_unknown", "missing", "failed"].includes(result.status)
@@ -187,7 +189,7 @@ test("Settings detects healthy ACP Providers alongside unavailable entries", asy
     const result = await detected.text();
     assert.doesNotMatch(result, /private-argument/);
     const { results, errors } = JSON.parse(result);
-    assert.deepEqual(results.map((entry: { id: string }) => entry.id), ["traex", "kimi", "codex"]);
+    assert.deepEqual(results.map((entry: { id: string }) => entry.id), ["traex", "kimi", "codex", "deepseek"]);
     assert.deepEqual(errors.map((entry: { path: string }) => entry.path), ["acp_providers.claude", "acp_providers.qwen"]);
 
     const globalRejected = await fetch(`${origin}/api/settings/global`, {
@@ -198,6 +200,23 @@ test("Settings detects healthy ACP Providers alongside unavailable entries", asy
     assert.equal((await globalRejected.json()).errors[0].path, "acp_providers");
     assert.equal(await readFile(globalConfigPath, "utf8"), JSON.stringify(home));
     assert.equal((await (await fetch(`${origin}/api/settings/global`)).json()).diskRevision, diskRevision);
+
+    const deepseekRejected = await fetch(`${origin}/api/settings/global`, {
+      method: "PUT", headers,
+      body: JSON.stringify({ expectedRevision: diskRevision, config: { ...config, acp_providers: { deepseek: { args: ["--model", "deepseek-v4-pro"] } } } })
+    });
+    assert.equal(deepseekRejected.status, 422);
+    assert.equal((await deepseekRejected.json()).errors[0].path, "acp_providers.deepseek.args");
+    assert.equal(await readFile(globalConfigPath, "utf8"), JSON.stringify(home));
+
+    const deepseek = { args: ["--patch", resolve("/home/user/.dsh/review.patch.yml")], env: { DSH_HOME: "/home/user/.dsh" }, startup_timeout_ms: 90000 };
+    const deepseekSaved = await fetch(`${origin}/api/settings/global`, {
+      method: "PUT", headers,
+      body: JSON.stringify({ expectedRevision: diskRevision, config: { ...config, acp_providers: { deepseek } } })
+    });
+    assert.equal(deepseekSaved.status, 200, await deepseekSaved.clone().text());
+    assert.deepEqual((await (await fetch(`${origin}/api/settings/global`)).json()).config.acp_providers.deepseek, deepseek);
+    await writeFile(globalConfigPath, JSON.stringify(home));
 
     const projectUrl = `${origin}/api/projects/demo/settings/project`;
     const projectSettings = await (await fetch(`${origin}/api/settings/project`)).json();

@@ -32,10 +32,33 @@ const app = acp
     const sessionId = `fake-${randomUUID()}`;
     sessions.add(sessionId);
     if (process.env.EXPLORATION_TEST_LAUNCHES) await appendFile(process.env.EXPLORATION_TEST_LAUNCHES, `${sessionId}\n`);
-    return { sessionId };
+    // FAKE_MODEL_SET advertises DeepSeek Harness-shaped model options and
+    // selects how session/set_config_option answers: ok | reject | internal | ignore | hang.
+    return process.env.FAKE_MODEL_SET ? { sessionId, configOptions: fakeModelOptions(fakeModelValue("flash")) } : { sessionId };
+  })
+  .onRequest(acp.methods.agent.session.setConfigOption, async ({ params, signal }) => {
+    const behavior = process.env.FAKE_MODEL_SET;
+    // Watch for cancellation before the request becomes observable in the log.
+    const cancelled = new Promise(resolve => {
+      if (signal.aborted) resolve(undefined);
+      else signal.addEventListener("abort", resolve, { once: true });
+    });
+    await recordModelEvent(`set ${params.configId}=${params.value}`);
+    if (behavior === "reject") throw acp.RequestError.invalidParams({ value: params.value }, "unknown model option");
+    if (behavior === "internal") throw acp.RequestError.internalError(undefined, "invalid model registry state");
+    if (behavior === "auth") throw acp.RequestError.authRequired();
+    if (behavior === "hang") {
+      // Outlive the termination grace period and answer the cancellation with
+      // a result, so the client must not treat a late answer as startup success.
+      process.on("SIGTERM", () => undefined);
+      await cancelled;
+      await recordModelEvent("cancelled");
+    }
+    return { configOptions: fakeModelOptions(behavior === "ignore" ? fakeModelValue("flash") : params.value) };
   })
   .onRequest(acp.methods.agent.session.prompt, async ({ params, client, signal }) => {
     if (!sessions.has(params.sessionId)) throw new Error(`unknown session: ${params.sessionId}`);
+    await recordModelEvent("prompt");
     if (mode === "exit-zero") process.exit(0);
     if (mode === "exit-error") process.exit(7);
     if (mode === "exit-signal") process.kill(process.pid, "SIGTERM");
@@ -246,4 +269,22 @@ async function sendReviewActivity(client, sessionId) {
       }
     });
   }
+}
+
+function fakeModelValue(model) {
+  return JSON.stringify(["volc-coding", `deepseek-v4-${model}`]);
+}
+
+function fakeModelOptions(currentValue) {
+  return [{
+    id: "model", name: "Model", category: "model", type: "select", currentValue,
+    options: [{ group: "volc-coding", name: "Volcengine Ark Coding Plan", options: [
+      { value: fakeModelValue("flash"), name: "deepseek-v4-flash" },
+      { value: fakeModelValue("pro"), name: "deepseek-v4-pro" }
+    ] }]
+  }];
+}
+
+async function recordModelEvent(event) {
+  if (process.env.FAKE_MODEL_LOG) await appendFile(process.env.FAKE_MODEL_LOG, `${event}\n`);
 }
