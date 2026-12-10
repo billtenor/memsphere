@@ -638,7 +638,9 @@ test("ACP Agent Reviewer records each model-selection failure on the formal Atte
     ["reject", "deepseek-v4-pro", "agent_provider_model_invalid", /rejected model volc-coding\/deepseek-v4-pro: .*unknown model option/, true],
     // The Provider's wording mentions an invalid model, yet the request failed
     // for another reason; it must not be filed as an unavailable model.
-    ["internal", "deepseek-v4-pro", "agent_session_failed", /^agent_session_model_request_failed: setting model volc-coding\/deepseek-v4-pro failed: .*invalid model registry state/, true]
+    ["internal", "deepseek-v4-pro", "agent_session_failed", /^agent_session_model_request_failed: setting model volc-coding\/deepseek-v4-pro failed: .*invalid model registry state/, true],
+    // Other request failures keep the class of their own cause.
+    ["auth", "deepseek-v4-pro", "agent_provider_auth_required", /^agent_session_model_request_failed: setting model volc-coding\/deepseek-v4-pro failed: Authentication required/, true]
   ] as const) {
     await withAgentReviewFixture("approve", async ({ configPath, runsRoot, runId }) => {
       const review = currentArtifactReview(await readRun(runsRoot, runId));

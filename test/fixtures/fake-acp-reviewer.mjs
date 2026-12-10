@@ -46,6 +46,7 @@ const app = acp
     await recordModelEvent(`set ${params.configId}=${params.value}`);
     if (behavior === "reject") throw acp.RequestError.invalidParams({ value: params.value }, "unknown model option");
     if (behavior === "internal") throw acp.RequestError.internalError(undefined, "invalid model registry state");
+    if (behavior === "auth") throw acp.RequestError.authRequired();
     if (behavior === "hang") {
       // Outlive the termination grace period and answer the cancellation with
       // a result, so the client must not treat a late answer as startup success.

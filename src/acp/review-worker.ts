@@ -248,7 +248,13 @@ function classifyAgentFailure(error: unknown): ArtifactReviewAgentFailure {
     return { stage: "session", code: "agent_provider_model_invalid", message, category: "provider" };
   }
   if (message.startsWith(sessionModelRequestFailedPrefix)) {
-    return { stage: "session", code: "agent_session_failed", message, category: "provider" };
+    // Only an explicit rejection (handled above) means the model is invalid;
+    // any other failure of the request keeps the class of its own cause, so
+    // auth, connection and protocol failures stay distinguishable.
+    const cause = classifyAgentFailure((error as Error).cause);
+    return cause.code === "agent_provider_model_invalid"
+      ? { stage: "session", code: "agent_session_failed", message, category: "provider" }
+      : { ...cause, message };
   }
   if (/listen EPERM|EACCES/i.test(message)) {
     return { stage: "session", code: "agent_environment_failed", message, category: "environment" };
