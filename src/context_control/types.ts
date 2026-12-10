@@ -25,12 +25,11 @@ export type Run = {
   };
   reviewConfig?: { reviewPolicies: RunReviewConfiguration["reviews"]; reviewBindings: RunReviewConfiguration["slots"] };
   frames?: Array<{ id: string; type: "graph"; graphFrame: GraphFrame }>;
-  /** Stored as written; readers map values outside RUN_PURPOSES to "uncategorized". */
+  /** Free-form caller tags; Memsphere does not interpret them. */
   tags?: string[];
   origin?: RunOrigin;
 };
 export type RunOrigin = {
-  batchId?: string; taskId?: string; parentRunId?: string;
   snapshot?: {
     sourceProject: string; sourceStoreSet: string; sourceRunId: string; sourceStores: Record<string, string>;
     /** Start mode and the start locator as given (JSON). */

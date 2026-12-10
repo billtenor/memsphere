@@ -9,8 +9,8 @@ import type { Artifact, External, Ref, Review, Run, Step } from "../context_cont
  * closure, identified by versions; records inside it are exported as they are now.
  */
 
-export type SnapshotTier = "full" | "no-review" | "structure";
-export const SNAPSHOT_TIERS: readonly SnapshotTier[] = ["full", "no-review", "structure"];
+export type SnapshotTier = "full" | "no-review";
+export const SNAPSHOT_TIERS: readonly SnapshotTier[] = ["full", "no-review"];
 
 export type SnapshotLocator =
   | { kind: "step"; stepId: string; attempt: "first" | { rework: string } }
@@ -244,13 +244,12 @@ function selectGraph(source: SourceRecords, locator: SnapshotLocator, tier: Snap
       if (bad) { status.set(`artifact:${id}`, "skipped_content_ref"); blockedBy.set(id, `${bad.kind}:${bad.id}`); changed = true; }
     }
   }
-  if (candidateId && status.get(`artifact:${candidateId}`) !== "included" && tier !== "structure")
-    throw failure("SNAPSHOT_TARGET_SKIPPED", `Start candidate ${candidateId} cannot be exported with its body (contentRef or skipped dependency); use --tier structure`);
+  if (candidateId && status.get(`artifact:${candidateId}`) !== "included")
+    throw failure("SNAPSHOT_TARGET_SKIPPED", `Start candidate ${candidateId} cannot be exported with its body (contentRef or skipped dependency); choose another start`);
 
   // Steps whose accepted Artifact cannot be imported stay pending, and so does everything after them.
   const importable = (stepId: string): boolean => {
     const step = idx.steps.get(stepId)!;
-    if (tier === "structure") return false;
     if (step.artifact?.mode === "collect") return Object.values(step.artifact.items).flat().every(id => importable(idx.artifacts.get(id)!.stepId));
     const id = accepted[stepId];
     return Boolean(id) && status.get(`artifact:${id}`) === "included" && Object.values(step.inputs ?? {}).flat().every(ref => ref.kind === "artifact" ? importable(idx.artifacts.get(ref.id)!.stepId) : status.get(`external:${ref.id}`) === "included");
@@ -260,22 +259,22 @@ function selectGraph(source: SourceRecords, locator: SnapshotLocator, tier: Snap
   const importedAccepted: Record<string, string> = {};
   for (const step of ordered) if (step.artifact?.mode === "produce" && importable(step.id)) importedAccepted[step.id] = accepted[step.id];
 
-  const keptArtifacts = tier === "structure" ? [] : source.artifacts.filter(a => artifactIds.has(a.id) && status.get(`artifact:${a.id}`) === "included"
+  const keptArtifacts = source.artifacts.filter(a => artifactIds.has(a.id) && status.get(`artifact:${a.id}`) === "included"
     && (a.stepId === target.id ? a.id === candidateId : Object.values(importedAccepted).includes(a.id) || ordered.some(s => s.artifact?.mode === "collect" && Object.values(s.artifact.items).flat().includes(a.id))));
   const keptIds = new Set(keptArtifacts.map(a => a.id));
-  const keptExternals = tier === "structure" ? [] : source.externals.filter(e => externalIds.has(e.id) && status.get(`external:${e.id}`) === "included");
+  const keptExternals = source.externals.filter(e => externalIds.has(e.id) && status.get(`external:${e.id}`) === "included");
   const reworkRound = start.mode === "rework" ? start.roundId : undefined;
   const keptReviews = source.reviews.filter(r => keptIds.has(r.artifactId) && reviewKeep(r) && (tier === "full" || (reworkRound !== undefined && r.roundId === reworkRound)));
 
   for (const step of [...ordered, target]) items.push({ kind: "step", id: step.id, status: "included", actionId: step.source?.actionId });
   for (const id of externalIds) {
     const e = idx.externals.get(id)!, info = bodyInfo(e);
-    items.push({ kind: "external", id, ...info, status: tier === "structure" ? "trimmed" : status.get(`external:${id}`)! });
+    items.push({ kind: "external", id, ...info, status: status.get(`external:${id}`)! });
   }
   for (const id of artifactIds) {
     const a = idx.artifacts.get(id)!, info = bodyInfo(a);
     const st = status.get(`artifact:${id}`)!;
-    items.push({ kind: "artifact", id, stepId: a.stepId, ...info, status: tier === "structure" && st === "included" ? "trimmed" : st, ...(blockedBy.has(id) ? { reason: `depends on ${blockedBy.get(id)}, which cannot be exported with its body` } : {}) });
+    items.push({ kind: "artifact", id, stepId: a.stepId, ...info, status: st, ...(blockedBy.has(id) ? { reason: `depends on ${blockedBy.get(id)}, which cannot be exported with its body` } : {}) });
   }
   for (const review of source.reviews.filter(r => artifactIds.has(r.artifactId) && reviewKeep(r)))
     items.push({ kind: "review", id: review.id, status: keptReviews.includes(review) ? "included" : "trimmed" });
@@ -337,20 +336,19 @@ function selectExploration(source: SourceRecords, locator: SnapshotLocator, tier
   for (const id of artifactIds) status.set(`artifact:${id}`, bodyInfo(idx.artifacts.get(id)!).status);
   let changed = true;
   while (changed) { changed = false; for (const id of artifactIds) if (status.get(`artifact:${id}`) === "included" && idx.artifacts.get(id)!.dependencies.some(ref => status.get(`${ref.kind}:${ref.id}`) !== "included")) { status.set(`artifact:${id}`, "skipped_content_ref"); changed = true; } }
-  if (status.get(`artifact:${rootArtifact}`) !== "included" && tier !== "structure") throw failure("SNAPSHOT_TARGET_SKIPPED", `Start Artifact ${rootArtifact} cannot be exported with its body; use --tier structure`);
-  const keptArtifacts = tier === "structure" ? [] : source.artifacts.filter(a => artifactIds.has(a.id) && status.get(`artifact:${a.id}`) === "included");
+  if (status.get(`artifact:${rootArtifact}`) !== "included") throw failure("SNAPSHOT_TARGET_SKIPPED", `Start Artifact ${rootArtifact} cannot be exported with its body; choose another start`);
+  const keptArtifacts = source.artifacts.filter(a => artifactIds.has(a.id) && status.get(`artifact:${a.id}`) === "included");
   const keptIds = new Set(keptArtifacts.map(a => a.id));
-  // Structure keeps the task records (whole, as they are) while their results are trimmed.
-  const stepIds = new Set((tier === "structure" ? [...artifactIds].map(id => idx.artifacts.get(id)!) : keptArtifacts).map(a => a.stepId));
+  const stepIds = new Set(keptArtifacts.map(a => a.stepId));
   const steps = [...stepIds].map(id => idx.requireStep(id, "Artifact"));
-  const keptExternals = tier === "structure" ? [] : source.externals.filter(e => externalIds.has(e.id) && status.get(`external:${e.id}`) === "included");
+  const keptExternals = source.externals.filter(e => externalIds.has(e.id) && status.get(`external:${e.id}`) === "included");
   const materialsKept = (review: Review) => (review.exploration?.materials ?? []).every(m => status.get(`${m.kind}:${m.id}`) === "included");
   const keptReviews = tier === "full" ? relevant.filter(r => keptIds.has(r.artifactId) && materialsKept(r)) : [];
   const stepOf = new Map([...artifactIds].map(id => [idx.artifacts.get(id)!.stepId, id]));
   const items: ManifestItem[] = [
     ...[...stepOf.keys()].map(id => ({ kind: "step" as const, id, status: stepIds.has(id) ? "included" as const : "trimmed" as const })),
-    ...[...artifactIds].map(id => { const a = idx.artifacts.get(id)!, info = bodyInfo(a), st = status.get(`artifact:${id}`)!; return { kind: "artifact" as const, id, stepId: a.stepId, ...info, status: tier === "structure" && st === "included" ? "trimmed" as const : st }; }),
-    ...[...externalIds].map(id => { const info = bodyInfo(idx.externals.get(id)!); return { kind: "external" as const, id, ...info, status: tier === "structure" ? "trimmed" as const : status.get(`external:${id}`)! }; }),
+    ...[...artifactIds].map(id => { const a = idx.artifacts.get(id)!, info = bodyInfo(a), st = status.get(`artifact:${id}`)!; return { kind: "artifact" as const, id, stepId: a.stepId, ...info, status: st }; }),
+    ...[...externalIds].map(id => { const info = bodyInfo(idx.externals.get(id)!); return { kind: "external" as const, id, ...info, status: status.get(`external:${id}`)! }; }),
     ...relevant.map(r => ({ kind: "review" as const, id: r.id, status: keptReviews.includes(r) ? "included" as const : "trimmed" as const,
       ...(tier === "full" && !keptReviews.includes(r) ? { reason: "a frozen material of this Review cannot be exported with its body" } : {}) })),
     ...(externalIds.size ? [] : [{ kind: "external" as const, id: "*", status: "confirmed_empty" as const }]),

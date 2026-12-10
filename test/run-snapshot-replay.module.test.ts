@@ -70,27 +70,6 @@ test("a first-execution start keeps only the actual dependency closure and leave
   assert.equal(pendingOf(done.snapshot.steps, "D").length, 1);
 });
 
-test("structure tier imports no Artifact and stops at the first Step without a result", async t => {
-  const f = await source(t);
-  const runId = await f.use(async g => {
-    let snap = await g.start({ name: "chain", procedure: procedure([action("A"), action("B", "A"), action("C", "B")]) });
-    for (const id of ["A", "B"]) { const step = pendingOf(snap.steps, id)[0]; snap = (await produce(g, snap.run.id, step.id, `${id}-v1`)).snapshot; }
-    return snap.run.id;
-  });
-  const src = await records(f.service, runId);
-  const target = pendingOf(src.steps, "C")[0];
-  const { snap, plan } = await snapshot(src, { kind: "step", stepId: target.id, attempt: "first" }, "structure");
-  assert.equal(snap.artifacts.length, 0);
-  assert.deepEqual(snap.steps.map(s => [s.source?.actionId, s.status]), [["A", "pending"]]);
-  assert.ok(plan.items.filter(i => i.kind === "artifact").every(i => i.status === "trimmed"));
-  assert.equal(plan.completeness.result, "trimmed_only");
-  // The published manifest follows what was materialized: Steps after the first pending one are trimmed, not included.
-  const { snap: _snap, out } = await snapshot(src, { kind: "step", stepId: target.id, attempt: "first" }, "structure");
-  const actual = reconcileManifest(plan.items, out);
-  assert.deepEqual(actual.items.filter(i => i.kind === "step").map(i => [src.steps.find(s => s.id === i.id)!.source!.actionId, i.status]), [["A", "included"], ["B", "trimmed"], ["C", "trimmed"]]);
-  assert.match(actual.items.find(i => i.id === target.id)!.reason!, /not materialized/);
-});
-
 test("a sibling branch outside the closure is scheduled as a new pending task without source content", async t => {
   const f = await source(t);
   const runId = await f.use(async g => {
@@ -305,7 +284,7 @@ test("a rework start needs the Round's formal decision; an advisory change reque
   assert.throws(() => selectSnapshot(business, { kind: "artifact", artifactId: candidateId }, "full"), (e: { code?: string }) => e.code === "SNAPSHOT_START_UNSUPPORTED");
 });
 
-test("a free exploration Reviewer start exports every Review of the candidate with its frozen materials, and structure keeps the task records", async t => {
+test("a free exploration Reviewer start exports every Review of the candidate with its frozen materials", async t => {
   const f = await source(t);
   const run = await f.service.start("explore reviews");
   const x = await f.service.report(run.id, { name: "notes", content: textContent("x") });
@@ -325,13 +304,6 @@ test("a free exploration Reviewer start exports every Review of the candidate wi
   // Without Reviews, Review-only materials of other Reviews stay out.
   const noReview = selectSnapshot(src, { kind: "review", reviewId: early.id }, "no-review");
   assert.deepEqual([noReview.reviews.length, noReview.externals.length], [0, 0]);
-
-  // Structure keeps the task records whole while their results are trimmed.
-  const structure = selectSnapshot(src, { kind: "artifact", artifactId: y.artifact.id }, "structure");
-  assert.deepEqual(structure.steps.map(s => s.id).sort(), [x.artifact.stepId, y.artifact.stepId].sort());
-  assert.deepEqual(structure.items.filter(i => i.kind === "step").map(i => i.status), ["included", "included"]);
-  const out = await replaySnapshot({ source: src, plan: structure, runId: "run-snapshot-s", name: "copy", createdAt: "2026-11-30T00:00:00.000Z", extra: {} });
-  assert.equal(out.steps.length, 2); assert.equal(out.artifacts.length, 0);
 });
 
 test("a Round whose frozen assignment lost its Review record reports that assignment as missing", async t => {

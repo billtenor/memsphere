@@ -78,7 +78,7 @@ test("a snapshot of another Project's Run becomes an ordinary Run of this Projec
 
   const at = JSON.stringify({ kind: "step", stepId: stepB, attempt: "first" });
   const createArgs = ["run", "snapshot", "create", "--from-project", "source", "--source-run", runId, "--snapshot-at", at, "--request-id", "req-1",
-    "--tag", "eval", "--origin-batch", "batch-1", "--parent-run", runId, "--output", "json"];
+    "--tag", "eval", "--output", "json"];
   const created = consumer(createArgs);
   assert.equal(created.status, 0, created.stderr);
   const facts = created.json();
@@ -92,7 +92,7 @@ test("a snapshot of another Project's Run becomes an ordinary Run of this Projec
   const retried = consumer(createArgs);
   assert.equal(retried.status, 0, retried.stderr);
   assert.deepEqual([retried.json().runId, retried.json().reused], [snapshotRun, true]);
-  const conflict = consumer([...createArgs, "--tier", "structure"]);
+  const conflict = consumer([...createArgs, "--tier", "no-review"]);
   assert.notEqual(conflict.status, 0);
   assert.match(conflict.stderr + conflict.stdout, /SNAPSHOT_REQUEST_CONFLICT/);
   const badAt = consumer(["run", "snapshot", "create", "--from-project", "source", "--source-run", runId, "--snapshot-at", "{not json", "--request-id", "req-x", "--output", "json"]);
@@ -113,7 +113,7 @@ test("a snapshot of another Project's Run becomes an ordinary Run of this Projec
   assert.equal(steps(consumer, snapshotRun).find(s => s.id === stepB)!.status, "done");
   assert.notEqual(steps(source, runId).find(s => s.id === stepB)!.status, "done");
 
-  // Export by run_id and verify offline; the export holds the continued result and the caller's origin.
+  // Export by run_id and verify offline; the export holds the continued result and the snapshot source.
   const out = join(root, "export");
   const exported = consumer(["run", "export", "--run", snapshotRun, "--out", out, "--output", "json"]);
   assert.equal(exported.status, 0, exported.stderr);
@@ -122,7 +122,7 @@ test("a snapshot of another Project's Run becomes an ordinary Run of this Projec
   assert.equal(verified.json().digest, exported.json().digest);
   const manifest = JSON.parse(await readFile(join(out, "manifest.json"), "utf8"));
   assert.ok(manifest.records.artifacts.some((a: { stepId: string }) => a.stepId === stepB));
-  assert.deepEqual({ batchId: manifest.records.run.origin.batchId, parentRunId: manifest.records.run.origin.parentRunId }, { batchId: "batch-1", parentRunId: runId });
+  assert.deepEqual({ sourceRunId: manifest.records.run.origin.snapshot.sourceRunId, keys: Object.keys(manifest.records.run.origin) }, { sourceRunId: runId, keys: ["snapshot"] });
   const sourceExport = source(["run", "export", "--run", runId, "--out", join(root, "source-export"), "--output", "json"]);
   assert.equal(sourceExport.status, 0, sourceExport.stderr);
 

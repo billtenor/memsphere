@@ -30,7 +30,7 @@ type RefreshableViewMount = ViewMount & { refresh(): Promise<void> };
 
 const zh: Readonly<Record<string, string>> = Object.freeze({
   run: "运行", running: "运行中", done: "已完成", abandoned: "已废弃",
-  tags: "标签", tagFilter: "标签", source: "来源", sourceSnapshot: "快照来源", filterRuns: "按名称或 ID 筛选", findRun: "查找 Run…",
+  tags: "标签", tagFilter: "标签", sourceSnapshot: "快照来源", filterRuns: "按名称或 ID 筛选", findRun: "查找 Run…",
   loading: "加载中…", empty: "当前状态下没有 Run。", choose: "选择一个 Run 查看详情。",
   runNotFound: "未找到这个运行。运行记录来自当前生效的上下文控制存储集；如果刚切换过，请在“设置 → 业务存储”中检查当前生效的存储集并切回原来的存储集。",
   retry: "重试", refresh: "刷新", archive: "归档", abandon: "废弃", review: "产物评审", jumpCurrent: "跳到当前步骤",
@@ -66,7 +66,7 @@ const zh: Readonly<Record<string, string>> = Object.freeze({
 
 const en: Readonly<Record<string, string>> = Object.freeze({
   run: "Runs", running: "Running", done: "Done", abandoned: "Abandoned",
-  tags: "Tags", tagFilter: "Tag", source: "Source", sourceSnapshot: "Snapshot of", filterRuns: "Filter by name or ID", findRun: "Find a run…",
+  tags: "Tags", tagFilter: "Tag", sourceSnapshot: "Snapshot of", filterRuns: "Filter by name or ID", findRun: "Find a run…",
   loading: "Loading…", empty: "No runs in this status.", choose: "Choose a run to inspect.",
   runNotFound: "Run not found. Run records come from the active StoreSet; if it was just switched, check the active StoreSet in Settings → Business Stores and switch back to the original location.",
   retry: "Retry", refresh: "Refresh", archive: "Archive", abandon: "Abandon", review: "Artifact review", jumpCurrent: "Jump to current step",
@@ -942,14 +942,6 @@ class RunApplication {
     const origin = run.origin as Json | undefined;
     // A snapshot's source usually lives in another Project; it is shown as text, not as a link into this one.
     if (origin?.snapshot) row(tr(this.#config, "sourceSnapshot"), `${String(origin.snapshot.sourceProject)} / ${String(origin.snapshot.sourceStoreSet)} / ${String(origin.snapshot.sourceRunId)}`);
-    const sourceId = origin?.parentRunId;
-    if (sourceId) {
-      const link = document.createElement("a");
-      link.textContent = String(sourceId);
-      link.href = "#";
-      link.addEventListener("click", event => { event.preventDefault(); void this.#navigate(this.#routes.detail.to({ runId: String(sourceId) }, { query: listQuery(this.#status, this.#tag, this.#q) })); });
-      row(tr(this.#config, "source"), link);
-    }
     return facts;
   }
   async #finish(run: Json): Promise<void> {

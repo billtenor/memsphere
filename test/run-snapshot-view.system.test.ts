@@ -49,13 +49,13 @@ async function fixture(t: TestContext) {
 
 test("the View snapshot API shares the CLI request contract and returns the new Run's location", async t => {
   const f = await fixture(t);
-  const created = await f.post({ ...f.request, origin: { batchId: "batch-7", parentRunId: f.runId } });
+  const created = await f.post(f.request);
   assert.equal(created.status, 200, JSON.stringify(created.json));
   assert.deepEqual({ project: created.json.project, storeSet: created.json.storeSet, reused: created.json.reused, tier: created.json.tier, completeness: created.json.completeness },
     { project: PROJECT, storeSet: "snap", reused: false, tier: "full", completeness: "complete" });
-  const again = await f.post({ ...f.request, origin: { batchId: "batch-7", parentRunId: f.runId } });
+  const again = await f.post(f.request);
   assert.deepEqual([again.json.runId, again.json.reused], [created.json.runId, true], "the same request is reused");
-  const conflict = await f.post({ ...f.request, tier: "structure", origin: { batchId: "batch-7", parentRunId: f.runId } });
+  const conflict = await f.post({ ...f.request, tier: "no-review" });
   assert.equal(conflict.status, 400); assert.equal(conflict.json.code, "SNAPSHOT_REQUEST_CONFLICT");
   // A Project's View writes only into its own Project.
   const elsewhere = await f.post({ ...f.request, requestId: "view-2", to: { project: "another-project", storeSet: "snap" } });
@@ -64,7 +64,7 @@ test("the View snapshot API shares the CLI request contract and returns the new 
 
 test("the View snapshot API rejects mistyped fields without creating anything", async t => {
   const f = await fixture(t);
-  for (const bad of [{ ...f.request, purpose: "eval-replay" }, { ...f.request, tags: "mr-4" }, { ...f.request, tags: [7] }, { ...f.request, requestId: 12 }, { ...f.request, extra: true }, { ...f.request, from: {} }, { ...f.request, to: { storeSet: 3 } }]) {
+  for (const bad of [{ ...f.request, purpose: "eval-replay" }, { ...f.request, origin: { batchId: "b1" } }, { ...f.request, tier: "structure" }, { ...f.request, tags: "mr-4" }, { ...f.request, tags: [7] }, { ...f.request, requestId: 12 }, { ...f.request, extra: true }, { ...f.request, from: {} }, { ...f.request, to: { storeSet: 3 } }]) {
     const response = await f.post(bad);
     assert.equal(response.status, 400, JSON.stringify(bad));
     assert.equal(response.json.code, "INVALID_ARGUMENT");

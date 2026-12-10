@@ -86,16 +86,15 @@ ${artifact("C result")}
   const at = JSON.stringify({ kind: "step", stepId: stepC, attempt: "first" });
   const create = (tier: string) => ok("consumer", ["run", "snapshot", "create", "--from-project", "source", "--source-run", runId, "--snapshot-at", at,
     "--tier", tier, "--request-id", `journey-${tier}`, "--tag", "eval", "--output", "json"]).json() as { runId: string; completeness: string };
-  const full = create("full"), noReview = create("no-review"), structure = create("structure");
-  assert.deepEqual([full.completeness, noReview.completeness, structure.completeness], ["complete", "complete", "trimmed_only"]);
+  const full = create("full"), noReview = create("no-review");
+  assert.deepEqual([full.completeness, noReview.completeness], ["complete", "complete"]);
 
   // Tiers differ only by whole records; run show names each snapshot's source and tier.
   const show = (id: string) => ok("consumer", ["run", "show", "--run", id, "--output", "json"]).json();
-  assert.deepEqual([show(full.runId).run.snapshot.tier, show(structure.runId).run.snapshot.tier], ["full", "structure"]);
+  assert.deepEqual([show(full.runId).run.snapshot.tier, show(noReview.runId).run.snapshot.tier], ["full", "no-review"]);
   assert.equal(show(full.runId).run.snapshot.sourceRunId, runId);
-  assert.deepEqual(steps("consumer", structure.runId).map(s => [s.actionId, s.status]), [["A", "pending"]]);
   assert.deepEqual(steps("consumer", full.runId).filter(s => s.status === "done").map(s => s.actionId).sort(), ["A", "B"]);
-  assert.equal(ok("consumer", ["run", "status", "--tag", "eval", "--output", "json"]).json().total, 3);
+  assert.equal(ok("consumer", ["run", "status", "--tag", "eval", "--output", "json"]).json().total, 2);
 
   // Export, continue the full snapshot, export again: each export is the Run's state at that moment.
   const exportRun = (id: string, name: string) => {

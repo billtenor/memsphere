@@ -15,6 +15,6 @@ defines:
   - 当前成果是一组代表本次运行结果的 Artifact，其依赖关系解释成果如何形成；历史修订保留先前的产物及其关联。
   - 回溯以新的 Step 替代一个已经开始的 Step；被替代的 Step 及其产物、依赖和评审保留为只读历史，但退出当前有效执行链，受影响的后继按依赖重新执行，独立分支保持进度。回溯只改变 Run 内的执行链，不撤销代码、Git 或外部业务副作用。
   - 自由探索与 graph Run 的记录保存在 context_control 的五个 Store 中，它们须由一个生效的 StoreSet 完整提供（见 memsphere-store-set）。新 Project 默认生效 context_control-local；没有生效方案时新建 Run 报 CONTEXT_STORE_SET_INACTIVE，用 data store-set activate 恢复；切换到另一组位置后，原有 Run 只在原位置可见，切回即可继续。尚未升级的老 Project 报 STORE_SET_MIGRATION_REQUIRED，先执行 project upgrade。
-  - Run 可带调用方自定的标签（tags）和来源（批次、任务、父 Run）；Memsphere 不解释标签含义。标签在创建时用 --tag 指定，之后用 run tag add/remove 随时增减（含已结束和已归档的 Run）；run status --tag 与 View Run 列表按标签筛选，可与搜索、归档组合，先过滤再分页并给出总数。
-  - Run 快照（run snapshot create）从一个 Project 的 StoreSet 中的源 Run 生成另一条普通 Run，写入目标 Project 的 StoreSet（省略时都取各自生效的 context_control StoreSet）。内容是起点任务实际依赖的闭包（Step、Artifact、External、Review），按版本身份选取、按现状原样复制，可裁减为完整、去掉 Review、只留结构三档，只按整条记录裁减；无法带出的内容在快照来源中按缺口列出。快照 Run 有新的 run_id，之后的查看、导出与续跑都用普通 Run 入口，run show 显示其快照来源；同一请求标识重试返回同一快照。快照不复制源 Run 的业务写入目标，需要时用 run business bind 在目标 Project 中冻结。
+  - Run 可带调用方自定的标签（tags）；Memsphere 不解释标签含义。标签在创建时用 --tag 指定，之后用 run tag add/remove 随时增减（含已结束和已归档的 Run）；run status --tag 与 View Run 列表按标签筛选，可与搜索、归档组合，先过滤再分页并给出总数。
+  - Run 快照（run snapshot create）从一个 Project 的 StoreSet 中的源 Run 生成另一条普通 Run，写入目标 Project 的 StoreSet（省略时都取各自生效的 context_control StoreSet）。内容是起点任务实际依赖的闭包（Step、Artifact、External、Review），按版本身份选取、按现状原样复制，可选完整或去掉 Review 两档，只按整条记录裁减；无法带出的内容在快照来源中按缺口列出。快照 Run 有新的 run_id，之后的查看、导出与续跑都用普通 Run 入口，run show 显示其快照来源；同一请求标识重试返回同一快照。
   - run export 把 Store 中的 graph 或自由探索 Run 的当前记录及正文导出为离线目录，run export verify 只用目录自身核对完整性与摘要；legacy flow Run 不在 Store 中，不能导出。

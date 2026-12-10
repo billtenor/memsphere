@@ -14,11 +14,6 @@ test("Run tags must be distinct, trimmed, bounded strings; none is fine", () => 
     assert.throws(() => parseRunClassification({ tags }), /tags/, JSON.stringify(tags));
 });
 
-test("Run origin keeps only nonblank caller relations", () => {
-  assert.deepEqual(parseRunClassification({ origin: { batchId: "b1", taskId: undefined } }).origin, { batchId: "b1" });
-  assert.throws(() => parseRunClassification({ origin: { parentRunId: " " } }), /origin parentRunId/);
-});
-
 test("tags can be added and removed after creation; an unchanged set writes nothing", () => {
   assert.deepEqual(applyTagChange(run(), { add: ["eval", "mr-4"] })?.tags, ["eval", "mr-4"]);
   assert.deepEqual(applyTagChange(run({ tags: ["eval", "mr-4"] }), { add: ["mr-4", "batch-1"] })?.tags, ["eval", "mr-4", "batch-1"]);

@@ -1,27 +1,14 @@
 import { failure } from "./errors.js";
-import type { Run, RunOrigin } from "./types.js";
+import type { Run } from "./types.js";
 
-/**
- * Generic Run labels: free-form tags the caller chooses, plus caller-provided origin
- * facts. Memsphere does not interpret either.
- */
+/** Generic Run labels: free-form tags the caller chooses. Memsphere does not interpret them. */
 export const MAX_RUN_TAGS = 16;
 const TAG_LENGTH = 64;
 
-export type RunClassificationInput = { tags?: string[]; origin?: Omit<RunOrigin, "snapshot"> };
-export type RunClassification = { tags?: string[]; origin?: RunOrigin };
+export type RunClassification = { tags?: string[] };
 
-export function parseRunClassification(input: RunClassificationInput): RunClassification {
-  const result: RunClassification = {};
-  if (input.tags !== undefined && input.tags.length) result.tags = parseRunTags(input.tags);
-  const origin = input.origin && Object.fromEntries(Object.entries(input.origin).filter(([, value]) => value !== undefined));
-  if (origin && Object.keys(origin).length) {
-    for (const [key, value] of Object.entries(origin)) {
-      if (!["batchId", "taskId", "parentRunId"].includes(key) || typeof value !== "string" || !value.trim()) throw failure("INVALID_ARGUMENT", `Run origin ${key} must be a nonblank string`);
-    }
-    result.origin = origin as RunOrigin;
-  }
-  return result;
+export function parseRunClassification(input: { tags?: string[] }): RunClassification {
+  return input.tags !== undefined && input.tags.length ? { tags: parseRunTags(input.tags) } : {};
 }
 
 export function parseRunTags(tags: string[]): string[] {

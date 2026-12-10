@@ -90,7 +90,8 @@ test("retrying the same request returns the same Run, and changed parameters con
   const first = await createSnapshot(base(s));
   const again = await createSnapshot(base(s));
   assert.deepEqual([again.runId, again.reused], [first.runId, true]);
-  await assert.rejects(createSnapshot(base(s, { tier: "structure" })), (e: { code?: string }) => e.code === "SNAPSHOT_REQUEST_CONFLICT");
+  await assert.rejects(createSnapshot(base(s, { tier: "no-review" })), (e: { code?: string }) => e.code === "SNAPSHOT_REQUEST_CONFLICT");
+  await assert.rejects(createSnapshot(base(s, { requestId: "req-structure", tier: "structure" })), (e: { code?: string }) => e.code === "INVALID_ARGUMENT", "only full and no-review exist");
   await assert.rejects(createSnapshot(base(s, { name: "renamed copy" })), (e: { code?: string }) => e.code === "SNAPSHOT_REQUEST_CONFLICT", "the effective name is part of the request");
   const other = await createSnapshot(base(s, { requestId: "req-2" }));
   assert.notEqual(other.runId, first.runId);

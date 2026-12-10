@@ -95,7 +95,7 @@ export async function replaySnapshot(input: { source: SourceRecords; plan: Selec
       if (step.id === target.id) break;
       if (step.artifact?.mode === "collect") {
         const members = Object.values(step.artifact.items).flat();
-        if (plan.tier !== "structure" && members.every(id => artifact.has(id) && done.has(artifact.get(id)!.stepId))) { await graph.importCollect(runId, step.id, step.artifact.items, step.endedAt); done.add(step.id); }
+        if (members.every(id => artifact.has(id) && done.has(artifact.get(id)!.stepId))) { await graph.importCollect(runId, step.id, step.artifact.items, step.endedAt); done.add(step.id); }
         continue;
       }
       const acceptedId = plan.accepted[step.id];
@@ -104,7 +104,7 @@ export async function replaySnapshot(input: { source: SourceRecords; plan: Selec
         ...(plan.tier === "full" ? { history: { rounds: roundsOf(step), reviews: reviewsOf(acceptedId) } } : {}) });
       done.add(step.id);
     }
-    if (importedSteps.has(target.id) && plan.tier !== "structure") {
+    if (importedSteps.has(target.id)) {
       const start = plan.start;
       if (start.mode === "rework") {
         await graph.importCandidate(runId, target.id, { artifact: artifact.get(start.candidateId)!, next: "revise",

@@ -1680,11 +1680,6 @@
       "run snapshot create",
       "cli-run-snapshot-create-1"
     ],
-    "cli-run-business-bind-1": [
-      "native",
-      "run business bind",
-      "cli-run-business-bind-1"
-    ],
     "cli-run-export-1": [
       "native",
       "run export",
@@ -3284,11 +3279,6 @@
       "tier": "string",
       "completeness": "string",
       "nextAction?": "Action"
-    },
-    "cli-run-business-bind-1": {
-      "runId": "string",
-      "actionId": "string",
-      "storeId": "string"
     },
     "cli-run-export-1": {
       "runId": "string",

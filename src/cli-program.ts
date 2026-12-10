@@ -1,5 +1,5 @@
 import { registerResultAction, bindCliOutputs } from "./commands/output.js";
-import { businessBindFacts, runExportFacts, runExportVerifyFacts, snapshotCreateFacts } from "./commands/run-snapshot.js";
+import { runExportFacts, runExportVerifyFacts, snapshotCreateFacts } from "./commands/run-snapshot.js";
 import { runTagAddFacts, runTagRemoveFacts } from "./commands/run-tag.js";
 import { registerReviewNodeCommands, reviewNodeCommand } from "./commands/review-nodes.js";
 import { withConfigReadScope } from "./config-read-scope.js";
@@ -341,10 +341,7 @@ registerResultAction(run
   .option("--file <path>", "Procedure YAML file instead of a procedure name")
   .option("--change <id>", "Procedure only: validated candidate Memory in an active ChangeSet")
   .option("--review-config <path>", "Procedure only: bind formal Review Slots")
-  .option("--tag <tag>", "Run tag for an experiment, MR or batch; repeatable", (value: string, previous: string[] = []) => [...previous, value])
-  .option("--origin-batch <id>", "caller-provided batch identity")
-  .option("--origin-task <id>", "caller-provided task identity")
-  .option("--parent-run <id>", "Run that produced this Run"), (procedureName, options) => runStartFacts(procedureName, options));
+  .option("--tag <tag>", "Run tag; repeatable", (value: string, previous: string[] = []) => [...previous, value]), (procedureName, options) => runStartFacts(procedureName, options));
 
 registerResultAction(run
   .command("report")
@@ -648,12 +645,9 @@ registerResultAction(addCliOutput(snapshot.command("create")
   .requiredOption("--source-run <id>", "source Run ID")
   .requiredOption("--snapshot-at <json>", "start point JSON: {\"kind\":\"step\",\"stepId\":…,\"attempt\":\"first\"|{\"rework\":roundId}}, {\"kind\":\"review\",\"reviewId\":…} or {\"kind\":\"artifact\",\"artifactId\":…}")
   .requiredOption("--request-id <id>", "caller-saved request ID; the same ID retries the same snapshot")
-  .option("--tier <tier>", "full, no-review or structure", "full")
+  .option("--tier <tier>", "full or no-review", "full")
   .option("--name <name>", "name of the new Run")
-  .option("--tag <tag>", "tag of the new Run; repeatable", (value: string, previous: string[] = []) => [...previous, value])
-  .option("--origin-batch <id>", "caller-provided batch identity")
-  .option("--origin-task <id>", "caller-provided task identity")
-  .option("--parent-run <id>", "Run that produced this Run")), snapshotCreateFacts);
+  .option("--tag <tag>", "tag of the new Run; repeatable", (value: string, previous: string[] = []) => [...previous, value])), snapshotCreateFacts);
 const runExport = registerResultAction(addCliOutput(run.command("export")
   .description("Export a graph or free exploration Run's current records and bodies into a new directory (legacy flow Runs are not supported).")
   .option("--run <id>", "run id")
@@ -661,11 +655,6 @@ const runExport = registerResultAction(addCliOutput(run.command("export")
 registerResultAction(addCliOutput(runExport.command("verify")
   .description("Verify an exported Run directory using only its own files.")
   .option("--dir <dir>", "export directory")), runExportVerifyFacts);
-registerResultAction(addCliOutput(run.command("business").description("Bind business Store targets of a Run.")
-  .command("bind")
-  .description("Freeze one Action's business Store target from this Project before anything is submitted for it.")
-  .requiredOption("--run <id>", "run id")
-  .requiredOption("--action <id>", "Action ID")), businessBindFacts);
 
 registerExplorationCommands(run);
 registerReviewNodeCommands(run);

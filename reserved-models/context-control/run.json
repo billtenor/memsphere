@@ -293,26 +293,8 @@
     "origin": {
       "type": "object",
       "title": "来源",
-      "description": "调用方提供的批次、任务与父 Run 关系，或快照的来源定位。",
+      "description": "本 Run 由快照生成时的来源定位。",
       "properties": {
-        "batchId": {
-          "type": "string",
-          "title": "批次",
-          "description": "调用方提供的批次标识。",
-          "minLength": 1
-        },
-        "taskId": {
-          "type": "string",
-          "title": "任务",
-          "description": "调用方提供的任务标识。",
-          "minLength": 1
-        },
-        "parentRunId": {
-          "type": "string",
-          "title": "父 Run",
-          "description": "产生本 Run 的 Run ID。",
-          "minLength": 1
-        },
         "snapshot": {
           "type": "object",
           "title": "快照来源",
@@ -361,7 +343,7 @@
               "type": "string",
               "minLength": 1,
               "title": "裁减档位",
-              "description": "full、no-review 或 structure。"
+              "description": "full 或 no-review。"
             },
             "completeness": {
               "type": "string",

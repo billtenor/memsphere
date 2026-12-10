@@ -102,9 +102,6 @@ type RunStartOptions = {
   reviewConfig?: string;
   change?: string;
   tag?: string[];
-  originBatch?: string;
-  originTask?: string;
-  parentRun?: string;
   output?: "text" | "json";
 };
 
@@ -204,7 +201,7 @@ export async function runStartFacts(procedureName: string | undefined, options: 
   const procedure = procedureName?.trim();
   const procedureFile = options.file?.trim();
   const changeId = options.change?.trim();
-  const classification = parseRunClassification({ tags: options.tag, origin: { batchId: options.originBatch, taskId: options.originTask, parentRunId: options.parentRun } });
+  const classification = parseRunClassification({ tags: options.tag });
   if (!procedure && !procedureFile) { return startExploration({ ...options, classification }); }
   if (procedure && procedureFile) throw new Error("use either a procedure name or --file <path>, not both");
   if (changeId && procedureFile) throw new Error("--change cannot be used with --file");

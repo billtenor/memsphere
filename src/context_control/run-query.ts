@@ -1,10 +1,9 @@
 import { failure } from "./errors.js";
-import type { RunOrigin } from "./types.js";
 
 /** One row in a merged Run list, whichever storage source it came from. */
 export type RunListRow = {
   id: string; name: string; status: string; createdAt: string;
-  archived?: boolean; tags?: string[]; origin?: RunOrigin;
+  archived?: boolean; tags?: string[];
 };
 export type RunListFilter = {
   /** undefined keeps the caller's established archive scope; true/false selects one side. */

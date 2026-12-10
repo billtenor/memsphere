@@ -32,10 +32,4 @@ export const snapshotContracts = {
       runId: text, digest: text, materialCount: integer, valid: bool,
     }),
   ],
-  "run business bind": [
-    receipt("cli-run-business-bind-1", "成功",
-      { rule: "只给 Run、Action 与按本 Project 登记冻结的 Store ID；指纹不公开。" }, {
-      runId: text, actionId: text, storeId: text,
-    }),
-  ],
 };
