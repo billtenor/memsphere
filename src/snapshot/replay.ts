@@ -50,14 +50,23 @@ export async function replaySnapshot(input: { source: SourceRecords; plan: Selec
       permissionConfig: source.run.permissionConfig, reviewConfig: source.run.reviewConfig, schemaContracts: source.run.schemaContracts, extra: input.extra });
     for (const external of plan.externals) await graph.importExternal(runId, external);
     for (const trigger of plan.triggers) if (!trigger.stepId) await graph.importTrigger(runId, trigger);
+    // Steps are created in source creation order; finished Steps then complete in source completion order,
+    // so the completion sequence that later dispatch follows matches the source.
     const importedSteps = new Set<string>(), created = new Set<string>();
     for (const step of plan.steps) {
       await graph.importStep(runId, { step, trigger: triggerOf.get(step.id)!, importedStepIds: importedSteps, importedTriggerIds: importedTriggers });
       importedSteps.add(step.id);
+    }
+    const finished = plan.steps.filter(s => plan.plans[s.id].kind === "accepted" || plan.plans[s.id].kind === "collect")
+      .sort((a, b) => (a.completionSequence ?? Infinity) - (b.completionSequence ?? Infinity));
+    const open = plan.steps.filter(s => !finished.includes(s));
+    for (const step of [...finished, ...open]) {
       const how = plan.plans[step.id];
       if (how.kind === "collect") { await graph.importCollect(runId, step.id, (step.artifact as { items: Record<string, string[]> }).items, step.endedAt); continue; }
+      if (how.kind === "superseded") { await graph.importSuperseded(runId, step.id, { step, history: { rounds: how.rounds, reviews: how.reviews } }); continue; }
       const history = { rounds: how.rounds, reviews: how.reviews };
-      if (how.kind === "accepted") await graph.importAccepted(runId, step.id, { artifact: artifact.get(how.artifactId)!, history, startedAt: step.startedAt, endedAt: step.endedAt });
+      if (how.kind === "accepted") await graph.importAccepted(runId, step.id, { artifact: artifact.get(how.artifactId)!, history, startedAt: step.startedAt, endedAt: step.endedAt,
+        ...(step.businessReceipt?.artifactId === how.artifactId ? { businessReceipt: step.businessReceipt } : {}) });
       else await graph.importCandidate(runId, step.id, { artifact: artifact.get(how.artifactId)!, history, next: how.kind, startedAt: step.startedAt, endedAt: step.endedAt });
       created.add(how.artifactId);
     }

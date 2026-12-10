@@ -102,6 +102,8 @@ export async function verifyRunExport(dir: string, manifestName = "manifest.json
   try { expected = bodyIndex(records); } catch { throw invalid("Export records hold a malformed Artifact or External body"); }
   const keyOf = (b: BodyEntry) => b && typeof b === "object" ? JSON.stringify([b.kind, b.id, b.path, b.contentType, b.bytes, b.sha256]) : "invalid";
   const listed = new Set((manifest.bodies as BodyEntry[]).map(keyOf)), wanted = new Set(expected.map(keyOf));
+  // One entry per record body: a repeated entry is rejected; entries of different records may share one material file.
+  if (listed.size !== manifest.bodies.length) problems.push("material index repeats an entry");
   for (const body of expected) if (!listed.has(keyOf(body))) problems.push(`${body.kind} ${body.id}: material entry missing or different from its record`);
   for (const body of manifest.bodies as BodyEntry[]) if (!wanted.has(keyOf(body))) problems.push(`${String(body?.id)}: material entry has no matching record body`);
   for (const body of expected) {

@@ -189,6 +189,40 @@ test("a business-writing cut is allowed only at reviewed after acceptance", asyn
     assert.throws(() => selectSnapshot(business, [cut], "direct"), code("SNAPSHOT_LOCATOR_INVALID"), JSON.stringify(cut));
 });
 
+test("an accepted business-writing step keeps the receipt of its source write", async t => {
+  const f = await source(t);
+  const runId = await f.use(async g => {
+    const snap = await g.start({ name: "receipt", procedure: procedure([action("A"), action("B", "A")]) });
+    return (await produce(g, snap.run.id, pendingOf(snap.steps, "A")[0].id, "a")).snapshot.run.id;
+  });
+  const src = await records(f.service, runId);
+  const a = doneOf(src.steps, "A")[0], receipt = { committedAt: "2026-11-29T00:00:00.000Z", revision: "r-7", artifactId: resultOf(a) };
+  const business = { ...src, artifacts: src.artifacts.map(x => x.id === resultOf(a) ? { ...x, business: { destination: {} as never, valueJson: "\"a\"", sha256: "x" } } : x),
+    steps: src.steps.map(s => s.id === a.id ? { ...s, businessReceipt: receipt } : s) };
+  const { snap } = await snapshot(business, [{ artifactId: resultOf(a), stage: "reviewed" }], "direct");
+  assert.deepEqual(doneOf(snap.steps, "A")[0].businessReceipt, receipt);
+});
+
+test("parallel steps keep their source completion order, so a later join consumes the same version", async t => {
+  const f = await source(t);
+  const runId = await f.use(async g => {
+    let snap = await g.start({ name: "order", procedure: procedure([action("A"), action("B"), action("C", ["A", "B"])]) });
+    // B is created after A but finishes first.
+    snap = (await produce(g, snap.run.id, pendingOf(snap.steps, "B")[0].id, "b")).snapshot;
+    snap = (await produce(g, snap.run.id, pendingOf(snap.steps, "A")[0].id, "a")).snapshot;
+    return snap.run.id;
+  });
+  const src = await records(f.service, runId);
+  const [a, b] = [doneOf(src.steps, "A")[0], doneOf(src.steps, "B")[0]];
+  assert.ok(b.completionSequence! < a.completionSequence!);
+  const { snap } = await snapshot(src, [{ artifactId: resultOf(a), stage: "reviewed" }, { artifactId: resultOf(b), stage: "reviewed" }]);
+  const [na, nb] = [doneOf(snap.steps, "A")[0], doneOf(snap.steps, "B")[0]];
+  assert.ok(nb.completionSequence! < na.completionSequence!, "B still completes before A");
+  const join = pendingOf(snap.steps, "C"), sourceJoin = pendingOf(src.steps, "C");
+  assert.equal(join.length, 1);
+  assert.deepEqual(join[0].inputs, sourceJoin[0].inputs);
+});
+
 test("full needs every earlier version; a source that lacks one (a direct snapshot) only supports direct", async t => {
   const f = await source(t);
   const { runId, a1, a2 } = await f.use(async g => {
@@ -249,6 +283,65 @@ test("a cut taken before a rewind keeps the state at that point: the later rewin
   const b = pendingOf(snap.steps, "B");
   assert.equal(b.length, 1);
   assert.deepEqual(b[0].inputs?.A, [{ kind: "artifact", id: oldA }]);
+});
+
+test("full carries an instance replaced while under review as the source left it", async t => {
+  const f = await source(t);
+  const { runId, oldStep, oldA, newA } = await f.use(async g => {
+    const snap = await g.start({ name: "rewind in review", procedure: procedure([action("A", "START", ["approval"]), action("B", "A")]), controlPlane: cp, reviewConfiguration: reviewOn("A") });
+    const a1 = await produce(g, snap.run.id, pendingOf(snap.steps, "A")[0].id, "a-v1");
+    assert.equal(a1.step.status, "awaiting_review");
+    const rewound = await g.rewind(snap.run.id, a1.step.id, "redo A");
+    const a2 = await produce(g, snap.run.id, rewound.replacementStepId, "a-v2");
+    await vote(g, snap.run.id, a2.step, "approve");
+    return { runId: snap.run.id, oldStep: a1.step.id, oldA: a1.artifact.id, newA: a2.artifact.id };
+  });
+  const src = await records(f.service, runId);
+  assert.equal(src.artifacts.find(a => a.id === newA)!.revisedFrom, oldA);
+  const { snap } = await snapshot(src, [{ artifactId: newA, stage: "reviewed" }], "full");
+  const old = snap.steps.find(s => s.id === oldStep)!;
+  assert.equal(old.status, "awaiting_review", "kept as the source left it");
+  assert.ok(snap.artifacts.some(a => a.id === oldA));
+  assert.equal(snap.run.frames![0].graphFrame.rewinds?.length, 1, "the rewind keeps it out of scheduling");
+  const b = pendingOf(snap.steps, "B");
+  assert.equal(b.length, 1);
+  assert.deepEqual(b[0].inputs?.A, [{ kind: "artifact", id: newA }]);
+});
+
+test("in a loop, an output a later one replaced in its join is not delivered again", async t => {
+  const f = await source(t);
+  // C loops through R until it says stop; S joins the last C with O, which finishes after the loop.
+  const loop = procedure([action("P"), action("O", "P"), { ...action("C"), dependencies: [{ tag: "!dependency", from: "P" }, { tag: "!dependency", from: "R" }] } as GraphAction,
+    { ...action("R"), dependencies: [{ tag: "!dependency", from: "C", when: "artifacts.C = \"again\"" }] } as GraphAction,
+    { ...action("S"), dependencies: [{ tag: "!dependency", from: ["C", "O"], when: "artifacts.C = \"stop\"" }] } as GraphAction]);
+  const runId = await f.use(async g => {
+    let snap = await g.start({ name: "loop", procedure: loop });
+    for (const [id, value] of [["P", "p"], ["C", "again"], ["R", "r"], ["C", "stop"], ["O", "o"], ["S", "s"]] as const)
+      snap = (await produce(g, snap.run.id, pendingOf(snap.steps, id)[0].id, value)).snapshot;
+    return snap.run.id;
+  });
+  const src = await records(f.service, runId);
+  const s = doneOf(src.steps, "S")[0];
+  const { snap } = await snapshot(src, [{ artifactId: resultOf(s), stage: "reviewed" }]);
+  assert.deepEqual(snap.steps.filter(x => x.status !== "done").map(x => x.source?.actionId), []);
+  assert.deepEqual(snap.run.frames![0].graphFrame.joins.filter(j => Object.keys(j.arrivals).length), [], "no join is left holding the first C");
+});
+
+test("triggers written without arrivals (older runtimes) are rebuilt from the recorded inputs", async t => {
+  const f = await source(t);
+  const runId = await f.use(async g => {
+    let snap = await g.start({ name: "older", procedure: procedure([action("A"), action("B", "A"), action("C", "B"), action("D", "C")]) });
+    for (const id of ["A", "B", "C", "D"]) snap = (await produce(g, snap.run.id, pendingOf(snap.steps, id)[0].id, id)).snapshot;
+    return snap.run.id;
+  });
+  const src = await records(f.service, runId);
+  const older = structuredClone(src);
+  for (const trigger of older.run.frames![0].graphFrame.triggers) delete trigger.arrivals;
+  const c = doneOf(src.steps, "C")[0];
+  for (const input of [src, older]) {
+    const { snap } = await snapshot(input, [{ artifactId: resultOf(c), stage: "reviewed" }]);
+    assert.deepEqual(snap.steps.filter(x => x.status !== "done").map(x => x.source?.actionId), ["D"], "only the work after the cut is scheduled again");
+  }
 });
 
 test("a collect on the dependency path keeps its membership; a member trigger without a Step is carried too", async t => {

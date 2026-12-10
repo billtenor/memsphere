@@ -13,6 +13,8 @@ export type CreateSnapshotInput = {
   from: StoreSetRef; to?: StoreSetRef;
   sourceRunId: string; at: unknown; mode: string;
   requestId: string; name?: string; tags?: string[];
+  /** Test hook: runs after the StoreSets are resolved and checked, before the target is opened. */
+  afterResolve?: () => Promise<void>;
   /** Test hook: runs after all child records are written, before the Run record. */
   beforePublish?: () => Promise<void>;
 };
@@ -26,7 +28,7 @@ const createRequestSchema = z.object({
   sourceRunId: z.string().trim().min(1), at: z.unknown(), mode: z.string(), requestId: z.string(),
   name: z.string().optional(), tags: z.array(z.string()).optional()
 }).strict();
-export type SnapshotCreateRequest = Omit<CreateSnapshotInput, "home" | "currentProject" | "now" | "beforePublish">;
+export type SnapshotCreateRequest = Omit<CreateSnapshotInput, "home" | "currentProject" | "now" | "afterResolve" | "beforePublish">;
 export function parseSnapshotCreateRequest(value: unknown): SnapshotCreateRequest {
   const parsed = createRequestSchema.safeParse(value);
   if (!parsed.success) throw failure("INVALID_ARGUMENT", `Invalid snapshot request: ${parsed.error.issues.map(i => `${i.path.join(".") || "(request)"}: ${i.message}`).join("; ")}`);
@@ -53,13 +55,20 @@ export async function createSnapshot(input: CreateSnapshotInput) {
   const mode = input.mode as SnapshotMode;
   const cuts = parseCuts(input.at).sort((a, b) => a.artifactId < b.artifactId ? -1 : a.artifactId > b.artifactId ? 1 : 0);
   const classification = parseRunClassification({ tags: input.tags });
+  // Fingerprints are taken before resolving, so a configuration change at any later point (before or after opening) is detected.
+  const sourceProject = input.from.project ?? input.currentProject, targetProject = input.to?.project ?? input.currentProject;
+  const sourcePrint = sourceProject ? await storeConfigFingerprint(sourceProject, input.home) : undefined;
+  const targetPrint = targetProject ? await storeConfigFingerprint(targetProject, input.home) : undefined;
   const sourceGroup = await resolveStoreSetGroup(input.from, { home: input.home, currentProject: input.currentProject, label: "Source" });
   const targetGroup = await resolveStoreSetGroup(input.to ?? {}, { home: input.home, currentProject: input.currentProject, label: "Target" });
   // Checked before anything is opened or created: a snapshot never writes into, under or above its source storage.
   if (groupsOverlap(sourceGroup, targetGroup)) throw failure("SNAPSHOT_STORE_SET_INVALID", `The target StoreSet ${targetGroup.storeSet} overlaps the storage of the source StoreSet ${sourceGroup.storeSet}; a snapshot never writes back to its source`);
-  const sourcePrint = await storeConfigFingerprint(sourceGroup.project, input.home), targetPrint = await storeConfigFingerprint(targetGroup.project, input.home);
+  const unchanged = async () => await storeConfigFingerprint(sourceGroup.project, input.home) === sourcePrint && await storeConfigFingerprint(targetGroup.project, input.home) === targetPrint;
+  await input.afterResolve?.();
   // The source is opened only when the request has no claim yet: a retry finishes from the claim without it.
   const target = await openResolvedGroup(targetGroup, true);
+  // The opened target must be the one checked above; nothing has been written yet.
+  if (!await unchanged()) throw failure("SNAPSHOT_STORE_SET_CHANGED", "A StoreSet configuration changed during creation; nothing was written, retry with the same --request-id");
   const runId = snapshotRunId(target, input.requestId);
   const name = input.name?.trim();
   const request: SnapshotRequest = { sourceRunId: input.sourceRunId, sourceStores: sourceGroup.identities, cuts, mode, ...name ? { name } : {}, ...classification.tags ? { tags: classification.tags } : {} };
@@ -77,7 +86,7 @@ export async function createSnapshot(input: CreateSnapshotInput) {
     const manifest: SnapshotManifest = { format: "memsphere-run-snapshot", formatVersion: 1, request, requestDigest: requestDigest(request), claimedAt: input.now };
     return { manifest, records: run };
   }, async () => {
-    if (await storeConfigFingerprint(sourceGroup.project, input.home) !== sourcePrint || await storeConfigFingerprint(target.project, input.home) !== targetPrint)
+    if (!await unchanged())
       throw failure("SNAPSHOT_STORE_SET_CHANGED", "A StoreSet configuration changed during creation; nothing was published, retry with the same --request-id");
     await input.beforePublish?.();
   });

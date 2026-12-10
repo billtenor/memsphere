@@ -1,6 +1,9 @@
 import { failure } from "../context_control/errors.js";
 import { projectGraphRound } from "../context_control/graph-review.js";
-import type { Artifact, External, GraphRewind, GraphTrigger, Review, ReviewRound, Run, Step } from "../context_control/types.js";
+import type { Arrival, Artifact, External, GraphRewind, GraphTrigger, Review, ReviewRound, Run, Step } from "../context_control/types.js";
+import type { GraphProcedureMemory } from "../memory/ast.js";
+import { parseMemoryEntity } from "../memory/store.js";
+import { parseMemoryYaml } from "../memory/yaml.js";
 
 /**
  * Snapshot selection (pure). The caller names Artifact versions to cut at; the
@@ -22,7 +25,9 @@ export type StepPlan =
   | { kind: "accepted"; artifactId: string; rounds: ReviewRound[]; reviews: Review[] }
   | { kind: "collect" }
   | { kind: "review"; artifactId: string; rounds: ReviewRound[]; reviews: Review[] }
-  | { kind: "revise"; artifactId: string; rounds: ReviewRound[]; reviews: Review[] };
+  | { kind: "revise"; artifactId: string; rounds: ReviewRound[]; reviews: Review[] }
+  /** Replaced by a rewind that is carried too: kept as the source left it, only as the origin of earlier versions. */
+  | { kind: "superseded"; rounds: ReviewRound[]; reviews: Review[] };
 
 export type SelectionPlan = {
   kind: "graph" | "exploration";
@@ -116,9 +121,47 @@ function requireBodies(artifacts: Artifact[], externals: External[]) {
     throw failure("SNAPSHOT_CONTENT_REF_UNSUPPORTED", `${"stepId" in record ? "Artifact" : "External"} ${record.id} ${record.contentRef ? "keeps its body outside the Store (contentRef)" : "has no body"}; snapshots only carry inline bodies`);
 }
 
+/**
+ * Triggers written by older runtimes carry no arrivals; their consumed inputs are on the created Step (or on the
+ * trigger itself when no Step was created). Rebuild the arrivals from those, so the snapshot knows which outputs were
+ * already consumed. A collect source is the latest finished collect of that Action before the consumer was created.
+ */
+function withArrivals(source: SourceRecords, triggers: GraphTrigger[]): GraphTrigger[] {
+  if (triggers.every(t => t.arrivals)) return triggers;
+  const raw = source.run.memorySnapshot?.memories[source.run.memoryRef ?? ""];
+  if (!raw) throw corrupt("Graph source Run has no frozen Procedure");
+  const procedure = parseMemoryEntity("procedures", parseMemoryYaml(raw.payload.content)) as GraphProcedureMemory;
+  const steps = new Map(source.steps.map(s => [s.id, s]));
+  const owner = new Map(source.artifacts.map(a => [a.id, a.stepId]));
+  return triggers.map(t => {
+    if (t.arrivals) return t;
+    const dep = procedure.actions.find(a => a.id === t.actionId)?.dependencies[t.dependencyIndex];
+    if (!dep) throw corrupt(`Trigger ${t.id} does not match the frozen Procedure`);
+    const consumer = t.stepId ? steps.get(t.stepId) : undefined;
+    const inputs = consumer ? consumer.inputs : t.inputs;
+    const arrivals: Record<string, Arrival> = {};
+    for (const from of typeof dep.from === "string" ? [dep.from] : dep.from) {
+      if (from === "START") { arrivals[from] = { kind: "start" }; continue; }
+      if (procedure.actions.find(a => a.id === from)?.collect) {
+        const before = source.steps.filter(s => s.source?.actionId === from && s.status === "done" && s.artifact?.mode === "collect" && (!consumer || (s.endedAt ?? "") <= consumer.createdAt))
+          .sort((a, b) => (a.completionSequence ?? 0) - (b.completionSequence ?? 0)).at(-1);
+        if (!before || before.artifact?.mode !== "collect") throw corrupt(`Trigger ${t.id} (older format) has no finished collect ${from} to come from`);
+        arrivals[from] = { kind: "collect", items: structuredClone(before.artifact.items), stepId: before.id };
+        continue;
+      }
+      const refs = inputs?.[from];
+      const stepId = refs?.length === 1 && refs[0].kind === "artifact" ? owner.get(refs[0].id) : undefined;
+      if (!stepId) throw corrupt(`Trigger ${t.id} (older format) does not record which ${from} output it consumed`);
+      arrivals[from] = { kind: "artifact", id: refs![0].id, stepId };
+    }
+    return { ...t, arrivals };
+  });
+}
+
 function selectGraph(source: SourceRecords, cuts: SnapshotCut[], mode: SnapshotMode): SelectionPlan {
   const idx = index(source);
-  const frame = source.run.frames!.find(f => f.type === "graph")!.graphFrame;
+  const stored = source.run.frames!.find(f => f.type === "graph")!.graphFrame;
+  const frame = { ...stored, triggers: withArrivals(source, stored.triggers) };
   const triggerOf = new Map(frame.triggers.filter(t => t.stepId).map(t => [t.stepId!, t]));
   const triggerById = new Map(frame.triggers.map(t => [t.id, t]));
   const accepted = (a: Artifact) => { const s = idx.steps.get(a.stepId); return s?.status === "done" && s.artifact?.mode === "produce" && s.artifact.id === a.id; };
@@ -165,6 +208,7 @@ function selectGraph(source: SourceRecords, cuts: SnapshotCut[], mode: SnapshotM
   const cutOf = new Map(cuts.map(c => [c.artifactId, c]));
   const reviewsOf = (rounds: ReviewRound[]) => source.reviews.filter(r => r.roundId && rounds.some(round => round.id === r.roundId));
   const plans: Record<string, StepPlan> = {};
+  const replaced = new Set((frame.rewinds ?? []).filter(r => carried.steps.has(r.targetStepId) && carried.steps.has(r.replacementStepId)).flatMap(r => r.affectedStepIds));
   for (const stepId of carried.steps) {
     const step = idx.steps.get(stepId)!;
     if (step.artifact?.mode === "collect") {
@@ -189,7 +233,10 @@ function selectGraph(source: SourceRecords, cuts: SnapshotCut[], mode: SnapshotM
     }
     // Every other carried instance holds a version something depended on, so it was accepted: copy that state.
     const result = step.artifact?.mode === "produce" ? step.artifact.id : undefined;
-    if (step.status !== "done" || !result || !mine.includes(result)) throw corrupt(`Step ${stepId} is not the accepted producer of ${mine.join(", ")}`);
+    const accepts = step.status === "done" && !!result && mine.includes(result);
+    // full reaches earlier versions across rewinds: the replaced instance comes along as the source left it.
+    if (!accepts && replaced.has(stepId)) { const all = step.reviewRounds ?? []; plans[stepId] = { kind: "superseded", rounds: all, reviews: reviewsOf(all) }; continue; }
+    if (!accepts || !result) throw corrupt(`Step ${stepId} is not the accepted producer of ${mine.join(", ")}`);
     plans[stepId] = { kind: "accepted", artifactId: result, rounds, reviews: reviewsOf(rounds) };
   }
 

@@ -1103,18 +1103,36 @@ export class GraphRuntime {
     return value;
   }
 
-  /** Accept a historical Artifact as this Step's result, with optional read-only Review history. */
-  async importAccepted(runId: string, stepId: string, input: { artifact: Artifact; history?: { rounds: ReviewRound[]; reviews: Review[] }; startedAt?: string; endedAt?: string }): Promise<void> {
+  /** Accept a historical Artifact as this Step's result, with optional read-only Review history and the receipt of its business write. */
+  async importAccepted(runId: string, stepId: string, input: { artifact: Artifact; history?: { rounds: ReviewRound[]; reviews: Review[] }; startedAt?: string; endedAt?: string; businessReceipt?: Step["businessReceipt"] }): Promise<void> {
     const run = (await this.run(runId)).value; const row = await this.step(run, stepId); const step = structuredClone(row.value);
     if (step.status !== "pending" || input.artifact.stepId !== stepId) throw failure("INVALID_STATE", `Cannot import an accepted Artifact into Step ${stepId}`);
     if (this.action(run, step).collect) throw failure("INVALID_STATE", "collect Steps are imported with importCollect");
+    if (input.businessReceipt && input.businessReceipt.artifactId !== input.artifact.id) throw failure("INVALID_STATE", `The business receipt of Step ${stepId} belongs to another Artifact`);
     await this.records.create("artifact", runId, structuredClone(input.artifact));
     for (const review of input.history?.reviews ?? []) await this.records.create("review", runId, this.historicalReview(review, runId));
     const sequence = await this.reserveCompletion(runId);
     const latest = await this.step(run, stepId); const value = structuredClone(latest.value);
     Object.assign(value, { status: "done", artifact: { mode: "produce", id: input.artifact.id }, completionSequence: sequence,
       ...(input.startedAt ? { startedAt: input.startedAt } : {}), endedAt: input.endedAt ?? this.runtime.now(),
-      ...(input.history?.rounds.length ? { reviewRounds: structuredClone(input.history.rounds) } : {}) });
+      ...(input.history?.rounds.length ? { reviewRounds: structuredClone(input.history.rounds) } : {}),
+      ...(input.businessReceipt ? { businessReceipt: structuredClone(input.businessReceipt) } : {}) });
+    await this.records.update("step", runId, latest, value);
+  }
+
+  /**
+   * Restore a Step instance that a carried rewind replaced, as the source left it (status, result, Review history).
+   * It is only the origin of earlier versions; the rewind keeps it out of scheduling.
+   */
+  async importSuperseded(runId: string, stepId: string, input: { step: Step; history: { rounds: ReviewRound[]; reviews: Review[] } }): Promise<void> {
+    const run = (await this.run(runId)).value; const row = await this.step(run, stepId);
+    if (row.value.status !== "pending" || input.step.id !== stepId) throw failure("INVALID_STATE", `Cannot import a replaced instance into Step ${stepId}`);
+    for (const review of input.history.reviews) await this.records.create("review", runId, this.historicalReview(review, runId));
+    const sequence = input.step.status === "done" ? await this.reserveCompletion(runId) : undefined;
+    const latest = await this.step(run, stepId); const value = structuredClone(latest.value);
+    const { status, artifact, startedAt, endedAt } = structuredClone(input.step);
+    Object.assign(value, { status, ...(artifact ? { artifact } : {}), ...(startedAt ? { startedAt } : {}), ...(endedAt ? { endedAt } : {}),
+      ...(sequence !== undefined ? { completionSequence: sequence } : {}), ...(input.history.rounds.length ? { reviewRounds: structuredClone(input.history.rounds) } : {}) });
     await this.records.update("step", runId, latest, value);
   }
 
@@ -1177,10 +1195,17 @@ export class GraphRuntime {
     };
     await deliver("START", { kind: "start" }, t => Object.values(t.arrivals ?? {}).some(a => a.kind === "start"));
     const steps = (await this.records.list<Step>("step", runId)).filter(s => s.status === "done").sort((a, b) => a.completionSequence! - b.completionSequence!);
+    const sequence = new Map(steps.map(s => [s.id, s.completionSequence!]));
     for (const source of steps) {
-      const result = source.artifact!;
+      const result = source.artifact!, actionId = source.source!.actionId;
       const arrival: Arrival = result.mode === "produce" ? { kind: "artifact", id: result.id, stepId: source.id } : { kind: "collect", items: result.items, stepId: source.id };
-      if (effectiveStep(run, source.id)) await deliver(source.source!.actionId, arrival, t => Object.values(t.arrivals ?? {}).some(a => a.kind !== "start" && a.stepId === source.id));
+      // A slot is settled for this output when a carried trigger consumed it, or consumed a later output of the
+      // same Action: in the source, that later output replaced this one in the join before it fired.
+      const settled = (t: GraphTrigger) => {
+        const used = own(t.arrivals ?? {}, actionId) ? t.arrivals![actionId] : undefined;
+        return !!used && used.kind !== "start" && !!used.stepId && (sequence.get(used.stepId) ?? -1) >= source.completionSequence!;
+      };
+      if (effectiveStep(run, source.id)) await deliver(actionId, arrival, settled);
       frame.processedStepIds.push(source.id);
     }
     await this.saveRun(row, run);

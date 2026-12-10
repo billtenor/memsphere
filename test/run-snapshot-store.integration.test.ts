@@ -135,6 +135,16 @@ test("the target cannot be the source storage, and unknown Projects or StoreSets
   assert.equal(await readdir(join(s.root, "memory")).then(names => names.includes("runs")), false);
 });
 
+test("a StoreSet configuration change after resolving is caught before anything is written", async t => {
+  const s = await graphSource(t);
+  const result = createSnapshot(base(s, { afterResolve: () => defineStoreSet(s.root, "late", runStoreSet({ directory: "data/late/{{name}}" })) }));
+  await assert.rejects(result, (e: { code?: string; message: string }) => e.code === "SNAPSHOT_STORE_SET_CHANGED" && /nothing was written/.test(e.message));
+  const target = await openTarget(s);
+  for (const entity of ["run", "step", "artifact", "external", "review"] as const) assert.deepEqual((await target.stores[entity].list({}, { limit: 10 })).items, [], entity);
+  // Once the configuration is stable, the same request completes.
+  assert.equal((await createSnapshot(base(s))).reused, false);
+});
+
 test("any Run exports to a directory that verifies offline, and tampering is detected", async t => {
   const s = await graphSource(t);
   const created = await createSnapshot(base(s));
@@ -169,6 +179,8 @@ test("offline verification derives the material index from the records and rejec
   await assert.rejects(verifyRunExport(dropped), (e: { code?: string; message: string }) => e.code === "RUN_EXPORT_INVALID" && /material entry missing/.test(e.message));
   const forged = await variant("forged", async m => { m.bodies.push({ ...m.bodies[0], id: "artifact-forged" }); });
   await assert.rejects(verifyRunExport(forged), /no matching record body/);
+  const repeated = await variant("repeated", async m => { m.bodies.push(structuredClone(m.bodies[0])); });
+  await assert.rejects(verifyRunExport(repeated), /repeats an entry/);
   const renamed = await variant("renamed", async m => { m.runId = "run-someone-else"; });
   await assert.rejects(verifyRunExport(renamed), /runId does not match/);
   const altered = await variant("altered", async m => { m.records.run.name = "changed"; });

@@ -220,8 +220,8 @@ export async function runStartFacts(procedureName: string | undefined, options: 
   }): Promise<RunState | GraphSnapshot> => {
     const graph = await startGraphIfApplicable({ catalog: createMemoryCatalogForConfig(config, source), projectCatalogs: createProjectMemoryCatalogs(config, source), memoryRoot: config.memoryRoot, procedure, file: procedureFile, root: config.scopeRoot, name: runName, language: config.language, controlPlane: config.controlPlane, reviewConfiguration, memorySource: source?.memorySource, classification });
     if (graph) return graph;
-    // Purpose metadata lives in the Store-backed Run model; legacy flow Runs read as uncategorized.
-    if (Object.keys(classification).length) throw failure("INVALID_ARGUMENT", "--tag and origin options require a graph Procedure; migrate this flow Procedure to mode: graph");
+    // Tags live in the Store-backed Run model; legacy flow Runs have none.
+    if (Object.keys(classification).length) throw failure("INVALID_ARGUMENT", "--tag requires a graph Procedure; migrate this flow Procedure to mode: graph");
     return startRun({
     projectRoot: config.project ? config.scopeRoot : undefined,
     memoryRoot: config.memoryRoot,
