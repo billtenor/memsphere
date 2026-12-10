@@ -97,6 +97,8 @@ export async function verifyRunExport(dir: string, manifestName = "manifest.json
     throw invalid("Export manifest has no records or material index");
   const problems: string[] = [];
   if (manifest.runId !== records.run.id) problems.push("runId does not match the Run record");
+  // An export holds every body itself, as exportManifest requires.
+  for (const record of [...records.artifacts, ...records.externals]) if (record?.contentRef) problems.push(`${record.id}: body kept outside the export (contentRef)`);
   if (digestOf(records) !== manifest.digest) problems.push("digest mismatch");
   let expected: BodyEntry[];
   try { expected = bodyIndex(records); } catch { throw invalid("Export records hold a malformed Artifact or External body"); }

@@ -363,6 +363,52 @@ test("a collect on the dependency path keeps its membership; a member trigger wi
   assert.equal(snap.steps.filter(s => s.status !== "done").length, 0, "nothing is scheduled again");
 });
 
+test("an older-format collect source is the collect whose members match the recorded inputs, never a guess", async t => {
+  const f = await source(t);
+  const runId = await f.use(async g => {
+    const gather: GraphAction = { tag: "!action", id: "gather", description: "Gather", dependencies: [{ tag: "!dependency", from: "B" }], collect: ["A", "B"] };
+    let snap = await g.start({ name: "older collect", procedure: procedure([action("A"), action("B", "A"), gather, action("summary", "gather")]) });
+    for (const id of ["A", "B", "summary"]) snap = (await produce(g, snap.run.id, pendingOf(snap.steps, id)[0].id, id)).snapshot;
+    return snap.run.id;
+  });
+  const src = await records(f.service, runId);
+  const older = structuredClone(src);
+  for (const trigger of older.run.frames![0].graphFrame.triggers) delete trigger.arrivals;
+  const real = older.steps.find(s => s.source?.actionId === "gather")!;
+  const summary = doneOf(src.steps, "summary")[0];
+  const cut = [{ artifactId: resultOf(summary), stage: "reviewed" as const }];
+  // Another finished collect with other members, finished at the same moment and later in sequence.
+  const other = { ...structuredClone(real), id: "step-other-collect", completionSequence: 99, artifact: { mode: "collect" as const, items: { A: [], B: [] } } };
+  const plan = selectSnapshot({ ...older, steps: [...older.steps, other] }, cut, "direct");
+  const arrival = plan.triggers.find(t => t.actionId === "summary")!.arrivals!.gather;
+  assert.equal(arrival.kind === "collect" && arrival.stepId, real.id);
+  // A collect with the same members cannot be told apart: refused, not guessed.
+  const twin = { ...structuredClone(real), id: "step-twin-collect", completionSequence: 99 };
+  assert.throws(() => selectSnapshot({ ...older, steps: [...older.steps, twin] }, cut, "direct"), code("SNAPSHOT_SOURCE_CORRUPT"));
+});
+
+test("a single-source dependency fires once per output: an earlier output whose task is not carried is scheduled again", async t => {
+  const f = await source(t);
+  const loop = procedure([action("P"), { ...action("C"), dependencies: [{ tag: "!dependency", from: "P" }, { tag: "!dependency", from: "R" }] } as GraphAction,
+    { ...action("R"), dependencies: [{ tag: "!dependency", from: "C", when: "artifacts.C = \"again\"" }] } as GraphAction, action("D", "C")]);
+  const { runId, c1 } = await f.use(async g => {
+    let snap = await g.start({ name: "single source", procedure: loop });
+    let c1 = "";
+    for (const [id, value] of [["P", "p"], ["C", "again"], ["D", "d1"], ["R", "r"], ["C", "stop"], ["D", "d2"]] as const) {
+      const out = await produce(g, snap.run.id, pendingOf(snap.steps, id)[0].id, value);
+      if (id === "C" && !c1) c1 = out.artifact.id;
+      snap = out.snapshot;
+    }
+    return { runId: snap.run.id, c1 };
+  });
+  const src = await records(f.service, runId);
+  const d2 = doneOf(src.steps, "D").find(s => src.artifacts.find(a => a.id === resultOf(s))!.content!.payload.content === JSON.stringify("d2"))!;
+  const { snap } = await snapshot(src, [{ artifactId: resultOf(d2), stage: "reviewed" }]);
+  const d = pendingOf(snap.steps, "D");
+  assert.equal(d.length, 1, "the D that consumed the first C is scheduled again");
+  assert.deepEqual(d[0].inputs?.C, [{ kind: "artifact", id: c1 }]);
+});
+
 test("Externals in the closure are carried; a body kept outside the Store is refused", async t => {
   const f = await source(t);
   const { runId, externalId, a } = await f.use(async g => {

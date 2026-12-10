@@ -298,7 +298,7 @@
         "snapshot": {
           "type": "object",
           "title": "快照来源",
-          "description": "本 Run 由 run snapshot create 生成时的来源：源 Project、StoreSet、Run 与起点，以及裁减档位与完整性。",
+          "description": "本 Run 由 run snapshot create 生成时的来源：源 Project、StoreSet、Run，切片点（Artifact 版本与 stage）及 mode。",
           "properties": {
             "sourceProject": {
               "type": "string",

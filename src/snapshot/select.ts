@@ -41,6 +41,8 @@ export type SelectionPlan = {
   triggers: GraphTrigger[];
   /** Graph only: source rewinds whose target and replacement are both carried; they keep superseded instances superseded. */
   rewinds: GraphRewind[];
+  /** Outputs a join of several sources dropped in the source Run (a later output replaced them before it fired). */
+  dropped: Array<{ stepId: string; actionId: string; dependencyIndex: number }>;
   artifacts: Artifact[];
   externals: External[];
   reviews: Review[];
@@ -121,32 +123,39 @@ function requireBodies(artifacts: Artifact[], externals: External[]) {
     throw failure("SNAPSHOT_CONTENT_REF_UNSUPPORTED", `${"stepId" in record ? "Artifact" : "External"} ${record.id} ${record.contentRef ? "keeps its body outside the Store (contentRef)" : "has no body"}; snapshots only carry inline bodies`);
 }
 
-/**
- * Triggers written by older runtimes carry no arrivals; their consumed inputs are on the created Step (or on the
- * trigger itself when no Step was created). Rebuild the arrivals from those, so the snapshot knows which outputs were
- * already consumed. A collect source is the latest finished collect of that Action before the consumer was created.
- */
-function withArrivals(source: SourceRecords, triggers: GraphTrigger[]): GraphTrigger[] {
-  if (triggers.every(t => t.arrivals)) return triggers;
+function frozenProcedure(source: SourceRecords): GraphProcedureMemory {
   const raw = source.run.memorySnapshot?.memories[source.run.memoryRef ?? ""];
   if (!raw) throw corrupt("Graph source Run has no frozen Procedure");
-  const procedure = parseMemoryEntity("procedures", parseMemoryYaml(raw.payload.content)) as GraphProcedureMemory;
+  return parseMemoryEntity("procedures", parseMemoryYaml(raw.payload.content)) as GraphProcedureMemory;
+}
+
+const sameIds = (a: string[], b: string[]) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
+
+/**
+ * Triggers written by older runtimes carry no arrivals; their consumed inputs are on the created Step (or on the
+ * trigger itself when no Step was created). Rebuild the arrivals from those recorded inputs, so the snapshot knows
+ * which outputs were consumed. A collect source is the finished collect whose members are exactly the recorded
+ * inputs; when the record does not identify one output or one collect, the source cannot be read safely.
+ */
+function withArrivals(source: SourceRecords, procedure: GraphProcedureMemory, triggers: GraphTrigger[]): GraphTrigger[] {
+  if (triggers.every(t => t.arrivals)) return triggers;
   const steps = new Map(source.steps.map(s => [s.id, s]));
   const owner = new Map(source.artifacts.map(a => [a.id, a.stepId]));
   return triggers.map(t => {
     if (t.arrivals) return t;
     const dep = procedure.actions.find(a => a.id === t.actionId)?.dependencies[t.dependencyIndex];
     if (!dep) throw corrupt(`Trigger ${t.id} does not match the frozen Procedure`);
-    const consumer = t.stepId ? steps.get(t.stepId) : undefined;
-    const inputs = consumer ? consumer.inputs : t.inputs;
+    const inputs = t.stepId ? steps.get(t.stepId)?.inputs : t.inputs;
+    const ids = (key: string) => inputs?.[key]?.filter(r => r.kind === "artifact").map(r => r.id);
     const arrivals: Record<string, Arrival> = {};
     for (const from of typeof dep.from === "string" ? [dep.from] : dep.from) {
       if (from === "START") { arrivals[from] = { kind: "start" }; continue; }
       if (procedure.actions.find(a => a.id === from)?.collect) {
-        const before = source.steps.filter(s => s.source?.actionId === from && s.status === "done" && s.artifact?.mode === "collect" && (!consumer || (s.endedAt ?? "") <= consumer.createdAt))
-          .sort((a, b) => (a.completionSequence ?? 0) - (b.completionSequence ?? 0)).at(-1);
-        if (!before || before.artifact?.mode !== "collect") throw corrupt(`Trigger ${t.id} (older format) has no finished collect ${from} to come from`);
-        arrivals[from] = { kind: "collect", items: structuredClone(before.artifact.items), stepId: before.id };
+        const matches = source.steps.filter(c => c.source?.actionId === from && c.status === "done" && c.artifact?.mode === "collect"
+          && Object.entries(c.artifact.items).every(([key, members]) => sameIds(ids(key) ?? [], members)));
+        if (matches.length !== 1 || matches[0].artifact?.mode !== "collect")
+          throw corrupt(`Trigger ${t.id} (older format) does not identify which ${from} collect it consumed (${matches.length} match its recorded inputs)`);
+        arrivals[from] = { kind: "collect", items: structuredClone(matches[0].artifact.items), stepId: matches[0].id };
         continue;
       }
       const refs = inputs?.[from];
@@ -158,10 +167,43 @@ function withArrivals(source: SourceRecords, triggers: GraphTrigger[]): GraphTri
   });
 }
 
+/**
+ * Outputs that a join of several sources dropped in the source Run: the output was dispatched, no live trigger of
+ * that join consumed it and the join does not hold it now, so a later output of the same Action replaced it before
+ * the join fired. It counts as dropped only when that later output is carried too; otherwise, at the cut, the join
+ * still held this output. Single-source dependencies fire once per output and never drop one.
+ */
+function droppedArrivals(source: SourceRecords, procedure: GraphProcedureMemory, frame: { triggers: GraphTrigger[]; joins: { actionId: string; dependencyIndex: number; arrivals: Record<string, Arrival> }[]; processedStepIds: string[]; rewinds?: GraphRewind[] }, carried: Iterable<string>) {
+  const retired = new Set(frame.rewinds?.flatMap(r => r.affectedTriggerIds) ?? []);
+  const live = frame.triggers.filter(t => !retired.has(t.id));
+  const dropped: Array<{ stepId: string; actionId: string; dependencyIndex: number }> = [];
+  const carriedSet = new Set(carried);
+  const sequence = new Map(source.steps.map(s => [s.id, s.completionSequence ?? -1]));
+  for (const stepId of carriedSet) {
+    const step = source.steps.find(s => s.id === stepId);
+    const from = step?.source?.actionId;
+    if (!step || step.status !== "done" || !from || !frame.processedStepIds.includes(stepId)) continue;
+    for (const action of procedure.actions) for (const [dependencyIndex, dep] of action.dependencies.entries()) {
+      const sources = typeof dep.from === "string" ? [dep.from] : dep.from;
+      if (sources.length < 2 || !sources.includes(from)) continue;
+      const holds = (arrivals?: Record<string, Arrival>) => { const a = arrivals?.[from]; return !!a && a.kind !== "start" && a.stepId === stepId; };
+      if (live.some(t => t.actionId === action.id && t.dependencyIndex === dependencyIndex && holds(t.arrivals))) continue;
+      if (frame.joins.some(j => j.actionId === action.id && j.dependencyIndex === dependencyIndex && holds(j.arrivals))) continue;
+      const later = [...live.filter(t => t.actionId === action.id && t.dependencyIndex === dependencyIndex).map(t => t.arrivals),
+        ...frame.joins.filter(j => j.actionId === action.id && j.dependencyIndex === dependencyIndex).map(j => j.arrivals)]
+        .map(arrivals => arrivals?.[from]).flatMap(a => a && a.kind !== "start" && a.stepId ? [a.stepId] : [])
+        .filter(id => (sequence.get(id) ?? -1) > (step.completionSequence ?? -1));
+      if (later.some(id => carriedSet.has(id))) dropped.push({ stepId, actionId: action.id, dependencyIndex });
+    }
+  }
+  return dropped;
+}
+
 function selectGraph(source: SourceRecords, cuts: SnapshotCut[], mode: SnapshotMode): SelectionPlan {
   const idx = index(source);
   const stored = source.run.frames!.find(f => f.type === "graph")!.graphFrame;
-  const frame = { ...stored, triggers: withArrivals(source, stored.triggers) };
+  const procedure = frozenProcedure(source);
+  const frame = { ...stored, triggers: withArrivals(source, procedure, stored.triggers) };
   const triggerOf = new Map(frame.triggers.filter(t => t.stepId).map(t => [t.stepId!, t]));
   const triggerById = new Map(frame.triggers.map(t => [t.id, t]));
   const accepted = (a: Artifact) => { const s = idx.steps.get(a.stepId); return s?.status === "done" && s.artifact?.mode === "produce" && s.artifact.id === a.id; };
@@ -257,7 +299,7 @@ function selectGraph(source: SourceRecords, cuts: SnapshotCut[], mode: SnapshotM
   const externals = source.externals.filter(e => carried.externals.has(e.id));
   requireBodies(artifacts, externals);
   const reviews = Object.values(plans).flatMap(p => "reviews" in p ? p.reviews : []);
-  return { kind: "graph", mode, cuts, steps, plans, triggers, rewinds, artifacts, externals, reviews };
+  return { kind: "graph", mode, cuts, steps, plans, triggers, rewinds, artifacts, externals, reviews, dropped: droppedArrivals(source, procedure, frame, carried.steps) };
 }
 
 function selectExploration(source: SourceRecords, cuts: SnapshotCut[], mode: SnapshotMode): SelectionPlan {
@@ -293,5 +335,5 @@ function selectExploration(source: SourceRecords, cuts: SnapshotCut[], mode: Sna
   requireBodies(artifacts, externals);
   const stepIds = new Set(artifacts.map(a => a.stepId));
   const steps = [...stepIds].map(id => idx.step(id, "Artifact"));
-  return { kind: "exploration", mode, cuts, steps, plans: {}, triggers: [], rewinds: [], artifacts, externals, reviews };
+  return { kind: "exploration", mode, cuts, steps, plans: {}, triggers: [], rewinds: [], artifacts, externals, reviews, dropped: [] };
 }

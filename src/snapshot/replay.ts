@@ -73,7 +73,7 @@ export async function replaySnapshot(input: { source: SourceRecords; plan: Selec
     // Earlier versions that are no Step's current result.
     for (const version of plan.artifacts) if (!created.has(version.id)) await graph.importArtifact(runId, version);
     await graph.importRewinds(runId, plan.rewinds);
-    await graph.finishImport(runId);
+    await graph.finishImport(runId, plan.dropped);
     await graph.snapshot(runId);
   });
   return readAll(stores, runId);

@@ -1178,15 +1178,17 @@ export class GraphRuntime {
    * imported result to the dependency slots they did not already trigger, then
    * advance normally. Results of superseded instances are not delivered again.
    */
-  async finishImport(runId: string): Promise<Snapshot> {
+  /** Deliver what the imported state has not consumed yet. `dropped` names outputs a join dropped in the source Run. */
+  async finishImport(runId: string, dropped: ReadonlyArray<{ stepId: string; actionId: string; dependencyIndex: number }> = []): Promise<Snapshot> {
     const row = await this.run(runId); const run = structuredClone(row.value); const frame = this.frame(run);
     const retired = new Set(frame.rewinds?.flatMap(r => r.affectedTriggerIds) ?? []);
     const live = frame.triggers.filter(t => !retired.has(t.id));
     const deliver = async (sourceAction: string, arrival: Arrival, consumed: (t: GraphTrigger) => boolean) => {
-      const taken = new Set(live.filter(consumed).map(t => `${t.actionId}#${t.dependencyIndex}`));
       for (const action of this.procedure(run).actions) for (const [dependencyIndex, dep] of action.dependencies.entries()) {
         const sources = typeof dep.from === "string" ? [dep.from] : dep.from;
-        if (!sources.includes(sourceAction) || taken.has(`${action.id}#${dependencyIndex}`)) continue;
+        if (!sources.includes(sourceAction)) continue;
+        if (live.some(t => t.actionId === action.id && t.dependencyIndex === dependencyIndex && consumed(t))) continue;
+        if (arrival.kind !== "start" && dropped.some(d => d.stepId === arrival.stepId && d.actionId === action.id && d.dependencyIndex === dependencyIndex)) continue;
         let join = frame.joins.find(j => j.actionId === action.id && j.dependencyIndex === dependencyIndex);
         if (!join) { join = { actionId: action.id, dependencyIndex, arrivals: {} }; frame.joins.push(join); }
         Object.defineProperty(join.arrivals, sourceAction, { value: structuredClone(arrival), enumerable: true, writable: true, configurable: true });
@@ -1195,17 +1197,10 @@ export class GraphRuntime {
     };
     await deliver("START", { kind: "start" }, t => Object.values(t.arrivals ?? {}).some(a => a.kind === "start"));
     const steps = (await this.records.list<Step>("step", runId)).filter(s => s.status === "done").sort((a, b) => a.completionSequence! - b.completionSequence!);
-    const sequence = new Map(steps.map(s => [s.id, s.completionSequence!]));
     for (const source of steps) {
       const result = source.artifact!, actionId = source.source!.actionId;
       const arrival: Arrival = result.mode === "produce" ? { kind: "artifact", id: result.id, stepId: source.id } : { kind: "collect", items: result.items, stepId: source.id };
-      // A slot is settled for this output when a carried trigger consumed it, or consumed a later output of the
-      // same Action: in the source, that later output replaced this one in the join before it fired.
-      const settled = (t: GraphTrigger) => {
-        const used = own(t.arrivals ?? {}, actionId) ? t.arrivals![actionId] : undefined;
-        return !!used && used.kind !== "start" && !!used.stepId && (sequence.get(used.stepId) ?? -1) >= source.completionSequence!;
-      };
-      if (effectiveStep(run, source.id)) await deliver(actionId, arrival, settled);
+      if (effectiveStep(run, source.id)) await deliver(actionId, arrival, t => Object.values(t.arrivals ?? {}).some(a => a.kind !== "start" && a.stepId === source.id));
       frame.processedStepIds.push(source.id);
     }
     await this.saveRun(row, run);

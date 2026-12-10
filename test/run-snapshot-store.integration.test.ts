@@ -181,6 +181,8 @@ test("offline verification derives the material index from the records and rejec
   await assert.rejects(verifyRunExport(forged), /no matching record body/);
   const repeated = await variant("repeated", async m => { m.bodies.push(structuredClone(m.bodies[0])); });
   await assert.rejects(verifyRunExport(repeated), /repeats an entry/);
+  const outside = await variant("outside", async m => { m.records.artifacts[0].contentRef = { ref: "elsewhere" }; });
+  await assert.rejects(verifyRunExport(outside), /body kept outside the export/);
   const renamed = await variant("renamed", async m => { m.runId = "run-someone-else"; });
   await assert.rejects(verifyRunExport(renamed), /runId does not match/);
   const altered = await variant("altered", async m => { m.records.run.name = "changed"; });
