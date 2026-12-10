@@ -52,7 +52,7 @@ test("--check writes nothing anywhere; --write exports into the target Project u
   const check = await migrate({ check: true, toProject: TARGET });
   assert.deepEqual([check.mode, check.target, check.summary], ["check", { project: TARGET, storeSet: "context_control-local" }, { ready: 1, converted: 0, blocked: 0, failed: 0 }]);
   assert.deepEqual(check.runs.map((r: any) => [r.runId, r.status, r.targetRunId]), [[run.id, "ready", runId]]);
-  assert.deepEqual(check.nextAction.args, ["--project", PROJECT, "migrate", "run-flow-graph", "--write", "--to-project", TARGET]);
+  assert.deepEqual(check.nextAction.args, ["--project", PROJECT, "migrate", "run-flow-graph", "--write", "--to-project", TARGET, "--to-store-set", "context_control-local"]);
   assert.deepEqual([await treeDigest(f.root), await treeDigest(targetRoot)], [source, target], "--check writes neither Project");
 
   const write = await migrate({ write: true, toProject: TARGET });
@@ -71,7 +71,7 @@ test("--to-store-set exports into that StoreSet of the target; its folders are c
   const folder = join(targetRoot, "data", TARGET_STORE_SET);
   const check = await migrate({ check: true, toProject: TARGET, toStoreSet: TARGET_STORE_SET, run: [run.id] });
   assert.deepEqual([check.target, check.runs.map((r: any) => r.status)], [{ project: TARGET, storeSet: TARGET_STORE_SET }, ["ready"]]);
-  assert.deepEqual(check.nextAction.args, ["--project", PROJECT, "migrate", "run-flow-graph", "--write", "--to-project", TARGET, "--to-store-set", TARGET_STORE_SET]);
+  assert.deepEqual(check.nextAction.args, ["--project", PROJECT, "migrate", "run-flow-graph", "--write", "--to-project", TARGET, "--to-store-set", TARGET_STORE_SET, "--run", run.id]);
   assert.equal(await exists(folder), false);
   const source = await treeDigest(f.root);
   const write = await migrate({ write: true, toProject: TARGET, toStoreSet: TARGET_STORE_SET });

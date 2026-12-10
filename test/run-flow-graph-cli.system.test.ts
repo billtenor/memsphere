@@ -78,7 +78,7 @@ test("--check writes nothing; --write exports into the target Project under a ne
   const newId = c.targetIds(check.receipt!)[id]!;
   assert.match(newId, /^run-[0-9a-f-]{36}$/);
   assert.notEqual(newId, id);
-  assert.deepEqual(check.receipt!.nextAction.args, ["--project", PROJECT, "migrate", "run-flow-graph", "--write", "--to-project", TARGET]);
+  assert.deepEqual(check.receipt!.nextAction.args, ["--project", PROJECT, "migrate", "run-flow-graph", "--write", "--to-project", TARGET, "--to-store-set", "context_control-local"]);
   assert.deepEqual(await c.trees(), [source, target], "--check writes neither Project");
 
   const write = await c.migrate("--write", "--to-project", TARGET);

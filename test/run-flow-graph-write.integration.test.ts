@@ -124,6 +124,18 @@ test("a lost response to the Run record write is reported as unknown; --check th
   assert.deepEqual((await migrate(p, { mode: "write" })).runs.map(r => [r.status, r.reused]), [["converted", true]]);
 });
 
+test("a target read that fails for one Run of a batch fails only that Run; Runs already published keep their results", async t => {
+  const { p, ids: [first, second] } = await finished(t, 2);
+  const failing = (stores: ImportStores): ImportStores => ({ ...stores, run: Object.assign(Object.create(stores.run), {
+    get: async (context: object, key: string) => { if (key === target(second)) throw new Error("store unreachable"); return stores.run.get(context, key); }
+  }) });
+  const result = await migrate(p, { mode: "write", runIds: [first, second] }, { hooks: { stores: failing } });
+  assert.deepEqual(result.runs.map(r => [r.runId, r.status, r.stage, r.issues.map(i => i.code), r.effects?.graphPublished]),
+    [[first, "converted", undefined, [], undefined], [second, "failed", "check", ["check_failed"], false]]);
+  assert.ok(await graphRun(p, first));
+  assert.deepEqual((await migrate(p, { mode: "write", runIds: [second] })).runs.map(r => r.status), ["converted"]);
+});
+
 test("before publication a rerun with another plan cleans the earlier attempt from its own claim, even when the cleanup was interrupted", async t => {
   const { p, ids: [id] } = await finished(t);
   const runId = target(id);

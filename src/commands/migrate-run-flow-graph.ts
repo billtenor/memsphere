@@ -67,12 +67,18 @@ export async function migrateRunFlowGraphCommand(options: RunFlowGraphOptions) {
     throw error;
   }
   if (exitCode(result)) process.exitCode = 1;
-  return commandFacts(() => runFlowGraphReceipt(result, { project: group.project, storeSet: group.storeSet }, sourceProject, options.toStoreSet !== undefined), { locale: config.language });
+  return commandFacts(() => runFlowGraphReceipt(result, { project: group.project, storeSet: group.storeSet }, sourceProject,
+    { runIds, ...(options.procedure !== undefined ? { procedure: options.procedure } : {}) }), { locale: config.language });
 }
 
-export function runFlowGraphReceipt(result: MigrationResult, target: RunFlowGraphTarget, project?: string, explicitStoreSet = false) {
+/** What the invocation selected; follow-up commands keep it, and always name the resolved StoreSet. */
+export type RunFlowGraphScope = { runIds?: string[]; procedure?: string };
+
+export function runFlowGraphReceipt(result: MigrationResult, target: RunFlowGraphTarget, project?: string, scope: RunFlowGraphScope = {}) {
+  const procedure = scope.procedure !== undefined ? ["--procedure", scope.procedure] : [];
   const command = (mode: "--check" | "--write", runId?: string) => cliCommand([...(project ? ["--project", project] : []), "migrate", "run-flow-graph", mode,
-    "--to-project", target.project, ...(explicitStoreSet ? ["--to-store-set", target.storeSet] : []), ...(runId ? ["--run", runId] : [])]);
+    "--to-project", target.project, "--to-store-set", target.storeSet,
+    ...(runId ? ["--run", runId] : (scope.runIds ?? []).flatMap(id => ["--run", id])), ...procedure]);
   const pending = result.runs.some(run => run.status === "ready");
   const retry = result.runs.some(run => run.status === "failed");
   const next = result.mode === "check" && pending ? command("--write") : result.mode === "write" && retry ? command("--check") : undefined;

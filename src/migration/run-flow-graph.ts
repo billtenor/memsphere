@@ -70,11 +70,13 @@ export type MigrationClaim = { kind: typeof MIGRATION_SOURCE_KIND; sourceProject
 // Building one graph Run in memory.
 // ---------------------------------------------------------------------------
 
-const validators = (async () => new Map(await Promise.all(readContextControlModels().map(async asset =>
+// Built on first use, so loading this module (every CLI start does) never reads the release models.
+let validatorsOnce: Promise<Map<Entity, NonNullable<Awaited<ReturnType<typeof checkModelDefinition>>["runtime"]>>> | undefined;
+const validators = () => validatorsOnce ??= (async () => new Map(await Promise.all(readContextControlModels().map(async asset =>
   [asset.entity, (await checkModelDefinition({}, { modelRef: asset.id, source: asset.source, definition: asset.definition })).runtime!] as const))))();
 
 async function memoryStores(): Promise<Stores> {
-  const runtimes = await validators;
+  const runtimes = await validators();
   return Object.fromEntries(ENTITIES.map(entity => [entity, new MemoryValueStore(storeId(entity), modelId(entity), value => { runtimes.get(entity)!.reflect(value); })])) as unknown as Stores;
 }
 const noContent = async () => { throw new Error("A converted Run carries only inline content"); };
@@ -242,7 +244,11 @@ export async function migrateRunFlowGraph(env: MigrationEnv, options: MigrationO
   for (const entry of selected) {
     runs.push(stopped
       ? { runId: entry.id, status: "failed", issues: [{ code: "store_set_changed", detail: stopped }], notices: [], stage: "check", effects: { graphPublished: false } }
-      : await processRun(entry));
+      : await processRun(entry).catch((error: unknown): RunOutcome => ({
+        // Anything thrown before publishing (a target read, the conversion) fails this Run only; finished Runs keep their results.
+        runId: entry.id, targetRunId: migratedRunId(env.sourceProject, entry.id), status: "failed", notices: [], stage: "check", effects: { graphPublished: false },
+        issues: [{ code: "check_failed", detail: (error as Error)?.message ?? String(error) }]
+      })));
   }
   return { mode: options.mode, runs };
 

@@ -99,7 +99,7 @@ test("the target Run id is derived from the source Project and the legacy Run id
   assert.notEqual(migratedRunId("source", "run-2"), id);
 });
 
-test("the receipt matches its public contract, names the target and points each failure at a retry, or at --check when the write result is unknown", () => {
+test("the receipt matches its public contract, names the target and points each failure at a retry, or at --check when the write result is unknown; follow-ups keep the selection and the resolved StoreSet", () => {
   const contract = z.object(migrateContracts["migrate run-flow-graph"][0].fields).strict();
   const target = { project: "archive", storeSet: "legacy" };
   const write = runFlowGraphReceipt({ mode: "write", runs: [
@@ -108,7 +108,7 @@ test("the receipt matches its public contract, names the target and points each 
     outcome("c", "failed", { stage: "publish", issues: [{ code: "write_failed", detail: "busy" }], effects: { graphPublished: false } }),
     outcome("d", "blocked", { issues: [{ code: "procedure_mismatch", path: "flow[1] -> step_1", detail: "x" }] }),
     outcome("e", "converted", { targetRunId: "run-new-e", reused: true })
-  ] }, target, "demo", true);
+  ] }, target, "demo", { runIds: ["a", "b", "c", "d", "e"] });
   contract.parse(write);
   assert.deepEqual(write.target, target);
   const runs = write.runs as Array<{ runId: string; targetRunId?: string; reused?: boolean; graphPublished?: unknown; nextAction?: { args: string[] } }>;
@@ -116,12 +116,16 @@ test("the receipt matches its public contract, names the target and points each 
   assert.deepEqual(runs.map(run => run.nextAction?.args), [undefined, [...scope, "--check", ...to, "--run", "b"], [...scope, "--write", ...to, "--run", "c"], undefined, undefined]);
   assert.deepEqual(runs.map(run => [run.targetRunId, run.reused, run.graphPublished]),
     [["run-new-a", undefined, undefined], ["run-new-b", undefined, "unknown"], [undefined, undefined, false], [undefined, undefined, undefined], ["run-new-e", true, undefined]]);
-  assert.deepEqual(write.nextAction?.args, [...scope, "--check", ...to]);
+  assert.deepEqual(write.nextAction?.args, [...scope, "--check", ...to, ...["a", "b", "c", "d", "e"].flatMap(id => ["--run", id])]);
   assert.deepEqual(write.summary, { converted: 2, blocked: 1, failed: 2 });
 
   const check = runFlowGraphReceipt({ mode: "check", runs: [outcome("a", "ready"), outcome("d", "blocked")] }, { project: "archive", storeSet: "default" });
   contract.parse(check);
-  assert.deepEqual(check.nextAction?.args, ["migrate", "run-flow-graph", "--write", "--to-project", "archive"]);
+  assert.deepEqual(check.nextAction?.args, ["migrate", "run-flow-graph", "--write", "--to-project", "archive", "--to-store-set", "default"]);
+  const one = runFlowGraphReceipt({ mode: "check", runs: [outcome("a", "ready")] }, target, undefined, { runIds: ["a"], procedure: "p.yaml" });
+  assert.deepEqual(one.nextAction?.args, ["migrate", "run-flow-graph", "--write", ...to, "--run", "a", "--procedure", "p.yaml"]);
+  const failed = runFlowGraphReceipt({ mode: "write", runs: [outcome("a", "failed", { stage: "publish", issues: [{ code: "write_failed" }], effects: { graphPublished: false } })] }, target, undefined, { runIds: ["a"], procedure: "p.yaml" });
+  assert.deepEqual((failed.runs[0] as { nextAction?: { args: string[] } }).nextAction?.args, ["migrate", "run-flow-graph", "--write", ...to, "--run", "a", "--procedure", "p.yaml"]);
   assert.equal(runFlowGraphReceipt({ mode: "check", runs: [outcome("d", "blocked")] }, target).nextAction, undefined);
 });
 
