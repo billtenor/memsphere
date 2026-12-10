@@ -1,395 +1,354 @@
-import { createHash } from "node:crypto";
 import { failure } from "../context_control/errors.js";
-import { graphReviewId, projectGraphRound } from "../context_control/graph-review.js";
-import type { Artifact, External, Ref, Review, Run, Step } from "../context_control/types.js";
+import { projectGraphRound } from "../context_control/graph-review.js";
+import type { Arrival, Artifact, External, GraphRewind, GraphTrigger, Review, ReviewRound, Run, Step } from "../context_control/types.js";
+import type { GraphProcedureMemory } from "../memory/ast.js";
+import { parseMemoryEntity } from "../memory/store.js";
+import { parseMemoryYaml } from "../memory/yaml.js";
 
 /**
- * Snapshot selection (pure). By Human decision the snapshot does not
- * reconstruct a point in time: content is the target task's actual dependency
- * closure, identified by versions; records inside it are exported as they are now.
+ * Snapshot selection (pure). The caller names Artifact versions to cut at; the
+ * snapshot carries what those versions actually depended on when they were
+ * submitted (never "the latest upstream"), copies every carried record as it
+ * is, and reports anything it cannot carry faithfully as an error.
  */
 
-export type SnapshotTier = "full" | "no-review";
-export const SNAPSHOT_TIERS: readonly SnapshotTier[] = ["full", "no-review"];
-
-export type SnapshotLocator =
-  | { kind: "step"; stepId: string; attempt: "first" | { rework: string } }
-  | { kind: "review"; reviewId: string }
-  | { kind: "artifact"; artifactId: string };
+export type SnapshotMode = "full" | "direct";
+export const SNAPSHOT_MODES: readonly SnapshotMode[] = ["full", "direct"];
+export type CutStage = "submitted" | "reviewed";
+export const CUT_STAGES: readonly CutStage[] = ["submitted", "reviewed"];
+export type SnapshotCut = { artifactId: string; stage: CutStage };
 
 export type SourceRecords = { run: Run; steps: Step[]; artifacts: Artifact[]; externals: External[]; reviews: Review[] };
 
-export type ItemStatus = "included" | "trimmed" | "skipped_content_ref" | "missing" | "confirmed_empty" | "not_frozen_by_source";
-export type ManifestItem = {
-  kind: "step" | "artifact" | "external" | "review" | "memory" | "trigger";
-  id: string; status: ItemStatus;
-  stepId?: string; actionId?: string;
-  contentType?: string; bytes?: number; sha256?: string;
-  reason?: string;
-  /** Set for records the snapshot Run created itself rather than copied from the source. */
-  generated?: "scheduled" | "review_round";
-};
-/** One actual dependency or control edge, in the order the task received it. */
-export type ManifestEdge = { to: { kind: "step" | "artifact"; id: string }; from: { kind: "step" | "artifact" | "external"; id: string }; group: string; order: number; relation: "input" | "dependency" | "control" };
-
-export type StartPoint =
-  | { mode: "first"; stepId: string }
-  | { mode: "rework"; stepId: string; candidateId: string; roundId: string }
-  | { mode: "review"; stepId: string; candidateId: string; roundId: string; actorId: string; reviewId: string }
-  | { mode: "artifact-review"; stepId: string; candidateId: string; roundId: string }
-  | { mode: "artifact-accepted"; stepId: string; candidateId: string }
-  | { mode: "exploration-artifact"; artifactId: string }
-  | { mode: "exploration-review"; artifactId: string; reviewId: string };
+/** How one carried Step instance is rebuilt. History holds the carried Rounds and their Reviews, in source order. */
+export type StepPlan =
+  | { kind: "accepted"; artifactId: string; rounds: ReviewRound[]; reviews: Review[] }
+  | { kind: "collect" }
+  | { kind: "review"; artifactId: string; rounds: ReviewRound[]; reviews: Review[] }
+  | { kind: "revise"; artifactId: string; rounds: ReviewRound[]; reviews: Review[] }
+  /** Replaced by a rewind that is carried too: kept as the source left it, only as the origin of earlier versions. */
+  | { kind: "superseded"; rounds: ReviewRound[]; reviews: Review[] };
 
 export type SelectionPlan = {
   kind: "graph" | "exploration";
-  start: StartPoint;
-  tier: SnapshotTier;
-  /** Predecessor Step instances in source completion order, then the target Step (graph only). */
+  mode: SnapshotMode;
+  cuts: SnapshotCut[];
+  /** Carried Step instances in source creation order. */
   steps: Step[];
-  /** Predecessor Step ID → accepted Artifact to import; absent for Steps that stay pending. */
-  accepted: Record<string, string>;
+  /** Graph only: how each carried Step instance is rebuilt. */
+  plans: Record<string, StepPlan>;
+  /** Graph only: the creation trigger of each carried Step, plus collect member triggers that never became a Step. */
+  triggers: GraphTrigger[];
+  /** Graph only: source rewinds whose target and replacement are both carried; they keep superseded instances superseded. */
+  rewinds: GraphRewind[];
+  /** Outputs a join of several sources dropped in the source Run (a later output replaced them before it fired). */
+  dropped: Array<{ stepId: string; actionId: string; dependencyIndex: number }>;
   artifacts: Artifact[];
   externals: External[];
-  /** Review records to import as history (already filtered by tier). */
   reviews: Review[];
-  items: ManifestItem[];
-  edges: ManifestEdge[];
-  completeness: { result: "complete" | "trimmed_only" | "incomplete"; counts: Record<ItemStatus, number> };
 };
-
-const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
-const own = <T extends object>(value: T, key: PropertyKey) => Object.hasOwn(value, key);
 
 export function isGraphSource(run: Run): boolean { return Boolean(run.frames?.some(frame => frame.type === "graph")); }
 
-export function parseLocator(value: unknown): SnapshotLocator {
-  const v = value as Record<string, unknown>;
-  if (!v || typeof v !== "object") throw failure("INVALID_ARGUMENT", "Locator must be a JSON object");
-  const text = (key: string) => { if (typeof v[key] !== "string" || !(v[key] as string).trim()) throw failure("INVALID_ARGUMENT", `Locator ${String(v.kind)} requires ${key}`); return v[key] as string; };
-  if (v.kind === "step") {
-    const attempt = v.attempt ?? "first";
-    if (attempt === "first") return { kind: "step", stepId: text("stepId"), attempt };
-    const rework = (attempt as { rework?: unknown })?.rework;
-    if (typeof rework !== "string" || !rework.trim()) throw failure("INVALID_ARGUMENT", "Locator attempt must be \"first\" or {\"rework\": \"<roundId>\"}");
-    return { kind: "step", stepId: text("stepId"), attempt: { rework } };
-  }
-  if (v.kind === "review") return { kind: "review", reviewId: text("reviewId") };
-  if (v.kind === "artifact") return { kind: "artifact", artifactId: text("artifactId") };
-  throw failure("INVALID_ARGUMENT", "Locator kind must be step, review or artifact");
+const invalid = (message: string) => failure("SNAPSHOT_LOCATOR_INVALID", message);
+const corrupt = (message: string) => failure("SNAPSHOT_SOURCE_CORRUPT", message);
+
+/** Parse the cut list shared by the CLI and the View: a non-empty list of {artifactId, stage}, no other fields, no repeats. */
+export function parseCuts(value: unknown): SnapshotCut[] {
+  if (!Array.isArray(value) || !value.length) throw invalid("--snapshot-at must be a non-empty JSON list, for example [{\"artifactId\":\"artifact-…\",\"stage\":\"reviewed\"}]");
+  const seen = new Set<string>();
+  return value.map((item, i) => {
+    const v = item as Record<string, unknown>;
+    if (!v || typeof v !== "object" || Array.isArray(v)) throw invalid(`Cut ${i + 1} must be a JSON object`);
+    const extra = Object.keys(v).filter(k => k !== "artifactId" && k !== "stage");
+    if (extra.length) throw invalid(`Cut ${i + 1} has unknown fields: ${extra.join(", ")}`);
+    if (typeof v.artifactId !== "string" || !v.artifactId.trim()) throw invalid(`Cut ${i + 1} requires artifactId`);
+    if (typeof v.stage !== "string" || !CUT_STAGES.includes(v.stage as CutStage)) throw invalid(`Cut ${i + 1} requires stage "submitted" or "reviewed"`);
+    if (seen.has(v.artifactId)) throw invalid(`Artifact ${v.artifactId} is listed more than once`);
+    seen.add(v.artifactId);
+    return { artifactId: v.artifactId, stage: v.stage as CutStage };
+  });
 }
 
-function bodyInfo(record: Artifact | External): { status: ItemStatus; contentType?: string; bytes?: number; sha256?: string } {
-  if (record.content) {
-    const bytes = Buffer.byteLength(record.content.payload.content, "utf8");
-    return { status: "included", contentType: record.content.payload.contentType, bytes, sha256: sha256(record.content.payload.content) };
-  }
-  if (record.contentRef) return { status: "skipped_content_ref", sha256: record.contentRef.sha256 };
-  return { status: "missing" };
-}
-
-/** Select a snapshot plan from the current source records. Throws on corrupt or ambiguous sources. */
-export function selectSnapshot(source: SourceRecords, locator: SnapshotLocator, tier: SnapshotTier): SelectionPlan {
-  if (!SNAPSHOT_TIERS.includes(tier)) throw failure("INVALID_ARGUMENT", `Unsupported snapshot tier: ${tier}`);
-  return isGraphSource(source.run) ? selectGraph(source, locator, tier) : selectExploration(source, locator, tier);
+/** Select the records to carry. Throws on any cut the snapshot cannot carry faithfully. */
+export function selectSnapshot(source: SourceRecords, cuts: SnapshotCut[], mode: SnapshotMode): SelectionPlan {
+  if (!SNAPSHOT_MODES.includes(mode)) throw failure("INVALID_ARGUMENT", `--mode must be one of ${SNAPSHOT_MODES.join(", ")}`);
+  return isGraphSource(source.run) ? selectGraph(source, cuts, mode) : selectExploration(source, cuts, mode);
 }
 
 function index(source: SourceRecords) {
   const steps = new Map(source.steps.map(s => [s.id, s]));
   const artifacts = new Map(source.artifacts.map(a => [a.id, a]));
   const externals = new Map(source.externals.map(e => [e.id, e]));
-  const requireStep = (id: string, via: string) => { const s = steps.get(id); if (!s) throw failure("SNAPSHOT_SOURCE_CORRUPT", `${via} references a missing Step: ${id}`); return s; };
-  const requireArtifact = (id: string, via: string) => { const a = artifacts.get(id); if (!a) throw failure("SNAPSHOT_SOURCE_CORRUPT", `${via} references a missing Artifact: ${id}`); return a; };
-  const requireExternal = (id: string, via: string) => { const e = externals.get(id); if (!e) throw failure("SNAPSHOT_SOURCE_CORRUPT", `${via} references a missing External: ${id}`); return e; };
-  return { steps, artifacts, externals, requireStep, requireArtifact, requireExternal };
+  const step = (id: string, via: string) => { const s = steps.get(id); if (!s) throw corrupt(`${via} references a missing Step: ${id}`); return s; };
+  const artifact = (id: string, via: string) => { const a = artifacts.get(id); if (!a) throw corrupt(`${via} references a missing Artifact: ${id}`); return a; };
+  const external = (id: string, via: string) => { if (!externals.has(id)) throw corrupt(`${via} references a missing External: ${id}`); return id; };
+  return { steps, artifacts, externals, step, artifact, external };
+}
+type Index = ReturnType<typeof index>;
+
+/** Common checks of every cut: present in the source, submitted, not inside another cut's closure, business rule. */
+function checkCuts(idx: Index, cuts: SnapshotCut[], closureOf: (seed: string) => Set<string>, accepted: (a: Artifact) => boolean) {
+  for (const cut of cuts) {
+    const artifact = idx.artifacts.get(cut.artifactId);
+    if (!artifact) throw invalid(`Artifact ${cut.artifactId} is not in the source Run`);
+    if (artifact.status !== "submitted") throw invalid(`Artifact ${cut.artifactId} is a draft; cut at a submitted version`);
+    // A business write happens when a candidate is accepted. Only an accepted version cut after its review
+    // stays accepted in the snapshot; anything else would write business data again from the new Run.
+    if (artifact.business && !(cut.stage === "reviewed" && accepted(artifact)))
+      throw invalid(`Artifact ${cut.artifactId} writes business data when accepted; cut it only at "reviewed" after it was accepted`);
+  }
+  for (const cut of cuts) {
+    const closure = closureOf(cut.artifactId);
+    const inside = cuts.find(other => other !== cut && closure.has(other.artifactId));
+    if (inside) throw invalid(`Artifact ${inside.artifactId} is already a dependency of ${cut.artifactId}; list only ${cut.artifactId}`);
+  }
 }
 
-function resolveGraphStart(source: SourceRecords, locator: SnapshotLocator, idx: ReturnType<typeof index>): StartPoint {
-  if (locator.kind === "step") {
-    const step = idx.requireStep(locator.stepId, "Locator");
-    if (locator.attempt === "first") return { mode: "first", stepId: step.id };
-    const roundId = locator.attempt.rework;
-    const round = step.reviewRounds?.find(r => r.id === roundId);
-    if (!round) throw failure("SNAPSHOT_LOCATOR_INVALID", `Step ${step.id} has no Review Round ${roundId}`);
-    // The Round's formal decision, not any single (possibly advisory) vote, makes it a rework start.
-    if (projectGraphRound(source.run, step, round, source.reviews).status !== "changes_requested") throw failure("SNAPSHOT_LOCATOR_INVALID", `Round ${roundId} was not decided as changes requested; it is not a rework start`);
-    requireNonBusiness(idx.requireArtifact(round.artifactId, `Round ${roundId}`), "rework");
-    return { mode: "rework", stepId: step.id, candidateId: round.artifactId, roundId };
+/** Two current versions of one task: the same Step instance, or one revising the other (also across a rewind). */
+function checkCurrent(idx: Index, current: Set<string>) {
+  const byStep = new Map<string, string>();
+  for (const id of current) {
+    const a = idx.artifacts.get(id)!;
+    const other = byStep.get(a.stepId);
+    if (other) throw invalid(`Artifacts ${other} and ${id} are two current versions of the same task`);
+    byStep.set(a.stepId, id);
+    for (let p = a.revisedFrom; p; p = idx.artifacts.get(p)?.revisedFrom)
+      if (current.has(p)) throw invalid(`Artifacts ${p} and ${id} are two current versions of the same task (${id} revises ${p})`);
   }
-  if (locator.kind === "review") {
-    const review = source.reviews.find(r => r.id === locator.reviewId);
-    if (!review) throw failure("SNAPSHOT_LOCATOR_INVALID", `Review not found: ${locator.reviewId}`);
-    if (!review.roundId || review.reviewer.role !== "reviewer" || !review.reviewer.actorId) throw failure("SNAPSHOT_LOCATOR_INVALID", `Review ${review.id} is not a formal Reviewer assignment`);
-    const step = source.steps.find(s => s.reviewRounds?.some(r => r.id === review.roundId));
-    if (!step) throw failure("SNAPSHOT_SOURCE_CORRUPT", `Review ${review.id} references a missing Round ${review.roundId}`);
-    requireNonBusiness(idx.requireArtifact(review.artifactId, `Review ${review.id}`), "Reviewer");
-    return { mode: "review", stepId: step.id, candidateId: review.artifactId, roundId: review.roundId, actorId: review.reviewer.actorId, reviewId: review.id };
-  }
-  const artifact = idx.requireArtifact(locator.artifactId, "Locator");
-  if (artifact.status !== "submitted") throw failure("SNAPSHOT_LOCATOR_INVALID", `Artifact ${artifact.id} is a draft`);
-  const step = idx.requireStep(artifact.stepId, `Artifact ${artifact.id}`);
-  const round = step.reviewRounds?.find(r => r.artifactId === artifact.id);
-  if (round) requireNonBusiness(artifact, "Reviewer");
-  return round ? { mode: "artifact-review", stepId: step.id, candidateId: artifact.id, roundId: round.id } : { mode: "artifact-accepted", stepId: step.id, candidateId: artifact.id };
 }
+
+function requireBodies(artifacts: Artifact[], externals: External[]) {
+  for (const record of [...artifacts, ...externals]) if (!record.content)
+    throw failure("SNAPSHOT_CONTENT_REF_UNSUPPORTED", `${"stepId" in record ? "Artifact" : "External"} ${record.id} ${record.contentRef ? "keeps its body outside the Store (contentRef)" : "has no body"}; snapshots only carry inline bodies`);
+}
+
+function frozenProcedure(source: SourceRecords): GraphProcedureMemory {
+  const raw = source.run.memorySnapshot?.memories[source.run.memoryRef ?? ""];
+  if (!raw) throw corrupt("Graph source Run has no frozen Procedure");
+  return parseMemoryEntity("procedures", parseMemoryYaml(raw.payload.content)) as GraphProcedureMemory;
+}
+
+const sameIds = (a: string[], b: string[]) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
 
 /**
- * A business candidate under review or rework writes to a business target that
- * only its own Run froze; the snapshot cannot continue it. Accepted business
- * Artifacts of predecessors are ordinary history and stay exportable.
+ * Triggers written by older runtimes carry no arrivals; their consumed inputs are on the created Step (or on the
+ * trigger itself when no Step was created). Rebuild the arrivals from those recorded inputs, so the snapshot knows
+ * which outputs were consumed. A collect source is the finished collect whose members are exactly the recorded
+ * inputs. A trigger whose record does not identify one output or one collect stays unresolved; it fails the
+ * snapshot only when the snapshot actually needs it (see `need`), so an unrelated branch never blocks a cut.
  */
-function requireNonBusiness(candidate: Artifact, start: string) {
-  if (candidate.business) throw failure("SNAPSHOT_START_UNSUPPORTED", `Artifact ${candidate.id} is a business Artifact; a ${start} start cannot continue a business write in a snapshot`);
-}
-
-function selectGraph(source: SourceRecords, locator: SnapshotLocator, tier: SnapshotTier): SelectionPlan {
-  const idx = index(source);
-  const start = resolveGraphStart(source, locator, idx);
-  if (!("stepId" in start)) throw failure("INVALID_STATE", "Graph start point has no Step");
-  const target = idx.requireStep(start.stepId, "Start point");
-  const frame = source.run.frames!.find(f => f.type === "graph")!.graphFrame;
-  const triggerOf = new Map(frame.triggers.filter(t => t.stepId).map(t => [t.stepId!, t]));
-  const controlGaps: Array<{ collect: string; triggerId: string; actionId?: string }> = [];
-
-  const closureSteps = new Set<string>();
-  const accepted: Record<string, string> = {};
-  const artifactIds = new Set<string>(), externalIds = new Set<string>();
-  const edges: ManifestEdge[] = [];
-  const visitArtifact = (id: string, via: string) => {
-    const artifact = idx.requireArtifact(id, via);
-    if (artifactIds.has(id)) return;
-    artifactIds.add(id);
-    artifact.dependencies.forEach((ref, order) => {
-      edges.push({ to: { kind: "artifact", id }, from: ref, group: "dependencies", order, relation: "dependency" });
-      if (ref.kind === "external") { idx.requireExternal(ref.id, `Artifact ${id}`); externalIds.add(ref.id); }
-      else visitArtifact(ref.id, `Artifact ${id}`);
-    });
-    if (artifact.stepId !== target.id) visitStep(artifact.stepId, `Artifact ${id}`, id);
-  };
-  const visitStep = (id: string, via: string, acceptedId?: string) => {
-    const step = idx.requireStep(id, via);
-    if (acceptedId && id !== target.id) {
-      if (step.status !== "done" || step.artifact?.mode !== "produce" || step.artifact.id !== acceptedId) throw failure("SNAPSHOT_SOURCE_CORRUPT", `Step ${id} is not the accepted producer of ${acceptedId}`);
-      accepted[id] = acceptedId;
-    }
-    if (closureSteps.has(id)) return;
-    closureSteps.add(id);
-    for (const [group, refs] of Object.entries(step.inputs ?? {})) refs.forEach((ref: Ref, order) => {
-      edges.push({ to: { kind: "step", id }, from: ref, group, order, relation: "input" });
-      if (ref.kind === "artifact") visitArtifact(ref.id, `Step ${id}`);
-      else { idx.requireExternal(ref.id, `Step ${id}`); externalIds.add(ref.id); }
-    });
-    // Control sources (collect results, including empty ones) may carry no Artifact reference.
-    const trigger = triggerOf.get(id);
-    if (!trigger) throw failure("SNAPSHOT_SOURCE_CORRUPT", `Step ${id} has no creation trigger`);
-    Object.entries(trigger.arrivals ?? {}).forEach(([group, arrival], order) => {
-      if (arrival.kind === "start" || !arrival.stepId) return;
-      edges.push({ to: { kind: "step", id }, from: { kind: "step", id: arrival.stepId }, group, order, relation: "control" });
-      const sourceStep = idx.requireStep(arrival.stepId, `Trigger of ${id}`);
-      if (sourceStep.artifact?.mode === "collect") { if (!closureSteps.has(sourceStep.id)) { closureSteps.add(sourceStep.id); visitControl(sourceStep); } }
-      else if (arrival.kind === "artifact") visitArtifact(arrival.id, `Trigger of ${id}`);
-    });
-  };
-  const visitControl = (collect: Step) => {
-    // A collect's members and its own arrivals are recorded as edges, in their groups and order.
-    for (const [group, ids] of Object.entries(collect.artifact?.mode === "collect" ? collect.artifact.items : {})) ids.forEach((id, order) => {
-      edges.push({ to: { kind: "step", id: collect.id }, from: { kind: "artifact", id }, group: `collect:${group}`, order, relation: "input" });
-      visitArtifact(id, `Collect ${collect.id}`);
-    });
-    const trigger = triggerOf.get(collect.id);
-    Object.entries(trigger?.arrivals ?? {}).forEach(([group, arrival], order) => {
-      if (arrival.kind !== "start" && arrival.stepId) edges.push({ to: { kind: "step", id: collect.id }, from: { kind: "step", id: arrival.stepId }, group, order, relation: "control" });
-    });
-    // Control triggers that never became a Step (a dependency whose condition was false) are evidence the
-    // collect relied on; the snapshot cannot rebuild them, so each one is reported as a gap.
-    for (const triggerId of trigger?.collection?.triggerIds ?? []) {
-      const member = frame.triggers.find(t => t.id === triggerId);
-      if (!member?.stepId) controlGaps.push({ collect: collect.id, triggerId, actionId: member?.actionId });
-    }
-    for (const arrival of Object.values(trigger?.arrivals ?? {})) if (arrival.kind !== "start" && arrival.stepId) {
-      const sourceStep = idx.requireStep(arrival.stepId, `Trigger of ${collect.id}`);
-      if (sourceStep.artifact?.mode === "collect") { if (!closureSteps.has(sourceStep.id)) { closureSteps.add(sourceStep.id); visitControl(sourceStep); } }
-      else if (arrival.kind === "artifact") visitArtifact(arrival.id, `Trigger of ${collect.id}`);
-    }
-  };
-  visitStep(target.id, "Start point");
-  if ("candidateId" in start) visitArtifact(start.candidateId, "Start point");
-
-  // Review history: all Reviews of included Artifacts, except the target Round for a Reviewer start
-  // when the tier removes Reviews; later rounds on the same candidate are excluded by round order.
-  const candidateId = "candidateId" in start ? start.candidateId : undefined;
-  const roundOrder = new Map<string, number>();
-  for (const step of source.steps) (step.reviewRounds ?? []).forEach((round, i) => roundOrder.set(round.id, i));
-  const startRoundIndex = "roundId" in start ? roundOrder.get(start.roundId) ?? Number.POSITIVE_INFINITY : Number.POSITIVE_INFINITY;
-  const targetRounds = new Set((target.reviewRounds ?? []).map(r => r.id));
-  const reviewKeep = (review: Review) => {
-    if (!artifactIds.has(review.artifactId)) return false;
-    if (review.roundId && targetRounds.has(review.roundId) && (roundOrder.get(review.roundId) ?? 0) > startRoundIndex) return false;
-    if (start.mode === "first" && review.artifactId && idx.artifacts.get(review.artifactId)?.stepId === target.id) return false;
-    return true;
-  };
-
-  // Body status and propagation: a skipped or missing object makes its dependents skipped.
-  const status = new Map<string, ItemStatus>();
-  const items: ManifestItem[] = [];
-  const blockedBy = new Map<string, string>();
-  for (const id of externalIds) { const info = bodyInfo(idx.externals.get(id)!); status.set(`external:${id}`, info.status); }
-  for (const id of artifactIds) { const info = bodyInfo(idx.artifacts.get(id)!); status.set(`artifact:${id}`, info.status); }
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const id of artifactIds) {
-      if (status.get(`artifact:${id}`) !== "included") continue;
-      const bad = idx.artifacts.get(id)!.dependencies.find(ref => status.get(`${ref.kind}:${ref.id}`) !== "included");
-      if (bad) { status.set(`artifact:${id}`, "skipped_content_ref"); blockedBy.set(id, `${bad.kind}:${bad.id}`); changed = true; }
-    }
-  }
-  if (candidateId && status.get(`artifact:${candidateId}`) !== "included")
-    throw failure("SNAPSHOT_TARGET_SKIPPED", `Start candidate ${candidateId} cannot be exported with its body (contentRef or skipped dependency); choose another start`);
-
-  // Steps whose accepted Artifact cannot be imported stay pending, and so does everything after them.
-  const importable = (stepId: string): boolean => {
-    const step = idx.steps.get(stepId)!;
-    if (step.artifact?.mode === "collect") return Object.values(step.artifact.items).flat().every(id => importable(idx.artifacts.get(id)!.stepId));
-    const id = accepted[stepId];
-    return Boolean(id) && status.get(`artifact:${id}`) === "included" && Object.values(step.inputs ?? {}).flat().every(ref => ref.kind === "artifact" ? importable(idx.artifacts.get(ref.id)!.stepId) : status.get(`external:${ref.id}`) === "included");
-  };
-  const ordered = [...closureSteps].filter(id => id !== target.id).map(id => idx.steps.get(id)!)
-    .sort((a, b) => (a.completionSequence ?? 0) - (b.completionSequence ?? 0) || a.id.localeCompare(b.id));
-  const importedAccepted: Record<string, string> = {};
-  for (const step of ordered) if (step.artifact?.mode === "produce" && importable(step.id)) importedAccepted[step.id] = accepted[step.id];
-
-  const keptArtifacts = source.artifacts.filter(a => artifactIds.has(a.id) && status.get(`artifact:${a.id}`) === "included"
-    && (a.stepId === target.id ? a.id === candidateId : Object.values(importedAccepted).includes(a.id) || ordered.some(s => s.artifact?.mode === "collect" && Object.values(s.artifact.items).flat().includes(a.id))));
-  const keptIds = new Set(keptArtifacts.map(a => a.id));
-  const keptExternals = source.externals.filter(e => externalIds.has(e.id) && status.get(`external:${e.id}`) === "included");
-  const reworkRound = start.mode === "rework" ? start.roundId : undefined;
-  const keptReviews = source.reviews.filter(r => keptIds.has(r.artifactId) && reviewKeep(r) && (tier === "full" || (reworkRound !== undefined && r.roundId === reworkRound)));
-
-  for (const step of [...ordered, target]) items.push({ kind: "step", id: step.id, status: "included", actionId: step.source?.actionId });
-  for (const id of externalIds) {
-    const e = idx.externals.get(id)!, info = bodyInfo(e);
-    items.push({ kind: "external", id, ...info, status: status.get(`external:${id}`)! });
-  }
-  for (const id of artifactIds) {
-    const a = idx.artifacts.get(id)!, info = bodyInfo(a);
-    const st = status.get(`artifact:${id}`)!;
-    items.push({ kind: "artifact", id, stepId: a.stepId, ...info, status: st, ...(blockedBy.has(id) ? { reason: `depends on ${blockedBy.get(id)}, which cannot be exported with its body` } : {}) });
-  }
-  for (const review of source.reviews.filter(r => artifactIds.has(r.artifactId) && reviewKeep(r)))
-    items.push({ kind: "review", id: review.id, status: keptReviews.includes(review) ? "included" : "trimmed" });
-  for (const gap of controlGaps) items.push({ kind: "trigger", id: gap.triggerId, stepId: gap.collect, ...(gap.actionId ? { actionId: gap.actionId } : {}), status: "missing",
-    reason: `collect ${gap.collect} relied on a control trigger${gap.actionId ? ` of ${gap.actionId}` : ""} that has no Step instance; the snapshot cannot rebuild it` });
-  // Each exported Round froze its assignments; a Review row the source lost is a gap, named per assignment.
-  const present = new Set(source.reviews.map(r => r.id));
-  for (const step of [...ordered, target]) for (const round of step.reviewRounds ?? []) {
-    if (!reviewKeep({ artifactId: round.artifactId, roundId: round.id } as Review)) continue;
-    for (const actorId of Object.keys(round.reviewConfig.reviewers)) {
-      const id = graphReviewId(round.id, actorId);
-      if (!present.has(id)) items.push({ kind: "review", id, status: "missing", reason: `Round ${round.id} assigned ${actorId}, but the source has no Review record for it` });
-    }
-  }
-  if (!externalIds.size) items.push({ kind: "external", id: "*", status: "confirmed_empty" });
-  if (!source.run.memorySnapshot) items.push({ kind: "memory", id: "*", status: "not_frozen_by_source" });
-
-  return { kind: "graph", start, tier, steps: [...ordered, target], accepted: importedAccepted, artifacts: keptArtifacts, externals: keptExternals, reviews: keptReviews, items, edges, completeness: completeness(items) };
-}
-
-function selectExploration(source: SourceRecords, locator: SnapshotLocator, tier: SnapshotTier): SelectionPlan {
-  const idx = index(source);
-  let start: StartPoint, rootArtifact: string, located: Review | undefined;
-  if (locator.kind === "artifact") {
-    if (idx.requireArtifact(locator.artifactId, "Locator").status !== "submitted") throw failure("SNAPSHOT_LOCATOR_INVALID", `Artifact ${locator.artifactId} is a draft`);
-    start = { mode: "exploration-artifact", artifactId: locator.artifactId }; rootArtifact = locator.artifactId;
-  }
-  else if (locator.kind === "review") {
-    located = source.reviews.find(r => r.id === locator.reviewId);
-    if (!located) throw failure("SNAPSHOT_LOCATOR_INVALID", `Review not found: ${locator.reviewId}`);
-    start = { mode: "exploration-review", artifactId: located.artifactId, reviewId: located.id }; rootArtifact = located.artifactId;
-  } else throw failure("SNAPSHOT_LOCATOR_INVALID", "Free exploration Runs are located by artifact or review");
-  const artifactIds = new Set<string>(), externalIds = new Set<string>(), edges: ManifestEdge[] = [];
-  const visit = (id: string, via: string) => {
-    const artifact = idx.requireArtifact(id, via);
-    if (artifactIds.has(id)) return; artifactIds.add(id);
-    artifact.dependencies.forEach((ref, order) => {
-      edges.push({ to: { kind: "artifact", id }, from: ref, group: "dependencies", order, relation: "dependency" });
-      if (ref.kind === "external") { idx.requireExternal(ref.id, `Artifact ${id}`); externalIds.add(ref.id); } else visit(ref.id, `Artifact ${id}`);
-    });
-  };
-  const visitMaterials = (review: Review) => (review.exploration?.materials ?? []).forEach((material, order) => {
-    edges.push({ to: { kind: "artifact", id: review.artifactId }, from: material, group: `review:${review.id}`, order, relation: "input" });
-    if (material.kind === "external") { idx.requireExternal(material.id, `Review ${review.id}`); externalIds.add(material.id); } else visit(material.id, `Review ${review.id}`);
+function withArrivals(source: SourceRecords, procedure: GraphProcedureMemory, triggers: GraphTrigger[]) {
+  const unresolved = new Map<string, Error>();
+  const need = (t: GraphTrigger) => { const error = unresolved.get(t.id); if (error) throw error; return t; };
+  if (triggers.every(t => t.arrivals)) return { triggers, need };
+  const steps = new Map(source.steps.map(s => [s.id, s]));
+  const owner = new Map(source.artifacts.map(a => [a.id, a.stepId]));
+  const rebuilt = triggers.map(t => {
+    if (t.arrivals) return t;
+    try { return { ...t, arrivals: rebuild(t) }; } catch (error) { unresolved.set(t.id, error as Error); return t; }
   });
-  visit(rootArtifact, "Start point");
-  // Every Review of a closure Artifact is exported as it is now; the locator only chooses the start role.
-  // The located Review's frozen materials are its assignment's input and stay in every tier with bodies;
-  // in the full tier the materials of every exported Review join the closure too.
-  if (located) visitMaterials(located);
-  const reviewed = new Set<string>();
-  for (let grew = true; grew && tier === "full";) {
-    grew = false;
-    for (const review of source.reviews) if (artifactIds.has(review.artifactId) && !reviewed.has(review.id)) { reviewed.add(review.id); visitMaterials(review); grew = true; }
+  return { triggers: rebuilt, need };
+  function rebuild(t: GraphTrigger): Record<string, Arrival> {
+    const dep = procedure.actions.find(a => a.id === t.actionId)?.dependencies[t.dependencyIndex];
+    if (!dep) throw corrupt(`Trigger ${t.id} does not match the frozen Procedure`);
+    const inputs = t.stepId ? steps.get(t.stepId)?.inputs : t.inputs;
+    const ids = (key: string) => inputs?.[key]?.filter(r => r.kind === "artifact").map(r => r.id);
+    const arrivals: Record<string, Arrival> = {};
+    for (const from of typeof dep.from === "string" ? [dep.from] : dep.from) {
+      if (from === "START") { arrivals[from] = { kind: "start" }; continue; }
+      if (procedure.actions.find(a => a.id === from)?.collect) {
+        const matches = source.steps.filter(c => c.source?.actionId === from && c.status === "done" && c.artifact?.mode === "collect"
+          && Object.entries(c.artifact.items).every(([key, members]) => sameIds(ids(key) ?? [], members)));
+        if (matches.length !== 1 || matches[0].artifact?.mode !== "collect")
+          throw corrupt(`Trigger ${t.id} (older format) does not identify which ${from} collect it consumed (${matches.length} match its recorded inputs)`);
+        arrivals[from] = { kind: "collect", items: structuredClone(matches[0].artifact.items), stepId: matches[0].id };
+        continue;
+      }
+      const refs = inputs?.[from];
+      const stepId = refs?.length === 1 && refs[0].kind === "artifact" ? owner.get(refs[0].id) : undefined;
+      if (!stepId) throw corrupt(`Trigger ${t.id} (older format) does not record which ${from} output it consumed`);
+      arrivals[from] = { kind: "artifact", id: refs![0].id, stepId };
+    }
+    return arrivals;
   }
-  const relevant = source.reviews.filter(r => artifactIds.has(r.artifactId));
-  const status = new Map<string, ItemStatus>();
-  for (const id of externalIds) status.set(`external:${id}`, bodyInfo(idx.externals.get(id)!).status);
-  for (const id of artifactIds) status.set(`artifact:${id}`, bodyInfo(idx.artifacts.get(id)!).status);
-  let changed = true;
-  while (changed) { changed = false; for (const id of artifactIds) if (status.get(`artifact:${id}`) === "included" && idx.artifacts.get(id)!.dependencies.some(ref => status.get(`${ref.kind}:${ref.id}`) !== "included")) { status.set(`artifact:${id}`, "skipped_content_ref"); changed = true; } }
-  if (status.get(`artifact:${rootArtifact}`) !== "included") throw failure("SNAPSHOT_TARGET_SKIPPED", `Start Artifact ${rootArtifact} cannot be exported with its body; choose another start`);
-  const keptArtifacts = source.artifacts.filter(a => artifactIds.has(a.id) && status.get(`artifact:${a.id}`) === "included");
-  const keptIds = new Set(keptArtifacts.map(a => a.id));
-  const stepIds = new Set(keptArtifacts.map(a => a.stepId));
-  const steps = [...stepIds].map(id => idx.requireStep(id, "Artifact"));
-  const keptExternals = source.externals.filter(e => externalIds.has(e.id) && status.get(`external:${e.id}`) === "included");
-  const materialsKept = (review: Review) => (review.exploration?.materials ?? []).every(m => status.get(`${m.kind}:${m.id}`) === "included");
-  const keptReviews = tier === "full" ? relevant.filter(r => keptIds.has(r.artifactId) && materialsKept(r)) : [];
-  const stepOf = new Map([...artifactIds].map(id => [idx.artifacts.get(id)!.stepId, id]));
-  const items: ManifestItem[] = [
-    ...[...stepOf.keys()].map(id => ({ kind: "step" as const, id, status: stepIds.has(id) ? "included" as const : "trimmed" as const })),
-    ...[...artifactIds].map(id => { const a = idx.artifacts.get(id)!, info = bodyInfo(a), st = status.get(`artifact:${id}`)!; return { kind: "artifact" as const, id, stepId: a.stepId, ...info, status: st }; }),
-    ...[...externalIds].map(id => { const info = bodyInfo(idx.externals.get(id)!); return { kind: "external" as const, id, ...info, status: status.get(`external:${id}`)! }; }),
-    ...relevant.map(r => ({ kind: "review" as const, id: r.id, status: keptReviews.includes(r) ? "included" as const : "trimmed" as const,
-      ...(tier === "full" && !keptReviews.includes(r) ? { reason: "a frozen material of this Review cannot be exported with its body" } : {}) })),
-    ...(externalIds.size ? [] : [{ kind: "external" as const, id: "*", status: "confirmed_empty" as const }]),
-    { kind: "memory", id: "*", status: "not_frozen_by_source", reason: "Free exploration Runs have no frozen Memory snapshot" }
-  ];
-  return { kind: "exploration", start, tier, steps, accepted: {}, artifacts: keptArtifacts, externals: keptExternals, reviews: keptReviews, items, edges, completeness: completeness(items) };
 }
 
 /**
- * Align the manifest with what the replay actually wrote. Selected objects the
- * Run did not materialize (a predecessor stayed pending, or the tier trimmed
- * them) are reported as trimmed with the reason; an Artifact or External in the
- * Run that the manifest does not list as included is a broken invariant; Steps
- * and Reviews the runtime generated are listed with their origin.
+ * Outputs that a join of several sources dropped in the source Run: the output was dispatched, no live trigger of
+ * that join consumed it and the join does not hold it now, so a later output of the same Action replaced it before
+ * the join fired. It counts as dropped only when that later output is carried too; otherwise, at the cut, the join
+ * still held this output. Single-source dependencies fire once per output and never drop one.
  */
-export function reconcileManifest(items: ManifestItem[], records: { steps: Step[]; artifacts: Artifact[]; externals: External[]; reviews: Review[] }): Pick<SelectionPlan, "items" | "completeness"> {
-  const present = {
-    step: new Set(records.steps.map(s => s.id)), artifact: new Set(records.artifacts.map(a => a.id)),
-    external: new Set(records.externals.map(e => e.id)), review: new Set(records.reviews.map(r => r.id))
+function droppedArrivals(source: SourceRecords, procedure: GraphProcedureMemory, frame: { triggers: GraphTrigger[]; joins: { actionId: string; dependencyIndex: number; arrivals: Record<string, Arrival> }[]; processedStepIds: string[]; rewinds?: GraphRewind[] }, carried: Iterable<string>, need: (t: GraphTrigger) => GraphTrigger) {
+  const retired = new Set(frame.rewinds?.flatMap(r => r.affectedTriggerIds) ?? []);
+  const live = frame.triggers.filter(t => !retired.has(t.id));
+  const dropped: Array<{ stepId: string; actionId: string; dependencyIndex: number }> = [];
+  const carriedSet = new Set(carried);
+  const sequence = new Map(source.steps.map(s => [s.id, s.completionSequence ?? -1]));
+  for (const stepId of carriedSet) {
+    const step = source.steps.find(s => s.id === stepId);
+    const from = step?.source?.actionId;
+    if (!step || step.status !== "done" || !from || !frame.processedStepIds.includes(stepId)) continue;
+    for (const action of procedure.actions) for (const [dependencyIndex, dep] of action.dependencies.entries()) {
+      const sources = typeof dep.from === "string" ? [dep.from] : dep.from;
+      if (sources.length < 2 || !sources.includes(from)) continue;
+      const holds = (arrivals?: Record<string, Arrival>) => { const a = arrivals?.[from]; return !!a && a.kind !== "start" && a.stepId === stepId; };
+      // This join's triggers are evidence here: each must be readable.
+      for (const t of live) if (t.actionId === action.id && t.dependencyIndex === dependencyIndex) need(t);
+      if (live.some(t => t.actionId === action.id && t.dependencyIndex === dependencyIndex && holds(t.arrivals))) continue;
+      if (frame.joins.some(j => j.actionId === action.id && j.dependencyIndex === dependencyIndex && holds(j.arrivals))) continue;
+      const later = [...live.filter(t => t.actionId === action.id && t.dependencyIndex === dependencyIndex).map(t => t.arrivals),
+        ...frame.joins.filter(j => j.actionId === action.id && j.dependencyIndex === dependencyIndex).map(j => j.arrivals)]
+        .map(arrivals => arrivals?.[from]).flatMap(a => a && a.kind !== "start" && a.stepId ? [a.stepId] : [])
+        .filter(id => (sequence.get(id) ?? -1) > (step.completionSequence ?? -1));
+      if (later.some(id => carriedSet.has(id))) dropped.push({ stepId, actionId: action.id, dependencyIndex });
+    }
+  }
+  return dropped;
+}
+
+function selectGraph(source: SourceRecords, cuts: SnapshotCut[], mode: SnapshotMode): SelectionPlan {
+  const idx = index(source);
+  const stored = source.run.frames!.find(f => f.type === "graph")!.graphFrame;
+  const procedure = frozenProcedure(source);
+  const { triggers: rebuilt, need } = withArrivals(source, procedure, stored.triggers);
+  const frame = { ...stored, triggers: rebuilt };
+  const triggerOf = new Map(frame.triggers.filter(t => t.stepId).map(t => [t.stepId!, t]));
+  const triggerById = new Map(frame.triggers.map(t => [t.id, t]));
+  const accepted = (a: Artifact) => { const s = idx.steps.get(a.stepId); return s?.status === "done" && s.artifact?.mode === "produce" && s.artifact.id === a.id; };
+
+  /** Actual dependency closure: Artifact dependencies, the producing Step's inputs and control arrivals, collect members; full also follows revisedFrom. */
+  const close = (seeds: string[], history: boolean) => {
+    const artifacts = new Set<string>(), steps = new Set<string>(), externals = new Set<string>(), looseTriggers = new Set<string>();
+    const visitArtifact = (id: string, via: string) => {
+      if (artifacts.has(id)) return;
+      const a = idx.artifact(id, via); artifacts.add(id);
+      for (const ref of a.dependencies) ref.kind === "external" ? externals.add(idx.external(ref.id, `Artifact ${id}`)) : visitArtifact(ref.id, `Artifact ${id}`);
+      visitStep(a.stepId, `Artifact ${id}`);
+      if (history && a.revisedFrom) {
+        if (!idx.artifacts.has(a.revisedFrom)) throw invalid(`The source Run lacks ${a.revisedFrom}, the earlier version of ${id} (the source may itself be a direct snapshot); use --mode direct`);
+        visitArtifact(a.revisedFrom, `Artifact ${id}`);
+      }
+    };
+    // Control arrivals of a trigger, with or without a Step: the outputs that fired it.
+    const visitArrivals = (trigger: GraphTrigger, via: string) => {
+      for (const arrival of Object.values(need(trigger).arrivals ?? {})) {
+        if (arrival.kind === "artifact") visitArtifact(arrival.id, via);
+        else if (arrival.kind === "collect" && arrival.stepId) visitStep(arrival.stepId, via);
+      }
+    };
+    const visitStep = (id: string, via: string) => {
+      if (steps.has(id)) return;
+      const step = idx.step(id, via); steps.add(id);
+      for (const refs of Object.values(step.inputs ?? {})) for (const ref of refs) ref.kind === "external" ? externals.add(idx.external(ref.id, `Step ${id}`)) : visitArtifact(ref.id, `Step ${id}`);
+      const trigger = triggerOf.get(id);
+      if (!trigger) throw corrupt(`Step ${id} has no creation trigger`);
+      visitArrivals(trigger, `Trigger of ${id}`);
+      if (step.artifact?.mode === "collect") for (const ids of Object.values(step.artifact.items)) for (const member of ids) visitArtifact(member, `Collect ${id}`);
+      for (const memberTrigger of trigger.collection?.triggerIds ?? []) {
+        const t = triggerById.get(memberTrigger);
+        if (!t) throw corrupt(`Collect ${id} references a missing trigger: ${memberTrigger}`);
+        if (t.stepId) visitStep(t.stepId, `Collect ${id}`);
+        else { looseTriggers.add(t.id); visitArrivals(t, `Collect ${id}`); for (const refs of Object.values(t.inputs ?? {})) for (const ref of refs) ref.kind === "external" ? externals.add(idx.external(ref.id, `Collect ${id}`)) : visitArtifact(ref.id, `Collect ${id}`); }
+      }
+    };
+    for (const seed of seeds) visitArtifact(seed, "Cut");
+    return { artifacts, steps, externals, looseTriggers };
   };
-  const out = items.map(item => item.kind !== "memory" && item.kind !== "trigger" && item.id !== "*" && item.status === "included" && !present[item.kind].has(item.id)
-    ? { ...item, status: "trimmed" as const, reason: item.kind === "step" ? "not materialized: a predecessor result was trimmed or skipped" : "not materialized in the snapshot Run" }
-    : item);
-  for (const kind of ["artifact", "external"] as const) for (const id of present[kind])
-    if (!out.some(item => item.kind === kind && item.id === id && item.status === "included")) throw failure("INVALID_STATE", `Snapshot ${kind} ${id} is not listed as included in the manifest`);
-  // Steps and Reviews the runtime created while taking the imported state over (new pending tasks
-  // scheduled from imported results, the new Round of a Reviewer start) are listed as generated, so
-  // the manifest and the Run's records name the same objects.
-  const listed = (kind: "step" | "review", id: string) => out.some(item => item.kind === kind && item.id === id);
-  for (const step of records.steps) if (!listed("step", step.id))
-    out.push({ kind: "step", id: step.id, status: "included", actionId: step.source?.actionId, generated: "scheduled", reason: "new task scheduled from imported results; it has no source content" });
-  for (const review of records.reviews) if (!listed("review", review.id))
-    out.push({ kind: "review", id: review.id, status: "included", generated: "review_round", reason: "assignment of the Round opened by the snapshot start" });
-  return { items: out, completeness: completeness(out) };
+
+  checkCuts(idx, cuts, seed => close([seed], false).artifacts, accepted);
+  const current = close(cuts.map(c => c.artifactId), false);
+  checkCurrent(idx, current.artifacts);
+  const carried = mode === "full" ? close(cuts.map(c => c.artifactId), true) : current;
+
+  const cutOf = new Map(cuts.map(c => [c.artifactId, c]));
+  const reviewsOf = (rounds: ReviewRound[]) => source.reviews.filter(r => r.roundId && rounds.some(round => round.id === r.roundId));
+  const plans: Record<string, StepPlan> = {};
+  const replaced = new Set((frame.rewinds ?? []).filter(r => carried.steps.has(r.targetStepId) && carried.steps.has(r.replacementStepId)).flatMap(r => r.affectedStepIds));
+  for (const stepId of carried.steps) {
+    const step = idx.steps.get(stepId)!;
+    if (step.artifact?.mode === "collect") {
+      if (step.status !== "done") throw corrupt(`Collect ${stepId} is used as a control source but has not finished`);
+      plans[stepId] = { kind: "collect" }; continue;
+    }
+    const mine = [...carried.artifacts].filter(id => idx.artifacts.get(id)!.stepId === stepId);
+    const head = mine.find(id => current.artifacts.has(id));
+    const cut = head ? cutOf.get(head) : undefined;
+    const rounds = (step.reviewRounds ?? []).filter(r => mine.includes(r.artifactId));
+    if (cut) {
+      const onCut = rounds.filter(r => r.artifactId === cut.artifactId);
+      const before = rounds.slice(0, rounds.findIndex(r => r.artifactId === cut.artifactId) < 0 ? rounds.length : rounds.findIndex(r => r.artifactId === cut.artifactId));
+      if (cut.stage === "submitted") { plans[stepId] = { kind: "review", artifactId: cut.artifactId, rounds: before, reviews: reviewsOf(before) }; continue; }
+      const last = onCut.at(-1);
+      const upTo = last ? rounds.slice(0, rounds.indexOf(last) + 1) : before;
+      const status = last ? projectGraphRound(source.run, step, last, source.reviews).status : undefined;
+      if (status === "passed" || (!last && accepted(idx.artifacts.get(cut.artifactId)!))) plans[stepId] = { kind: "accepted", artifactId: cut.artifactId, rounds: upTo, reviews: reviewsOf(upTo) };
+      else if (status === "changes_requested") plans[stepId] = { kind: "revise", artifactId: cut.artifactId, rounds: upTo, reviews: reviewsOf(upTo) };
+      else throw invalid(`The review of ${cut.artifactId} has not finished; wait for it to finish or cut at "submitted"`);
+      continue;
+    }
+    // Every other carried instance holds a version something depended on, so it was accepted: copy that state.
+    const result = step.artifact?.mode === "produce" ? step.artifact.id : undefined;
+    const accepts = step.status === "done" && !!result && mine.includes(result);
+    // full reaches earlier versions across rewinds: the replaced instance comes along as the source left it.
+    if (!accepts && replaced.has(stepId)) { const all = step.reviewRounds ?? []; plans[stepId] = { kind: "superseded", rounds: all, reviews: reviewsOf(all) }; continue; }
+    if (!accepts || !result) throw corrupt(`Step ${stepId} is not the accepted producer of ${mine.join(", ")}`);
+    plans[stepId] = { kind: "accepted", artifactId: result, rounds, reviews: reviewsOf(rounds) };
+  }
+
+  // Rewinds stay only when both ends are carried; a rewind whose replacement is not carried happened after the cut.
+  const carriedTriggers = new Set([...carried.steps].map(id => triggerOf.get(id)!.id).concat([...carried.looseTriggers]));
+  const holders = new Set([...current.artifacts].map(id => idx.artifacts.get(id)!.stepId));
+  const rewinds = (frame.rewinds ?? []).filter(r => carried.steps.has(r.targetStepId) && carried.steps.has(r.replacementStepId)).map(r => {
+    const kept = { ...structuredClone(r), affectedStepIds: r.affectedStepIds.filter(id => carried.steps.has(id)), affectedTriggerIds: r.affectedTriggerIds.filter(id => carriedTriggers.has(id)) };
+    const superseded = kept.affectedStepIds.find(id => holders.has(id));
+    if (superseded) throw invalid(`Step ${superseded} holds a cut-point dependency but was replaced by rewind ${r.id} inside the snapshot`);
+    return kept;
+  });
+
+  const order = new Map(frame.triggers.map((t, i) => [t.id, i]));
+  const steps = [...carried.steps].map(id => idx.steps.get(id)!).sort((a, b) => order.get(triggerOf.get(a.id)!.id)! - order.get(triggerOf.get(b.id)!.id)!);
+  const triggers = frame.triggers.filter(t => carriedTriggers.has(t.id)).map(t => structuredClone(t));
+  const artifacts = source.artifacts.filter(a => carried.artifacts.has(a.id));
+  const externals = source.externals.filter(e => carried.externals.has(e.id));
+  requireBodies(artifacts, externals);
+  const reviews = Object.values(plans).flatMap(p => "reviews" in p ? p.reviews : []);
+  return { kind: "graph", mode, cuts, steps, plans, triggers, rewinds, artifacts, externals, reviews, dropped: droppedArrivals(source, procedure, frame, carried.steps, need) };
 }
 
-export function completeness(items: ManifestItem[]): SelectionPlan["completeness"] {
-  const counts = { included: 0, trimmed: 0, skipped_content_ref: 0, missing: 0, confirmed_empty: 0, not_frozen_by_source: 0 } satisfies Record<ItemStatus, number>;
-  for (const item of items) counts[item.status]++;
-  const result = counts.missing || counts.skipped_content_ref || counts.not_frozen_by_source ? "incomplete" : counts.trimmed ? "trimmed_only" : "complete";
-  return { result, counts };
+function selectExploration(source: SourceRecords, cuts: SnapshotCut[], mode: SnapshotMode): SelectionPlan {
+  const idx = index(source);
+  const close = (seeds: string[], history: boolean) => {
+    const artifacts = new Set<string>(), externals = new Set<string>();
+    const visit = (id: string, via: string) => {
+      if (artifacts.has(id)) return;
+      const a = idx.artifact(id, via); artifacts.add(id);
+      for (const ref of a.dependencies) ref.kind === "external" ? externals.add(idx.external(ref.id, `Artifact ${id}`)) : visit(ref.id, `Artifact ${id}`);
+      if (history && a.revisedFrom) {
+        if (!idx.artifacts.has(a.revisedFrom)) throw invalid(`The source Run lacks ${a.revisedFrom}, the earlier version of ${id} (the source may itself be a direct snapshot); use --mode direct`);
+        visit(a.revisedFrom, `Artifact ${id}`);
+      }
+    };
+    for (const seed of seeds) visit(seed, "Cut");
+    return { artifacts, externals };
+  };
+  checkCuts(idx, cuts, seed => close([seed], false).artifacts, () => true);
+  const current = close(cuts.map(c => c.artifactId), false);
+  checkCurrent(idx, current.artifacts);
+  const carried = mode === "full" ? close(cuts.map(c => c.artifactId), true) : current;
+  const cutOf = new Map(cuts.map(c => [c.artifactId, c]));
+  const reviews = source.reviews.filter(r => carried.artifacts.has(r.artifactId) && cutOf.get(r.artifactId)?.stage !== "submitted");
+  for (const cut of cuts) if (cut.stage === "reviewed" && source.reviews.some(r => r.artifactId === cut.artifactId && r.status !== "submitted" && r.status !== "cancelled"))
+    throw invalid(`The review of ${cut.artifactId} has not finished; wait for it to finish or cut at "submitted"`);
+  for (const review of reviews) for (const material of review.exploration?.materials ?? []) {
+    if (material.kind === "external") carried.externals.add(idx.external(material.id, `Review ${review.id}`));
+    else if (!carried.artifacts.has(material.id)) throw invalid(`Review ${review.id} refers to Artifact ${material.id}, which the snapshot does not carry; add it to --snapshot-at`);
+  }
+  const artifacts = source.artifacts.filter(a => carried.artifacts.has(a.id));
+  const externals = source.externals.filter(e => carried.externals.has(e.id));
+  requireBodies(artifacts, externals);
+  const stepIds = new Set(artifacts.map(a => a.stepId));
+  const steps = [...stepIds].map(id => idx.step(id, "Artifact"));
+  return { kind: "exploration", mode, cuts, steps, plans: {}, triggers: [], rewinds: [], artifacts, externals, reviews, dropped: [] };
 }
-
-export { own as hasOwn };

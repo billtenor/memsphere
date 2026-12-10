@@ -10,7 +10,8 @@ import { activateDefaultContextControl } from "../src/project/store-sets/bootstr
 import { withCurrentMemorySyntax } from "./helpers/memory.js";
 
 // Journey scope: the built CLI in an isolated Home shared by a source and a consumer Project, each with its default
-// context_control StoreSet active; the consumer snapshots the source Project's Run into its own StoreSet and continues it.
+// context_control StoreSet active; the consumer snapshots the source Project's Run into its own StoreSet and continues
+// it, then snapshots into a StoreSet it has not activated, switches to it, and shows, continues and exports there.
 const builtCliPath = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
 
 const artifact = (name: string) => `    artifact:
@@ -21,7 +22,7 @@ const artifact = (name: string) => `    artifact:
       payload:
         contentType: application/json`;
 
-test("three tiers of one start point become ordinary Runs of another Project, continue through the normal entry and export by run_id", { timeout: 120000 }, async t => {
+test("both modes of one cut point become ordinary Runs of another Project, continue through the normal entry and export by run_id", { timeout: 120000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), "memsphere-snapshot-journey-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const home = join(root, "home"); await mkdir(home, { recursive: true });
@@ -75,24 +76,25 @@ ${artifact("C result")}
   // Source: A and B done, C not started.
   const runId = ok("source", ["run", "start", "journey-chain", "--name", "business run", "--tag", "business", "--output", "json"]).json().runId as string;
   const steps = (project: string, id: string) => ok(project, ["run", "show", "--run", id, "--output", "json"]).json().steps as Array<{ id: string; actionId: string; status: string }>;
+  let artifactB = "";
   for (const action of ["A", "B"]) {
     const step = steps("source", runId).find(s => s.actionId === action && s.status !== "done")!;
     ok("source", ["run", "step", "enter", "--run", runId, "--step", step.id]);
-    ok("source", ["run", "report", "--run", runId, "--step", step.id, "--artifact", JSON.stringify(`${action}-body`)]);
+    artifactB = ok("source", ["run", "report", "--run", runId, "--step", step.id, "--artifact", JSON.stringify(`${action}-body`), "--output", "json"]).json().artifactId;
   }
   const stepC = steps("source", runId).find(s => s.actionId === "C")!.id;
 
-  // Consumer: snapshot from the source Project's active StoreSet into its own, one request per tier.
-  const at = JSON.stringify({ kind: "step", stepId: stepC, attempt: "first" });
-  const create = (tier: string) => ok("consumer", ["run", "snapshot", "create", "--from-project", "source", "--source-run", runId, "--snapshot-at", at,
-    "--tier", tier, "--request-id", `journey-${tier}`, "--tag", "eval", "--output", "json"]).json() as { runId: string; completeness: string };
-  const full = create("full"), noReview = create("no-review");
-  assert.deepEqual([full.completeness, noReview.completeness], ["complete", "complete"]);
+  // Consumer: snapshot from the source Project's active StoreSet into its own, one request per mode.
+  const cuts = [{ artifactId: artifactB, stage: "reviewed" }];
+  const create = (mode: string) => ok("consumer", ["run", "snapshot", "create", "--from-project", "source", "--source-run", runId, "--snapshot-at", JSON.stringify(cuts),
+    "--mode", mode, "--request-id", `journey-${mode}`, "--tag", "eval", "--output", "json"]).json() as { runId: string; mode: string };
+  const full = create("full"), direct = create("direct");
+  assert.deepEqual([full.mode, direct.mode], ["full", "direct"]);
 
-  // Tiers differ only by whole records; run show names each snapshot's source and tier.
+  // run show names each snapshot's source, cut points and mode; source tags come along.
   const show = (id: string) => ok("consumer", ["run", "show", "--run", id, "--output", "json"]).json();
-  assert.deepEqual([show(full.runId).run.snapshot.tier, show(noReview.runId).run.snapshot.tier], ["full", "no-review"]);
-  assert.equal(show(full.runId).run.snapshot.sourceRunId, runId);
+  assert.deepEqual(show(full.runId).run.snapshot, { sourceProject: "source", sourceStoreSet: "context_control-local", sourceRunId: runId, at: cuts, mode: "full" });
+  assert.equal(show(direct.runId).run.snapshot.mode, "direct");
   assert.deepEqual(steps("consumer", full.runId).filter(s => s.status === "done").map(s => s.actionId).sort(), ["A", "B"]);
   assert.equal(ok("consumer", ["run", "status", "--tag", "eval", "--output", "json"]).json().total, 2);
 
@@ -104,12 +106,34 @@ ${artifact("C result")}
     return readFile(join(out, "manifest.json"), "utf8").then(text => JSON.parse(text));
   };
   const before = await exportRun(full.runId, "before");
-  assert.ok(!before.records.artifacts.some((a: { stepId: string }) => a.stepId === stepC));
-  ok("consumer", ["run", "step", "enter", "--run", full.runId, "--step", stepC]);
-  ok("consumer", ["run", "report", "--run", full.runId, "--step", stepC, "--artifact", '"C from replay"']);
-  assert.equal(steps("consumer", full.runId).find(s => s.id === stepC)!.status, "done");
+  const newC = steps("consumer", full.runId).find(s => s.actionId === "C")!;
+  assert.deepEqual([newC.status, newC.id === stepC], ["pending", false], "C is scheduled again as a new task");
+  assert.ok(!before.records.artifacts.some((a: { stepId: string }) => a.stepId === newC.id));
+  ok("consumer", ["run", "step", "enter", "--run", full.runId, "--step", newC.id]);
+  ok("consumer", ["run", "report", "--run", full.runId, "--step", newC.id, "--artifact", '"C from replay"']);
+  assert.equal(steps("consumer", full.runId).find(s => s.id === newC.id)!.status, "done");
   const after = await exportRun(full.runId, "after");
-  assert.ok(after.records.artifacts.some((a: { stepId: string }) => a.stepId === stepC), "the export after continuing holds the new result");
+  assert.ok(after.records.artifacts.some((a: { stepId: string }) => a.stepId === newC.id), "the export after continuing holds the new result");
+
+  // A StoreSet the consumer has not activated receives a snapshot; after switching to it, the Run is shown,
+  // continued and exported through the normal entries.
+  const members = Object.fromEntries(["run", "step", "artifact", "external", "review"].map(entity => [`context_control/${entity}s`, { entity, name: `${entity}s` }]));
+  const definition = join(root, "eval-runs.json");
+  await writeFile(definition, JSON.stringify({ template: { factory: "memsphere/filesystem-json", model: "memsphere/context_control/{{entity}}.json", config: { directory: "data/eval-runs/{{name}}" } }, members }));
+  ok("consumer", ["data", "store-set", "create", "eval-runs", "--file", definition, "--output", "json"]);
+  const switched = ok("consumer", ["run", "snapshot", "create", "--from-project", "source", "--source-run", runId, "--snapshot-at", JSON.stringify(cuts),
+    "--mode", "direct", "--to-store-set", "eval-runs", "--request-id", "journey-switch", "--output", "json"]).json() as { runId: string; storeSet: string };
+  assert.equal(switched.storeSet, "eval-runs");
+  assert.notEqual(cli("consumer", ["run", "show", "--run", switched.runId, "--output", "json"]).status, 0, "not visible before the switch");
+  const activate = ["data", "store-set", "activate", "eval-runs", "--replace", "context_control-local", "--output", "json"];
+  const digest = ok("consumer", [...activate, "--dry-run"]).json().digest as string;
+  ok("consumer", [...activate, "--confirm", digest]);
+  assert.deepEqual(show(switched.runId).run.snapshot, { sourceProject: "source", sourceStoreSet: "context_control-local", sourceRunId: runId, at: cuts, mode: "direct" });
+  const switchedC = steps("consumer", switched.runId).find(s => s.actionId === "C" && s.status !== "done")!;
+  ok("consumer", ["run", "step", "enter", "--run", switched.runId, "--step", switchedC.id]);
+  ok("consumer", ["run", "report", "--run", switched.runId, "--step", switchedC.id, "--artifact", '"C after the switch"']);
+  const switchedExport = await exportRun(switched.runId, "switched");
+  assert.ok(switchedExport.records.artifacts.some((a: { stepId: string }) => a.stepId === switchedC.id));
 
   // The source Run is untouched and keeps its tags.
   assert.notEqual(steps("source", runId).find(s => s.id === stepC)!.status, "done");

@@ -2434,7 +2434,7 @@
       "nextAction?": "Action"
     },
     "cli-run-show-1": {
-      "run": "{id:string,name:string,snapshot?:{completeness:string,sourceProject:string,sourceRunId:string,sourceStoreSet:string,start:string,tier:string},status:string}",
+      "run": "{id:string,name:string,snapshot?:{at:[{artifactId:string,stage:string}],mode:string,sourceProject:string,sourceRunId:string,sourceStoreSet:string},status:string}",
       "steps": "[{actionId?:string,artifactId?:string,effective?:boolean,id:string,status:string}]",
       "stepCount": "int",
       "outputArtifactIds": "[string]",
@@ -3289,8 +3289,7 @@
       "project": "string",
       "storeSet": "string",
       "reused": "boolean",
-      "tier": "string",
-      "completeness": "string",
+      "mode": "string",
       "nextAction?": "Action"
     },
     "cli-run-export-1": {

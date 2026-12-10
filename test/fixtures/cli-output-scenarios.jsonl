@@ -336,6 +336,6 @@
 {"id":"cli-run-step-show-4","options":{"candidates":true},"value":{"runId":"run-1","stepId":"step-1","candidates":["artifact:source","external:notes"]}}
 {"id":"cli-run-tag-add-1","value":{"runId":"run-1","tags":["mr-180","replay"],"changed":true}}
 {"id":"cli-run-tag-remove-1","value":{"runId":"run-1","tags":["mr-180"],"changed":true}}
-{"id":"cli-run-snapshot-create-1","value":{"runId":"run-1","project":"evaluation","storeSet":"context_control-local","reused":false,"tier":"full","completeness":"complete"}}
+{"id":"cli-run-snapshot-create-1","value":{"runId":"run-1","project":"evaluation","storeSet":"context_control-local","reused":false,"mode":"full"}}
 {"id":"cli-run-export-1","value":{"runId":"run-1","digest":"sha256:abc","materialCount":2}}
 {"id":"cli-run-export-verify-1","value":{"runId":"run-1","digest":"sha256:abc","materialCount":2,"valid":true}}

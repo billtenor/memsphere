@@ -2,7 +2,7 @@ import { MemoryValueStore } from "../data/memory-value-store.js";
 import { failure } from "../context_control/errors.js";
 import { ContextControl, type Stores } from "../context_control/service.js";
 import { ENTITIES, modelId, storeId, type Entity } from "../context_control/model-assets.js";
-import type { Artifact, External, Review, ReviewRound, Run, Step } from "../context_control/types.js";
+import type { Artifact, External, Review, Run, Step } from "../context_control/types.js";
 import type { SelectionPlan, SourceRecords } from "./select.js";
 
 /** All records of one new Run, keyed by entity, as the replay produced them. */
@@ -29,29 +29,6 @@ async function readAll(stores: Stores, runId: string): Promise<RunRecords> {
   return { run, steps: await rows("step"), artifacts: await rows("artifact"), externals: await rows("external"), reviews: await rows("review") };
 }
 
-/**
- * Slot bindings for the new review Round only. A Reviewer start assigns the
- * located Actor; if neither that Actor nor the Runner can decide, the original
- * deciders stay (also in the Actor's own Slot) so the frozen policy keeps a
- * decision-maker. No permission is copied or widened.
- */
-export function restartBindings(round: ReviewRound, actorId?: string): NonNullable<Run["reviewConfig"]>["reviewBindings"] {
-  const reviewers = round.reviewConfig.reviewers;
-  const decides = (id: string) => reviewers[id]?.permissions.includes("decision.decide") ?? false;
-  const runnerDecides = round.reviewConfig.runner.permissions.includes("decision.decide");
-  const out: NonNullable<Run["reviewConfig"]>["reviewBindings"] = {};
-  for (const [slot, binding] of Object.entries(round.reviewConfig.bindings)) {
-    if (binding.skipped || !binding.actorIds.length) { out[slot] = { skip: true }; continue; }
-    if (!actorId) { out[slot] = { actorIds: [...binding.actorIds] }; continue; }
-    // Deciders stay in every Slot, including the located Actor's own Slot, when
-    // neither that Actor nor the Runner can decide.
-    const deciders = !decides(actorId) && !runnerDecides ? binding.actorIds.filter(id => id !== actorId && decides(id)) : [];
-    const kept = [...(binding.actorIds.includes(actorId) ? [actorId] : []), ...deciders];
-    out[slot] = kept.length ? { actorIds: kept } : { skip: true };
-  }
-  return out;
-}
-
 /** Build the new Run in memory through the runtime's import operations and return its records. */
 export async function replaySnapshot(input: { source: SourceRecords; plan: SelectionPlan; runId: string; name: string; createdAt: string; extra: Pick<Run, "tags" | "origin"> }): Promise<RunRecords> {
   const { source, plan, runId } = input;
@@ -64,63 +41,54 @@ export async function replaySnapshot(input: { source: SourceRecords; plan: Selec
     return readAll(stores, runId);
   }
   if (!source.run.memorySnapshot || !source.run.memoryRef) throw failure("SNAPSHOT_SOURCE_CORRUPT", "Graph source Run has no frozen Memory snapshot");
-  const frame = source.run.frames!.find(f => f.type === "graph")!.graphFrame;
-  const triggerOf = new Map(frame.triggers.filter(t => t.stepId).map(t => [t.stepId!, t]));
+  const triggerOf = new Map(plan.triggers.filter(t => t.stepId).map(t => [t.stepId!, t]));
   const artifact = new Map(plan.artifacts.map(a => [a.id, a]));
-  const reviewsOf = (artifactId: string) => plan.reviews.filter(r => r.artifactId === artifactId);
-  const roundsOf = (step: Step, until?: string) => {
-    const rounds: ReviewRound[] = [];
-    for (const round of step.reviewRounds ?? []) {
-      if (artifact.has(round.artifactId) && plan.reviews.some(r => r.roundId === round.id)) rounds.push(round);
-      if (round.id === until) break;
-    }
-    return rounds;
-  };
+  const importedTriggers = new Set(plan.triggers.map(t => t.id));
 
   await service.withGraph(async graph => {
     await graph.importRun({ id: runId, name: input.name, language: source.run.language, createdAt: input.createdAt, memoryRef: source.run.memoryRef!, memorySnapshot: source.run.memorySnapshot!,
       permissionConfig: source.run.permissionConfig, reviewConfig: source.run.reviewConfig, schemaContracts: source.run.schemaContracts, extra: input.extra });
     for (const external of plan.externals) await graph.importExternal(runId, external);
-    const target = plan.steps.at(-1)!;
-    const importedSteps = new Set<string>(), done = new Set<string>();
-    const importedTriggers = new Set(plan.steps.flatMap(s => triggerOf.get(s.id) ? [triggerOf.get(s.id)!.id] : []));
+    for (const trigger of plan.triggers) if (!trigger.stepId) await graph.importTrigger(runId, trigger);
+    // Steps are created in source creation order, then completed in source completion order: every Step that
+    // completes on import (accepted, collect, and a candidate accepted at once because its Action has no review)
+    // finished in the source too, so ordering all of them by the source sequence keeps later dispatch in order.
+    const importedSteps = new Set<string>(), created = new Set<string>();
     for (const step of plan.steps) {
-      const trigger = triggerOf.get(step.id);
-      if (!trigger) throw failure("SNAPSHOT_SOURCE_CORRUPT", `Step ${step.id} has no creation trigger`);
-      // A Step is imported only when every arrival it was created from is a completed imported Step.
-      const ready = Object.values(trigger.arrivals ?? {}).every(a => a.kind === "start" || !a.stepId || done.has(a.stepId));
-      if (!ready) continue;
-      await graph.importStep(runId, { step, trigger, importedStepIds: importedSteps, importedTriggerIds: importedTriggers });
+      await graph.importStep(runId, { step, trigger: triggerOf.get(step.id)!, importedStepIds: importedSteps, importedTriggerIds: importedTriggers });
       importedSteps.add(step.id);
-      if (step.id === target.id) break;
-      if (step.artifact?.mode === "collect") {
-        const members = Object.values(step.artifact.items).flat();
-        if (members.every(id => artifact.has(id) && done.has(artifact.get(id)!.stepId))) { await graph.importCollect(runId, step.id, step.artifact.items, step.endedAt); done.add(step.id); }
-        continue;
-      }
-      const acceptedId = plan.accepted[step.id];
-      if (!acceptedId || !artifact.has(acceptedId)) continue; // stays pending: its result was trimmed or skipped
-      await graph.importAccepted(runId, step.id, { artifact: artifact.get(acceptedId)!, startedAt: step.startedAt, endedAt: step.endedAt,
-        ...(plan.tier === "full" ? { history: { rounds: roundsOf(step), reviews: reviewsOf(acceptedId) } } : {}) });
-      done.add(step.id);
     }
-    if (importedSteps.has(target.id)) {
-      const start = plan.start;
-      if (start.mode === "rework") {
-        await graph.importCandidate(runId, target.id, { artifact: artifact.get(start.candidateId)!, next: "revise",
-          history: { rounds: roundsOf(target, start.roundId), reviews: plan.reviews.filter(r => artifact.get(r.artifactId)?.stepId === target.id) } });
-      } else if (start.mode === "review" || start.mode === "artifact-review") {
-        const round = target.reviewRounds!.find(r => r.id === start.roundId)!;
-        const history = plan.tier === "full" ? roundsOf(target, start.roundId) : [];
-        await graph.importCandidate(runId, target.id, { artifact: artifact.get(start.candidateId)!, next: "review",
-          bindings: restartBindings(round, start.mode === "review" ? start.actorId : undefined),
-          history: { rounds: history, reviews: plan.reviews.filter(r => history.some(h => h.id === r.roundId)) } });
-      } else if (start.mode === "artifact-accepted") {
-        await graph.importAccepted(runId, target.id, { artifact: artifact.get(start.candidateId)!, startedAt: target.startedAt, endedAt: target.endedAt });
-      }
+    const rank = (step: Step) => plan.plans[step.id].kind === "superseded" ? Infinity : step.completionSequence ?? Number.MAX_SAFE_INTEGER;
+    for (const step of [...plan.steps].sort((a, b) => rank(a) - rank(b))) {
+      const how = plan.plans[step.id];
+      if (how.kind === "collect") { await graph.importCollect(runId, step.id, (step.artifact as { items: Record<string, string[]> }).items, step.endedAt); continue; }
+      if (how.kind === "superseded") { await graph.importSuperseded(runId, step.id, { step, history: { rounds: how.rounds, reviews: how.reviews } }); continue; }
+      const history = { rounds: how.rounds, reviews: how.reviews };
+      if (how.kind === "accepted") await graph.importAccepted(runId, step.id, { artifact: artifact.get(how.artifactId)!, history, startedAt: step.startedAt, endedAt: step.endedAt,
+        ...(step.businessReceipt?.artifactId === how.artifactId ? { businessReceipt: step.businessReceipt } : {}) });
+      else await graph.importCandidate(runId, step.id, { artifact: artifact.get(how.artifactId)!, history, next: how.kind, startedAt: step.startedAt, endedAt: step.endedAt });
+      created.add(how.artifactId);
     }
-    await graph.finishImport(runId);
+    // Earlier versions that are no Step's current result.
+    for (const version of plan.artifacts) if (!created.has(version.id)) await graph.importArtifact(runId, version);
+    await graph.importRewinds(runId, plan.rewinds);
+    await graph.finishImport(runId, plan.dropped);
     await graph.snapshot(runId);
   });
   return readAll(stores, runId);
+}
+
+/** The replay must hold every carried Artifact and External exactly as the source holds it (an External only changes its Run). */
+export function verifyReplay(plan: SelectionPlan, run: RunRecords): void {
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const artifacts = new Map(run.artifacts.map(a => [a.id, a])), externals = new Map(run.externals.map(e => [e.id, e]));
+  if (artifacts.size !== plan.artifacts.length || plan.artifacts.some(a => !same(artifacts.get(a.id), a))) throw failure("INVALID_STATE", "Replay did not carry the selected Artifacts as they are");
+  if (externals.size !== plan.externals.length || plan.externals.some(e => !same(externals.get(e.id), { ...e, runId: run.run.id }))) throw failure("INVALID_STATE", "Replay did not carry the selected Externals as they are");
+  const reviews = new Set(run.reviews.map(r => r.id));
+  if (plan.reviews.some(r => !reviews.has(r.id))) throw failure("INVALID_STATE", "Replay did not carry the selected Reviews");
+  // Every trigger names Steps of this Run: the one it created and the ones whose outputs fired it.
+  const steps = new Set(run.steps.map(s => s.id));
+  for (const trigger of run.run.frames?.find(f => f.type === "graph")?.graphFrame.triggers ?? [])
+    for (const id of [trigger.stepId, ...Object.values(trigger.arrivals ?? {}).map(a => a.kind === "start" ? undefined : a.stepId)])
+      if (id && !steps.has(id)) throw failure("INVALID_STATE", `Replay left trigger ${trigger.id} naming a Step outside the Run: ${id}`);
 }

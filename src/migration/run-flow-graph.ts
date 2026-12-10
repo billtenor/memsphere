@@ -137,12 +137,12 @@ async function importHistory(history: RunHistory): Promise<ImportedRunRecords> {
       if (step) steps.add(step.id);
     }
     for (const completion of history.completions) await graph.importAccepted(runId, completion.stepId, { artifact: completion.artifact, endedAt: completion.endedAt,
-      ...(completion.history ? { history: completion.history } : {}), ...(completion.businessReceipt ? { businessReceipt: completion.businessReceipt } : {}) });
+      ...(completion.history ? { history: completion.history } : {}), ...(completion.businessReceipt ? { businessReceipt: { ...completion.businessReceipt, artifactId: completion.artifact.id } } : {}) });
     if (history.unfinished) {
       const u = history.unfinished;
       await graph.importUnfinished(runId, u.stepId, u.state === "running" ? { state: "running" } : { state: u.state, artifact: u.artifact, history: u.history });
     }
-    await graph.finishImport(runId, history.terminal);
+    await graph.finishTerminalImport(runId, history.terminal);
     // Each Round must project to the result flow recorded: passed, changes_requested, or no result.
     const snapshot = await graph.snapshot(runId);
     for (const expected of history.expectedRounds) {

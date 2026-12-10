@@ -1535,7 +1535,7 @@ async function handleRequest(
       if (snapshotRequest.to?.project !== undefined && snapshotRequest.to.project !== config.project?.name) throw Object.assign(new Error("A View writes snapshots only into its own Project"), { code: "PERMISSION_DENIED" });
       const created = await snapshots.createSnapshot({ home: config.homeRoot, currentProject: config.project?.name, now: new Date().toISOString(), ...snapshotRequest });
       const summary = snapshots.summarizeClaim(created.claim);
-      sendJson(response, 200, { runId: created.runId, project: created.project, storeSet: created.storeSet, reused: created.reused, tier: summary.tier, completeness: summary.completeness });
+      sendJson(response, 200, { runId: created.runId, project: created.project, storeSet: created.storeSet, reused: created.reused, mode: summary.mode });
     } catch (error) {
       const code = (error as { code?: string }).code;
       sendJson(response, code === "PERMISSION_DENIED" ? 403 : code === "NOT_FOUND" || code === "SNAPSHOT_SOURCE_NOT_FOUND" || code === "SNAPSHOT_PROJECT_NOT_FOUND" ? 404 : 400, { error: error instanceof Error ? error.message : String(error), code });

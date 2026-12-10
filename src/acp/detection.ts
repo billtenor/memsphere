@@ -26,6 +26,10 @@ export type AcpProviderDetectionResult = {
   detectedAt: string;
 };
 
+// 单文件大包的 Node CLI（如 Kimi Code 的 25 MB main.mjs）在负载较高的机器上
+// 执行 --version 也要数秒；此超时只用于防止进程卡死，不应卡住正常但启动慢的 CLI。
+const defaultVersionTimeoutMs = 15_000;
+
 export async function detectAcpProviderInstances(
   instances: Record<string, AcpProviderInstance>,
   options: { path?: string; timeoutMs?: number } = {}
@@ -56,7 +60,7 @@ export async function detectAcpProviderInstance(
     };
   }
   try {
-    const output = await runVersionCommand(path, definition.versionArgs, options.timeoutMs ?? 3_000);
+    const output = await runVersionCommand(path, definition.versionArgs, options.timeoutMs ?? defaultVersionTimeoutMs);
     const version = firstNonEmptyLine(output);
     return {
       id,

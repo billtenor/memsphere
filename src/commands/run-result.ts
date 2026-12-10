@@ -15,11 +15,12 @@ export const runPageSchema = z.object({
 
 /** Where a snapshot Run came from; present only for Runs created by run snapshot create. */
 export const runSnapshotSourceSchema = z.object({
-  sourceProject: z.string(), sourceStoreSet: z.string(), sourceRunId: z.string(), start: z.string(), tier: z.string(), completeness: z.string()
+  sourceProject: z.string(), sourceStoreSet: z.string(), sourceRunId: z.string(),
+  at: z.array(z.object({ artifactId: z.string(), stage: z.string() }).strict()), mode: z.string()
 }).strict();
-export function runSnapshotSource(run: { origin?: { snapshot?: { sourceProject: string; sourceStoreSet: string; sourceRunId: string; start: string; tier: string; completeness: string } } }) {
+export function runSnapshotSource(run: { origin?: { snapshot?: { sourceProject: string; sourceStoreSet: string; sourceRunId: string; at: string; mode: string } } }) {
   const s = run.origin?.snapshot;
-  return s ? { snapshot: { sourceProject: s.sourceProject, sourceStoreSet: s.sourceStoreSet, sourceRunId: s.sourceRunId, start: s.start, tier: s.tier, completeness: s.completeness } } : {};
+  return s ? { snapshot: { sourceProject: s.sourceProject, sourceStoreSet: s.sourceStoreSet, sourceRunId: s.sourceRunId, at: JSON.parse(s.at) as Array<{ artifactId: string; stage: string }>, mode: s.mode } } : {};
 }
 
 export const runOverviewSchema = z.object({

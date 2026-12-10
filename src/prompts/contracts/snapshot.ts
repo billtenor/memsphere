@@ -16,8 +16,8 @@ export const snapshotContracts = {
   ],
   "run snapshot create": [
     receipt("cli-run-snapshot-create-1", "已生成或复用同一请求的快照",
-      { rule: "给新 Run ID、所在 Project 与 StoreSet、是否复用、档位和整体完整性；不含源记录、正文、存储位置或凭据。来源明细按 run show 读取。" }, {
-      runId: text, project: text, storeSet: text, reused: bool, tier: text, completeness: text, nextAction: action.optional(),
+      { rule: "给新 Run ID、所在 Project 与 StoreSet、是否复用与快照方式（mode）；不含源记录、正文、存储位置或凭据。来源明细按 run show 读取。" }, {
+      runId: text, project: text, storeSet: text, reused: bool, mode: text, nextAction: action.optional(),
     }),
   ],
   "run export": [

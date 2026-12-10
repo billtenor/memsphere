@@ -5,22 +5,20 @@ import { textContent, type External, type Run } from "../context_control/types.j
 import type { ValueStore } from "../data/api/value-store.js";
 import { publishImportedRun, recordDigest, type PublishErrors } from "../context_control/import-publish.js";
 import type { RunRecords } from "./replay.js";
-import type { ManifestEdge, ManifestItem, SelectionPlan, SnapshotLocator, SnapshotTier } from "./select.js";
+import type { SnapshotCut, SnapshotMode } from "./select.js";
 
 export const CLAIM_EXTERNAL_PREFIX = "external-snapshot-claim";
 export const claimExternalId = (runId: string) => `${CLAIM_EXTERNAL_PREFIX}-${runId.replace(/^run-/, "")}`;
 
 /** Normalized request: what makes two create calls "the same request". */
 export type SnapshotRequest = {
-  sourceRunId: string; sourceStores: Record<Entity, string>; locator: SnapshotLocator; tier: SnapshotTier;
+  sourceRunId: string; sourceStores: Record<Entity, string>; cuts: SnapshotCut[]; mode: SnapshotMode;
   name?: string; tags?: string[];
 };
 
 export type SnapshotManifest = {
   format: "memsphere-run-snapshot"; formatVersion: 1;
   request: SnapshotRequest; requestDigest: string; claimedAt: string;
-  start: SelectionPlan["start"]; completeness: SelectionPlan["completeness"];
-  items: ManifestItem[]; edges: ManifestEdge[];
 };
 /**
  * Claim content: the manifest plus a full copy of every record written at publication.

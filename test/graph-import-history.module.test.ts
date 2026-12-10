@@ -51,7 +51,7 @@ test("an accepted Step imports its rejected submissions, every Round and their R
   const first = body("artifact-a1", "step-a", "draft"), accepted = body("artifact-a2", "step-a", "go", { revisedFrom: "artifact-a1", revisedSummary: "Fixed" });
   const rounds = [round("round-1", "artifact-a1", T(1)), round("round-2", "artifact-a2", T(3))];
   await f.use(g => g.importAccepted("run-h", "step-a", { artifact: accepted, endedAt: T(4), history: { submissions: [first], rounds, reviews: [vote("round-1", "artifact-a1", "request_changes", T(2)), vote("round-2", "artifact-a2", "approve", T(4)), runnerVote("round-2", "artifact-a2", T(4))] } }));
-  await f.use(g => g.finishImport("run-h", { status: "done", endedAt: T(5) }));
+  await f.use(g => g.finishTerminalImport("run-h", { status: "done", endedAt: T(5) }));
   const snap = await f.use(g => g.snapshot("run-h"));
   const step = snap.steps.find(s => s.id === "step-a")!;
   assert.deepEqual([step.status, step.artifact, step.endedAt], ["done", { mode: "produce", id: "artifact-a2" }, T(4)]);
@@ -75,7 +75,7 @@ test("an abandoned Run keeps a Step awaiting review as it stood: no new Round, R
   const candidate = body("artifact-a1", "step-a", "draft");
   const pending: Review = { id: graphReviewId("round-1", "alice"), roundId: "round-1", artifactId: "artifact-a1", reviewer: { role: "reviewer", actorId: "alice" }, status: "cancelled", createdAt: T(1), endedAt: T(2), comments: [] };
   await f.use(g => g.importUnfinished("run-h", "step-a", { state: "awaiting_review", artifact: candidate, history: { submissions: [], rounds: [round("round-1", "artifact-a1", T(1))], reviews: [pending] } }));
-  const snap = await f.use(g => g.finishImport("run-h", { status: "abandoned", endedAt: T(2), abandonment: { source: "cli", reason: "stop" } }));
+  const snap = await f.use(g => g.finishTerminalImport("run-h", { status: "abandoned", endedAt: T(2), abandonment: { source: "cli", reason: "stop" } }));
   const step = snap.steps[0];
   assert.deepEqual([step.status, step.reviewRounds!.length, snap.reviews.length, snap.steps.length], ["awaiting_review", 1, 1, 1]);
   assert.equal(projectGraphRound(snap.run, step, step.reviewRounds![0], snap.reviews).result, undefined, "the interrupted Round has no conclusion");
@@ -89,7 +89,7 @@ test("a Step waiting for resubmission keeps its rejected submission and the chan
   const f = await imported(t);
   const candidate = body("artifact-a1", "step-a", "draft");
   await f.use(g => g.importUnfinished("run-h", "step-a", { state: "revise", artifact: candidate, history: { submissions: [], rounds: [round("round-1", "artifact-a1", T(1))], reviews: [vote("round-1", "artifact-a1", "request_changes", T(2))] } }));
-  const snap = await f.use(g => g.finishImport("run-h", { status: "abandoned", endedAt: T(3), abandonment: { source: "view" } }));
+  const snap = await f.use(g => g.finishTerminalImport("run-h", { status: "abandoned", endedAt: T(3), abandonment: { source: "view" } }));
   const step = snap.steps[0];
   assert.deepEqual([step.status, step.artifact], ["running", { mode: "produce", id: "artifact-a1" }]);
   assert.equal(projectGraphRound(snap.run, step, step.reviewRounds![0], snap.reviews).status, "changes_requested");
@@ -99,7 +99,7 @@ test("a trigger whose condition was false is imported without a Step, and the te
   const f = await imported(t);
   await f.use(g => g.importAccepted("run-h", "step-a", { artifact: body("artifact-a1", "step-a", "stop"), endedAt: T(1) }));
   await f.use(g => g.importStep("run-h", { trigger: { id: "trigger-b", actionId: "B", dependencyIndex: 0, arrivals: { A: { kind: "artifact", id: "artifact-a1", stepId: "step-a" } }, inputs: { A: [{ kind: "artifact", id: "artifact-a1" }] } }, importedStepIds: new Set(["step-a"]), importedTriggerIds: new Set() }));
-  const snap = await f.use(g => g.finishImport("run-h", { status: "done", endedAt: T(2) }));
+  const snap = await f.use(g => g.finishTerminalImport("run-h", { status: "done", endedAt: T(2) }));
   const frame = snap.run.frames![0].graphFrame;
   assert.deepEqual(frame.triggers.map(t => [t.id, t.stepId ?? null]), [["trigger-a", "step-a"], ["trigger-b", null]]);
   assert.deepEqual([frame.processedStepIds, frame.joins, frame.pendingSteps, snap.steps.length], [["step-a"], [], [], 1]);
@@ -108,5 +108,5 @@ test("a trigger whose condition was false is imported without a Step, and the te
 test("a done Run cannot be imported while a Step is unfinished", async t => {
   const f = await imported(t);
   await f.use(g => g.importUnfinished("run-h", "step-a", { state: "running" }));
-  await assert.rejects(f.use(g => g.finishImport("run-h", { status: "done", endedAt: T(1) })), /unfinished/);
+  await assert.rejects(f.use(g => g.finishTerminalImport("run-h", { status: "done", endedAt: T(1) })), /unfinished/);
 });

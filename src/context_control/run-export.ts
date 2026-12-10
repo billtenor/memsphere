@@ -41,7 +41,10 @@ export async function readRunForExport(stores: Record<Entity, ValueStore>, runId
   return claim ? { ...records, externals: records.externals.filter(e => e.id !== claim) } : records;
 }
 
+/** The export manifest of every entry (CLI directory and View); an export always holds its records' bodies itself. */
 export function exportManifest(records: RunRecordSet) {
+  const external = [...records.artifacts, ...records.externals].find(r => r.contentRef);
+  if (external) throw failure("RUN_EXPORT_INVALID", `${"stepId" in external ? "Artifact" : "External"} ${external.id} keeps its body outside the Store (contentRef); Runs with such bodies cannot be exported`);
   return { format: RUN_EXPORT_FORMAT, formatVersion: 1, runId: records.run.id, digest: digestOf(records), records, bodies: bodyIndex(records) };
 }
 
@@ -74,7 +77,8 @@ export async function exportRun(stores: Record<Entity, ValueStore>, runId: strin
     else if (!created) throw Object.assign(failure("RUN_EXPORT_INVALID", `Export directory ${out} was created but could not be inspected; remove it and export again`), { cause: error });
     throw error;
   }
-  return { runId, out: target, digest: manifest.digest, materialCount: materials.length };
+  // Counted like verification: one per body entry, even when entries share a material file.
+  return { runId, out: target, digest: manifest.digest, materialCount: manifest.bodies.length };
 }
 
 /**
@@ -93,11 +97,15 @@ export async function verifyRunExport(dir: string, manifestName = "manifest.json
     throw invalid("Export manifest has no records or material index");
   const problems: string[] = [];
   if (manifest.runId !== records.run.id) problems.push("runId does not match the Run record");
+  // An export holds every body itself, as exportManifest requires.
+  for (const record of [...records.artifacts, ...records.externals]) if (record?.contentRef) problems.push(`${record.id}: body kept outside the export (contentRef)`);
   if (digestOf(records) !== manifest.digest) problems.push("digest mismatch");
   let expected: BodyEntry[];
   try { expected = bodyIndex(records); } catch { throw invalid("Export records hold a malformed Artifact or External body"); }
   const keyOf = (b: BodyEntry) => b && typeof b === "object" ? JSON.stringify([b.kind, b.id, b.path, b.contentType, b.bytes, b.sha256]) : "invalid";
   const listed = new Set((manifest.bodies as BodyEntry[]).map(keyOf)), wanted = new Set(expected.map(keyOf));
+  // One entry per record body: a repeated entry is rejected; entries of different records may share one material file.
+  if (listed.size !== manifest.bodies.length) problems.push("material index repeats an entry");
   for (const body of expected) if (!listed.has(keyOf(body))) problems.push(`${body.kind} ${body.id}: material entry missing or different from its record`);
   for (const body of manifest.bodies as BodyEntry[]) if (!wanted.has(keyOf(body))) problems.push(`${String(body?.id)}: material entry has no matching record body`);
   for (const body of expected) {

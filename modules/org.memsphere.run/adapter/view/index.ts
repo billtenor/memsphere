@@ -941,7 +941,14 @@ class RunApplication {
     }
     const origin = run.origin as Json | undefined;
     // A snapshot's source usually lives in another Project; it is shown as text, not as a link into this one.
-    if (origin?.snapshot) row(tr(this.#config, "sourceSnapshot"), `${String(origin.snapshot.sourceProject)} / ${String(origin.snapshot.sourceStoreSet)} / ${String(origin.snapshot.sourceRunId)}`);
+    if (origin?.snapshot) {
+      let cuts: Json[] = [];
+      try { cuts = JSON.parse(String(origin.snapshot.at)); } catch { /* shown without cut points */ }
+      const lines = [`${String(origin.snapshot.sourceProject)} / ${String(origin.snapshot.sourceStoreSet)} / ${String(origin.snapshot.sourceRunId)} · ${String(origin.snapshot.mode)}`,
+        ...(Array.isArray(cuts) ? cuts : []).map(cut => `${String(cut.artifactId)} · ${String(cut.stage)}`)];
+      const value = document.createElement("span"); value.style.whiteSpace = "pre-line"; value.textContent = lines.join("\n");
+      row(tr(this.#config, "sourceSnapshot"), value);
+    }
     return facts;
   }
   async #finish(run: Json): Promise<void> {

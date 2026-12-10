@@ -5,10 +5,10 @@ import { parseMemoryEntity } from "../src/memory/store.js";
 import { graphMemorySyntax } from "../src/memory/syntax.js";
 import type { GraphAction, GraphProcedureMemory } from "../src/memory/ast.js";
 import type { GraphRuntime } from "../src/context_control/graph-runtime.js";
-import { textContent, type Artifact, type External, type Review, type Run, type Step } from "../src/context_control/types.js";
+import { textContent, type Review, type Step } from "../src/context_control/types.js";
 import type { ControlPlaneConfig, RunReviewConfiguration } from "../src/control-plane/index.js";
-import { reconcileManifest, selectSnapshot, type SnapshotLocator, type SnapshotTier, type SourceRecords } from "../src/snapshot/select.js";
-import { replaySnapshot, restartBindings } from "../src/snapshot/replay.js";
+import { parseCuts, selectSnapshot, type SnapshotCut, type SnapshotMode, type SourceRecords } from "../src/snapshot/select.js";
+import { replaySnapshot, verifyReplay } from "../src/snapshot/replay.js";
 import { ContextControl, type Stores } from "../src/context_control/service.js";
 import { MemoryValueStore } from "../src/data/memory-value-store.js";
 import { ENTITIES, modelId, storeId } from "../src/context_control/model-assets.js";
@@ -17,8 +17,9 @@ const spec = (review?: string[]) => ({ name: "Result", model: { definedBy: "json
 const action = (id: string, from: string | string[] = "START", review?: string[]): GraphAction => ({ tag: "!action", id, description: `Produce ${id}`, dependencies: [{ tag: "!dependency", from }], artifact: spec(review) });
 const procedure = (actions: GraphAction[]) => parseMemoryEntity("procedures", { tag: "!procedure", syntax: graphMemorySyntax, mode: "graph", names: ["snapshot-graph"], defines: ["A graph"], actions }) as GraphProcedureMemory;
 const cp: ControlPlaneConfig = { runner: { permissions: ["artifact.read", "artifact.submit", "decision.decide"] }, acpProviders: {},
-  actors: { alice: { kind: "human", name: "Alice", permissions: ["artifact.read", "decision.decide"] }, bob: { kind: "human", name: "Bob", permissions: ["artifact.read", "decision.assess"] } } };
-const reviewOn = (id: string): RunReviewConfiguration => ({ reviews: { [`snapshot-graph#actions[${id}]`]: { policy: "artifact_acceptance.unanimous" } }, slots: { "snapshot-graph::approval": { actorIds: ["alice", "bob"] } } });
+  actors: { alice: { kind: "human", name: "Alice", permissions: ["artifact.read", "decision.decide"] } } };
+const reviewOn = (...ids: string[]): RunReviewConfiguration => ({ reviews: Object.fromEntries(ids.map(id => [`snapshot-graph#actions[${id}]`, { policy: "artifact_acceptance.unanimous" }])), slots: { "snapshot-graph::approval": { actorIds: ["alice"] } } });
+const code = (expected: string) => (e: { code?: string }) => e.code === expected;
 
 async function source(t: TestContext) {
   const f = await contextModuleFixture(t); const service = f.reopen();
@@ -27,18 +28,26 @@ async function source(t: TestContext) {
 async function produce(g: GraphRuntime, runId: string, stepId: string, value: string, revisionSummary?: string) {
   await g.enter(runId, stepId); return g.report(runId, stepId, { text: JSON.stringify(value), ...(revisionSummary ? { revisionSummary } : {}) });
 }
+async function vote(g: GraphRuntime, runId: string, step: Step, value: "approve" | "request_changes") {
+  const round = step.reviewRounds!.at(-1)!;
+  await g.submitReview(runId, step.id, round.id, "alice", value, value === "approve" ? [] : [{ body: "fix it", severity: "blocking" } as never]);
+  if (value === "approve") await g.submitReview(runId, step.id, round.id, "runner", "approve");
+  return g.advance(runId);
+}
 const pendingOf = (steps: Step[], actionId: string) => steps.filter(s => s.source?.actionId === actionId && s.status !== "done");
 const doneOf = (steps: Step[], actionId: string) => steps.filter(s => s.source?.actionId === actionId && s.status === "done");
+const resultOf = (step: Step) => step.artifact?.mode === "produce" ? step.artifact.id : "";
 
 async function records(service: ContextControl, runId: string): Promise<SourceRecords> {
   const snap = await service.withGraph(g => g.snapshot(runId));
   return { run: snap.run, steps: snap.steps, artifacts: snap.artifacts, externals: snap.externals, reviews: snap.reviews };
 }
 
-async function snapshot(src: SourceRecords, locator: SnapshotLocator, tier: SnapshotTier = "full") {
-  const plan = selectSnapshot(src, locator, tier);
+/** Select, replay, then reopen the produced records with the normal runtime: they must form a readable, continuable Run. */
+async function snapshot(src: SourceRecords, cuts: SnapshotCut[], mode: SnapshotMode = "full") {
+  const plan = selectSnapshot(src, cuts, mode);
   const out = await replaySnapshot({ source: src, plan, runId: "run-snapshot-1", name: "copy", createdAt: "2026-11-30T00:00:00.000Z", extra: { tags: ["eval"] } });
-  // Reopen the produced records with the normal runtime: they must form a readable, continuable Run.
+  verifyReplay(plan, out);
   const stores = Object.fromEntries(ENTITIES.map(e => [e, new MemoryValueStore(storeId(e), modelId(e))])) as unknown as Stores;
   const key = (e: string, id: string) => e === "run" ? id : `run-snapshot-1/${id}`;
   for (const [entity, rows] of [["step", out.steps], ["artifact", out.artifacts], ["external", out.externals], ["review", out.reviews]] as const)
@@ -48,29 +57,36 @@ async function snapshot(src: SourceRecords, locator: SnapshotLocator, tier: Snap
   return { plan, out, service, snap: await service.withGraph(g => g.snapshot("run-snapshot-1")) };
 }
 
-test("a first-execution start keeps only the actual dependency closure and leaves the target pending", async t => {
+test("the cut list is a non-empty list of {artifactId, stage} without repeats or other fields", () => {
+  assert.deepEqual(parseCuts([{ artifactId: "artifact-1", stage: "reviewed" }]), [{ artifactId: "artifact-1", stage: "reviewed" }]);
+  for (const bad of [[], {}, "x", [{ artifactId: "a" }], [{ artifactId: "a", stage: "accepted" }], [{ artifactId: "a", stage: "reviewed", extra: 1 }],
+    [{ artifactId: "a", stage: "reviewed" }, { artifactId: "a", stage: "submitted" }]])
+    assert.throws(() => parseCuts(bad), code("SNAPSHOT_LOCATOR_INVALID"), JSON.stringify(bad));
+});
+
+test("a cut carries the versions it actually depended on; downstream work is scheduled again", async t => {
   const f = await source(t);
   const runId = await f.use(async g => {
     let snap = await g.start({ name: "chain", procedure: procedure([action("A"), action("B", "A"), action("C", "B"), action("D", "C")]) });
-    for (const id of ["A", "B", "C"]) { const step = pendingOf(snap.steps, id)[0]; snap = (await produce(g, snap.run.id, step.id, `${id}-v1`)).snapshot; }
+    for (const id of ["A", "B", "C", "D"]) snap = (await produce(g, snap.run.id, pendingOf(snap.steps, id)[0].id, `${id}-v1`)).snapshot;
     return snap.run.id;
   });
   const src = await records(f.service, runId);
-  const target = doneOf(src.steps, "C")[0];
-  const { snap, out, service } = await snapshot(src, { kind: "step", stepId: target.id, attempt: "first" });
-  assert.deepEqual(doneOf(snap.steps, "A").map(s => s.id), doneOf(src.steps, "A").map(s => s.id));
-  assert.deepEqual(doneOf(snap.steps, "B").map(s => s.id), doneOf(src.steps, "B").map(s => s.id));
-  assert.equal(snap.steps.find(s => s.id === target.id)?.status, "pending");
-  assert.equal(snap.steps.filter(s => s.source?.actionId === "D").length, 0, "downstream of the target is not imported");
-  assert.deepEqual(snap.artifacts.map(a => a.id).sort(), src.artifacts.filter(a => ["A", "B"].includes(src.steps.find(s => s.id === a.stepId)!.source!.actionId)).map(a => a.id).sort());
-  assert.deepEqual(out.run.tags, ["eval"]);
-  // The target runs through the normal entry and its result schedules the downstream Step.
-  const done = await service.withGraph(g => produce(g, "run-snapshot-1", target.id, "C-new"));
-  assert.equal(done.step.status, "done");
-  assert.equal(pendingOf(done.snapshot.steps, "D").length, 1);
+  const c = doneOf(src.steps, "C")[0];
+  for (const stage of ["submitted", "reviewed"] as const) {
+    // Without a Review round, both stages mean the version was accepted as submitted.
+    const { snap, out, service } = await snapshot(src, [{ artifactId: resultOf(c), stage }], "direct");
+    for (const id of ["A", "B", "C"]) assert.deepEqual(doneOf(snap.steps, id).map(s => s.id), doneOf(src.steps, id).map(s => s.id), `${stage} ${id}`);
+    assert.deepEqual(snap.artifacts.map(a => a.id).sort(), src.artifacts.filter(a => !doneOf(src.steps, "D").some(d => d.id === a.stepId)).map(a => a.id).sort());
+    const d = pendingOf(snap.steps, "D");
+    assert.equal(d.length, 1); assert.notEqual(d[0].id, doneOf(src.steps, "D")[0].id, "D is a new task, not the source Step");
+    assert.deepEqual(out.run.tags, ["eval"]);
+    const done = await service.withGraph(g => produce(g, "run-snapshot-1", d[0].id, "D-new"));
+    assert.equal(done.step.status, "done");
+  }
 });
 
-test("a sibling branch outside the closure is scheduled as a new pending task without source content", async t => {
+test("a sibling branch the cuts do not depend on becomes a new pending task; listing both cuts carries both", async t => {
   const f = await source(t);
   const runId = await f.use(async g => {
     let snap = await g.start({ name: "branch", procedure: procedure([action("A"), action("B", "A"), action("C", "A")]) });
@@ -79,69 +95,168 @@ test("a sibling branch outside the closure is scheduled as a new pending task wi
     return snap.run.id;
   });
   const src = await records(f.service, runId);
-  const { snap } = await snapshot(src, { kind: "step", stepId: doneOf(src.steps, "B")[0].id, attempt: "first" });
-  assert.equal(pendingOf(snap.steps, "B").length, 1);
-  const c = snap.steps.filter(s => s.source?.actionId === "C");
-  assert.equal(c.length, 1); assert.equal(c[0].status, "pending");
-  assert.notEqual(c[0].id, doneOf(src.steps, "C")[0].id, "the sibling is a new task, not the source Step");
-  assert.ok(!snap.artifacts.some(a => a.stepId === doneOf(src.steps, "C")[0].id));
-  // The manifest names the new task as generated, so it and the Run's records list the same Steps.
-  const { plan, out } = await snapshot(src, { kind: "step", stepId: doneOf(src.steps, "B")[0].id, attempt: "first" });
-  const actual = reconcileManifest(plan.items, out);
-  const newC = out.steps.find(s => s.source?.actionId === "C")!;
-  const generated = actual.items.find(i => i.kind === "step" && i.id === newC.id);
-  assert.deepEqual([generated?.status, generated?.generated], ["included", "scheduled"]);
-  assert.deepEqual(new Set(actual.items.filter(i => i.kind === "step" && i.status === "included").map(i => i.id)), new Set(out.steps.map(s => s.id)));
+  const [b, c] = [doneOf(src.steps, "B")[0], doneOf(src.steps, "C")[0]];
+  const one = await snapshot(src, [{ artifactId: resultOf(b), stage: "reviewed" }]);
+  assert.equal(pendingOf(one.snap.steps, "C").length, 1);
+  assert.ok(!one.snap.artifacts.some(a => a.stepId === c.id));
+  const both = await snapshot(src, [{ artifactId: resultOf(b), stage: "reviewed" }, { artifactId: resultOf(c), stage: "reviewed" }]);
+  assert.equal(pendingOf(both.snap.steps, "C").length, 0);
+  assert.deepEqual(doneOf(both.snap.steps, "C").map(s => s.id), [c.id]);
 });
 
-test("a Reviewer start reopens review on the fixed candidate for the located Actor only", async t => {
+test("stages on a reviewed step: submitted reopens review, reviewed keeps the decision", async t => {
   const f = await source(t);
-  const { runId, reviewId } = await f.use(async g => {
-    let snap = await g.start({ name: "review", procedure: procedure([action("A"), action("B", "A", ["approval"])]), controlPlane: cp, reviewConfiguration: reviewOn("B") });
+  const { runId, passed, changed, open } = await f.use(async g => {
+    let snap = await g.start({ name: "review", procedure: procedure([action("A", "START", ["approval"]), action("B", "A", ["approval"]), action("C", "B", ["approval"])]), controlPlane: cp, reviewConfiguration: reviewOn("A", "B", "C") });
+    const a = await produce(g, snap.run.id, pendingOf(snap.steps, "A")[0].id, "a");
+    snap = await vote(g, snap.run.id, a.step, "approve");
+    const b = await produce(g, snap.run.id, pendingOf(snap.steps, "B")[0].id, "b-v1");
+    snap = await vote(g, snap.run.id, b.step, "request_changes");
+    const b2 = await produce(g, snap.run.id, b.step.id, "b-v2", "fixed");
+    snap = await vote(g, snap.run.id, b2.step, "approve");
+    const c = await produce(g, snap.run.id, pendingOf(snap.steps, "C")[0].id, "c");
+    return { runId: snap.run.id, passed: b2.artifact.id, changed: b.artifact.id, open: c.artifact.id };
+  });
+  const src = await records(f.service, runId);
+  const stepOf = (snap: { steps: Step[] }, id: string) => snap.steps.find(s => s.id === src.artifacts.find(a => a.id === id)!.stepId)!;
+
+  // reviewed + passed: accepted with its Round; C is scheduled again.
+  const accepted = await snapshot(src, [{ artifactId: passed, stage: "reviewed" }], "direct");
+  assert.equal(stepOf(accepted.snap, passed).status, "done");
+  assert.ok(!accepted.snap.artifacts.some(a => a.id === changed), "direct carries no earlier version");
+  assert.equal(pendingOf(accepted.snap.steps, "C").length, 1);
+  // full also carries the earlier version and its Round.
+  const full = await snapshot(src, [{ artifactId: passed, stage: "reviewed" }], "full");
+  assert.ok(full.snap.artifacts.some(a => a.id === changed));
+  assert.deepEqual(stepOf(full.snap, passed).reviewRounds!.map(r => r.artifactId), [changed, passed]);
+
+  // reviewed + changes requested: open for revision with the requesting Round.
+  const revise = await snapshot(src, [{ artifactId: changed, stage: "reviewed" }]);
+  const step = stepOf(revise.snap, changed);
+  assert.equal(step.status, "running");
+  assert.ok(revise.snap.reviews.some(r => r.roundId === step.reviewRounds!.at(-1)!.id && r.comments.some(c => c.body === "fix it")));
+  const revised = await revise.service.withGraph(g => g.report("run-snapshot-1", step.id, { text: JSON.stringify("b-v3"), revisionSummary: "again" }));
+  assert.equal(revised.step.status, "awaiting_review");
+
+  // submitted: the version awaits a new review under the Run's configuration; its own Round is not carried.
+  const reopened = await snapshot(src, [{ artifactId: changed, stage: "submitted" }]);
+  const again = stepOf(reopened.snap, changed);
+  assert.equal(again.status, "awaiting_review");
+  assert.equal(again.reviewRounds!.length, 1);
+  assert.notEqual(again.reviewRounds![0].id, src.steps.find(s => s.id === again.id)!.reviewRounds![0].id);
+  assert.deepEqual(Object.keys(again.reviewRounds![0].reviewConfig.reviewers), ["alice"]);
+
+  // reviewed while the review is still open is refused.
+  assert.throws(() => selectSnapshot(src, [{ artifactId: open, stage: "reviewed" }], "full"), code("SNAPSHOT_LOCATOR_INVALID"));
+  assert.equal(stepOf((await snapshot(src, [{ artifactId: open, stage: "submitted" }])).snap, open).status, "awaiting_review");
+});
+
+test("cut list errors: unknown, draft, already a dependency, two current versions of one task", async t => {
+  const f = await source(t);
+  const { runId, a1, a2, b } = await f.use(async g => {
+    let snap = await g.start({ name: "errors", procedure: procedure([action("A", "START", ["approval"]), action("B", "A")]), controlPlane: cp, reviewConfiguration: reviewOn("A") });
+    const first = await produce(g, snap.run.id, pendingOf(snap.steps, "A")[0].id, "a-v1");
+    snap = await vote(g, snap.run.id, first.step, "request_changes");
+    const second = await produce(g, snap.run.id, first.step.id, "a-v2", "fixed");
+    snap = await vote(g, snap.run.id, second.step, "approve");
+    const out = await produce(g, snap.run.id, pendingOf(snap.steps, "B")[0].id, "b");
+    return { runId: snap.run.id, a1: first.artifact.id, a2: second.artifact.id, b: out.artifact.id };
+  });
+  const src = await records(f.service, runId);
+  const refuse = (cuts: SnapshotCut[], why: RegExp) => assert.throws(() => selectSnapshot(src, cuts, "full"), (e: { code?: string; message: string }) => e.code === "SNAPSHOT_LOCATOR_INVALID" && why.test(e.message), why.source);
+  refuse([{ artifactId: "artifact-missing", stage: "reviewed" }], /not in the source Run/);
+  const draft = { ...src, artifacts: src.artifacts.map(a => a.id === b ? { ...a, status: "draft" as const } : a) };
+  assert.throws(() => selectSnapshot(draft, [{ artifactId: b, stage: "reviewed" }], "full"), code("SNAPSHOT_LOCATOR_INVALID"));
+  refuse([{ artifactId: b, stage: "reviewed" }, { artifactId: a2, stage: "reviewed" }], /already a dependency/);
+  refuse([{ artifactId: b, stage: "reviewed" }, { artifactId: a1, stage: "reviewed" }], /two current versions/);
+  refuse([{ artifactId: a2, stage: "reviewed" }, { artifactId: a1, stage: "reviewed" }], /two current versions/);
+});
+
+test("a business-writing cut is allowed only at reviewed after acceptance", async t => {
+  const f = await source(t);
+  const { runId, accepted, changed } = await f.use(async g => {
+    let snap = await g.start({ name: "business", procedure: procedure([action("A", "START", ["approval"])]), controlPlane: cp, reviewConfiguration: reviewOn("A") });
+    const first = await produce(g, snap.run.id, pendingOf(snap.steps, "A")[0].id, "a-v1");
+    snap = await vote(g, snap.run.id, first.step, "request_changes");
+    const second = await produce(g, snap.run.id, first.step.id, "a-v2", "fixed");
+    await vote(g, snap.run.id, second.step, "approve");
+    return { runId: snap.run.id, accepted: second.artifact.id, changed: first.artifact.id };
+  });
+  const src = await records(f.service, runId);
+  const business = { ...src, artifacts: src.artifacts.map(a => ({ ...a, business: { destination: {} as never, valueJson: "\"a\"", sha256: "x" } })) };
+  assert.equal(selectSnapshot(business, [{ artifactId: accepted, stage: "reviewed" }], "direct").plans[src.artifacts.find(a => a.id === accepted)!.stepId].kind, "accepted");
+  for (const cut of [{ artifactId: accepted, stage: "submitted" as const }, { artifactId: changed, stage: "reviewed" as const }, { artifactId: changed, stage: "submitted" as const }])
+    assert.throws(() => selectSnapshot(business, [cut], "direct"), code("SNAPSHOT_LOCATOR_INVALID"), JSON.stringify(cut));
+});
+
+test("an accepted business-writing step keeps the receipt of its source write", async t => {
+  const f = await source(t);
+  const runId = await f.use(async g => {
+    const snap = await g.start({ name: "receipt", procedure: procedure([action("A"), action("B", "A")]) });
+    return (await produce(g, snap.run.id, pendingOf(snap.steps, "A")[0].id, "a")).snapshot.run.id;
+  });
+  const src = await records(f.service, runId);
+  const a = doneOf(src.steps, "A")[0], receipt = { committedAt: "2026-11-29T00:00:00.000Z", revision: "r-7", artifactId: resultOf(a) };
+  const business = { ...src, artifacts: src.artifacts.map(x => x.id === resultOf(a) ? { ...x, business: { destination: {} as never, valueJson: "\"a\"", sha256: "x" } } : x),
+    steps: src.steps.map(s => s.id === a.id ? { ...s, businessReceipt: receipt } : s) };
+  const { snap } = await snapshot(business, [{ artifactId: resultOf(a), stage: "reviewed" }], "direct");
+  assert.deepEqual(doneOf(snap.steps, "A")[0].businessReceipt, receipt);
+});
+
+test("parallel steps keep their source completion order, so a later join consumes the same version", async t => {
+  const f = await source(t);
+  const runId = await f.use(async g => {
+    let snap = await g.start({ name: "order", procedure: procedure([action("A"), action("B"), action("C", ["A", "B"])]) });
+    // B is created after A but finishes first.
+    snap = (await produce(g, snap.run.id, pendingOf(snap.steps, "B")[0].id, "b")).snapshot;
     snap = (await produce(g, snap.run.id, pendingOf(snap.steps, "A")[0].id, "a")).snapshot;
-    const b = pendingOf(snap.steps, "B")[0];
-    const reported = await produce(g, snap.run.id, b.id, "b-v1");
-    const round = reported.step.reviewRounds!.at(-1)!;
-    const review = reported.snapshot.reviews.find(r => r.roundId === round.id && r.reviewer.actorId === "bob")!;
-    return { runId: snap.run.id, reviewId: review.id };
+    return snap.run.id;
   });
   const src = await records(f.service, runId);
-  const { snap } = await snapshot(src, { kind: "review", reviewId });
-  const b = snap.steps.find(s => s.source?.actionId === "B")!;
-  assert.equal(b.status, "awaiting_review");
-  const round = b.reviewRounds!.at(-1)!;
-  // Bob can only assess and the Runner can decide, so only Bob is assigned.
-  assert.deepEqual(Object.keys(round.reviewConfig.reviewers), ["bob"]);
-  assert.ok(snap.reviews.some(r => r.roundId === round.id && r.reviewer.actorId === "bob"));
-  assert.ok(snap.reviews.filter(r => r.roundId !== round.id).every(r => !r.attempts && ["submitted", "cancelled"].includes(r.status)));
+  const [a, b] = [doneOf(src.steps, "A")[0], doneOf(src.steps, "B")[0]];
+  assert.ok(b.completionSequence! < a.completionSequence!);
+  const { snap } = await snapshot(src, [{ artifactId: resultOf(a), stage: "reviewed" }, { artifactId: resultOf(b), stage: "reviewed" }]);
+  const [na, nb] = [doneOf(snap.steps, "A")[0], doneOf(snap.steps, "B")[0]];
+  assert.ok(nb.completionSequence! < na.completionSequence!, "B still completes before A");
+  const join = pendingOf(snap.steps, "C"), sourceJoin = pendingOf(src.steps, "C");
+  assert.equal(join.length, 1);
+  assert.deepEqual(join[0].inputs, sourceJoin[0].inputs);
 });
 
-test("a rework start keeps the original draft and the requesting Round, and accepts a revision", async t => {
+test("full needs every earlier version; a source that lacks one (a direct snapshot) only supports direct", async t => {
   const f = await source(t);
-  const { runId, stepId, roundId } = await f.use(async g => {
-    let snap = await g.start({ name: "rework", procedure: procedure([action("A", "START", ["approval"])]), controlPlane: { ...cp, actors: { alice: cp.actors.alice } }, reviewConfiguration: { reviews: reviewOn("A").reviews, slots: { "snapshot-graph::approval": { actorIds: ["alice"] } } } });
-    const a = pendingOf(snap.steps, "A")[0];
-    const reported = await produce(g, snap.run.id, a.id, "a-v1");
-    const round = reported.step.reviewRounds!.at(-1)!;
-    await g.submitReview(snap.run.id, a.id, round.id, "alice", "request_changes", [{ body: "fix it", severity: "blocking" } as never]);
-    await g.advance(snap.run.id);
-    return { runId: snap.run.id, stepId: a.id, roundId: round.id };
+  const { runId, a1, a2 } = await f.use(async g => {
+    let snap = await g.start({ name: "ancestor", procedure: procedure([action("A", "START", ["approval"])]), controlPlane: cp, reviewConfiguration: reviewOn("A") });
+    const first = await produce(g, snap.run.id, pendingOf(snap.steps, "A")[0].id, "a-v1");
+    snap = await vote(g, snap.run.id, first.step, "request_changes");
+    const second = await produce(g, snap.run.id, first.step.id, "a-v2", "fixed");
+    await vote(g, snap.run.id, second.step, "approve");
+    return { runId: snap.run.id, a1: first.artifact.id, a2: second.artifact.id };
   });
   const src = await records(f.service, runId);
-  for (const tier of ["full", "no-review"] as const) {
-    const { snap, service } = await snapshot(src, { kind: "step", stepId, attempt: { rework: roundId } }, tier);
-    const step = snap.steps.find(s => s.id === stepId)!;
-    assert.equal(step.status, "running", tier);
-    assert.equal(step.reviewRounds!.at(-1)!.id, roundId, tier);
-    assert.ok(snap.reviews.some(r => r.roundId === roundId && r.comments.some(c => c.body === "fix it")), tier);
-    const revised = await service.withGraph(g => g.report("run-snapshot-1", stepId, { text: JSON.stringify("a-v2"), revisionSummary: "fixed" }));
-    assert.equal(revised.step.status, "awaiting_review", tier);
-  }
+  const trimmed = { ...src, artifacts: src.artifacts.filter(a => a.id !== a1) };
+  assert.throws(() => selectSnapshot(trimmed, [{ artifactId: a2, stage: "reviewed" }], "full"), (e: { code?: string; message: string }) => e.code === "SNAPSHOT_LOCATOR_INVALID" && /direct/.test(e.message));
+  const direct = selectSnapshot(trimmed, [{ artifactId: a2, stage: "reviewed" }], "direct");
+  assert.equal(direct.artifacts.find(a => a.id === a2)?.revisedFrom, a1, "a dangling earlier-version reference is kept as it is");
 });
 
-void ({} as Artifact & External & Review & Run);
+test("without review, a submitted cut completes in its source order like a reviewed one", async t => {
+  const f = await source(t);
+  const runId = await f.use(async g => {
+    let snap = await g.start({ name: "mixed stages", procedure: procedure([action("A"), action("B"), action("C", ["A", "B"])]) });
+    snap = (await produce(g, snap.run.id, pendingOf(snap.steps, "B")[0].id, "b")).snapshot;
+    snap = (await produce(g, snap.run.id, pendingOf(snap.steps, "A")[0].id, "a")).snapshot;
+    return snap.run.id;
+  });
+  const src = await records(f.service, runId);
+  const [a, b] = [doneOf(src.steps, "A")[0], doneOf(src.steps, "B")[0]];
+  // B finished first; it is cut at "submitted", A at "reviewed". Without review both mean accepted as submitted.
+  const { snap } = await snapshot(src, [{ artifactId: resultOf(a), stage: "reviewed" }, { artifactId: resultOf(b), stage: "submitted" }]);
+  const [na, nb] = [doneOf(snap.steps, "A")[0], doneOf(snap.steps, "B")[0]];
+  assert.ok(nb.completionSequence! < na.completionSequence!, "B still completes before A");
+});
 
-test("a rerun after rewind uses the replacement's actual input, not the superseded version", async t => {
+test("a rewind is carried only with both its ends; the replacement's actual input is used", async t => {
   const f = await source(t);
   const { runId, oldA, newA } = await f.use(async g => {
     let snap = await g.start({ name: "rewind", procedure: procedure([action("A"), action("B", "A")]) });
@@ -152,194 +267,227 @@ test("a rerun after rewind uses the replacement's actual input, not the supersed
     return { runId: snap.run.id, oldA: a1.artifact.id, newA: a2.artifact.id };
   });
   const src = await records(f.service, runId);
-  const rerun = src.steps.find(s => s.source?.actionId === "B" && s.status !== "done")!;
-  const { snap } = await snapshot(src, { kind: "step", stepId: rerun.id, attempt: "first" });
-  assert.ok(snap.artifacts.some(a => a.id === newA));
-  assert.ok(!snap.artifacts.some(a => a.id === oldA), "the superseded version is not an input of the rerun");
-  assert.equal(snap.steps.find(s => s.id === rerun.id)?.status, "pending");
+  const direct = await snapshot(src, [{ artifactId: newA, stage: "reviewed" }], "direct");
+  assert.ok(!direct.snap.artifacts.some(a => a.id === oldA));
+  assert.equal(direct.snap.run.frames![0].graphFrame.rewinds?.length ?? 0, 0);
+  assert.equal(pendingOf(direct.snap.steps, "B").length, 1);
+  const full = await snapshot(src, [{ artifactId: newA, stage: "reviewed" }], "full");
+  assert.ok(full.snap.artifacts.some(a => a.id === oldA), "the earlier version across the rewind is carried");
+  const rewinds = full.snap.run.frames![0].graphFrame.rewinds!;
+  assert.equal(rewinds.length, 1);
+  assert.deepEqual(rewinds[0].affectedStepIds, [src.artifacts.find(a => a.id === oldA)!.stepId], "only carried Steps stay in the rewind");
+  // The superseded instance's result is not delivered again: one B, fed by the replacement.
+  const b = pendingOf(full.snap.steps, "B");
+  assert.equal(b.length, 1);
+  assert.deepEqual(b[0].inputs?.A, [{ kind: "artifact", id: newA }]);
 });
 
-test("a collect on the dependency path is imported with its membership", async t => {
+test("a cut taken before a rewind keeps the state at that point: the later rewind is not carried", async t => {
   const f = await source(t);
+  const { runId, oldA, oldStep } = await f.use(async g => {
+    let snap = await g.start({ name: "before rewind", procedure: procedure([action("A"), action("B", "A")]) });
+    const a1 = await produce(g, snap.run.id, pendingOf(snap.steps, "A")[0].id, "a-v1");
+    snap = (await produce(g, snap.run.id, pendingOf(a1.snapshot.steps, "B")[0].id, "b-v1")).snapshot;
+    const rewound = await g.rewind(snap.run.id, a1.step.id, "redo A");
+    await produce(g, snap.run.id, rewound.replacementStepId, "a-v2");
+    return { runId: snap.run.id, oldA: a1.artifact.id, oldStep: a1.step.id };
+  });
+  const src = await records(f.service, runId);
+  const { snap } = await snapshot(src, [{ artifactId: oldA, stage: "reviewed" }], "full");
+  assert.equal(snap.run.frames![0].graphFrame.rewinds?.length ?? 0, 0);
+  assert.deepEqual(doneOf(snap.steps, "A").map(s => s.id), [oldStep], "the cut's instance is the effective A; the replacement is not carried");
+  const b = pendingOf(snap.steps, "B");
+  assert.equal(b.length, 1);
+  assert.deepEqual(b[0].inputs?.A, [{ kind: "artifact", id: oldA }]);
+});
+
+test("full carries an instance replaced while under review as the source left it", async t => {
+  const f = await source(t);
+  const { runId, oldStep, oldA, newA } = await f.use(async g => {
+    const snap = await g.start({ name: "rewind in review", procedure: procedure([action("A", "START", ["approval"]), action("B", "A")]), controlPlane: cp, reviewConfiguration: reviewOn("A") });
+    const a1 = await produce(g, snap.run.id, pendingOf(snap.steps, "A")[0].id, "a-v1");
+    assert.equal(a1.step.status, "awaiting_review");
+    const rewound = await g.rewind(snap.run.id, a1.step.id, "redo A");
+    const a2 = await produce(g, snap.run.id, rewound.replacementStepId, "a-v2");
+    await vote(g, snap.run.id, a2.step, "approve");
+    return { runId: snap.run.id, oldStep: a1.step.id, oldA: a1.artifact.id, newA: a2.artifact.id };
+  });
+  const src = await records(f.service, runId);
+  assert.equal(src.artifacts.find(a => a.id === newA)!.revisedFrom, oldA);
+  const { snap } = await snapshot(src, [{ artifactId: newA, stage: "reviewed" }], "full");
+  const old = snap.steps.find(s => s.id === oldStep)!;
+  assert.equal(old.status, "awaiting_review", "kept as the source left it");
+  assert.ok(snap.artifacts.some(a => a.id === oldA));
+  assert.equal(snap.run.frames![0].graphFrame.rewinds?.length, 1, "the rewind keeps it out of scheduling");
+  const b = pendingOf(snap.steps, "B");
+  assert.equal(b.length, 1);
+  assert.deepEqual(b[0].inputs?.A, [{ kind: "artifact", id: newA }]);
+});
+
+test("in a loop, an output a later one replaced in its join is not delivered again", async t => {
+  const f = await source(t);
+  // C loops through R until it says stop; S joins the last C with O, which finishes after the loop.
+  const loop = procedure([action("P"), action("O", "P"), { ...action("C"), dependencies: [{ tag: "!dependency", from: "P" }, { tag: "!dependency", from: "R" }] } as GraphAction,
+    { ...action("R"), dependencies: [{ tag: "!dependency", from: "C", when: "artifacts.C = \"again\"" }] } as GraphAction,
+    { ...action("S"), dependencies: [{ tag: "!dependency", from: ["C", "O"], when: "artifacts.C = \"stop\"" }] } as GraphAction]);
   const runId = await f.use(async g => {
-    const gather: GraphAction = { tag: "!action", id: "gather", description: "Collect", dependencies: [{ tag: "!dependency", from: "A" }], collect: ["A"] };
-    let snap = await g.start({ name: "collect", procedure: procedure([action("A"), gather, action("D", "gather")]) });
-    snap = (await produce(g, snap.run.id, pendingOf(snap.steps, "A")[0].id, "a")).snapshot;
+    let snap = await g.start({ name: "loop", procedure: loop });
+    for (const [id, value] of [["P", "p"], ["C", "again"], ["R", "r"], ["C", "stop"], ["O", "o"], ["S", "s"]] as const)
+      snap = (await produce(g, snap.run.id, pendingOf(snap.steps, id)[0].id, value)).snapshot;
     return snap.run.id;
   });
   const src = await records(f.service, runId);
-  const d = pendingOf(src.steps, "D")[0];
-  const { snap, plan } = await snapshot(src, { kind: "step", stepId: d.id, attempt: "first" });
-  const gather = snap.steps.find(s => s.source?.actionId === "gather")!;
-  assert.equal(gather.status, "done");
-  // The manifest keeps the collect's own membership and control arrival, not only the edge into D.
-  const sourceGather = src.steps.find(s => s.source?.actionId === "gather")!, a = doneOf(src.steps, "A")[0];
-  const memberId = Object.values(sourceGather.artifact!.mode === "collect" ? sourceGather.artifact!.items : {}).flat()[0];
-  assert.ok(plan.edges.some(e => e.to.id === sourceGather.id && e.from.kind === "artifact" && e.from.id === memberId && e.group.startsWith("collect:")), "member edge");
-  assert.ok(plan.edges.some(e => e.to.id === sourceGather.id && e.from.kind === "step" && e.from.id === a.id && e.relation === "control"), "control edge");
-  assert.deepEqual(gather.artifact, src.steps.find(s => s.source?.actionId === "gather")!.artifact);
-  assert.equal(snap.steps.find(s => s.id === d.id)?.status, "pending");
+  const s = doneOf(src.steps, "S")[0];
+  const { snap } = await snapshot(src, [{ artifactId: resultOf(s), stage: "reviewed" }]);
+  assert.deepEqual(snap.steps.filter(x => x.status !== "done").map(x => x.source?.actionId), []);
+  assert.deepEqual(snap.run.frames![0].graphFrame.joins.filter(j => Object.keys(j.arrivals).length), [], "no join is left holding the first C");
 });
 
-test("a free exploration source exports the dependency closure with source IDs and no frozen Memory", async t => {
+test("triggers written without arrivals (older runtimes) are rebuilt from the recorded inputs", async t => {
+  const f = await source(t);
+  const runId = await f.use(async g => {
+    let snap = await g.start({ name: "older", procedure: procedure([action("A"), action("B", "A"), action("C", "B"), action("D", "C")]) });
+    for (const id of ["A", "B", "C", "D"]) snap = (await produce(g, snap.run.id, pendingOf(snap.steps, id)[0].id, id)).snapshot;
+    return snap.run.id;
+  });
+  const src = await records(f.service, runId);
+  const older = structuredClone(src);
+  for (const trigger of older.run.frames![0].graphFrame.triggers) delete trigger.arrivals;
+  const c = doneOf(src.steps, "C")[0];
+  for (const input of [src, older]) {
+    const { snap } = await snapshot(input, [{ artifactId: resultOf(c), stage: "reviewed" }]);
+    assert.deepEqual(snap.steps.filter(x => x.status !== "done").map(x => x.source?.actionId), ["D"], "only the work after the cut is scheduled again");
+  }
+});
+
+test("a collect on the dependency path keeps its membership; a member trigger without a Step is carried too", async t => {
+  const f = await source(t);
+  const runId = await f.use(async g => {
+    const conditional: GraphAction = { ...action("B", "X"), dependencies: [{ tag: "!dependency", from: "X", when: "false" } as GraphAction["dependencies"][number]] };
+    const gather: GraphAction = { tag: "!action", id: "gather", description: "Gather", dependencies: [{ tag: "!dependency", from: "stop" }], collect: ["B", "A"] };
+    let snap = await g.start({ name: "collect", procedure: procedure([action("X"), action("A", "X"), conditional, action("stop", "A"), gather, action("summary", "gather")]) });
+    for (const id of ["X", "A", "stop", "summary"]) snap = (await produce(g, snap.run.id, pendingOf(snap.steps, id)[0].id, id)).snapshot;
+    return snap.run.id;
+  });
+  const src = await records(f.service, runId);
+  const summary = doneOf(src.steps, "summary")[0];
+  const { snap, plan } = await snapshot(src, [{ artifactId: resultOf(summary), stage: "reviewed" }], "direct");
+  const gather = snap.steps.find(s => s.source?.actionId === "gather")!;
+  assert.equal(gather.status, "done");
+  assert.deepEqual(gather.artifact, src.steps.find(s => s.source?.actionId === "gather")!.artifact);
+  assert.ok(plan.triggers.some(t => !t.stepId), "the false-condition member trigger is carried");
+  assert.equal(snap.steps.filter(s => s.status !== "done").length, 0, "nothing is scheduled again");
+});
+
+test("an older-format collect source is the collect whose members match the recorded inputs, never a guess", async t => {
+  const f = await source(t);
+  const runId = await f.use(async g => {
+    const gather: GraphAction = { tag: "!action", id: "gather", description: "Gather", dependencies: [{ tag: "!dependency", from: "B" }], collect: ["A", "B"] };
+    let snap = await g.start({ name: "older collect", procedure: procedure([action("A"), action("B", "A"), gather, action("summary", "gather")]) });
+    for (const id of ["A", "B", "summary"]) snap = (await produce(g, snap.run.id, pendingOf(snap.steps, id)[0].id, id)).snapshot;
+    return snap.run.id;
+  });
+  const src = await records(f.service, runId);
+  const older = structuredClone(src);
+  for (const trigger of older.run.frames![0].graphFrame.triggers) delete trigger.arrivals;
+  const real = older.steps.find(s => s.source?.actionId === "gather")!;
+  const summary = doneOf(src.steps, "summary")[0];
+  const cut = [{ artifactId: resultOf(summary), stage: "reviewed" as const }];
+  // Another finished collect with other members, finished at the same moment and later in sequence.
+  const other = { ...structuredClone(real), id: "step-other-collect", completionSequence: 99, artifact: { mode: "collect" as const, items: { A: [], B: [] } } };
+  const plan = selectSnapshot({ ...older, steps: [...older.steps, other] }, cut, "direct");
+  const arrival = plan.triggers.find(t => t.actionId === "summary")!.arrivals!.gather;
+  assert.equal(arrival.kind === "collect" && arrival.stepId, real.id);
+  // A collect with the same members cannot be told apart: refused, not guessed.
+  const twin = { ...structuredClone(real), id: "step-twin-collect", completionSequence: 99 };
+  assert.throws(() => selectSnapshot({ ...older, steps: [...older.steps, twin] }, cut, "direct"), code("SNAPSHOT_SOURCE_CORRUPT"));
+  // ...but only when the snapshot needs that trigger: a cut that does not reach it is unaffected.
+  const a = doneOf(src.steps, "A")[0];
+  assert.equal(selectSnapshot({ ...older, steps: [...older.steps, twin] }, [{ artifactId: resultOf(a), stage: "reviewed" }], "direct").plans[a.id].kind, "accepted");
+});
+
+test("a single-source dependency fires once per output: an earlier output whose task is not carried is scheduled again", async t => {
+  const f = await source(t);
+  const loop = procedure([action("P"), { ...action("C"), dependencies: [{ tag: "!dependency", from: "P" }, { tag: "!dependency", from: "R" }] } as GraphAction,
+    { ...action("R"), dependencies: [{ tag: "!dependency", from: "C", when: "artifacts.C = \"again\"" }] } as GraphAction, action("D", "C")]);
+  const { runId, c1 } = await f.use(async g => {
+    let snap = await g.start({ name: "single source", procedure: loop });
+    let c1 = "";
+    for (const [id, value] of [["P", "p"], ["C", "again"], ["D", "d1"], ["R", "r"], ["C", "stop"], ["D", "d2"]] as const) {
+      const out = await produce(g, snap.run.id, pendingOf(snap.steps, id)[0].id, value);
+      if (id === "C" && !c1) c1 = out.artifact.id;
+      snap = out.snapshot;
+    }
+    return { runId: snap.run.id, c1 };
+  });
+  const src = await records(f.service, runId);
+  const d2 = doneOf(src.steps, "D").find(s => src.artifacts.find(a => a.id === resultOf(s))!.content!.payload.content === JSON.stringify("d2"))!;
+  const { snap } = await snapshot(src, [{ artifactId: resultOf(d2), stage: "reviewed" }]);
+  const d = pendingOf(snap.steps, "D");
+  assert.equal(d.length, 1, "the D that consumed the first C is scheduled again");
+  assert.deepEqual(d[0].inputs?.C, [{ kind: "artifact", id: c1 }]);
+});
+
+test("a collect member reached only through control keeps its producer's Artifact", async t => {
+  const f = await source(t);
+  const runId = await f.use(async g => {
+    // B reads X but its condition is false; A starts on its own. gather collects A and B.
+    const conditional: GraphAction = { ...action("B", "X"), dependencies: [{ tag: "!dependency", from: "X", when: "false" } as GraphAction["dependencies"][number]] };
+    const gather: GraphAction = { tag: "!action", id: "gather", description: "Gather", dependencies: [{ tag: "!dependency", from: "stop" }], collect: ["B", "A"] };
+    let snap = await g.start({ name: "control only", procedure: procedure([action("X"), action("A"), conditional, action("stop", "A"), gather, action("summary", "gather")]) });
+    for (const id of ["X", "A", "stop", "summary"]) snap = (await produce(g, snap.run.id, pendingOf(snap.steps, id)[0].id, id)).snapshot;
+    return snap.run.id;
+  });
+  const src = await records(f.service, runId);
+  const summary = doneOf(src.steps, "summary")[0], x = doneOf(src.steps, "X")[0];
+  for (const mode of ["direct", "full"] as const) {
+    const { snap } = await snapshot(src, [{ artifactId: resultOf(summary), stage: "reviewed" }], mode);
+    assert.ok(snap.artifacts.some(a => a.id === resultOf(x)), `${mode}: X's result is carried`);
+    assert.equal(snap.steps.filter(s => s.status !== "done").length, 0, `${mode}: nothing is scheduled again`);
+  }
+});
+
+test("Externals in the closure are carried; a body kept outside the Store is refused", async t => {
+  const f = await source(t);
+  const { runId, externalId, a } = await f.use(async g => {
+    const snap = await g.start({ name: "external", procedure: procedure([action("A")]) });
+    const external = await f.service.addExternal(snap.run.id, "user", { content: textContent("captured fact", "text/plain") });
+    const step = pendingOf(snap.steps, "A")[0];
+    await g.enter(snap.run.id, step.id);
+    const out = await g.report(snap.run.id, step.id, { text: JSON.stringify("a"), dependencies: [{ kind: "external", id: external.id }] });
+    return { runId: snap.run.id, externalId: external.id, a: out.artifact.id };
+  });
+  const src = await records(f.service, runId);
+  const { snap } = await snapshot(src, [{ artifactId: a, stage: "reviewed" }]);
+  assert.deepEqual(snap.externals.map(e => [e.id, e.content?.payload.content]), [[externalId, "captured fact"]]);
+  const ref = { ...src, externals: src.externals.map(e => ({ id: e.id, runId: e.runId, source: e.source, capturedAt: e.capturedAt, contentRef: { storeId: "s", dataId: "d", sha256: "x" } })) };
+  assert.throws(() => selectSnapshot(ref, [{ artifactId: a, stage: "reviewed" }], "full"), code("SNAPSHOT_CONTENT_REF_UNSUPPORTED"));
+});
+
+test("a free exploration source carries the dependency closure and the cut's Reviews by stage", async t => {
   const f = await source(t);
   const run = await f.service.start("explore");
   const x = await f.service.report(run.id, { name: "notes", content: textContent("x") });
   const y = await f.service.report(run.id, { name: "draft", content: textContent("y"), dependencies: [{ kind: "artifact", id: x.artifact.id }] });
   await f.service.report(run.id, { name: "unrelated", content: textContent("z") });
-  const snap = await f.service.snapshot(run.id);
-  const src: SourceRecords = { run: snap.run, steps: snap.steps, artifacts: snap.artifacts, externals: snap.externals, reviews: snap.reviews };
-  const plan = selectSnapshot(src, { kind: "artifact", artifactId: y.artifact.id }, "full");
-  const out = await replaySnapshot({ source: src, plan, runId: "run-snapshot-x", name: "copy", createdAt: "2026-11-30T00:00:00.000Z", extra: {} });
-  assert.deepEqual(out.artifacts.map(a => a.id).sort(), [x.artifact.id, y.artifact.id].sort());
-  assert.ok(out.steps.every(s => s.runId === "run-snapshot-x"));
-  assert.equal(plan.items.find(i => i.kind === "memory")?.status, "not_frozen_by_source");
-  assert.equal(plan.completeness.result, "incomplete");
-});
-
-test("a graph snapshot imports the Externals in the closure so the normal Run can read them", async t => {
-  const f = await source(t);
-  const { runId, externalId } = await f.use(async g => {
-    const snap = await g.start({ name: "external", procedure: procedure([action("A"), action("B", "A")]) });
-    const external = await f.service.addExternal(snap.run.id, "user", { content: textContent("captured fact", "text/plain") });
-    const a = pendingOf(snap.steps, "A")[0];
-    await g.enter(snap.run.id, a.id);
-    await g.report(snap.run.id, a.id, { text: JSON.stringify("a"), dependencies: [{ kind: "external", id: external.id }] });
-    return { runId: snap.run.id, externalId: external.id };
-  });
-  const src = await records(f.service, runId);
-  const target = pendingOf(src.steps, "B")[0];
-  for (const tier of ["full", "no-review"] as const) {
-    const { snap, out, plan } = await snapshot(src, { kind: "step", stepId: target.id, attempt: "first" }, tier);
-    assert.deepEqual(snap.externals.map(e => [e.id, e.content?.payload.content]), [[externalId, "captured fact"]]);
-    const actual = reconcileManifest(plan.items, out);
-    assert.equal(actual.items.find(i => i.kind === "external" && i.id === externalId)?.status, "included");
-    assert.equal(actual.completeness.result, "complete");
-  }
-});
-
-const sharedSlot: ControlPlaneConfig = { runner: { permissions: ["artifact.read", "artifact.submit", "decision.decide"] }, acpProviders: {},
-  actors: { alice: { kind: "human", name: "Alice", permissions: ["artifact.read", "decision.decide"] }, bob: { kind: "human", name: "Bob", permissions: ["artifact.read", "decision.assess"] } } };
-const sharedReviews = (): RunReviewConfiguration => ({ reviews: { "snapshot-graph#actions[A]": { policy: "artifact_acceptance.unanimous" }, "snapshot-graph#actions[B]": { policy: "artifact_acceptance.unanimous" } },
-  slots: { "snapshot-graph::approval": { actorIds: ["alice", "bob"] } } });
-
-test("a Reviewer start narrows only the new Round; a later Action sharing the Slot keeps its configured Reviewers", async t => {
-  const f = await source(t);
-  const { runId, reviewId } = await f.use(async g => {
-    const snap = await g.start({ name: "shared slot", procedure: procedure([action("A", "START", ["approval"]), action("B", "A", ["approval"])]), controlPlane: sharedSlot, reviewConfiguration: sharedReviews() });
-    const reported = await produce(g, snap.run.id, pendingOf(snap.steps, "A")[0].id, "a-v1");
-    const round = reported.step.reviewRounds!.at(-1)!;
-    return { runId: snap.run.id, reviewId: reported.snapshot.reviews.find(r => r.roundId === round.id && r.reviewer.actorId === "bob")!.id };
-  });
-  const src = await records(f.service, runId);
-  const { snap, service } = await snapshot(src, { kind: "review", reviewId });
-  const a = snap.steps.find(s => s.source?.actionId === "A")!;
-  const round = a.reviewRounds!.at(-1)!;
-  assert.deepEqual(Object.keys(round.reviewConfig.reviewers), ["bob"]);
-  assert.deepEqual(snap.run.reviewConfig?.reviewBindings, src.run.reviewConfig?.reviewBindings, "the Run's Slot bindings are unchanged");
-  const replayed = await snapshot(src, { kind: "review", reviewId });
-  const fresh = reconcileManifest(replayed.plan.items, replayed.out).items.filter(i => i.kind === "review" && i.generated === "review_round");
-  const newRound = replayed.out.steps.find(s => s.source?.actionId === "A")!.reviewRounds!.at(-1)!;
-  assert.deepEqual(fresh.map(i => i.id), replayed.out.reviews.filter(r => r.roundId === newRound.id).map(r => r.id), "the new Round's assignment is listed as generated");
-  assert.equal(fresh.length, 1);
-  const next = await service.withGraph(async g => {
-    await g.submitReview("run-snapshot-1", a.id, round.id, "bob", "approve");
-    await g.submitReview("run-snapshot-1", a.id, round.id, "runner", "approve");
-    const advanced = await g.advance("run-snapshot-1");
-    const b = pendingOf(advanced.steps, "B")[0];
-    return (await produce(g, "run-snapshot-1", b.id, "b")).step;
-  });
-  assert.deepEqual(Object.keys(next.reviewRounds!.at(-1)!.reviewConfig.reviewers).sort(), ["alice", "bob"]);
-});
-
-test("restart bindings keep a decider that shares the located advisor's Slot when nobody else can decide", () => {
-  const round = { id: "round-1", artifactId: "artifact-1", createdAt: "2026-11-30T00:00:00.000Z", reviewConfig: {
-    policy: {} as never, bindings: { "p::approval": { actorIds: ["alice", "bob"] }, "p::other": { actorIds: ["carol"] } },
-    reviewers: { alice: { id: "alice", kind: "human" as const, name: "Alice", permissions: ["artifact.read", "decision.decide"] as never },
-      bob: { id: "bob", kind: "human" as const, name: "Bob", permissions: ["artifact.read", "decision.assess"] as never },
-      carol: { id: "carol", kind: "agent" as const, name: "Carol", permissions: ["artifact.read", "decision.assess"] as never } },
-    runner: { permissions: ["artifact.read", "artifact.submit"] as never } } };
-  assert.deepEqual(restartBindings(round, "bob"), { "p::approval": { actorIds: ["bob", "alice"] }, "p::other": { skip: true } });
-  assert.deepEqual(restartBindings({ ...round, reviewConfig: { ...round.reviewConfig, runner: { permissions: ["artifact.read", "decision.decide"] as never } } }, "bob"), { "p::approval": { actorIds: ["bob"] }, "p::other": { skip: true } });
-});
-
-test("a rework start needs the Round's formal decision; an advisory change request on an accepted Round is not one", async t => {
-  const f = await source(t);
-  const { runId, stepId, roundId, candidateId } = await f.use(async g => {
-    const snap = await g.start({ name: "advisory", procedure: procedure([action("A", "START", ["approval"])]), controlPlane: sharedSlot, reviewConfiguration: { reviews: reviewOn("A").reviews, slots: sharedReviews().slots } });
-    const a = pendingOf(snap.steps, "A")[0];
-    const reported = await produce(g, snap.run.id, a.id, "a-v1");
-    const round = reported.step.reviewRounds!.at(-1)!;
-    await g.submitReview(snap.run.id, a.id, round.id, "bob", "request_changes", [{ body: "maybe", severity: "suggestion" } as never]);
-    await g.submitReview(snap.run.id, a.id, round.id, "alice", "approve");
-    await g.submitReview(snap.run.id, a.id, round.id, "runner", "approve");
-    await g.advance(snap.run.id);
-    return { runId: snap.run.id, stepId: a.id, roundId: round.id, candidateId: round.artifactId };
-  });
-  const src = await records(f.service, runId);
-  assert.equal(src.steps.find(s => s.id === stepId)!.status, "done");
-  assert.throws(() => selectSnapshot(src, { kind: "step", stepId, attempt: { rework: roundId } }, "full"), (e: { code?: string }) => e.code === "SNAPSHOT_LOCATOR_INVALID");
-  // A business candidate cannot be reopened for review in a snapshot.
-  const business = { ...src, artifacts: src.artifacts.map(a => a.id === candidateId ? { ...a, business: { destination: {} as never, valueJson: "\"a\"", sha256: "x" } } : a) };
-  assert.throws(() => selectSnapshot(business, { kind: "artifact", artifactId: candidateId }, "full"), (e: { code?: string }) => e.code === "SNAPSHOT_START_UNSUPPORTED");
-});
-
-test("a free exploration Reviewer start exports every Review of the candidate with its frozen materials", async t => {
-  const f = await source(t);
-  const run = await f.service.start("explore reviews");
-  const x = await f.service.report(run.id, { name: "notes", content: textContent("x") });
-  const y = await f.service.report(run.id, { name: "draft", content: textContent("y"), dependencies: [{ kind: "artifact", id: x.artifact.id }] });
   const evidence = await f.service.addExternal(run.id, "user", { content: textContent("review-only evidence", "text/plain") });
   const snap = await f.service.snapshot(run.id);
-  const review = (id: string, createdAt: string, materials: Array<{ kind: "artifact" | "external"; id: string }>) => ({
-    id, artifactId: y.artifact.id, reviewer: { role: "reviewer", actorId: id }, status: "submitted", comments: [], createdAt, endedAt: createdAt,
+  const review = (id: string, status: Review["status"], materials: Array<{ kind: "artifact" | "external"; id: string }>) => ({
+    id, artifactId: y.artifact.id, reviewer: { role: "reviewer", actorId: id }, status, comments: [], createdAt: "2026-11-01T00:00:00.000Z", endedAt: "2026-11-01T00:00:00.000Z",
     exploration: { runId: run.id, stepId: y.artifact.stepId, materials } }) as unknown as Review;
-  const early = review("review-early", "2026-11-01T00:00:00.000Z", []), late = review("review-late", "2026-11-02T00:00:00.000Z", [{ kind: "external", id: evidence.id }]);
-  const src: SourceRecords = { run: snap.run, steps: snap.steps, artifacts: snap.artifacts, externals: snap.externals, reviews: [early, late] };
+  const src: SourceRecords = { run: snap.run, steps: snap.steps, artifacts: snap.artifacts, externals: snap.externals, reviews: [review("review-1", "submitted", [{ kind: "external", id: evidence.id }])] };
 
-  // Locating the earlier Review only chooses the role: the later Review and its frozen material are exported too.
-  const full = selectSnapshot(src, { kind: "review", reviewId: early.id }, "full");
-  assert.deepEqual(full.reviews.map(r => r.id).sort(), [early.id, late.id]);
-  assert.deepEqual(full.externals.map(e => e.id), [evidence.id]);
-  // Without Reviews, Review-only materials of other Reviews stay out.
-  const noReview = selectSnapshot(src, { kind: "review", reviewId: early.id }, "no-review");
-  assert.deepEqual([noReview.reviews.length, noReview.externals.length], [0, 0]);
-});
+  const reviewed = selectSnapshot(src, [{ artifactId: y.artifact.id, stage: "reviewed" }], "direct");
+  assert.deepEqual(reviewed.artifacts.map(a => a.id).sort(), [x.artifact.id, y.artifact.id].sort());
+  assert.deepEqual([reviewed.reviews.map(r => r.id), reviewed.externals.map(e => e.id)], [["review-1"], [evidence.id]]);
+  const submitted = selectSnapshot(src, [{ artifactId: y.artifact.id, stage: "submitted" }], "direct");
+  assert.deepEqual([submitted.reviews.length, submitted.externals.length], [0, 0]);
+  const out = await replaySnapshot({ source: src, plan: reviewed, runId: "run-snapshot-x", name: "copy", createdAt: "2026-11-30T00:00:00.000Z", extra: {} });
+  verifyReplay(reviewed, out);
+  assert.ok(out.steps.every(s => s.runId === "run-snapshot-x"));
 
-test("a Round whose frozen assignment lost its Review record reports that assignment as missing", async t => {
-  const f = await source(t);
-  const { runId, aliceReview, bobReview } = await f.use(async g => {
-    const snap = await g.start({ name: "lost row", procedure: procedure([action("A", "START", ["approval"])]), controlPlane: sharedSlot, reviewConfiguration: { reviews: reviewOn("A").reviews, slots: sharedReviews().slots } });
-    const reported = await produce(g, snap.run.id, pendingOf(snap.steps, "A")[0].id, "a-v1");
-    const round = reported.step.reviewRounds!.at(-1)!;
-    const of = (actor: string) => reported.snapshot.reviews.find(r => r.roundId === round.id && r.reviewer.actorId === actor)!.id;
-    return { runId: snap.run.id, aliceReview: of("alice"), bobReview: of("bob") };
-  });
-  const src = await records(f.service, runId);
-  const lost = { ...src, reviews: src.reviews.filter(r => r.id !== bobReview) };
-  const plan = selectSnapshot(lost, { kind: "review", reviewId: aliceReview }, "full");
-  const missing = plan.items.find(i => i.kind === "review" && i.id === bobReview);
-  assert.equal(missing?.status, "missing");
-  assert.match(missing!.reason!, /bob/);
-  assert.equal(plan.completeness.result, "incomplete");
-  assert.equal(selectSnapshot(src, { kind: "review", reviewId: aliceReview }, "full").items.some(i => i.status === "missing" && i.kind === "review"), false);
-});
-
-test("an empty collect whose control trigger never became a Step reports that evidence as a gap instead of complete", async t => {
-  const f = await source(t);
-  const runId = await f.use(async g => {
-    const conditional: GraphAction = { ...action("B", "X"), dependencies: [{ tag: "!dependency", from: "X", when: "false" } as GraphAction["dependencies"][number]] };
-    const gather: GraphAction = { tag: "!action", id: "gather", description: "Gather", dependencies: [{ tag: "!dependency", from: "stop" }], collect: ["B"] };
-    let snap = await g.start({ name: "empty collect", procedure: procedure([action("X"), conditional, action("stop"), gather, action("summary", "gather")]) });
-    for (const id of ["X", "stop"]) snap = (await produce(g, snap.run.id, pendingOf(snap.steps, id)[0].id, id)).snapshot;
-    return snap.run.id;
-  });
-  const src = await records(f.service, runId);
-  const summary = pendingOf(src.steps, "summary")[0];
-  assert.ok(summary, "fixture: summary is scheduled after the empty collect");
-  const plan = selectSnapshot(src, { kind: "step", stepId: summary.id, attempt: "first" }, "full");
-  const gaps = plan.items.filter(i => i.kind === "trigger" && i.status === "missing");
-  assert.ok(gaps.length >= 1, "the false-condition control trigger is reported");
-  assert.match(gaps[0].reason!, /no Step instance/);
-  assert.equal(plan.completeness.result, "incomplete");
+  const open = { ...src, reviews: [review("review-2", "running", [])] };
+  assert.throws(() => selectSnapshot(open, [{ artifactId: y.artifact.id, stage: "reviewed" }], "full"), code("SNAPSHOT_LOCATOR_INVALID"));
+  const outside = { ...src, reviews: [review("review-3", "submitted", [{ kind: "artifact", id: "artifact-elsewhere" }])] };
+  assert.throws(() => selectSnapshot(outside, [{ artifactId: y.artifact.id, stage: "reviewed" }], "full"), code("SNAPSHOT_LOCATOR_INVALID"));
 });
