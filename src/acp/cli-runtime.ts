@@ -1,13 +1,7 @@
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { spawnCommand } from "../platform-process.js";
-import type { MemsphereConfig } from "../config.js";
-import { readBusinessProject } from "../project/business-stores.js";
-import { canonicalPath } from "../project/model-storage-paths.js";
-import { projectPaths as paths } from "../project/paths.js";
-import { CONTEXT_CONTROL_STORE_IDS } from "../project/store-sets/definitions.js";
-import { resolveEffectiveBindings } from "../project/store-sets/effective.js";
 
 export type CliRuntimeDescriptor = {
   nodeExecutable: string;
@@ -69,30 +63,6 @@ export async function createAgentReviewCliRuntime(descriptor: CliRuntimeDescript
     source,
     cleanup: () => rm(directory, { recursive: true, force: true })
   };
-}
-
-/**
- * Directories outside the Attempt workspace that the Reviewer's Session
- * launcher writes formal comments and votes to, each taken from its own
- * authority: the Project runs root, the Project `.runtime` lock directory,
- * and the directories of the effective local context_control Stores (remote
- * Stores need none). Nothing else in the Project, such as its config, Memory
- * or archives, is included. Physical paths, because sandboxing Providers
- * reject symlinked directories. Dispatch and try-run share this so their
- * launch materials agree.
- */
-export async function resolveReviewWritableRoots(config: Pick<MemsphereConfig, "scopeRoot" | "runsRoot">): Promise<string[]> {
-  const projectPaths = paths(config.scopeRoot);
-  await mkdir(projectPaths.runtimeRoot, { recursive: true });
-  const { bindings } = resolveEffectiveBindings(await readBusinessProject(config.scopeRoot));
-  const storeDirectories = CONTEXT_CONTROL_STORE_IDS.flatMap((id) => {
-    const binding = bindings.get(id)?.binding;
-    return binding?.factory === "memsphere/filesystem-json" || binding?.factory === "memsphere/filesystem"
-      ? [resolve(config.scopeRoot, binding.config.directory)]
-      : [];
-  });
-  const roots = await Promise.all([config.runsRoot, projectPaths.runtimeRoot, ...storeDirectories].map(canonicalPath));
-  return [...new Set(roots)];
 }
 
 export function agentReviewCliSource(descriptor: CliRuntimeDescriptor): "installed" | "development" {

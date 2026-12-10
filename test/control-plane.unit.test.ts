@@ -256,6 +256,9 @@ test("DeepSeek Provider configuration accepts patch overlays and rejects managed
   ]) {
     assert.throws(() => parseControlPlaneConfig({ runner: { permissions: [] }, acp_providers: { deepseek }, actors: {} }), /DeepSeek Harness|reserved or sensitive/, JSON.stringify(deepseek));
   }
+  // The DeepSeek sandbox settings are reserved for DeepSeek only.
+  const codex = parseControlPlaneConfig({ runner: { permissions: [] }, acp_providers: { codex: { env: { DSH_PERMISSION_MODE: "x" } } }, actors: {} });
+  assert.deepEqual(codex.acpProviders.codex?.env, { DSH_PERMISSION_MODE: "x" });
 });
 
 test("control plane snapshots and revisions are deterministic", () => {

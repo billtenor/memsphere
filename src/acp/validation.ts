@@ -24,6 +24,14 @@ export function validateAcpProviderConfiguration(input: {
       }
     }
   }
+  if (input.type === "deepseek") {
+    for (const name of Object.keys(input.env ?? {})) {
+      // MEMSPHERE_* names are reserved for every Provider already.
+      if (name.toUpperCase() === "DSH_PERMISSION_MODE") {
+        throw new AcpProviderConfigurationError("env", `DeepSeek Harness reviewer sandbox setting ${name} is managed by Memsphere`);
+      }
+    }
+  }
   return normalizeProviderArgs(input.type, input.args);
 }
 

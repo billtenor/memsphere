@@ -34,9 +34,15 @@ export type AgentReviewProvider = {
     actor: AgentActor;
     workspaceRoot: string;
     sessionEnv: Record<string, string>;
-    /** Physical directories outside the workspace that the Reviewer's Session launcher writes to. */
+    /**
+     * Physical directories outside the workspace that the Reviewer's Session
+     * launcher writes to. Resolved only for Providers that declare
+     * `sandboxesReviewStorage`; empty for all others.
+     */
     reviewWritableRoots: readonly string[];
   }): AgentReviewProviderLaunch;
+  /** The Provider sandboxes writes and must be told where the review storage is. */
+  sandboxesReviewStorage?: true;
 };
 
 const providers = new Map<string, AgentReviewProvider>();
@@ -169,10 +175,11 @@ export const deepseekReviewerPatchPath = fileURLToPath(new URL("./deepseek-revie
 
 registerAgentReviewProvider({
   id: "deepseek",
+  sandboxesReviewStorage: true,
   buildLaunch(input) {
     const env: NodeJS.ProcessEnv = {};
-    if (!input.actor.agent.env.DEEPSEEK_API_KEY && process.env.DEEPSEEK_API_KEY) {
-      env.DEEPSEEK_API_KEY = process.env.DEEPSEEK_API_KEY;
+    for (const name of ["DEEPSEEK_API_KEY", "DSH_HOME"]) {
+      if (!input.actor.agent.env[name] && process.env[name]) env[name] = process.env[name];
     }
     // User --patch layers come first so the managed sandbox overlay wins.
     const launch = commonLaunch("deepseek", input, [
@@ -190,7 +197,7 @@ registerAgentReviewProvider({
 export function safeProviderEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const exact = new Set([
     "HOME", "PATH", "LANG", "LANGUAGE", "TMPDIR", "TEMP", "TMP", "SHELL",
-    "CODEX_HOME", "DSH_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "SSL_CERT_FILE", "SSL_CERT_DIR",
+    "CODEX_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "SSL_CERT_FILE", "SSL_CERT_DIR",
     "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
     "NODE_EXTRA_CA_CERTS", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA",
     "COMSPEC", "ComSpec", "SystemRoot", "SYSTEMROOT", "PATHEXT"

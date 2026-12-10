@@ -76,8 +76,6 @@ const providerEnvironmentSchema = z.record(z.string()).superRefine((environment,
         "CODEX_CONFIG",
         "NO_BROWSER",
         "INITIAL_AGENT_MODE",
-        "DSH_PERMISSION_MODE",
-        "MEMSPHERE_DSH_WRITABLE_ROOTS",
         "NODE_OPTIONS",
         "LD_PRELOAD",
         "LD_LIBRARY_PATH"

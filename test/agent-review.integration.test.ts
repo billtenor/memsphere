@@ -9,7 +9,7 @@ import { artifactReviewAssignmentId } from "../src/artifact-review.js";
 import { readConfig } from "../src/config.js";
 import { abandonRun, appendArtifactReviewAgentComment, claimArtifactReviewAgentAssignment, currentArtifactReview, failArtifactReviewAgentAssignment, markArtifactReviewAgentCliReady, readRun, reportRun, retryArtifactReviewAgentAssignment, startRun, submitArtifactReviewAssignment, submitArtifactReviewAgentAssignment, updateArtifactReviewDraft, updateRunSlotBinding } from "../src/run/store.js";
 import { tryRunArtifactReviewAgents } from "../src/acp/debug.js";
-import { resolveReviewWritableRoots } from "../src/acp/cli-runtime.js";
+import { resolveReviewStorageDirectories } from "../src/project/review-storage-paths.js";
 import { dispatchArtifactReviewAgents } from "../src/acp/dispatcher.js";
 import { withCurrentMemorySyntax } from "./helpers/memory.js";
 import { reviewConfiguration } from "./helpers/review.js";
@@ -539,7 +539,7 @@ test("ACP Client separates startup, idle, and maximum runtime timeouts", async (
   }), /agent_max_runtime_timeout: total runtime exceeded 100ms/);
 });
 
-async function runModelSelectionSession(behavior: string, options: { model?: string; startupTimeoutMs?: number } = {}) {
+async function runModelSelectionSession(behavior: string, options: { model?: string; startupTimeoutMs?: number; cancelAfterRequest?: boolean } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "memsphere-session-model-"));
   const log = join(directory, "model.log");
   const selected: string[] = [];
@@ -549,8 +549,14 @@ async function runModelSelectionSession(behavior: string, options: { model?: str
     modelSelection: "session_config_option" as const,
     ...(options.model ? { model: options.model } : {})
   };
+  const cancellation = new AbortController();
+  // Cancel the Attempt from outside once the model request has reached the Provider.
+  const watcher = options.cancelAfterRequest ? setInterval(() => {
+    void readFile(log, "utf8").then(text => { if (text.includes("set model=")) cancellation.abort(new Error("attempt cancelled")); }, () => undefined);
+  }, 25) : undefined;
   try {
     const outcome = await runAgentReviewAcpSession({
+      signal: cancellation.signal,
       launch,
       prompt: "Review",
       reminder: "Submit",
@@ -562,6 +568,7 @@ async function runModelSelectionSession(behavior: string, options: { model?: str
     const events = (await readFile(log, "utf8").catch(() => "")).trim().split("\n").filter(Boolean);
     return { ...outcome, events, selected };
   } finally {
+    if (watcher) clearInterval(watcher);
     await rm(directory, { recursive: true, force: true });
   }
 }
@@ -605,10 +612,22 @@ test("ACP Client bounds a pending model selection by the startup timeout and nev
   const result = await runModelSelectionSession("hang", { model: "deepseek-v4-pro", startupTimeoutMs: 4_000 });
   assert("error" in result);
   assert.match(result.error.message, /^agent_startup_timeout: startup exceeded 4000ms/);
-  // The hanging Provider outlives the termination grace period and answers the
-  // cancellation with the requested model; that late answer must not let the
-  // client continue to the prompt.
-  assert.deepEqual(result.events, ["set model=[\"volc-coding\",\"deepseek-v4-pro\"]", "cancelled"]);
+  // The hanging Provider answers the cancellation with the requested model;
+  // that late answer must not let the client continue to the prompt. Where the
+  // Provider survives SIGTERM's grace period (POSIX) the late answer is certain
+  // to be sent; Windows ends the process tree at once, so only no-prompt holds.
+  assert.equal(result.events[0], "set model=[\"volc-coding\",\"deepseek-v4-pro\"]");
+  if (process.platform !== "win32") assert.deepEqual(result.events.slice(1), ["cancelled"]);
+  assert.equal(result.events.includes("prompt"), false);
+  assert.deepEqual(result.selected, []);
+});
+
+test("ACP Client stops a model selection cancelled with the Attempt and never prompts", async () => {
+  const result = await runModelSelectionSession("hang", { model: "deepseek-v4-pro", startupTimeoutMs: 30_000, cancelAfterRequest: true });
+  assert("error" in result);
+  assert.doesNotMatch(result.error.message, /agent_startup_timeout|agent_provider_model_invalid/);
+  assert.equal(result.events[0], "set model=[\"volc-coding\",\"deepseek-v4-pro\"]");
+  assert.equal(result.events.includes("prompt"), false);
   assert.deepEqual(result.selected, []);
 });
 
@@ -672,12 +691,28 @@ test("Agent Review try-run shows the DeepSeek Harness launch with the review sto
     // Dispatch uses the same resolver; the roots are the review storage only,
     // never the Project root with its config, Memory and archives.
     const roots = JSON.parse(launch.env.MEMSPHERE_DSH_WRITABLE_ROOTS) as string[];
-    assert.deepEqual(roots, await resolveReviewWritableRoots(config));
+    assert.deepEqual(roots, await resolveReviewStorageDirectories(config));
     const projectRoot = await realpath(config.scopeRoot);
     // This fixture keeps no local context_control Store, so only the runs root
     // and the Project lock directory remain.
     assert.deepEqual(roots, [await realpath(runsRoot), join(projectRoot, ".runtime")]);
     assert.equal(currentArtifactReview(await readRun(runsRoot, runId))?.rounds[0].assignments[0].status, "queued");
+  });
+});
+
+test("Agent Review try-run of an existing Provider does not resolve or touch review storage", async () => {
+  await withAgentReviewFixture("approve", async ({ configPath, runsRoot, runId }) => {
+    const config = await readConfig(configPath);
+    // Any review-storage resolution would fail on this Project root.
+    const debugConfig = { ...config, scopeRoot: join(dirname(configPath), "missing-project"), debug: { agentReview: true, root: join(dirname(configPath), "debug") } };
+    const run = await readRun(runsRoot, runId);
+    const actor = run.controlPlane?.actors["reviewer-agent"];
+    assert(actor?.kind === "agent" && actor.agent.providerType !== "deepseek");
+    const [generated] = await tryRunArtifactReviewAgents({ config: debugConfig, run });
+    assert(generated);
+    const launch = JSON.parse(await readFile(generated.launchPath, "utf8")) as Record<string, any>;
+    assert.equal(launch.env.MEMSPHERE_DSH_WRITABLE_ROOTS, undefined);
+    assert.equal(launch.modelSelection, undefined);
   });
 });
 

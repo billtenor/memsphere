@@ -15,7 +15,8 @@ import {
 } from "../context_control/review-repository.js";
 import { runAgentReviewAcpSession } from "./client.js";
 import { AgentActivityRecorder } from "./activity.js";
-import { createAgentReviewCliRuntime, resolveReviewWritableRoots } from "./cli-runtime.js";
+import { createAgentReviewCliRuntime } from "./cli-runtime.js";
+import { resolveReviewStorageDirectories } from "../project/review-storage-paths.js";
 import { buildArtifactReviewerPrompt, buildArtifactReviewerReminder } from "./prompt.js";
 import { getAgentReviewProvider, type AgentReviewProvider } from "./provider.js";
 import { AcpProviderConfigurationError } from "./validation.js";
@@ -155,7 +156,7 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
     const launch = provider.buildLaunch({
       actor,
       workspaceRoot,
-      reviewWritableRoots: await resolveReviewWritableRoots(config),
+      reviewWritableRoots: provider.sandboxesReviewStorage ? await resolveReviewStorageDirectories(config) : [],
       sessionEnv: {
         TMPDIR: workspaceRoot,
         TMP: workspaceRoot,

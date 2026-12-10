@@ -154,11 +154,10 @@ test("DeepSeek Provider launches the ACP profile with user patches before the ma
   assert.equal(launch.cwd, resolve("/workspace/attempt"));
 });
 
-test("DeepSeek Provider forwards DEEPSEEK_API_KEY from the Memsphere process but no other secret", () => {
-  const previous = { key: process.env.DEEPSEEK_API_KEY, other: process.env.ARK_API_KEY, mode: process.env.DSH_PERMISSION_MODE };
-  process.env.DEEPSEEK_API_KEY = "sk-process";
-  process.env.ARK_API_KEY = "ark-process";
-  process.env.DSH_PERMISSION_MODE = "danger-full-access";
+test("DeepSeek Provider forwards its own process settings, no other secret, and leaves other Providers unchanged", () => {
+  const names = ["DEEPSEEK_API_KEY", "DSH_HOME", "ARK_API_KEY", "DSH_PERMISSION_MODE"] as const;
+  const previous = Object.fromEntries(names.map(name => [name, process.env[name]]));
+  Object.assign(process.env, { DEEPSEEK_API_KEY: "sk-process", DSH_HOME: "/home/user/.dsh", ARK_API_KEY: "ark-process", DSH_PERMISSION_MODE: "danger-full-access" });
   try {
     const launch = getAgentReviewProvider("deepseek").buildLaunch({
       actor: agentIdentity("deepseek", []),
@@ -167,12 +166,20 @@ test("DeepSeek Provider forwards DEEPSEEK_API_KEY from the Memsphere process but
       sessionEnv: {}
     });
     assert.equal(launch.env.DEEPSEEK_API_KEY, "sk-process");
+    assert.equal(launch.env.DSH_HOME, "/home/user/.dsh");
     assert.equal(launch.env.ARK_API_KEY, undefined);
     assert.equal(launch.env.DSH_PERMISSION_MODE, undefined);
+    assert.equal(getAgentReviewProvider("deepseek").sandboxesReviewStorage, true);
+    for (const type of ["traex", "qwen", "kimi", "codex"] as const) {
+      const other = getAgentReviewProvider(type).buildLaunch({ actor: agentIdentity(type, []), workspaceRoot: "/workspace", reviewWritableRoots: [], sessionEnv: {} });
+      assert.equal(other.env.DSH_HOME, undefined, type);
+      assert.equal(other.env.MEMSPHERE_DSH_WRITABLE_ROOTS, undefined, type);
+      assert.equal(getAgentReviewProvider(type).sandboxesReviewStorage, undefined, type);
+    }
   } finally {
-    for (const [name, value] of [["DEEPSEEK_API_KEY", previous.key], ["ARK_API_KEY", previous.other], ["DSH_PERMISSION_MODE", previous.mode]] as const) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
+    for (const name of names) {
+      if (previous[name] === undefined) delete process.env[name];
+      else process.env[name] = previous[name];
     }
   }
 });

@@ -4,7 +4,8 @@ import { artifactReviewAssignmentId, type ArtifactReview, type ArtifactReviewRou
 import type { MemsphereConfig } from "../config.js";
 import { resolveWorkspaceIdentity } from "../project/workspace.js";
 import type { ArtifactReviewAgentContext, RunState } from "../context_control/review-repository.js";
-import { agentReviewCliSource, currentCliRuntimeDescriptor, resolveReviewWritableRoots } from "./cli-runtime.js";
+import { agentReviewCliSource, currentCliRuntimeDescriptor } from "./cli-runtime.js";
+import { resolveReviewStorageDirectories } from "../project/review-storage-paths.js";
 import { buildArtifactReviewerPrompt } from "./prompt.js";
 import { getAgentReviewProvider } from "./provider.js";
 import { resolvePromptLocale } from "../prompts/index.js";
@@ -62,7 +63,8 @@ export async function writeAgentReviewDebugArtifacts(input: {
     };
     const provider = getAgentReviewProvider(actor.agent.providerType);
     const launch = provider.buildLaunch({
-      actor, workspaceRoot, sessionEnv, reviewWritableRoots: await resolveReviewWritableRoots(input.config)
+      actor, workspaceRoot, sessionEnv,
+      reviewWritableRoots: provider.sandboxesReviewStorage ? await resolveReviewStorageDirectories(input.config) : []
     });
     const context: ArtifactReviewAgentContext = {
       run: input.run,
