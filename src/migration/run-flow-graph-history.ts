@@ -296,9 +296,10 @@ async function rebuild(source: LegacyRunSource, selected: SelectedProcedure, run
   const leftover = reviews.findIndex((_, i) => !usedReviews.has(i));
   if (leftover >= 0) throw invalid(at("artifactReviews", leftover), `The Review of ${reviews[leftover].stepId} belongs to no recorded step execution`);
 
-  // Final outputs: the set of flow `final` Artifacts, as differences from what graph derives.
+  // Final outputs: exactly the set of flow `final` Artifacts, as differences from what graph derives. A Run without
+  // any `final` Artifact had no final outputs in flow, so graph's derived ones are removed too.
   let overrides: Run["outputOverrides"];
-  if (finals.length) {
+  {
     const all = [...completions.flatMap(c => [c.artifact, ...(c.history?.submissions ?? [])]), ...(unfinished && unfinished.state !== "running" ? [unfinished.artifact, ...unfinished.history.submissions] : [])];
     const diff = outputOverrides(automaticOutputs(all, completions.map(c => c.artifact.id)), finals);
     if (diff.addedArtifactIds.length || diff.removedArtifactIds.length) overrides = diff;

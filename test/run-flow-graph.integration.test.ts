@@ -360,6 +360,7 @@ test("a Run that froze its Memory is converted from that snapshot even after the
   assert.deepEqual((await migrate(p, { mode: "write" })).runs.map(r => r.status), ["converted"]);
   const s = await snapshot(p, run.id);
   assert.deepEqual(executed(s), [["step_1", "a draft"], ["step_2", "the result"]]);
+  assert.deepEqual(s.outputArtifactIds, [], "no step was final in flow, so the converted Run has no final outputs either");
   assert.match(s.run.memorySnapshot!.memories["procedures/simple"].payload.content, /mode: graph[\s\S]*actor: human/, "the graph form of the frozen flow Procedure is frozen with the Run");
 });
 

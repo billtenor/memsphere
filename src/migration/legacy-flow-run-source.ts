@@ -211,7 +211,7 @@ export function fingerprintFiles(files: ReadonlyMap<string, Uint8Array>): string
   return "sha256:" + createHash("sha256").update(JSON.stringify(entries)).digest("hex");
 }
 
-/** Read the physical files that a move takes into the backup, keyed by their path relative to the Run directory. */
+/** Read every physical file of the legacy Run (the fingerprint covers them all), keyed by its path relative to the Run directory. */
 export async function readLegacyFiles(entry: Pick<LegacyRunEntry, "id" | "mainPath" | "directory" | "layout">): Promise<Map<string, Uint8Array>> {
   const files = new Map<string, Uint8Array>();
   const main = `${entry.id}.json`;
