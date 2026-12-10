@@ -151,7 +151,11 @@ registerAgentReviewProvider({
     return commonLaunch("claude", input, configuredArgs("claude", input), {
       ...env,
       CLAUDE_AGENT_ACP_PROTOCOL: "v1",
-      DISABLE_AUTOUPDATER: "1"
+      DISABLE_AUTOUPDATER: "1",
+      // A Reviewer's ACP turn ends as soon as Claude stops responding; work
+      // parked in a background task would outlive the turn and the review
+      // would end unsubmitted.
+      CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
     });
   }
 });

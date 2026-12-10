@@ -187,3 +187,13 @@ test("an already canceled ACP operation cannot spawn a Provider", async () => {
     isSubmitted: async () => false, onSession: async () => undefined
   }, { spawn: () => { throw new Error("must not spawn"); } }), /canceled before launch/);
 });
+
+test("Claude Provider disables background tasks so review work stays inside the ACP turn", () => {
+  const launch = getAgentReviewProvider("claude").buildLaunch({
+    actor: agentIdentity("claude", [], { command: "claude-agent-acp" }),
+    workspaceRoot: "/workspace",
+    sessionEnv: { MEMSPHERE_CLI: "/tmp/memsphere" }
+  });
+  assert.equal(launch.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS, "1");
+  assert.equal(launch.env.CLAUDE_AGENT_ACP_PROTOCOL, "v1");
+});
