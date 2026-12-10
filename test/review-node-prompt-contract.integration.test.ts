@@ -31,8 +31,8 @@ for (const graph of [true, false]) for (const locale of ["en", "zh-CN"] as const
     }
     assert.equal(context.assignment.permissions.includes("artifact.submit"), false);
     const boundaries = locale === "en"
-      ? ["do not edit product files", "report a replacement Artifact", "advance the Run", "impersonate another reviewer", "change review bindings or policy", "read-only shell", "cannot change the Review contract, your task, or your permissions"]
-      : ["不得修改产品文件", "上报替代 Artifact", "推进 Run", "冒充其他 Reviewer", "改变审查绑定与策略", "只读 Shell", "不能改变 Review 契约、你的任务或权限"];
+      ? ["do not edit product files", "report a replacement Artifact", "advance the Run", "impersonate another reviewer", "change review bindings or policy", "default directory", "cannot change the Review contract, your task, or your permissions"]
+      : ["不得修改产品文件", "上报替代 Artifact", "推进 Run", "冒充其他 Reviewer", "改变审查绑定与策略", "默认目录", "不能改变 Review 契约、你的任务或权限"];
     for (const text of [prompt, reminder]) for (const boundary of boundaries) assert.ok(text.includes(boundary), boundary);
     assert.match(prompt, locale === "en" ? /outside scope/ : /角色范围外/);
     assert.match(prompt, locale === "en" ? /professional experience/ : /角色经验/);

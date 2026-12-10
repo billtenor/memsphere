@@ -5,7 +5,7 @@ import { Readable, Writable } from "node:stream";
 import type * as acp from "@agentclientprotocol/sdk";
 import type { AgentReviewProviderLaunch } from "./provider.js";
 import { spawnCommand, terminateProcessTree } from "../platform-process.js";
-import { assertClaudeAdapter, authorizeClaudeTool, claudeReviewerSession } from "./claude-reviewer.js";
+import { answerClaudePermission, assertClaudeAdapter, claudeReviewerPermissionMode, claudeReviewerSession } from "./claude-reviewer.js";
 
 export type AgentReviewAcpSession = {
   protocolVersion: number;
@@ -127,16 +127,26 @@ export async function runAgentReviewAcpSession(input: {
     );
     const claude = input.launch.provider === "claude";
     let reviewSessionId: string | undefined;
+    // Mode updates per session: claude-agent-acp reports a downgrade (for example
+    // auto -> acceptEdits on a model without auto) before answering set_mode, and
+    // sends nothing when the switch takes effect as requested.
+    const reportedModes = new Map<string, string>();
     const result = await acp
       .client({ name: "memsphere" })
       .onRequest(acp.methods.client.session.requestPermission, ({ params }) => {
         markActivity();
         return claude
-          ? authorizeClaudeTool(params, input.workspaceRoot, reviewSessionId)
+          ? answerClaudePermission(params, reviewSessionId)
           : approveAgentPermission(params.options);
       })
       .onNotification(acp.methods.client.session.update, async ({ params }) => {
         markActivity();
+        if (params.update.sessionUpdate === "current_mode_update") {
+          reportedModes.set(params.sessionId, params.update.currentModeId);
+          if (claude && params.sessionId === reviewSessionId && params.update.currentModeId !== claudeReviewerPermissionMode) {
+            transport.abort(new Error(`agent_provider_unsupported: Claude Reviewer left ${claudeReviewerPermissionMode} permission mode (now ${params.update.currentModeId})`));
+          }
+        }
         await input.onUpdate?.(params.update);
       })
       .onRequest(acp.methods.client.fs.readTextFile, ({ params }) => {
@@ -159,13 +169,15 @@ export async function runAgentReviewAcpSession(input: {
           : context.buildSession(cwd);
         return builder.withSession(async (session) => {
           if (claude) {
-            if (!session.modes?.availableModes.some(mode => mode.id === "default")) {
-              throw new Error("agent_provider_unsupported: Claude Reviewer default permission mode is unavailable");
-            }
-            if (session.modes.currentModeId !== "default") {
+            const unavailable = `agent_provider_unsupported: Claude Reviewer ${claudeReviewerPermissionMode} permission mode is unavailable; the model may not support it or Claude settings may disable it`;
+            if (!session.modes?.availableModes.some(mode => mode.id === claudeReviewerPermissionMode)) throw new Error(unavailable);
+            if (session.modes.currentModeId !== claudeReviewerPermissionMode) {
+              reportedModes.delete(session.sessionId);
               await context.request(acp.methods.agent.session.setMode, {
-                sessionId: session.sessionId, modeId: "default"
+                sessionId: session.sessionId, modeId: claudeReviewerPermissionMode
               }, { cancellationSignal: startupSignal });
+              const effective = reportedModes.get(session.sessionId) ?? claudeReviewerPermissionMode;
+              if (effective !== claudeReviewerPermissionMode) throw new Error(`${unavailable} (effective mode: ${effective})`);
             }
             reviewSessionId = session.sessionId;
           }

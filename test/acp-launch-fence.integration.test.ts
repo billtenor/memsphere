@@ -81,7 +81,7 @@ process.stdin.on("data", function receive(chunk) {
   assert.equal(captured,true);
 });
 
-test("Claude ACP accepts compatible adapter releases and requires default mode before prompting", { timeout: 30000 }, async t => {
+test("Claude ACP accepts compatible adapter releases and requires effective auto mode before prompting", { timeout: 30000 }, async t => {
   const traceDir = await mkdtemp(join(tmpdir(), "memsphere-claude-acp-trace-"));
   t.after(() => rm(traceDir, { recursive: true, force: true }));
   const fixture = String.raw`
@@ -89,7 +89,7 @@ const assert = require("node:assert/strict");
 const { appendFileSync } = require("node:fs");
 const { createInterface } = require("node:readline");
 const [fixtureMode, version, tracePath] = process.argv.slice(1);
-let permissionMode = "auto";
+let permissionMode = "default";
 createInterface({ input: process.stdin }).on("line", line => {
   const { id, method, params } = JSON.parse(line);
   if (id === undefined) return;
@@ -106,21 +106,29 @@ createInterface({ input: process.stdin }).on("line", line => {
     assert.deepEqual(params.mcpServers, []);
     const options = params._meta.claudeCode.options;
     assert.equal(Object.hasOwn(options, "settingSources"), false);
-    assert.deepEqual(options.tools, ["Bash", "Read"]);
+    assert.equal(options.tools, undefined);
+    assert.equal(options.settings, undefined);
     assert.equal(options.model, "fixture-claude-model");
     assert.equal(options.allowDangerouslySkipPermissions, false);
     result = { sessionId: "fixture", modes: {
       currentModeId: permissionMode,
-      availableModes: fixtureMode === "missing-mode" ? [{ id: "auto", name: "Auto" }]
+      availableModes: fixtureMode === "missing-mode" ? [{ id: "default", name: "Default" }]
         : [{ id: "auto", name: "Auto" }, { id: "default", name: "Default" }]
     } };
   } else if (method === "session/set_mode") {
     assert.equal(params.sessionId, "fixture");
-    assert.equal(params.modeId, "default");
+    assert.equal(params.modeId, "auto");
     if (fixtureMode === "mode-rejected") error = { code: -32603, message: "Mode change rejected" };
-    else { permissionMode = "default"; result = {}; }
+    else if (fixtureMode === "mode-downgraded") {
+      // claude-agent-acp 0.109.1 reports the downgrade before answering set_mode.
+      permissionMode = "acceptEdits";
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: {
+        sessionId: "fixture", update: { sessionUpdate: "current_mode_update", currentModeId: "acceptEdits" }
+      } }) + "\n");
+      result = {};
+    } else { permissionMode = "auto"; result = {}; }
   } else if (method === "session/prompt") {
-    assert.equal(permissionMode, "default");
+    assert.equal(permissionMode, "auto");
     result = { stopReason: "end_turn" };
   }
   process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result, error }) + "\n");
@@ -141,8 +149,9 @@ createInterface({ input: process.stdin }).on("line", line => {
   const failures = [
     { mode: "wrong-protocol", error: /acp_protocol_mismatch/, methods: ["initialize"] },
     { mode: "wrong-adapter", error: /agent_provider_unsupported: Claude Reviewer requires the @agentclientprotocol\/claude-agent-acp adapter/, methods: ["initialize"] },
-    { mode: "missing-mode", error: /default permission mode is unavailable/, methods: ["initialize", "session/new"] },
-    { mode: "mode-rejected", error: /Mode change rejected/, methods: ["initialize", "session/new", "session/set_mode"] }
+    { mode: "missing-mode", error: /auto permission mode is unavailable/, methods: ["initialize", "session/new"] },
+    { mode: "mode-rejected", error: /Mode change rejected/, methods: ["initialize", "session/new", "session/set_mode"] },
+    { mode: "mode-downgraded", error: /auto permission mode is unavailable.*effective mode: acceptEdits/, methods: ["initialize", "session/new", "session/set_mode"] }
   ];
   for (const { mode, error, methods } of failures) {
     await assert.rejects(run(mode, "0.113.0"), error);
