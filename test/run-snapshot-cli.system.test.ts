@@ -141,7 +141,7 @@ test("a snapshot of another Project's Run becomes an ordinary Run of this Projec
   assert.equal(tagged.status, 0, tagged.stderr);
   assert.deepEqual(tagged.json(), { runId, tags: ["business", "reviewed"], changed: true });
   const untagged = consumer(["run", "tag", "remove", "--run", snapshotRun, "--tag", "eval", "--output", "json"]);
-  assert.deepEqual(untagged.json(), { runId: snapshotRun, tags: [], changed: true });
+  assert.deepEqual(untagged.json(), { runId: snapshotRun, tags: ["business"], changed: true }, "the source tag came along with the snapshot");
   assert.equal(consumer(["run", "status", "--tag", "eval", "--output", "json"]).json().total, 0);
   assert.notEqual(source(["run", "tag", "add", "--run", runId, "--tag", " bad", "--output", "json"]).status, 0);
 });
