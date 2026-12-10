@@ -1,4 +1,4 @@
-import { basename } from "node:path";
+import { basename, isAbsolute } from "node:path";
 import type { AcpProviderType } from "./catalog.js";
 
 export class AcpProviderConfigurationError extends Error {
@@ -40,6 +40,8 @@ export function normalizeProviderArgs(type: AcpProviderType, configuredArgs: rea
     case "claude":
       if (configuredArgs.length) throw invalidArgs("Claude Reviewer launch arguments are managed by Memsphere");
       return [];
+    case "deepseek":
+      return normalizeDeepseekArgs(configuredArgs);
   }
 }
 
@@ -103,6 +105,25 @@ function normalizeKimiArgs(configuredArgs: readonly string[]): string[] {
 function normalizeCodexArgs(configuredArgs: readonly string[]): string[] {
   const args = [...configuredArgs];
   rejectManagedArgs(args, ["--version", "-V", "--help", "-h"], "Codex");
+  return args;
+}
+
+// DeepSeek Harness' ACP profile accepts no app options; the only user-facing
+// launcher option is --patch, which layers extra dsh profile configuration.
+// Relative paths are rejected because dispatch and try-run use different cwds.
+function normalizeDeepseekArgs(configuredArgs: readonly string[]): string[] {
+  const args: string[] = [];
+  for (let index = 0; index < configuredArgs.length; index += 1) {
+    const arg = configuredArgs[index]!;
+    let path: string | undefined;
+    if (arg === "--patch") path = configuredArgs[++index];
+    else if (arg.startsWith("--patch=")) path = arg.slice("--patch=".length);
+    else throw invalidArgs(`DeepSeek Harness only accepts '--patch <absolute path>' arguments; '${arg}' is not allowed`);
+    if (!path || !isAbsolute(path)) {
+      throw invalidArgs("DeepSeek Harness '--patch' requires an absolute file path");
+    }
+    args.push("--patch", path);
+  }
   return args;
 }
 

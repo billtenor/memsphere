@@ -76,6 +76,8 @@ const providerEnvironmentSchema = z.record(z.string()).superRefine((environment,
         "CODEX_CONFIG",
         "NO_BROWSER",
         "INITIAL_AGENT_MODE",
+        "DSH_PERMISSION_MODE",
+        "MEMSPHERE_DSH_WRITABLE_ROOTS",
         "NODE_OPTIONS",
         "LD_PRELOAD",
         "LD_LIBRARY_PATH"
@@ -138,7 +140,8 @@ export const acpProviderConfigSchema = z.object({
   qwen: providerInstanceFileSchema("qwen").optional(),
   kimi: providerInstanceFileSchema("kimi").optional(),
   codex: providerInstanceFileSchema("codex").optional(),
-  claude: providerInstanceFileSchema("claude").optional()
+  claude: providerInstanceFileSchema("claude").optional(),
+  deepseek: providerInstanceFileSchema("deepseek").optional()
 }).strict();
 
 const providerInstancesInputSchema = z.object({
@@ -146,7 +149,8 @@ const providerInstancesInputSchema = z.object({
   qwen: providerInstanceInputSchema("qwen").optional(),
   kimi: providerInstanceInputSchema("kimi").optional(),
   codex: providerInstanceInputSchema("codex").optional(),
-  claude: providerInstanceInputSchema("claude").optional()
+  claude: providerInstanceInputSchema("claude").optional(),
+  deepseek: providerInstanceInputSchema("deepseek").optional()
 }).strict();
 
 export function resolveAcpProviders(config: Record<string, unknown> = {}) {

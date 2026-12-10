@@ -15,10 +15,11 @@ import {
 } from "../context_control/review-repository.js";
 import { runAgentReviewAcpSession } from "./client.js";
 import { AgentActivityRecorder } from "./activity.js";
-import { createAgentReviewCliRuntime } from "./cli-runtime.js";
+import { createAgentReviewCliRuntime, resolveReviewWritableRoots } from "./cli-runtime.js";
 import { buildArtifactReviewerPrompt, buildArtifactReviewerReminder } from "./prompt.js";
 import { getAgentReviewProvider, type AgentReviewProvider } from "./provider.js";
 import { AcpProviderConfigurationError } from "./validation.js";
+import { sessionModelInvalidPrefix } from "./session-model.js";
 import { resolvePromptLocale } from "../prompts/index.js";
 import { assertWindowsPrerequisites } from "../windows-prerequisites.js";
 
@@ -154,6 +155,7 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
     const launch = provider.buildLaunch({
       actor,
       workspaceRoot,
+      reviewWritableRoots: await resolveReviewWritableRoots(config.scopeRoot),
       sessionEnv: {
         TMPDIR: workspaceRoot,
         TMP: workspaceRoot,
@@ -196,6 +198,7 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
         activity.recordLifecycle("connected", "ACP session connected");
       },
       onUpdate: (update) => activity.recordSessionUpdate(update),
+      onModelSelected: (choice) => activity.recordLifecycle("model", `Session model set to ${choice.label} (${choice.value})`),
       onPrompt: (kind, text) => activity.recordPrompt(kind, text)
     });
     activity.recordLifecycle(result.stopReason === "submitted" ? "submitted" : "stopped", "Agent review stopped");
@@ -239,6 +242,9 @@ function classifyAgentFailure(error: unknown): ArtifactReviewAgentFailure {
       message,
       category: "provider"
     };
+  }
+  if (message.startsWith(sessionModelInvalidPrefix)) {
+    return { stage: "session", code: "agent_provider_model_invalid", message, category: "provider" };
   }
   if (/listen EPERM|EACCES/i.test(message)) {
     return { stage: "session", code: "agent_environment_failed", message, category: "environment" };

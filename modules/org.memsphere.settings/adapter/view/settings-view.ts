@@ -1747,7 +1747,12 @@ ${modelRegistrationSetupEnabled ? `<button class="btn" data-action="initialize-m
     else if (provider.type === "kimi") args.push("--model", model, "--auto");
     else if (provider.type === "codex") args.unshift(`CODEX_CONFIG={\"model\":\"${model}\"}`, "NO_BROWSER=1", "INITIAL_AGENT_MODE=read-only");
     else if (provider.type === "claude") args.unshift("CLAUDE_AGENT_ACP_PROTOCOL=v1", "DISABLE_AUTOUPDATER=1");
+    else if (provider.type === "deepseek") args.push("--profile", "acp");
     args.push(...(provider.args ?? []));
+    if (provider.type === "deepseek") {
+      args.push("--patch", `<${this.t("settings.provider.managedPatch", "Memsphere 评审沙箱补丁")}>`);
+      return `${args.map(shellArgument).join(" ")} · ${this.t("settings.provider.sessionModel", "模型在 ACP 会话中设置")}`;
+    }
     if (provider.type === "traex") args.push("acp", "serve");
     else if (provider.type === "qwen") args.push("--acp");
     else if (provider.type === "kimi") args.push("acp");

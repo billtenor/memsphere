@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ControlPlaneActor } from "../control-plane/index.js";
 import type { AcpProviderType } from "./catalog.js";
 import { validateAcpProviderConfiguration } from "./validation.js";
@@ -19,6 +20,12 @@ export type AgentReviewProviderLaunch = {
   maxRuntimeMs: number | null;
   promptVersion: string;
   model?: string;
+  /**
+   * How the configured model reaches the Agent. Absent means the launch
+   * arguments or environment already carry it; "session_config_option" means
+   * the ACP client must select it on the new session before the first prompt.
+   */
+  modelSelection?: "session_config_option";
 };
 
 export type AgentReviewProvider = {
@@ -27,6 +34,8 @@ export type AgentReviewProvider = {
     actor: AgentActor;
     workspaceRoot: string;
     sessionEnv: Record<string, string>;
+    /** Physical directories outside the workspace that the Reviewer's Session launcher writes to. */
+    reviewWritableRoots: readonly string[];
   }): AgentReviewProviderLaunch;
 };
 
@@ -156,10 +165,32 @@ registerAgentReviewProvider({
   }
 });
 
+export const deepseekReviewerPatchPath = fileURLToPath(new URL("./deepseek-reviewer.patch.yml", import.meta.url));
+
+registerAgentReviewProvider({
+  id: "deepseek",
+  buildLaunch(input) {
+    const env: NodeJS.ProcessEnv = {};
+    if (!input.actor.agent.env.DEEPSEEK_API_KEY && process.env.DEEPSEEK_API_KEY) {
+      env.DEEPSEEK_API_KEY = process.env.DEEPSEEK_API_KEY;
+    }
+    // User --patch layers come first so the managed sandbox overlay wins.
+    const launch = commonLaunch("deepseek", input, [
+      "--profile", "acp",
+      ...configuredArgs("deepseek", input),
+      "--patch", deepseekReviewerPatchPath
+    ], {
+      ...env,
+      MEMSPHERE_DSH_WRITABLE_ROOTS: JSON.stringify(input.reviewWritableRoots)
+    });
+    return { ...launch, modelSelection: "session_config_option" };
+  }
+});
+
 export function safeProviderEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const exact = new Set([
     "HOME", "PATH", "LANG", "LANGUAGE", "TMPDIR", "TEMP", "TMP", "SHELL",
-    "CODEX_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "SSL_CERT_FILE", "SSL_CERT_DIR",
+    "CODEX_HOME", "DSH_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "SSL_CERT_FILE", "SSL_CERT_DIR",
     "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
     "NODE_EXTRA_CA_CERTS", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA",
     "COMSPEC", "ComSpec", "SystemRoot", "SYSTEMROOT", "PATHEXT"

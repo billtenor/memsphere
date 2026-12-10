@@ -1,4 +1,4 @@
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { spawnCommand } from "../platform-process.js";
@@ -63,6 +63,17 @@ export async function createAgentReviewCliRuntime(descriptor: CliRuntimeDescript
     source,
     cleanup: () => rm(directory, { recursive: true, force: true })
   };
+}
+
+/**
+ * Directories outside the Attempt workspace that the Reviewer's Session
+ * launcher writes formal comments and votes to: the Project state root, which
+ * holds the runs, the local context_control Stores and the Project `.runtime`
+ * locks. Physical paths, because sandboxing Providers reject symlinked
+ * directories. Dispatch and try-run share this so their launch materials agree.
+ */
+export async function resolveReviewWritableRoots(projectRoot: string): Promise<string[]> {
+  return [await realpath(projectRoot)];
 }
 
 export function agentReviewCliSource(descriptor: CliRuntimeDescriptor): "installed" | "development" {

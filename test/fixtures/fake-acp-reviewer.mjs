@@ -32,10 +32,20 @@ const app = acp
     const sessionId = `fake-${randomUUID()}`;
     sessions.add(sessionId);
     if (process.env.EXPLORATION_TEST_LAUNCHES) await appendFile(process.env.EXPLORATION_TEST_LAUNCHES, `${sessionId}\n`);
-    return { sessionId };
+    // FAKE_MODEL_SET advertises DeepSeek Harness-shaped model options and
+    // selects how session/set_config_option answers: ok | reject | ignore | hang.
+    return process.env.FAKE_MODEL_SET ? { sessionId, configOptions: fakeModelOptions(fakeModelValue("flash")) } : { sessionId };
+  })
+  .onRequest(acp.methods.agent.session.setConfigOption, async ({ params, signal }) => {
+    await recordModelEvent(`set ${params.configId}=${params.value}`);
+    const behavior = process.env.FAKE_MODEL_SET;
+    if (behavior === "reject") throw acp.RequestError.invalidParams({ value: params.value }, "unknown model option");
+    if (behavior === "hang") await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+    return { configOptions: fakeModelOptions(behavior === "ignore" ? fakeModelValue("flash") : params.value) };
   })
   .onRequest(acp.methods.agent.session.prompt, async ({ params, client, signal }) => {
     if (!sessions.has(params.sessionId)) throw new Error(`unknown session: ${params.sessionId}`);
+    await recordModelEvent("prompt");
     if (mode === "exit-zero") process.exit(0);
     if (mode === "exit-error") process.exit(7);
     if (mode === "exit-signal") process.kill(process.pid, "SIGTERM");
@@ -246,4 +256,22 @@ async function sendReviewActivity(client, sessionId) {
       }
     });
   }
+}
+
+function fakeModelValue(model) {
+  return JSON.stringify(["volc-coding", `deepseek-v4-${model}`]);
+}
+
+function fakeModelOptions(currentValue) {
+  return [{
+    id: "model", name: "Model", category: "model", type: "select", currentValue,
+    options: [{ group: "volc-coding", name: "Volcengine Ark Coding Plan", options: [
+      { value: fakeModelValue("flash"), name: "deepseek-v4-flash" },
+      { value: fakeModelValue("pro"), name: "deepseek-v4-pro" }
+    ] }]
+  }];
+}
+
+async function recordModelEvent(event) {
+  if (process.env.FAKE_MODEL_LOG) await appendFile(process.env.FAKE_MODEL_LOG, `${event}\n`);
 }

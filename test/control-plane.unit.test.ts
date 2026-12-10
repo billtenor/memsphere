@@ -227,6 +227,34 @@ test("ACP Provider configuration has fixed ids and immutable launch ownership", 
   }), /Unrecognized key.*type/);
 });
 
+test("DeepSeek Provider configuration accepts patch overlays and rejects managed launch settings", () => {
+  const parsed = parseControlPlaneConfig({
+    runner: { permissions: [] },
+    acp_providers: {
+      deepseek: { args: ["--patch", "/home/user/.dsh/review.patch.yml"], env: { DSH_HOME: "/home/user/.dsh" }, startup_timeout_ms: 90_000 }
+    },
+    actors: {}
+  });
+  assert.deepEqual(parsed.acpProviders.deepseek, {
+    type: "deepseek",
+    command: "dsh",
+    args: ["--patch", "/home/user/.dsh/review.patch.yml"],
+    env: { DSH_HOME: "/home/user/.dsh" },
+    startupTimeoutMs: 90_000,
+    idleTimeoutMs: null,
+    maxRuntimeMs: null
+  });
+  for (const deepseek of [
+    { args: ["--profile", "web"] },
+    { args: ["--patch", "relative.yml"] },
+    { env: { DSH_PERMISSION_MODE: "danger-full-access" } },
+    { env: { MEMSPHERE_DSH_WRITABLE_ROOTS: "[\"/\"]" } },
+    { env: { DEEPSEEK_API_KEY: "sk-secret" } }
+  ]) {
+    assert.throws(() => parseControlPlaneConfig({ runner: { permissions: [] }, acp_providers: { deepseek }, actors: {} }), /DeepSeek Harness|reserved or sensitive/, JSON.stringify(deepseek));
+  }
+});
+
 test("control plane snapshots and revisions are deterministic", () => {
   const first = createControlPlaneSnapshot(parseControlPlaneConfig(rawConfig));
   const second = createControlPlaneSnapshot(parseControlPlaneConfig({

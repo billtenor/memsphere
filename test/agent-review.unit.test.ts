@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { getAgentReviewProvider } from "../src/acp/provider.js";
+import { deepseekReviewerPatchPath, getAgentReviewProvider } from "../src/acp/provider.js";
+import { assertSessionModelApplied, resolveSessionModelOption } from "../src/acp/session-model.js";
 import { approveAgentPermission, runAgentReviewAcpSession } from "../src/acp/client.js";
 import type { ControlPlaneActor } from "../src/control-plane/index.js";
 
@@ -130,6 +131,102 @@ test("Claude Provider forwards the configured profile directory or inherits it f
 });
 
 
+test("DeepSeek Provider launches the ACP profile with user patches before the managed sandbox patch", () => {
+  const launch = getAgentReviewProvider("deepseek").buildLaunch({
+    actor: agentIdentity("deepseek", ["--patch", "/home/user/routes.yml", "--patch=/home/user/extra.yml"], { model: "deepseek-v4-pro" }),
+    workspaceRoot: "/workspace/attempt",
+    reviewWritableRoots: ["/data/memsphere/projects/p/runs"],
+    sessionEnv: {}
+  });
+  assert.equal(launch.command, "dsh");
+  assert.deepEqual(launch.args, [
+    "--profile", "acp",
+    "--patch", "/home/user/routes.yml",
+    "--patch", "/home/user/extra.yml",
+    "--patch", deepseekReviewerPatchPath
+  ]);
+  assert.match(deepseekReviewerPatchPath, /deepseek-reviewer\.patch\.yml$/);
+  assert.deepEqual(JSON.parse(launch.env.MEMSPHERE_DSH_WRITABLE_ROOTS ?? "null"), ["/data/memsphere/projects/p/runs"]);
+  assert.equal(launch.model, "deepseek-v4-pro");
+  assert.equal(launch.modelSelection, "session_config_option");
+  assert.equal(launch.cwd, "/workspace/attempt");
+});
+
+test("DeepSeek Provider forwards DEEPSEEK_API_KEY from the Memsphere process but no other secret", () => {
+  const previous = { key: process.env.DEEPSEEK_API_KEY, other: process.env.ARK_API_KEY, mode: process.env.DSH_PERMISSION_MODE };
+  process.env.DEEPSEEK_API_KEY = "sk-process";
+  process.env.ARK_API_KEY = "ark-process";
+  process.env.DSH_PERMISSION_MODE = "danger-full-access";
+  try {
+    const launch = getAgentReviewProvider("deepseek").buildLaunch({
+      actor: agentIdentity("deepseek", []),
+      workspaceRoot: "/workspace",
+      reviewWritableRoots: [],
+      sessionEnv: {}
+    });
+    assert.equal(launch.env.DEEPSEEK_API_KEY, "sk-process");
+    assert.equal(launch.env.ARK_API_KEY, undefined);
+    assert.equal(launch.env.DSH_PERMISSION_MODE, undefined);
+  } finally {
+    for (const [name, value] of [["DEEPSEEK_API_KEY", previous.key], ["ARK_API_KEY", previous.other], ["DSH_PERMISSION_MODE", previous.mode]] as const) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
+
+test("DeepSeek Provider accepts only absolute --patch arguments", () => {
+  const launch = (args: string[]) => getAgentReviewProvider("deepseek").buildLaunch({
+    actor: agentIdentity("deepseek", args),
+    workspaceRoot: "/workspace",
+    reviewWritableRoots: [],
+    sessionEnv: {}
+  });
+  for (const args of [["--model", "x"], ["--profile", "web"], ["web"], ["--dump-config"], ["--patch"], ["--patch", "relative.yml"], ["--patch="]]) {
+    assert.throws(() => launch(args), /DeepSeek Harness/, args.join(" "));
+  }
+});
+
+const modelOptions = [
+  {
+    id: "model", name: "Model", category: "model", type: "select" as const,
+    currentValue: "[\"volc-coding\",\"deepseek-v4-flash\"]",
+    options: [
+      { group: "volc-coding", name: "Volcengine Ark Coding Plan", options: [
+        { value: "[\"volc-coding\",\"deepseek-v4-flash\"]", name: "deepseek-v4-flash" },
+        { value: "[\"volc-coding\",\"deepseek-v4-pro\"]", name: "deepseek-v4-pro" }
+      ] },
+      { group: "deepseek-official", name: "DeepSeek", options: [
+        { value: "[\"deepseek-official\",\"deepseek-v4-flash\"]", name: "deepseek-v4-flash" }
+      ] }
+    ]
+  },
+  { id: "reasoning_effort", name: "Reasoning effort", category: "thought_level", type: "select" as const, currentValue: "high", options: [{ value: "high", name: "High" }] }
+];
+
+test("Session model resolution matches an option value, a unique model name, or <route>/<model>", () => {
+  const pro = "[\"volc-coding\",\"deepseek-v4-pro\"]";
+  assert.deepEqual(resolveSessionModelOption(modelOptions, "deepseek-v4-pro"), { configId: "model", value: pro, name: "deepseek-v4-pro", label: "volc-coding/deepseek-v4-pro" });
+  assert.equal(resolveSessionModelOption(modelOptions, pro).value, pro);
+  assert.equal(resolveSessionModelOption(modelOptions, "deepseek-official/deepseek-v4-flash").value, "[\"deepseek-official\",\"deepseek-v4-flash\"]");
+  const flat = [{ id: "model", name: "Model", type: "select" as const, currentValue: "a", options: [{ value: "a", name: "model-a" }] }];
+  assert.equal(resolveSessionModelOption(flat, "model-a").value, "a");
+});
+
+test("Session model resolution rejects missing options, unknown models, and names shared by several routes", () => {
+  assert.throws(() => resolveSessionModelOption([modelOptions[1]!], "deepseek-v4-pro"), /^Error: agent_provider_model_invalid: the Provider did not expose a model option/);
+  assert.throws(() => resolveSessionModelOption(undefined, "deepseek-v4-pro"), /agent_provider_model_invalid/);
+  assert.throws(() => resolveSessionModelOption(modelOptions, "deepseek-v9"), /not offered by the Provider\. Available: volc-coding\/deepseek-v4-flash, volc-coding\/deepseek-v4-pro, deepseek-official\/deepseek-v4-flash/);
+  assert.throws(() => resolveSessionModelOption(modelOptions, "deepseek-v4-flash"), /offered by several routes; use <route>\/<model>/);
+});
+
+test("Session model confirmation requires the response to report the chosen model as current", () => {
+  const choice = resolveSessionModelOption(modelOptions, "deepseek-v4-pro");
+  assertSessionModelApplied([{ ...modelOptions[0]!, currentValue: choice.value }], choice);
+  assert.throws(() => assertSessionModelApplied(modelOptions, choice), /kept model .* instead of volc-coding\/deepseek-v4-pro/);
+  assert.throws(() => assertSessionModelApplied([modelOptions[1]!], choice), /did not include model option "model"/);
+});
+
 test("ACP Client approves Provider tool requests for the Agent-managed sandbox", () => {
   const response = approveAgentPermission([
     { optionId: "reject-always", name: "Reject always", kind: "reject_always" },
@@ -153,7 +250,7 @@ test("ACP Client approves Provider tool requests for the Agent-managed sandbox",
 
 
 function agentIdentity(
-  providerType: "traex" | "qwen" | "kimi" | "codex" | "claude",
+  providerType: "traex" | "qwen" | "kimi" | "codex" | "claude" | "deepseek",
   args: string[],
   overrides: Partial<Extract<ControlPlaneActor, { kind: "agent" }>["agent"]> = {}
 ): Extract<ControlPlaneActor, { kind: "agent" }> {
@@ -164,7 +261,7 @@ function agentIdentity(
     agent: {
       provider: providerType,
       providerType,
-      command: providerType === "codex" ? "codex-acp" : providerType,
+      command: providerType === "codex" ? "codex-acp" : providerType === "deepseek" ? "dsh" : providerType,
       args,
       env: {},
       startupTimeoutMs: 60_000,
