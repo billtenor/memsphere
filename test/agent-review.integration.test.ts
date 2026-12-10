@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import crossSpawn from "cross-spawn";
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { artifactReviewAssignmentId } from "../src/artifact-review.js";
 import { readConfig } from "../src/config.js";
 import { abandonRun, appendArtifactReviewAgentComment, claimArtifactReviewAgentAssignment, currentArtifactReview, failArtifactReviewAgentAssignment, markArtifactReviewAgentCliReady, readRun, reportRun, retryArtifactReviewAgentAssignment, startRun, submitArtifactReviewAssignment, submitArtifactReviewAgentAssignment, updateArtifactReviewDraft, updateRunSlotBinding } from "../src/run/store.js";
 import { tryRunArtifactReviewAgents } from "../src/acp/debug.js";
+import { resolveReviewWritableRoots } from "../src/acp/cli-runtime.js";
 import { dispatchArtifactReviewAgents } from "../src/acp/dispatcher.js";
 import { withCurrentMemorySyntax } from "./helpers/memory.js";
 import { reviewConfiguration } from "./helpers/review.js";
@@ -592,6 +593,14 @@ test("ACP Client fails model selection without prompting when the model cannot b
   }
 });
 
+test("ACP Client keeps a non-rejection model request failure out of the model-invalid class", async () => {
+  const result = await runModelSelectionSession("internal", { model: "deepseek-v4-pro" });
+  assert("error" in result);
+  assert.doesNotMatch(result.error.message, /agent_provider_model_invalid/);
+  assert.deepEqual(result.events, ["set model=[\"volc-coding\",\"deepseek-v4-pro\"]"]);
+  assert.deepEqual(result.selected, []);
+});
+
 test("ACP Client bounds a pending model selection by the startup timeout and never prompts", async () => {
   const result = await runModelSelectionSession("hang", { model: "deepseek-v4-pro", startupTimeoutMs: 4_000 });
   assert("error" in result);
@@ -599,7 +608,8 @@ test("ACP Client bounds a pending model selection by the startup timeout and nev
   // The hanging Provider outlives the termination grace period and answers the
   // cancellation with the requested model; that late answer must not let the
   // client continue to the prompt.
-  assert.equal(result.events.includes("prompt"), false);
+  assert.deepEqual(result.events, ["set model=[\"volc-coding\",\"deepseek-v4-pro\"]", "cancelled"]);
+  assert.deepEqual(result.selected, []);
 });
 
 test("ACP Agent Reviewer records an unavailable session model as a session-stage model failure", async () => {
@@ -644,18 +654,29 @@ test("Agent Review try-run shows the DeepSeek Harness launch with the review sto
     const run = await readRun(runsRoot, runId);
     const actor = run.controlPlane?.actors["reviewer-agent"];
     assert(actor?.kind === "agent");
-    actor.agent = { ...actor.agent, provider: "deepseek", providerType: "deepseek", command: "dsh", args: ["--patch", "/home/user/routes.yml"], env: {}, model: "deepseek-v4-pro" };
-    const [generated] = await tryRunArtifactReviewAgents({ config: debugConfig, run });
+    actor.agent = { ...actor.agent, provider: "deepseek", providerType: "deepseek", command: "dsh", args: ["--patch", resolve("/home/user/routes.yml")], env: {}, model: "deepseek-v4-pro" };
+    const previousKey = process.env.DEEPSEEK_API_KEY;
+    process.env.DEEPSEEK_API_KEY = "sk-try-run-secret";
+    const [generated] = await tryRunArtifactReviewAgents({ config: debugConfig, run })
+      .finally(() => { if (previousKey === undefined) delete process.env.DEEPSEEK_API_KEY; else process.env.DEEPSEEK_API_KEY = previousKey; });
     assert(generated);
     const launch = JSON.parse(await readFile(generated.launchPath, "utf8")) as Record<string, any>;
     assert.equal(launch.processStarted, false);
     assert.equal(launch.provider, "deepseek");
     assert.equal(launch.command, "dsh");
-    assert.deepEqual(launch.args.slice(0, 5), ["--profile", "acp", "--patch", "/home/user/routes.yml", "--patch"]);
+    assert.deepEqual(launch.args.slice(0, 5), ["--profile", "acp", "--patch", resolve("/home/user/routes.yml"), "--patch"]);
     assert.match(launch.args[5], /deepseek-reviewer\.patch\.yml$/);
     assert.equal(launch.model, "deepseek-v4-pro");
     assert.equal(launch.modelSelection, "session_config_option");
-    assert.deepEqual(JSON.parse(launch.env.MEMSPHERE_DSH_WRITABLE_ROOTS), [await realpath(config.scopeRoot)]);
+    assert.equal(launch.env.DEEPSEEK_API_KEY, "<redacted>");
+    // Dispatch uses the same resolver; the roots are the review storage only,
+    // never the Project root with its config, Memory and archives.
+    const roots = JSON.parse(launch.env.MEMSPHERE_DSH_WRITABLE_ROOTS) as string[];
+    assert.deepEqual(roots, await resolveReviewWritableRoots(config));
+    const projectRoot = await realpath(config.scopeRoot);
+    // This fixture keeps no local context_control Store, so only the runs root
+    // and the Project lock directory remain.
+    assert.deepEqual(roots, [await realpath(runsRoot), join(projectRoot, ".runtime")]);
     assert.equal(currentArtifactReview(await readRun(runsRoot, runId))?.rounds[0].assignments[0].status, "queued");
   });
 });

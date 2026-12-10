@@ -181,8 +181,10 @@ export async function runAgentReviewAcpSession(input: {
                 sessionId: session.sessionId, configId: choice.configId, value: choice.value
               }, { cancellationSignal: startupSignal });
             } catch (error) {
-              if (startupSignal.aborted) throw error;
-              throw modelInvalid(`the Provider rejected model ${choice.label}: ${error instanceof Error ? error.message : String(error)}`);
+              // Only an invalid-params answer is the Provider refusing this
+              // value; other request failures keep their own classification.
+              if (startupSignal.aborted || !(error instanceof acp.RequestError) || error.code !== -32602) throw error;
+              throw modelInvalid(`the Provider rejected model ${choice.label}: ${error.message}`);
             }
             // A cancelled request may still resolve when the Provider answers
             // the cancellation with a result; startup has failed regardless.

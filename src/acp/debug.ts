@@ -62,7 +62,7 @@ export async function writeAgentReviewDebugArtifacts(input: {
     };
     const provider = getAgentReviewProvider(actor.agent.providerType);
     const launch = provider.buildLaunch({
-      actor, workspaceRoot, sessionEnv, reviewWritableRoots: await resolveReviewWritableRoots(input.config.scopeRoot)
+      actor, workspaceRoot, sessionEnv, reviewWritableRoots: await resolveReviewWritableRoots(input.config)
     });
     const context: ArtifactReviewAgentContext = {
       run: input.run,

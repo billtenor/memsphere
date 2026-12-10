@@ -33,18 +33,20 @@ const app = acp
     sessions.add(sessionId);
     if (process.env.EXPLORATION_TEST_LAUNCHES) await appendFile(process.env.EXPLORATION_TEST_LAUNCHES, `${sessionId}\n`);
     // FAKE_MODEL_SET advertises DeepSeek Harness-shaped model options and
-    // selects how session/set_config_option answers: ok | reject | ignore | hang.
+    // selects how session/set_config_option answers: ok | reject | internal | ignore | hang.
     return process.env.FAKE_MODEL_SET ? { sessionId, configOptions: fakeModelOptions(fakeModelValue("flash")) } : { sessionId };
   })
   .onRequest(acp.methods.agent.session.setConfigOption, async ({ params, signal }) => {
     await recordModelEvent(`set ${params.configId}=${params.value}`);
     const behavior = process.env.FAKE_MODEL_SET;
     if (behavior === "reject") throw acp.RequestError.invalidParams({ value: params.value }, "unknown model option");
+    if (behavior === "internal") throw new Error("synthetic config store failure");
     if (behavior === "hang") {
       // Outlive the termination grace period and answer the cancellation with
       // a result, so the client must not treat a late answer as startup success.
       process.on("SIGTERM", () => undefined);
       await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+      await recordModelEvent("cancelled");
     }
     return { configOptions: fakeModelOptions(behavior === "ignore" ? fakeModelValue("flash") : params.value) };
   })

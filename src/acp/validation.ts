@@ -1,4 +1,4 @@
-import { basename, isAbsolute } from "node:path";
+import { basename, posix } from "node:path";
 import type { AcpProviderType } from "./catalog.js";
 
 export class AcpProviderConfigurationError extends Error {
@@ -108,6 +108,17 @@ function normalizeCodexArgs(configuredArgs: readonly string[]): string[] {
   return args;
 }
 
+/**
+ * An absolute path that names the same file from any working directory. On
+ * Windows that requires a drive letter or a UNC share: `\\x` and `C:x` depend
+ * on the current drive or its current directory.
+ */
+export function isFixedAbsolutePath(path: string, platform: NodeJS.Platform = process.platform): boolean {
+  return platform === "win32"
+    ? /^[A-Za-z]:[\\/]/.test(path) || /^[\\/]{2}[^\\/]+[\\/]+[^\\/]+/.test(path)
+    : posix.isAbsolute(path);
+}
+
 // DeepSeek Harness' ACP profile accepts no app options; the only user-facing
 // launcher option is --patch, which layers extra dsh profile configuration.
 // Relative paths are rejected because dispatch and try-run use different cwds.
@@ -119,7 +130,7 @@ function normalizeDeepseekArgs(configuredArgs: readonly string[]): string[] {
     if (arg === "--patch") path = configuredArgs[++index];
     else if (arg.startsWith("--patch=")) path = arg.slice("--patch=".length);
     else throw invalidArgs(`DeepSeek Harness only accepts '--patch <absolute path>' arguments; '${arg}' is not allowed`);
-    if (!path || !isAbsolute(path)) {
+    if (!path || !isFixedAbsolutePath(path)) {
       throw invalidArgs("DeepSeek Harness '--patch' requires an absolute file path");
     }
     args.push("--patch", path);

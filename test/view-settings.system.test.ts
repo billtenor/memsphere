@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import test from "node:test";
 import type { MemsphereConfig } from "../src/config.js";
 import { createViewServer } from "../src/commands/view.js";
@@ -209,7 +209,7 @@ test("Settings detects healthy ACP Providers alongside unavailable entries", asy
     assert.equal((await deepseekRejected.json()).errors[0].path, "acp_providers.deepseek.args");
     assert.equal(await readFile(globalConfigPath, "utf8"), JSON.stringify(home));
 
-    const deepseek = { args: ["--patch", "/home/user/.dsh/review.patch.yml"], env: { DSH_HOME: "/home/user/.dsh" }, startup_timeout_ms: 90000 };
+    const deepseek = { args: ["--patch", resolve("/home/user/.dsh/review.patch.yml")], env: { DSH_HOME: "/home/user/.dsh" }, startup_timeout_ms: 90000 };
     const deepseekSaved = await fetch(`${origin}/api/settings/global`, {
       method: "PUT", headers,
       body: JSON.stringify({ expectedRevision: diskRevision, config: { ...config, acp_providers: { deepseek } } })

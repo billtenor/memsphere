@@ -155,7 +155,7 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
     const launch = provider.buildLaunch({
       actor,
       workspaceRoot,
-      reviewWritableRoots: await resolveReviewWritableRoots(config.scopeRoot),
+      reviewWritableRoots: await resolveReviewWritableRoots(config),
       sessionEnv: {
         TMPDIR: workspaceRoot,
         TMP: workspaceRoot,
