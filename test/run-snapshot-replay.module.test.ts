@@ -486,6 +486,16 @@ test("a free exploration source carries the dependency closure and the cut's Rev
   verifyReplay(reviewed, out);
   assert.ok(out.steps.every(s => s.runId === "run-snapshot-x"));
 
+  // An unfinished Review on a carried upstream Artifact is kept as history and closed as cancelled, so nothing waits on it.
+  const upstream = { ...review("review-up", "running", []), artifactId: x.artifact.id, endedAt: undefined } as unknown as Review;
+  const withUpstream = { ...src, reviews: [...src.reviews, upstream] };
+  const carriedUp = selectSnapshot(withUpstream, [{ artifactId: y.artifact.id, stage: "reviewed" }], "direct");
+  assert.deepEqual(carriedUp.reviews.map(r => r.id).sort(), ["review-1", "review-up"]);
+  const upOut = await replaySnapshot({ source: withUpstream, plan: carriedUp, runId: "run-snapshot-up", name: "copy", createdAt: "2026-11-30T00:00:00.000Z", extra: {} });
+  const upReview = upOut.reviews.find(r => r.id === "review-up")!;
+  assert.deepEqual([upReview.status, upReview.endedAt], ["cancelled", upstream.createdAt]);
+  assert.equal(upOut.reviews.find(r => r.id === "review-1")!.status, "submitted");
+
   const open = { ...src, reviews: [review("review-2", "running", [])] };
   assert.throws(() => selectSnapshot(open, [{ artifactId: y.artifact.id, stage: "reviewed" }], "full"), code("SNAPSHOT_LOCATOR_INVALID"));
   const outside = { ...src, reviews: [review("review-3", "submitted", [{ kind: "artifact", id: "artifact-elsewhere" }])] };
