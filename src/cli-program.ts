@@ -745,7 +745,8 @@ Which graph Procedure is used:
   procedure_mismatch; Statements and Schemas the Run froze are compared as they were frozen.
 
 Results per Run:
-  ready      (--check) can be exported
+  ready      (--check) the legacy history converts against the Procedure and the target holds no export
+             of it; the target records themselves are checked when --write publishes
   converted  published in the target as targetRunId; "reused": the target already held this export of
              the same legacy Run, unchanged, with the same Procedure, and nothing was written
   blocked    nothing was written; fix the listed problems and rerun

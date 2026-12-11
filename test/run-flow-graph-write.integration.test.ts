@@ -7,7 +7,6 @@ import { withCurrentMemorySyntax } from "./helpers/memory.js";
 import { migratedRunId, migrateRunFlowGraph, migrationClaimId, MigrationCommandError, type MigrationEnv, type MigrationOptions } from "../src/migration/run-flow-graph.js";
 import { convertFlowProcedureToGraph } from "../src/migration/procedure-flow-graph.js";
 import { exportRun } from "../src/context_control/run-export.js";
-import { storedChildRecords } from "../src/context_control/import-publish.js";
 import { textContent } from "../src/context_control/types.js";
 import type { ImportStores } from "../src/context_control/import-publish.js";
 
@@ -29,6 +28,20 @@ const target = (legacyRunId: string) => migratedRunId(SOURCE, legacyRunId);
 const graphRun = (p: Project, legacyRunId: string) => p.graph.service.findRun(target(legacyRunId));
 const conflicts = (result: Awaited<ReturnType<typeof migrate>>) => result.runs.map(r => [r.status, r.issues.map(i => i.code)]);
 const claimOf = async (p: Project, runId: string) => JSON.parse(((await p.graph.stores.external.get({}, `${runId}/${migrationClaimId(runId)}`))!.value as { content: { payload: { content: string } } }).content.payload.content);
+
+/** Every child record under one Run id (a full scan; fine for test Stores). */
+async function storedChildRecords(stores: ImportStores, runId: string) {
+  const found: Array<{ entity: string; id: string }> = [];
+  for (const entity of ["external", "step", "artifact", "review"] as const) {
+    let cursor: string | undefined;
+    do {
+      const page = await stores[entity].list({}, { limit: 1000, cursor });
+      for (const item of page.items) if (item.id.startsWith(`${runId}/`)) found.push({ entity, id: item.id.slice(runId.length + 1) });
+      cursor = page.nextCursor;
+    } while (cursor);
+  }
+  return found;
+}
 
 const FLOW = `!procedure
 name: simple
@@ -165,17 +178,13 @@ test("before publication a changed legacy Run cleans its own earlier attempt; re
   await migrate(p, { mode: "write" }, { hooks: { beforePublish: () => { throw new Error("stop"); } } });
   const stray = { id: "external-stray", runId, source: "someone", capturedAt: "2026-01-01T00:00:00.000Z", content: textContent("{}", "application/json") };
   await p.graph.stores.external.create({}, `${runId}/external-stray`, stray);
-  const outside = await migrate(p, { mode: "write" });
-  assert.deepEqual(outside.runs.map(r => [r.status, r.stage]), [["failed", "publish"]]);
-  assert.match(outside.runs[0].issues[0].detail!, /outside its publication plan/);
-  assert.ok(await p.graph.stores.external.get({}, `${runId}/external-stray`));
-  assert.equal(await graphRun(p, id), undefined);
-
-  await p.graph.stores.external.delete({}, `${runId}/external-stray`);
   await writeFile(join(p.runsRoot, id, "extra.txt"), "changed since the attempt");
   assert.deepEqual(statuses(await migrate(p, { mode: "write" })), [[id, "converted"]]);
   assert.deepEqual((await migrate(p, { mode: "check" })).runs.map(r => [r.status, r.reused]), [["converted", true]]);
-  assert.equal(await p.graph.stores.external.get({}, `${runId}/external-stray`), undefined);
+  // The earlier attempt's records were cleaned from its claim; a record no claim lists is left alone.
+  assert.ok(await p.graph.stores.external.get({}, `${runId}/external-stray`));
+  const claim = await claimOf(p, runId);
+  assert.deepEqual((await storedChildRecords(p.graph.stores, runId)).filter(r => r.id !== "external-stray").length, claim.plan.filter((r: { entity: string }) => r.entity !== "run").length + 1);
 });
 
 test("a StoreSet switch during the migration stops it; the current and later Runs fail and nothing is published", async t => {
@@ -191,8 +200,10 @@ test("a StoreSet switch during the migration stops it; the current and later Run
 test("a StoreSet switched after the target was resolved stops the batch before anything is written", async t => {
   const { p } = await finished(t, 2);
   // The configuration already differs from the one seen before resolving when the target is opened.
-  const result = await migrate(p, { mode: "write" }, { target: { baseline: "a", open: p.target.open, fingerprint: async () => "b" } });
+  const opened: boolean[] = [];
+  const result = await migrate(p, { mode: "write" }, { target: { baseline: "a", open: async (write: boolean) => { opened.push(write); return write ? p.target.open(write) : undefined; }, fingerprint: async () => "b" } });
   assert.deepEqual(result.runs.map(r => [r.status, r.issues[0].code]), [["failed", "write_failed"], ["failed", "store_set_changed"]]);
+  assert.deepEqual(opened, [false], "the target is never opened for writing, so no Store location is created");
   assert.deepEqual(await p.graph.service.listRuns(), []);
   for (const entity of ["external", "step", "artifact", "review"] as const) assert.deepEqual((await p.graph.stores[entity].list({}, { limit: 10 })).items, [], entity);
 });

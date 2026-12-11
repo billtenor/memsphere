@@ -246,6 +246,8 @@ export async function migrateRunFlowGraph(env: MigrationEnv, options: MigrationO
   };
   let stores = wrap(await env.target.open(false));
   const writableStores = async () => {
+    // Checked before opening too: opening for writing may create the target's Store locations.
+    await switched();
     if (!stores) stores = wrap(await env.target.open(true));
     if (!stores) throw new RunFailure("publish", "The target has no graph Run Stores to publish into");
     await switched();

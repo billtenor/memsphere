@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { ValueStore } from "../data/api/value-store.js";
-import { ENTITIES, type Entity } from "./model-assets.js";
+import type { Entity } from "./model-assets.js";
 import type { Artifact, External, Review, Run, Step } from "./types.js";
 
 /**
@@ -8,7 +8,8 @@ import type { Artifact, External, Review, Run, Step } from "./types.js";
  *
  * The contract shared by every importer (run snapshot, flow Run migration):
  * - every child record is written with an idempotent ensure (create, else read back and compare);
- * - right before the publication point the Stores must hold exactly the planned child records of that Run;
+ * - right before the publication point every planned child record must read back exactly as planned (only the
+ *   planned keys are read: Stores cannot list by Run, so a full scan would grow with the whole target);
  * - the Run record is written last and is the publication point: without it no entry point sees the Run;
  * - when a write reports an error its result is read back before deciding what happened.
  *
@@ -64,28 +65,9 @@ export async function ensureRecord(stores: ImportStores, entity: Entity, runId: 
   throw errors.conflict(`Target already holds a different ${entity} ${value.id}`);
 }
 
-/** Every child record currently stored under one Run id, with its content digest. */
-export async function storedChildRecords(stores: ImportStores, runId: string): Promise<PlannedRecord[]> {
-  const found: PlannedRecord[] = [];
-  for (const entity of ENTITIES) {
-    if (entity === "run") continue;
-    let cursor: string | undefined;
-    do {
-      const page = await stores[entity].list({}, { limit: 1000, cursor });
-      for (const item of page.items) {
-        if (!item.id.startsWith(`${runId}/`)) continue;
-        const row = await stores[entity].get({}, item.id);
-        if (row) found.push({ entity, id: item.id.slice(runId.length + 1), digest: recordDigest(row.value) });
-      }
-      cursor = page.nextCursor;
-    } while (cursor);
-  }
-  return found;
-}
-
 /**
  * Publish one imported Run. `extra` lists child records the caller wrote itself under this Run (its claim);
- * together with the records they are the only child records allowed at the publication point.
+ * they are checked at the publication point together with the planned records.
  * Returns "existing" when an identical Run record was already published.
  */
 export async function publishImportedRun(stores: ImportStores, records: ImportedRunRecords, options: {
@@ -93,11 +75,11 @@ export async function publishImportedRun(stores: ImportStores, records: Imported
 }): Promise<"created" | "existing"> {
   const runId = records.run.id;
   for (const { entity, value } of childRecords(records)) await ensureRecord(stores, entity, runId, value, options.errors);
-  const expected = new Map([...recordPlan(records).filter(r => r.entity !== "run"), ...(options.extra ?? [])].map(r => [`${r.entity}:${r.id}`, r.digest]));
-  const stored = await storedChildRecords(stores, runId);
-  const outside = stored.filter(r => expected.get(`${r.entity}:${r.id}`) !== r.digest);
-  if (outside.length || stored.length !== expected.size)
-    throw options.errors.conflict(`Run ${runId} holds records outside its publication plan: ${outside.slice(0, 5).map(r => `${r.entity} ${r.id}`).join(", ") || "missing planned records"}`);
+  for (const planned of [...recordPlan(records).filter(r => r.entity !== "run"), ...(options.extra ?? [])]) {
+    const row = await stores[planned.entity].get({}, recordKey(planned.entity, runId, planned.id));
+    if (!row || recordDigest(row.value) !== planned.digest)
+      throw options.errors.conflict(`Target returned a different ${planned.entity} ${planned.id} than planned for Run ${runId}`);
+  }
   await options.beforePublish?.();
   try { await stores.run.create({}, runId, records.run); return "created"; }
   catch (error) {
