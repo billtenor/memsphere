@@ -166,16 +166,16 @@ async function importHistory(history: RunHistory): Promise<ImportedRunRecords> {
 class RunFailure extends Error {
   constructor(readonly stage: MigrationStage, message: string, readonly graphPublished: boolean | "unknown" = false) { super(message); }
 }
-const publishErrors = (stage: MigrationStage): PublishErrors => ({
-  conflict: message => new RunFailure(stage, message),
-  unknown: (what, cause) => new RunFailure(stage, `Write result unknown while ${what}: ${(cause as Error)?.message ?? String(cause)}`, what === "publishing the Run record" ? "unknown" : false)
-});
+const publishErrors: PublishErrors = {
+  conflict: message => new RunFailure("publish", message),
+  unknown: (operation, cause, effect) => new RunFailure("publish", `Write result unknown while ${operation}: ${(cause as Error)?.message ?? String(cause)}`, effect.runRecord ? "unknown" : false)
+};
 
 export function migrationClaim(sourceProject: string, source: LegacyRunSource, records: ImportedRunRecords): MigrationClaim {
   const plan = recordPlan(records);
   return { kind: MIGRATION_SOURCE_KIND, sourceProject, sourceRunId: source.run.id, sourceFingerprint: source.fingerprint, planDigest: recordDigest(plan), plan };
 }
-function claimExternal(runId: string, claim: MigrationClaim, capturedAt: string): External {
+export function claimExternal(runId: string, claim: MigrationClaim, capturedAt: string): External {
   return { id: migrationClaimId(runId), runId, source: `memsphere migrate run-flow-graph · ${claim.sourceProject} · ${claim.sourceRunId}`, capturedAt,
     content: textContent(JSON.stringify(claim), "application/json") };
 }
@@ -204,7 +204,6 @@ async function targetState(stores: ImportStores | undefined, runId: string) {
 async function publish(stores: ImportStores, claim: MigrationClaim, records: ImportedRunRecords, capturedAt: string, beforePublish: () => Promise<void>): Promise<void> {
   const runId = records.run.id;
   const external = claimExternal(runId, claim, capturedAt);
-  const errors = publishErrors("publish");
   const existing = await targetState(stores, runId);
   if (existing.external && existing.claim?.planDigest !== claim.planDigest) {
     if (!existing.claim || existing.claim.sourceProject !== claim.sourceProject || existing.claim.sourceRunId !== claim.sourceRunId)
@@ -219,8 +218,8 @@ async function publish(stores: ImportStores, claim: MigrationClaim, records: Imp
     }
     await stores.external.delete({}, recordKey("external", runId, external.id));
   }
-  await ensureRecord(stores, "external", runId, external, errors);
-  await publishImportedRun(stores, records, { errors, extra: [{ entity: "external", id: external.id, digest: recordDigest(external) }], beforePublish });
+  await ensureRecord(stores, "external", runId, external, publishErrors);
+  await publishImportedRun(stores, records, { errors: publishErrors, extra: [{ entity: "external", id: external.id, digest: recordDigest(external) }], beforePublish });
 }
 
 // ---------------------------------------------------------------------------

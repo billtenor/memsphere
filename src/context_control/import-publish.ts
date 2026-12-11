@@ -23,8 +23,11 @@ export type PlannedRecord = { entity: Entity; id: string; digest: string };
 export type PublishErrors = {
   /** The target holds something other than the plan under a planned key. */
   conflict: (message: string) => Error;
-  /** A write failed and reading back could not tell whether it happened. */
-  unknown: (stage: string, cause: unknown) => Error;
+  /**
+   * A write failed and reading back could not tell whether it happened. `operation` describes the write;
+   * `runRecord` is true when it was the Run record, i.e. whether the Run may now be published is unknown.
+   */
+  unknown: (operation: string, cause: unknown, effect: { runRecord: boolean }) => Error;
 };
 
 export const recordKey = (entity: Entity, runId: string, id: string) => entity === "run" ? id : `${runId}/${id}`;
@@ -60,7 +63,7 @@ export async function ensureRecord(stores: ImportStores, entity: Entity, runId: 
   if (existing && JSON.stringify(existing.value) === JSON.stringify(value)) return "existing";
   if (!["ALREADY_EXISTS", "EEXIST"].includes(errorCode(failed) ?? "")) {
     if (DEFINITIVE.includes(errorCode(failed) ?? "")) throw failed;
-    throw errors.unknown(`writing ${entity} ${value.id}`, failed);
+    throw errors.unknown(`writing ${entity} ${value.id}`, failed, { runRecord: false });
   }
   throw errors.conflict(`Target already holds a different ${entity} ${value.id}`);
 }
@@ -85,10 +88,10 @@ export async function publishImportedRun(stores: ImportStores, records: Imported
   catch (error) {
     let existing: { value: unknown } | undefined;
     try { existing = await stores.run.get({}, runId); }
-    catch (readError) { throw options.errors.unknown("publishing the Run record", readError); }
+    catch (readError) { throw options.errors.unknown("publishing the Run record", readError, { runRecord: true }); }
     if (existing && JSON.stringify(existing.value) === JSON.stringify(records.run)) return "existing";
     if (existing) throw options.errors.conflict(`Run ${runId} already exists with different content`);
     if (DEFINITIVE.includes(errorCode(error) ?? "")) throw error;
-    throw options.errors.unknown("publishing the Run record", error);
+    throw options.errors.unknown("publishing the Run record", error, { runRecord: true });
   }
 }

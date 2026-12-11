@@ -75,7 +75,7 @@ function unknownOutcome(error: unknown, stage: string) {
 }
 const publishErrors: PublishErrors = {
   conflict: message => failure("SNAPSHOT_REQUEST_CONFLICT", message),
-  unknown: (stage, cause) => unknownOutcome(cause, stage) as Error
+  unknown: (operation, cause) => unknownOutcome(cause, operation) as Error
 };
 
 export type PublishResult = { runId: string; reused: boolean; claim: Claim };

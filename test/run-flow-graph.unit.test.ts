@@ -3,7 +3,8 @@ import test from "node:test";
 import { fingerprintFiles, flowBoolean, normalizeRuleEntries, type LegacyRunSource, type LegacyStep } from "../src/migration/legacy-flow-run-source.js";
 import { adaptFrozenTree, firstDifference } from "../src/migration/run-flow-graph-procedure.js";
 import { convertArtifactContent } from "../src/migration/run-flow-graph-history.js";
-import { exitCode, migratedRunId, summarize, type MigrationResult } from "../src/migration/run-flow-graph.js";
+import { claimExternal, exitCode, migratedRunId, readMigrationClaim, summarize, type MigrationClaim, type MigrationResult } from "../src/migration/run-flow-graph.js";
+import { textContent, type External } from "../src/context_control/types.js";
 import { migrateRunFlowGraphCommand, runFlowGraphReceipt } from "../src/commands/migrate-run-flow-graph.js";
 import { migrateContracts } from "../src/prompts/contracts/migrate.js";
 import { z } from "zod";
@@ -98,14 +99,17 @@ test("the first difference names the path where two values diverge", () => {
 const outcome = (runId: string, status: MigrationResult["runs"][number]["status"], extra: Partial<MigrationResult["runs"][number]> = {}) =>
   ({ runId, status, issues: [], notices: [], ...extra });
 
-test("the summary counts each status of its mode and the exit code is non-zero while anything is blocked or failed", () => {
-  const check: MigrationResult = { mode: "check", runs: [outcome("a", "ready"), outcome("b", "converted", { reused: true }), outcome("c", "ready")] };
-  assert.deepEqual(summarize(check), { ready: 2, converted: 1, blocked: 0, failed: 0 });
-  assert.equal(exitCode(check), 0);
+test("the summary counts each status of its mode; ready is counted only under --check", () => {
+  const check: MigrationResult = { mode: "check", runs: [outcome("a", "ready"), outcome("b", "converted", { reused: true }), outcome("c", "ready"), outcome("d", "failed")] };
+  assert.deepEqual(summarize(check), { ready: 2, converted: 1, blocked: 0, failed: 1 });
   const write: MigrationResult = { mode: "write", runs: [outcome("a", "converted"), outcome("b", "converted", { reused: true }), outcome("c", "blocked")] };
   assert.deepEqual(summarize(write), { converted: 2, blocked: 1, failed: 0 });
-  assert.equal(exitCode(write), 1);
-  assert.equal(exitCode({ mode: "write", runs: [outcome("a", "failed")] }), 1);
+  assert.deepEqual(summarize({ mode: "write", runs: [] }), { converted: 0, blocked: 0, failed: 0 });
+});
+
+test("the exit code is non-zero exactly while some Run is blocked or failed", () => {
+  for (const status of ["ready", "converted"] as const) assert.equal(exitCode({ mode: "check", runs: [outcome("a", status)] }), 0, status);
+  for (const status of ["blocked", "failed"] as const) assert.equal(exitCode({ mode: "write", runs: [outcome("a", "converted"), outcome("b", status)] }), 1, status);
   assert.equal(exitCode({ mode: "write", runs: [] }), 0);
 });
 
@@ -160,6 +164,28 @@ test("follow-up commands retry a failed Run, verify an unknown write with --chec
   // A --check with some Runs ready and others not checked suggests checking again, never writing the whole scope.
   const mixed = runFlowGraphReceipt({ mode: "check", runs: [outcome("a", "ready"), outcome("b", "failed", { stage: "check", issues: [{ code: "check_failed" }], effects: { graphPublished: false } })] }, receiptTarget);
   assert.deepEqual(mixed.nextAction?.args, ["migrate", "run-flow-graph", "--check", ...followUp]);
+});
+
+test("a claim reads back only when it is a complete legacy-flow-run claim; anything else is not a claim of this migration", () => {
+  const claim: MigrationClaim = { kind: "legacy-flow-run", sourceProject: "demo", sourceRunId: "run-1", sourceFingerprint: "sha256:f", planDigest: "sha256:p",
+    plan: [{ entity: "step", id: "step-1", digest: "sha256:s" }] };
+  const external = claimExternal("run-new", claim, "2026-12-01T00:00:00.000Z");
+  assert.deepEqual(readMigrationClaim(external), claim, "a written claim reads back as written");
+  const withContent = (content: string): External => ({ ...external, content: textContent(content, "application/json") });
+  const { plan: _plan, ...withoutPlan } = claim;
+  for (const [label, value] of [
+    ["no External", undefined],
+    ["no content", { ...external, content: undefined } as unknown as External],
+    ["not JSON", withContent("{")],
+    ["JSON null", withContent("null")],
+    ["another kind", withContent(JSON.stringify({ ...claim, kind: "snapshot" }))],
+    ["missing sourceRunId", withContent(JSON.stringify({ ...claim, sourceRunId: undefined }))],
+    ["non-string sourceProject", withContent(JSON.stringify({ ...claim, sourceProject: 1 }))],
+    ["missing fingerprint", withContent(JSON.stringify({ ...claim, sourceFingerprint: undefined }))],
+    ["missing planDigest", withContent(JSON.stringify({ ...claim, planDigest: undefined }))],
+    ["missing plan", withContent(JSON.stringify(withoutPlan))],
+    ["plan not a list", withContent(JSON.stringify({ ...claim, plan: {} }))]
+  ] as const) assert.equal(readMigrationClaim(value), undefined, label);
 });
 
 test("argument rules are checked before the Project is read", async () => {

@@ -137,6 +137,39 @@ flow:
   assert.deepEqual(rounds.map(r => r.createdAt), legacy.artifactReviews![0].rounds.map(r => r.createdAt));
 });
 
+test("a finished Run whose review Worker may still be running is blocked as run_not_finished and nothing is written", async t => {
+  const p = await legacyProject(t);
+  await p.write("procedures", "reviewed", `!procedure
+name: reviewed
+defines: [Reviewed delivery]
+flow:
+  - ${act("brief")}
+  - !action
+    action: Write the report
+    artifact: !artifact
+      name: report
+      review: [approver]
+`);
+  const run = await p.start("reviewed", { review: reviewFor("reviewed", ["flow[2]"], { approver: ["alice"] }) });
+  await p.report(run.id, "the brief");
+  await p.report(run.id, "the report");
+  await p.delegatedVote(run.id, "alice", "approve", "Alice approved in chat");
+  await p.runnerVote(run.id, "approve");
+  // A review Worker recorded its PID on the Assignment's attempt.
+  const { writeFile } = await import("node:fs/promises");
+  const path = join(p.runsRoot, run.id, `${run.id}.json`);
+  const record = JSON.parse(await readFile(path, "utf8"));
+  assert.equal(record.status, "done");
+  record.artifactReviews[0].rounds[0].assignments[0].attempts = [{ workerPid: 4242 }];
+  await writeFile(path, JSON.stringify(record));
+  const probed: number[] = [];
+  const alive = { probe: (pid: number) => { probed.push(pid); } };
+  for (const mode of ["check", "write"] as const)
+    assert.deepEqual((await migrate(p, { mode }, alive)).runs.map(r => [r.status, r.issues.map(i => i.code)]), [["blocked", ["run_not_finished"]]], mode);
+  assert.deepEqual(probed, [4242, 4242]);
+  assert.deepEqual(await p.graph.service.listRuns(), [], "nothing was published");
+});
+
 test("a Run abandoned while awaiting review keeps the submitted votes, the Round has no result and nothing is dispatched", async t => {
   const p = await legacyProject(t);
   await p.write("procedures", "pending", `!procedure

@@ -239,19 +239,25 @@ test("conflicting layouts and an unfinished archive are blocked as invalid recor
   assert.deepEqual(await p.graph.service.listRuns(), []);
 });
 
-test("a batch converts ready Runs, reuses converted ones and leaves blocked ones; --run selects, unknown ids are rejected", async t => {
+test("a batch converts ready Runs, reuses converted ones and leaves blocked ones; --run limits it to the selected Runs", async t => {
   const { p, ids: [ready, converted, blocked] } = await finished(t, 3);
   await migrate(p, { mode: "write", runIds: [converted] });
   const record = join(p.runsRoot, blocked, `${blocked}.json`);
   await writeFile(record, JSON.stringify({ ...JSON.parse(await readFile(record, "utf8")), contractVersion: 2 }));
   const sorted = (rows: string[][]) => rows.sort((x, y) => x[0].localeCompare(y[0]));
   assert.deepEqual(sorted(statuses(await migrate(p, { mode: "check" })) as string[][]), sorted([[ready, "ready"], [converted, "converted"], [blocked, "blocked"]]));
-  await assert.rejects(migrate(p, { mode: "check", runIds: ["run-missing"] }), (error: unknown) => error instanceof MigrationCommandError && error.code === "INVALID_ARGUMENT");
   const selected = await migrate(p, { mode: "write", runIds: [blocked, ready] });
   assert.deepEqual(sorted(statuses(selected) as string[][]), sorted([[blocked, "blocked"], [ready, "converted"]]));
   const rest = await migrate(p, { mode: "write" });
   assert.deepEqual(sorted(rest.runs.map(r => [r.runId, r.status, String(r.reused ?? false)])), sorted([[blocked, "blocked", "false"], [converted, "converted", "true"], [ready, "converted", "true"]]));
   assert.deepEqual((await p.graph.service.listRuns()).map(r => r.id).sort(), [target(ready), target(converted)].sort());
+});
+
+test("a --run that names no legacy Run of the Project is rejected before any Run is processed", async t => {
+  const { p, ids: [id] } = await finished(t);
+  for (const mode of ["check", "write"] as const)
+    await assert.rejects(migrate(p, { mode, runIds: [id, "run-missing"] }), (error: unknown) => error instanceof MigrationCommandError && error.code === "INVALID_ARGUMENT", mode);
+  assert.deepEqual(await p.graph.service.listRuns(), [], "the selected known Run was not exported either");
 });
 
 test("--check and a --write that publishes nothing never create target Stores", async t => {

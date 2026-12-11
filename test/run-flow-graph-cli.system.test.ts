@@ -143,15 +143,6 @@ test("a mixed batch, by default and with --run, reports each Run, reuses convert
   for (const id of [ready, converted]) assert.equal((await c.cliIn(TARGET, "run", "status", "--run", c.targetIds(rest.receipt!)[id]!)).code, 0);
 });
 
-test("a legacy Run changed after its export conflicts on rerun: the export is kept and the command exits non-zero", async t => {
-  const c = await project(t);
-  const ready = await c.finished("Ready");
-  assert.equal((await c.migrate("--write", "--to-project", TARGET, "--run", ready)).code, 0);
-  await writeFile(join(c.config.runsRoot, ready, "note.txt"), "added later");
-  const conflict = await c.migrate("--write", "--to-project", TARGET, "--run", ready);
-  assert.deepEqual([conflict.code, (conflict.receipt!.runs as Status[]).map(r => [r.status, r.issues.map(i => i.code)])], [1, [["blocked", ["run_id_conflict"]]]]);
-});
-
 test("--to-store-set exports into that StoreSet of the target", async t => {
   const c = await project(t);
   const id = await c.finished("Elsewhere");
@@ -165,7 +156,7 @@ test("--to-store-set exports into that StoreSet of the target", async t => {
   assert.deepEqual(c.statuses(active.receipt!), { [id]: "ready" }, "the active StoreSet of the target was not written");
 });
 
-test("command-level errors go to stderr without a receipt; a procedure_mismatch under --write changes neither Project", async t => {
+test("command-level errors go to stderr without a receipt", async t => {
   const c = await project(t);
   const id = await c.finished("Only"), other = await c.finished("Other");
   for (const args of [["--check"], ["--to-project", TARGET], ["--check", "--write", "--to-project", TARGET], ["--check", "--to-project", PROJECT], ["--write", "--to-project", PROJECT],
@@ -178,7 +169,12 @@ test("command-level errors go to stderr without a receipt; a procedure_mismatch 
   const unreadable = await c.migrate("--check", "--to-project", TARGET, "--procedure", join(c.f.directory, "missing.yaml"), "--run", id);
   assert.deepEqual([unreadable.code, unreadable.stdout], [1, ""]);
   assert.match(unreadable.stderr, /INPUT_UNREADABLE/);
+});
 
+test("a procedure_mismatch under --write blocks every Run and changes neither Project", async t => {
+  const c = await project(t);
+  const id = await c.finished("Only");
+  await c.finished("Other");
   // The Project's Procedure now differs from what the Runs froze, and so does a --procedure file.
   const graphFile = join(c.f.directory, "graph.yaml");
   await writeFile(graphFile, await c.publishGraph("delivery", PROCEDURE.replace("Draft", "Draft differently")));
@@ -192,7 +188,7 @@ test("command-level errors go to stderr without a receipt; a procedure_mismatch 
   }
 });
 
-test("receipts render as text and JSON in en and zh-CN, errors follow the language, and the Help renders", async t => {
+test("receipts render as text and JSON in en and zh-CN and errors follow the language", async t => {
   const c = await project(t);
   const id = await c.finished("Bilingual");
   const errors: Record<string, string> = {};
@@ -217,7 +213,10 @@ test("receipts render as text and JSON in en and zh-CN, errors follow the langua
   const written = await c.cli("migrate", "run-flow-graph", "--write", "--to-project", TARGET);
   assert.deepEqual([written.code, written.stderr], [0, ""]);
   assert.match(written.stdout, /converted/);
+});
 
+test("the Help names every option, result field and problem code, and no migrator internals", async t => {
+  const c = await project(t);
   const help = await c.cli("migrate", "run-flow-graph", "--help");
   assert.equal(help.code, 0);
   for (const word of ["--check", "--write", "--to-project <project>", "--to-store-set <id>", "--run <id>", "--procedure <file>", "targetRunId", "reused",

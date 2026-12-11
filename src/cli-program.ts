@@ -750,8 +750,9 @@ Results per Run:
   converted  published in the target as targetRunId; "reused": the target already held this export of
              the same legacy Run, unchanged, with the same Procedure, and nothing was written
   blocked    nothing was written; fix the listed problems and rerun
-  failed     the write stopped; "stage" says where and "graphPublished" whether the Run record was
-             written (true, false, or "unknown"); follow nextAction
+  failed     this Run did not finish; follow nextAction. "stage": check = reading, checking or
+             converting failed and nothing was written (also under --check); publish = writing failed,
+             and "graphPublished" says whether the Run record was written (true, false, or "unknown")
 
 Blocking problems:
   legacy_run_contract   a contract v1/v2 Run; it stays read-only and is not converted
