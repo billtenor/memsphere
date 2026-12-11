@@ -104,7 +104,7 @@ test("a snapshot of another Project's Run becomes an ordinary Run of this Projec
   const tier = consumer([...createArgs.map(arg => arg === "req-1" ? "req-z" : arg), "--tier", "full"]);
   assert.notEqual(tier.status, 0, "--tier no longer exists");
   const badCut = consumer(["run", "snapshot", "create", "--from-project", "source", "--source-run", runId, "--snapshot-at", JSON.stringify([{ artifactId: artifactA }]), "--mode", "full", "--request-id", "req-w", "--output", "json"]);
-  assert.match(badCut.stderr + badCut.stdout, /SNAPSHOT_LOCATOR_INVALID/);
+  assert.match(badCut.stderr + badCut.stdout, /SNAPSHOT_CUT_INVALID/);
 
   // run show displays the snapshot source; the snapshot is listed by its tag; the source keeps its own tags.
   const shown = consumer(["run", "show", "--run", snapshotRun, "--output", "json"]);
@@ -144,4 +144,53 @@ test("a snapshot of another Project's Run becomes an ordinary Run of this Projec
   assert.deepEqual(untagged.json(), { runId: snapshotRun, tags: ["business"], changed: true }, "the source tag came along with the snapshot");
   assert.equal(consumer(["run", "status", "--tag", "eval", "--output", "json"]).json().total, 0);
   assert.notEqual(source(["run", "tag", "add", "--run", runId, "--tag", " bad", "--output", "json"]).status, 0);
+});
+
+test("a snapshot into a Project without review configuration succeeds and keeps the source Run's frozen review setup", async t => {
+  const { root, dirs, cli } = await projects(t);
+  const source = (args: string[]) => cli("source", args), consumer = (args: string[]) => cli("consumer", args);
+  // Only the source Project defines a reviewer and binds the Review Slot.
+  const sourceConfig = join(dirs.source, "config.json");
+  await writeFile(sourceConfig, JSON.stringify({ ...JSON.parse(await readFile(sourceConfig, "utf8")),
+    control_plane: { runner: { permissions: ["artifact.read", "artifact.submit", "decision.decide"] }, actors: { reviewer: { kind: "human", name: "Reviewer", permissions: ["artifact.read", "decision.decide"] } } } }));
+  await writeFile(join(dirs.source, "memory", "procedures", "reviewed.yaml"), withCurrentMemorySyntax(`!procedure
+names: [snapshot-reviewed]
+defines: [A reviewed graph for snapshot CLI checks.]
+mode: graph
+actions:
+  - !action
+    id: A
+    description: Produce A.
+    dependencies:
+      - !dependency
+        from: START
+    actor: agent
+${artifact("A result").replace("      payload:", "      review: [approval]\n      payload:")}
+`));
+  const binding = join(root, "review.json");
+  await writeFile(binding, JSON.stringify({ reviews: { "snapshot-reviewed#actions[A]": { policy: "artifact_acceptance.unanimous" } }, slots: { "snapshot-reviewed::approval": { actors: ["reviewer"] } } }));
+  const started = source(["run", "start", "snapshot-reviewed", "--name", "reviewed run", "--review-config", binding, "--output", "json"]);
+  assert.equal(started.status, 0, started.stderr);
+  const runId = started.json().runId as string;
+  const stepA = source(["run", "show", "--run", runId, "--output", "json"]).json().steps.find((s: { actionId: string }) => s.actionId === "A").id as string;
+  assert.equal(source(["run", "step", "enter", "--run", runId, "--step", stepA]).status, 0);
+  const reported = source(["run", "report", "--run", runId, "--step", stepA, "--artifact", '"a"', "--output", "json"]);
+  assert.equal(reported.status, 0, reported.stderr);
+  const artifactA = reported.json().artifactId as string;
+
+  assert.equal(JSON.parse(await readFile(join(dirs.consumer, "config.json"), "utf8")).control_plane, undefined, "the consumer Project has no review configuration");
+  const created = consumer(["run", "snapshot", "create", "--from-project", "source", "--source-run", runId, "--snapshot-at", JSON.stringify([{ artifactId: artifactA, stage: "submitted" }]),
+    "--mode", "direct", "--request-id", "req-review", "--output", "json"]);
+  assert.equal(created.status, 0, created.stderr);
+  const snapshotRun = created.json().runId as string;
+
+  // The copied step waits for review by the reviewer frozen in the source Run.
+  const out = join(root, "review-export");
+  const exported = consumer(["run", "export", "--run", snapshotRun, "--out", out, "--output", "json"]);
+  assert.equal(exported.status, 0, exported.stderr);
+  const manifest = JSON.parse(await readFile(join(out, "manifest.json"), "utf8"));
+  const copied = manifest.records.steps.find((s: { source?: { actionId: string } }) => s.source?.actionId === "A");
+  const rounds = [...(copied.reviewRounds ?? []), ...(copied.frames ?? []).map((f: { submissionFrame?: { round?: unknown } }) => f.submissionFrame?.round).filter(Boolean)];
+  assert.ok(rounds.some((r: { artifactId: string; reviewConfig: { reviewers: Record<string, unknown> } }) => r.artifactId === artifactA && Object.keys(r.reviewConfig.reviewers).join() === "reviewer"), JSON.stringify(copied));
+  assert.notEqual(consumer(["run", "show", "--run", snapshotRun, "--output", "json"]).json().steps.find((s: { actionId: string }) => s.actionId === "A").status, "done");
 });

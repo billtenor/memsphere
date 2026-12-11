@@ -44,6 +44,14 @@ export type GraphStartInput = {
 export type GraphReport = { text?: string; content?: Body["content"]; contentRef?: ContentRef; revisionSummary?: string; dependencies?: Ref[]; writeOptions?: ModelArtifactWriteOptions };
 
 /** Graph persistence uses the same model Stores as exploration, with its own completion/recovery rules. */
+/** A Review carried into a snapshot is history: a finished vote stays submitted, anything unfinished is closed as cancelled. */
+export function historicalReview(review: Review, runId: string): Review {
+  const { attempts: _attempts, ...rest } = structuredClone(review);
+  const value: Review = { ...rest, status: review.status === "submitted" ? "submitted" : "cancelled", ...(review.status === "submitted" || review.endedAt ? {} : { endedAt: review.createdAt }) };
+  if (value.exploration) value.exploration = { ...value.exploration, runId };
+  return value;
+}
+
 export class GraphRuntime {
   readonly records: Records;
   private parsedProcedure?: { reference: string; content: string; value: GraphProcedureMemory };
@@ -1030,6 +1038,17 @@ export class GraphRuntime {
   // records with fixed identities. Automatic dispatch is off while importing;
   // finishImport hands the imported state over to normal scheduling. They never
   // freeze business targets or call business adapters.
+  //
+  // Call protocol (the snapshot replay is the only caller):
+  //  1. importRun, then importExternal and importTrigger (collect members that
+  //     never created a Step) in any order.
+  //  2. importStep for every carried Step in source creation order, passing the
+  //     Step IDs imported so far and all carried trigger IDs; an arrival naming a
+  //     Step that is not yet imported is refused.
+  //  3. One completing call per Step (importAccepted, importCandidate,
+  //     importCollect or importSuperseded) in source completion order, then
+  //     importArtifact for earlier versions and importRewinds.
+  //  4. finishImport once, with the dependency arrivals the snapshot dropped.
   // ---------------------------------------------------------------------------
 
   /** Create a Run from a frozen snapshot without reading the current Project or dispatching START. */
@@ -1096,13 +1115,6 @@ export class GraphRuntime {
     await this.records.create("external", runId, { ...structuredClone(external), runId });
   }
 
-  private historicalReview(review: Review, runId: string): Review {
-    const { attempts: _attempts, ...rest } = structuredClone(review);
-    const value: Review = { ...rest, status: review.status === "submitted" ? "submitted" : "cancelled", ...(review.status === "submitted" || review.endedAt ? {} : { endedAt: review.createdAt }) };
-    if (value.exploration) value.exploration = { ...value.exploration, runId };
-    return value;
-  }
-
   /** Accept a historical Artifact as this Step's result, with optional read-only Review history and the receipt of its business write. */
   async importAccepted(runId: string, stepId: string, input: { artifact: Artifact; history?: { rounds: ReviewRound[]; reviews: Review[] }; startedAt?: string; endedAt?: string; businessReceipt?: Step["businessReceipt"] }): Promise<void> {
     const run = (await this.run(runId)).value; const row = await this.step(run, stepId); const step = structuredClone(row.value);
@@ -1110,7 +1122,7 @@ export class GraphRuntime {
     if (this.action(run, step).collect) throw failure("INVALID_STATE", "collect Steps are imported with importCollect");
     if (input.businessReceipt && input.businessReceipt.artifactId !== input.artifact.id) throw failure("INVALID_STATE", `The business receipt of Step ${stepId} belongs to another Artifact`);
     await this.records.create("artifact", runId, structuredClone(input.artifact));
-    for (const review of input.history?.reviews ?? []) await this.records.create("review", runId, this.historicalReview(review, runId));
+    for (const review of input.history?.reviews ?? []) await this.records.create("review", runId, historicalReview(review, runId));
     const sequence = await this.reserveCompletion(runId);
     const latest = await this.step(run, stepId); const value = structuredClone(latest.value);
     Object.assign(value, { status: "done", artifact: { mode: "produce", id: input.artifact.id }, completionSequence: sequence,
@@ -1127,7 +1139,7 @@ export class GraphRuntime {
   async importSuperseded(runId: string, stepId: string, input: { step: Step; history: { rounds: ReviewRound[]; reviews: Review[] } }): Promise<void> {
     const run = (await this.run(runId)).value; const row = await this.step(run, stepId);
     if (row.value.status !== "pending" || input.step.id !== stepId) throw failure("INVALID_STATE", `Cannot import a replaced instance into Step ${stepId}`);
-    for (const review of input.history.reviews) await this.records.create("review", runId, this.historicalReview(review, runId));
+    for (const review of input.history.reviews) await this.records.create("review", runId, historicalReview(review, runId));
     const sequence = input.step.status === "done" ? await this.reserveCompletion(runId) : undefined;
     const latest = await this.step(run, stepId); const value = structuredClone(latest.value);
     const { status, artifact, startedAt, endedAt } = structuredClone(input.step);
@@ -1158,7 +1170,7 @@ export class GraphRuntime {
     if (step.status !== "pending" || input.artifact.stepId !== stepId || !action.artifact) throw failure("INVALID_STATE", `Cannot import a candidate into Step ${stepId}`);
     const round = input.next === "review" ? createGraphRound(run, this.procedure(run), action, input.artifact.id) : undefined;
     if (input.next === "review" && !round) return this.importAccepted(runId, stepId, { artifact: input.artifact, history: input.history, startedAt: input.startedAt, endedAt: input.endedAt });
-    for (const review of input.history.reviews) await this.records.create("review", runId, this.historicalReview(review, runId));
+    for (const review of input.history.reviews) await this.records.create("review", runId, historicalReview(review, runId));
     if (input.next === "revise") {
       const last = input.history.rounds.at(-1);
       if (!last || last.artifactId !== input.artifact.id) throw failure("INVALID_STATE", "Rework history must end with the Round on the candidate");

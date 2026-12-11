@@ -8,7 +8,7 @@ import type { Entity } from "./model-assets.js";
 import type { Artifact, Body, External, NewReviewComment, Ref, ReportInput, Review, Run, Snapshot, Step, StepReviewConfiguration } from "./types.js";
 import { failure, runNotFound } from "./errors.js";
 import { effectiveStep } from "./graph-rewind.js";
-import { GraphRuntime, isGraphRun } from "./graph-runtime.js";
+import { GraphRuntime, historicalReview, isGraphRun } from "./graph-runtime.js";
 import { MEMSPHERE_SCHEMA_MODEL } from "../memory/schema-model.js";
 import { assembleSchemaDraft, checkWritingPosition, repeatSchemaItem, reportSchemaItem, skipSchemaItem, startSchemaWriting, writingPosition } from "./schema-writing.js";
 import { decodeGraphContent, validateGraphBody, validateGraphSpec } from "./graph-content.js";
@@ -580,12 +580,7 @@ export class ContextControl {
     for (const external of input.externals) await this.create("external", runId, { ...structuredClone(external), runId });
     for (const step of input.steps) await this.create("step", runId, { ...structuredClone(step), runId });
     for (const artifact of input.artifacts) await this.create("artifact", runId, structuredClone(artifact));
-    for (const review of input.reviews) {
-      const { attempts: _attempts, ...rest } = structuredClone(review);
-      const value: Review = { ...rest, status: review.status === "submitted" ? "submitted" : "cancelled", ...(review.status === "submitted" || review.endedAt ? {} : { endedAt: review.createdAt }) };
-      if (value.exploration) value.exploration = { ...value.exploration, runId };
-      await this.create("review", runId, value);
-    }
+    for (const review of input.reviews) await this.create("review", runId, historicalReview(review, runId));
     await this.create("run", runId, structuredClone(input.run));
   }
   /** Add or remove tags of any Store-backed Run (active, finished or archived) in one CAS update. */

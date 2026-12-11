@@ -281,7 +281,7 @@ View 的模型市场提供精选模型的显式导入；未导入模型不在 Pr
 
 ### 在 Procedure 中写入业务数据
 
-普通 Action 的 Artifact 可用 `store` 绑定业务 JSON ValueStore，`model` 可从 Store 推导且须一致，不能同时声明 schema。Run 冻结目标和模型指纹。格式、模型及 Review 通过后才整条 upsert 业务记录，写入成功后才推进，历史 Artifact 快照独立保留。
+普通 Action 的 Artifact 可用 `store` 绑定业务 JSON ValueStore，`model` 可从 Store 推导且须一致，不能同时声明 schema。Run 启动时冻结目标和模型指纹；快照生成的 Run 在首次提交该 Action 的业务候选时按目标 Project 当时的配置冻结，缺配置则报错。格式、模型及 Review 通过后才整条 upsert 业务记录，写入成功后才推进，历史 Artifact 快照独立保留。
 
 稳定业务 ID 用 `run report --write-options '{"data_id":"<id>"}'`，仅支持内联 JSON 对象；首个合法候选冻结 ID，后续重试和修订沿用。写入不做字段合并或 revision 条件检查；接受后状态保存失败按 CLI 指示重试同一步，不另建业务对象。
 

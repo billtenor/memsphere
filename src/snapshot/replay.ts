@@ -1,6 +1,7 @@
 import { MemoryValueStore } from "../data/memory-value-store.js";
 import { failure } from "../context_control/errors.js";
 import { ContextControl, type Stores } from "../context_control/service.js";
+import { systemContextRuntime, type ContextRuntime } from "../context_control/runtime.js";
 import { ENTITIES, modelId, storeId, type Entity } from "../context_control/model-assets.js";
 import type { Artifact, External, Review, Run, Step } from "../context_control/types.js";
 import type { SelectionPlan, SourceRecords } from "./select.js";
@@ -30,10 +31,10 @@ async function readAll(stores: Stores, runId: string): Promise<RunRecords> {
 }
 
 /** Build the new Run in memory through the runtime's import operations and return its records. */
-export async function replaySnapshot(input: { source: SourceRecords; plan: SelectionPlan; runId: string; name: string; createdAt: string; extra: Pick<Run, "tags" | "origin"> }): Promise<RunRecords> {
+export async function replaySnapshot(input: { source: SourceRecords; plan: SelectionPlan; runId: string; name: string; createdAt: string; extra: Pick<Run, "tags" | "origin">; runtime?: ContextRuntime }): Promise<RunRecords> {
   const { source, plan, runId } = input;
   const stores = memoryStores();
-  const service = new ContextControl(stores, noContentReader);
+  const service = new ContextControl(stores, noContentReader, input.runtime ?? systemContextRuntime);
   if (plan.kind === "exploration") {
     const run: Run = { id: runId, name: input.name, status: "running", language: source.run.language, createdAt: input.createdAt, ...structuredClone(input.extra) };
     await service.importExploration({ run, steps: plan.steps, artifacts: plan.artifacts, externals: plan.externals, reviews: plan.reviews });

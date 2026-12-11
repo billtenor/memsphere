@@ -3,6 +3,7 @@ import { z } from "zod";
 import { failure } from "../context_control/errors.js";
 import { MAX_RUN_TAGS, parseRunClassification } from "../context_control/labels.js";
 import { readStableRun } from "../context_control/stable-read.js";
+import { systemContextRuntime } from "../context_control/runtime.js";
 import { claimExternalId, publishSnapshot, requestDigest, type Claim, type ClaimContent, type SnapshotManifest, type SnapshotRequest } from "./publish.js";
 import { replaySnapshot, verifyReplay } from "./replay.js";
 import { parseCuts, selectSnapshot, SNAPSHOT_MODES, type SnapshotMode } from "./select.js";
@@ -79,7 +80,7 @@ export async function createSnapshot(input: CreateSnapshotInput) {
     // Source tags come along; tags given with the request are added once.
     const tags = [...new Set([...(records.run.tags ?? []), ...(classification.tags ?? [])])];
     if (tags.length > MAX_RUN_TAGS) throw failure("INVALID_ARGUMENT", `The snapshot would carry ${tags.length} tags (source and given together); a Run accepts at most ${MAX_RUN_TAGS}`);
-    const run = await replaySnapshot({ source: records, plan, runId, name: request.name ?? `${records.run.name} · snapshot`, createdAt: input.now,
+    const run = await replaySnapshot({ source: records, plan, runId, name: request.name ?? `${records.run.name} · snapshot`, createdAt: input.now, runtime: { ...systemContextRuntime, now: () => input.now },
       extra: { ...tags.length ? { tags } : {}, origin: { snapshot: { sourceProject: source.project, sourceStoreSet: source.storeSet, sourceRunId: input.sourceRunId, sourceStores: source.identities,
         at: JSON.stringify(cuts), mode, claimExternalId: claimExternalId(runId), claimDigest: "", requestDigest: requestDigest(request) } } } });
     verifyReplay(plan, run);
