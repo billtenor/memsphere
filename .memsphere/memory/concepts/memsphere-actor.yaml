@@ -8,7 +8,7 @@ defines:
   - Memsphere Project 控制平面中可参与 Artifact Review 的 Human 或 Agent。
   - Human Actor 代表真实 Human；Agent Actor 通过已配置的 ACP Provider 和可选模型参与评审。
   - Actor 使用稳定 id、显示名称和 Permission 描述身份与可执行的 Memsphere 操作；Actor 不等同于 Procedure 中 Action 的 actor 字段。
-  - Run 创建时，Actor 可以通过 Binding 承担一个或多个 Review Slot；Review Slot 表达评审视角，Actor 表达本次实际由谁参与。
-  - Runner 是 Run 的执行者而不是 Review Actor，见 memsphere-runner。
+  - Run 创建时，Review Slot 可以通过 Binding 由 Actor 承担，graph Run 中也可以由 Runner 承担；一个 Actor 可以承担一个或多个 Review Slot。Review Slot 表达评审视角，Binding 表达本次实际由谁参与。
+  - Runner 是 Run 的执行者，不属于 Project 的 Actor 配置；它承担 Review Slot 时的自检方式见 memsphere-runner。
   - Agent Reviewer 只在自己的 Review Assignment 中读取材料、提交 Comment 和 Vote，不能接管 Run 步骤或直接修改 Artifact。
   - Action 的 actor 为 human 时，表示该步骤的生产工作由人完成，与正式评审中的 Human Actor 是不同职责。

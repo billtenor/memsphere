@@ -54,7 +54,7 @@ const zh: Readonly<Record<string, string>> = Object.freeze({
   submitted: "已提交", failed: "执行失败", pending: "等待启动",
   materialTitle: "评审材料", reviewTime: "评审时间", myReview: "我的评审", delegatedByRunner: "Runner 受托提交", authorizationNote: "授权说明",
   participationProgress: "评审结果", reviewRecord: "评审记录", submittedOpinions: "已提交意见",
-  nodeProgress: "节点进度", waitingSubmission: "待提交",
+  nodeProgress: "节点进度", waitingSubmission: "待提交", finalReview: "待汇总提交",
   runner: "执行者", decision: "决策票", advisory: "建议票", agent: "Agent",
   pendingVote: "未投票", decisionReady: "决策票已就绪", reviewComplete: "评审已完成", waitingReviews: "仍在等待评审",
   blockingComments: "阻塞意见", unresolved: "未处置", environmentFailures: "环境失败",
@@ -90,7 +90,7 @@ const en: Readonly<Record<string, string>> = Object.freeze({
   submitted: "Submitted", failed: "Failed", pending: "Queued",
   materialTitle: "Review material", reviewTime: "Review time", myReview: "My review", delegatedByRunner: "Runner delegated", authorizationNote: "Authorization note",
   participationProgress: "Review results", reviewRecord: "Review record", submittedOpinions: "Submitted opinions",
-  nodeProgress: "Node progress", waitingSubmission: "Ready to submit",
+  nodeProgress: "Node progress", waitingSubmission: "Ready to submit", finalReview: "Final review",
   runner: "Runner", decision: "Decision", advisory: "Advisory", agent: "Agent",
   pendingVote: "Pending vote", decisionReady: "Decision votes are ready", reviewComplete: "Review completed", waitingReviews: "Waiting for reviews",
   blockingComments: "Blocking comments", unresolved: "Unresolved", environmentFailures: "Environment failures",
@@ -1162,7 +1162,7 @@ class ArtifactReviewSession {
   #submitAssignment(context:Json):Promise<Response>{return fetch(projectApiUrl(this.#config,this.#assignmentUrl(context,"submit")),{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({expectedRevision:context.review.round.revision}),signal:this.#controller.signal});}
   async #responseError(response:Response):Promise<string>{const text=await response.text();try{const payload=JSON.parse(text);return typeof payload?.error==="string"?payload.error:text;}catch{return text||tr(this.#config,"conflict");}}
   #participant(context:Json,round:Json,assignment:Json):HTMLElement{
-    const row=document.createElement("article");row.className="artifact-review-row artifact-review-participant";row.id=`artifact-review-participant-${safeId(assignment.actorId)}`;const head=document.createElement("div");head.className="artifact-review-participant-head";const main=document.createElement("div");main.className="artifact-review-row-main";const name=document.createElement("b");name.textContent=assignmentName(assignment);const meta=document.createElement("div");meta.className="artifact-review-participant-meta";meta.append(pill(`${assignment.binding==="decision"?tr(this.#config,"decision"):tr(this.#config,"advisory")} · ${assignment.actorKind==="agent"?tr(this.#config,"agent"):assignment.actorKind||"Human"}`),...(assignment.status==="failed"||assignment.status==="running"||assignment.status==="queued"?[pill(assignmentStatus(this.#config,assignment))]:[]),pill(voteLabel(this.#config,assignment.vote||assignment.submitted?.vote)));if(assignment.reviewProgress){const p=assignment.reviewProgress;meta.append(pill(p.phase==="final_review"?(this.#config.locale?.startsWith("en")?"Final review":"待汇总提交"):`${p.processed}/${p.total}`));}if(assignment.submitted?.delegation?.kind==="runner")meta.append(pill(tr(this.#config,"delegatedByRunner")));main.append(name,meta);head.append(main);row.append(head);
+    const row=document.createElement("article");row.className="artifact-review-row artifact-review-participant";row.id=`artifact-review-participant-${safeId(assignment.actorId)}`;const head=document.createElement("div");head.className="artifact-review-participant-head";const main=document.createElement("div");main.className="artifact-review-row-main";const name=document.createElement("b");name.textContent=assignmentName(assignment);const meta=document.createElement("div");meta.className="artifact-review-participant-meta";meta.append(pill(`${assignment.binding==="decision"?tr(this.#config,"decision"):tr(this.#config,"advisory")} · ${assignment.actorKind==="agent"?tr(this.#config,"agent"):assignment.actorKind||"Human"}`),...(assignment.status==="failed"||assignment.status==="running"||assignment.status==="queued"?[pill(assignmentStatus(this.#config,assignment))]:[]),pill(voteLabel(this.#config,assignment.vote||assignment.submitted?.vote)));if(assignment.reviewProgress){const p=assignment.reviewProgress;meta.append(pill(reviewProgressLabel(this.#config,p)));}if(assignment.submitted?.delegation?.kind==="runner")meta.append(pill(tr(this.#config,"delegatedByRunner")));main.append(name,meta);head.append(main);row.append(head);
     const attempts = assignment.attempts || (assignment.attempt ? [assignment.attempt] : []);
     if (assignment.actorKind === "agent" && attempts.length) {
       const activityKey = JSON.stringify([this.#config.projectApiBase || "", this.#detail?.id || this.#route.params.runId,
@@ -1235,10 +1235,16 @@ class ArtifactReviewSession {
     const main = document.createElement("div");
     main.className = "artifact-review-row-main";
     const name = document.createElement("b");
-    name.textContent = runner?.actorName || tr(this.#config, "runner");
+    // A Runner bound as reviewer shows its slots and self-check progress like an Agent reviewer.
+    const selfCheck = round?.runnerSelfCheck || (runner?.reviewProgress || runner?.slotNames ? runner : undefined);
+    name.textContent = selfCheck?.slotNames?.length ? `${selfCheck.slotNames.join(" / ")} · ${tr(this.#config, "runner")}` : runner?.actorName || tr(this.#config, "runner");
     const meta = document.createElement("div");
     meta.className = "artifact-review-participant-meta";
     meta.append(pill(tr(this.#config, "decision")), pill(voteLabel(this.#config, runner?.vote)));
+    if (selfCheck?.reviewProgress) {
+      const p = selfCheck.reviewProgress;
+      meta.append(pill(reviewProgressLabel(this.#config, p)));
+    }
     main.append(name, meta);
     head.append(main);
     row.append(head);
@@ -1353,9 +1359,11 @@ function roundProgress(config: Readonly<RunConfig>, round: Json): string {
     `${tr(config, "repeatedAdvisories")} ${countValue(round?.repeatedAdvisories)}`
   ].join(" · ");
 }
+/** Per-reviewer node progress: counts while reviewing, a localized label once only the final review remains. */
+function reviewProgressLabel(config:Readonly<RunConfig>,progress:Json):string{return progress.phase==="final_review"?tr(config,"finalReview"):`${progress.processed}/${progress.total}`;}
 function reviewStateBadge(config:Readonly<RunConfig>,status:unknown):HTMLElement{const badge=pill(reviewStatus(config,status));badge.classList.add("artifact-review-status");badge.dataset.status=String(status||"");return badge;}
 
-function selectedRound(context:Json,roundId:string):Json{const round=(context.rounds||[]).find((round:Json)=>round.id===roundId)||(context.rounds||[]).find((round:Json)=>round.id===context.review?.currentRoundId);if(!round)return context.review?.round||{};const vote=round.votes?.find((vote:Json)=>vote.subject?.kind==="runner");return {...(context.review?.round?.id===round.id?context.review.round:{}),...round,...(vote?{runner:{actorName:"Runner",vote:vote.value,status:"submitted"}}:{})};}
+function selectedRound(context:Json,roundId:string):Json{const round=(context.rounds||[]).find((round:Json)=>round.id===roundId)||(context.rounds||[]).find((round:Json)=>round.id===context.review?.currentRoundId);if(!round)return context.review?.round||{};const vote=round.votes?.find((vote:Json)=>vote.subject?.kind==="runner");return {...(context.review?.round?.id===round.id?context.review.round:{}),...round,...(vote?{runner:{...(context.review?.round?.id===round.id?context.review.round.runner:{}),vote:vote.value,status:"submitted"}}:{})};}
 function materials(context:Json):Json[]{return [{key:"candidate",artifactId:context.submission?.id,artifact:context.submission?.artifact||{},commentable:true},{key:"contract",artifact:context.submission?.contractArtifact||{},commentable:false},...(context.submission?.contextArtifacts||[]).map((item:Json,index:number)=>({key:`context:${index}`,artifactId:item.artifactId,artifact:item.artifact||{},reviewContext:item.reviewContext,commentable:false}))];}
 function materialLabel(config:Readonly<RunConfig>,material:Json|undefined):string{if(!material)return "—";const prefix=material.key==="candidate"?tr(config,"candidate"):material.key==="contract"?tr(config,"contract"):tr(config,"earlier");return `${prefix} · ${material.artifact?.name||"Artifact"}`;}
 function artifactFormatLabel(config:Readonly<RunConfig>,artifact:Json):string{const raw=typeof artifact.format==="object"?artifact.format?.name:artifact.format;const format=String(raw||artifact.contentType||"").toLowerCase();return format.includes("markdown")||format==="md"?tr(config,"document"):(format||tr(config,"document"));}

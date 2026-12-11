@@ -1,4 +1,4 @@
-import { reviewCommentId } from "../review-nodes.js";
+import { reviewCommentId, reviewNodeProgress } from "../review-nodes.js";
 import { createHash, randomUUID } from "node:crypto";
 import { authorizeArtifactOperation, createControlPlaneSnapshot, type ArtifactControlPlane, type ControlPlaneConfig, type PermissionId } from "../control-plane/index.js";
 import { artifactReviewAgentsSubmitted, evaluateArtifactReviewRound, type ArtifactReviewAssignment, type ArtifactReviewComment, type ArtifactReviewRound, type ArtifactReviewVoteValue } from "../artifact-review.js";
@@ -7,6 +7,10 @@ import type { NewReviewComment, Review, ReviewRound, Run, Step } from "./types.j
 import { failure } from "./errors.js";
 
 export const graphScope = (procedure: string, action: string) => `${procedure}#actions[${action}]`;
+/** Reserved Review binding for the Runner itself; Project Actors named `runner` are stripped at graph start. */
+export const RUNNER_REVIEWER = "runner";
+/** A round contains a Runner self-check when any of its frozen, non-skipped bindings names the Runner. */
+export const roundRunnerSelfCheck = (round: ReviewRound) => Object.values(round.reviewConfig.bindings).some(binding => !binding.skipped && binding.actorIds.includes(RUNNER_REVIEWER));
 export const graphReviewId = (roundId: string, actor: string) => `review-${createHash("sha256").update(JSON.stringify([roundId, actor])).digest("hex").slice(0, 32)}`;
 export function storeGraphComments(comments: ArtifactReviewComment[], artifactId: string, digest: string): NewReviewComment[] {
   const ids = new Set<string>();
@@ -47,12 +51,18 @@ export function createGraphRound(run: Run, procedure: GraphProcedureMemory, acti
     if ("skip" in binding) { bindings[key] = { actorIds: [], skipped: true }; continue; }
     bindings[key] = { actorIds: [...binding.actorIds] };
     for (const actorId of binding.actorIds) {
+      if (actorId === RUNNER_REVIEWER) {
+        // The Runner self-check carries the decision vote, so it needs both reading and deciding.
+        const runner = run.permissionConfig?.runner;
+        if (!runner?.permissions.includes("artifact.read") || !runner.permissions.includes("decision.decide")) throw failure("PERMISSION_DENIED", "Runner self-check requires artifact.read and decision.decide");
+        continue;
+      }
       const actor = run.permissionConfig && Object.hasOwn(run.permissionConfig.actors, actorId) ? run.permissionConfig.actors[actorId] : undefined;
       if (!actor || !actor.permissions.includes("artifact.read") || !actor.permissions.some(p => p === "decision.assess" || p === "decision.decide")) throw failure("PERMISSION_DENIED", `Reviewer ${actorId} requires artifact.read and decision.assess/decide`);
       reviewers[actorId] = { id: actorId, kind: actor.kind, name: actor.name || actorId, permissions: [...actor.permissions] };
     }
   }
-  if (!Object.keys(reviewers).length) return undefined;
+  if (!Object.keys(reviewers).length && !Object.values(bindings).some(b => b.actorIds.includes(RUNNER_REVIEWER))) return undefined;
   const policyId = run.reviewConfig?.reviewPolicies[graphScope(procedure.names[0], action.id)]?.policy;
   const policy = policyId && run.permissionConfig?.decisionPolicies[policyId];
   if (!policy || policy.kind !== "artifact_acceptance" || policy.completion !== "all_assigned" || policy.resolution !== "unanimous") throw failure("REVIEW_CONFIGURATION_REQUIRED", "Unsupported or missing Review decision policy");
@@ -62,11 +72,15 @@ export function createGraphRound(run: Run, procedure: GraphProcedureMemory, acti
   return { id: `round-${randomUUID()}`, artifactId, createdAt: new Date().toISOString(), reviewConfig: { policy: structuredClone(policy), bindings, reviewers, runner: structuredClone(runner) } };
 }
 export function pendingGraphReviews(round: ReviewRound): Review[] {
-  return Object.keys(round.reviewConfig.reviewers).map(actorId => ({
+  const reviews: Review[] = Object.keys(round.reviewConfig.reviewers).map(actorId => ({
     id: graphReviewId(round.id, actorId), roundId: round.id, artifactId: round.artifactId,
     reviewer: { role: "reviewer", actorId }, status: "pending", comments: [], createdAt: round.createdAt,
     ...(round.reviewConfig.reviewers[actorId].kind === "agent" ? { attempts: [{ id: `attempt-${graphReviewId(round.id, actorId).slice(7)}`, createdAt: round.createdAt }] } : {})
   }));
+  // The Runner self-check is written by the Runner itself: no attempt, so nothing is dispatched.
+  if (roundRunnerSelfCheck(round)) reviews.push({ id: graphReviewId(round.id, RUNNER_REVIEWER), roundId: round.id, artifactId: round.artifactId,
+    reviewer: { role: "runner" }, status: "running", comments: [], createdAt: round.createdAt, startedAt: round.createdAt });
+  return reviews;
 }
 export function graphRoundControlPlane(run: Run, step: Step, round: ReviewRound, scope = graphScope(run.memoryRef!.slice("procedures/".length), step.source!.actionId)): ArtifactControlPlane {
   const permission = (permissions: PermissionId[], source: string) => ({ base: permissions, grants: [], effective: permissions, authoritySource: source });
@@ -143,6 +157,15 @@ export function projectGraphRound(run: Run, step: Step, round: ReviewRound, revi
   } else if (artifactReviewAgentsSubmitted(dto) && runner?.vote?.value === "request_changes") {
     dto.result = evaluateArtifactReviewRound(dto, runner.endedAt!);
     dto.status = dto.result!.status;
+  }
+  if (roundRunnerSelfCheck(round)) {
+    const id = graphReviewId(round.id, RUNNER_REVIEWER);
+    const row = reviews.find(r => r.id === id);
+    // An unsubmitted self-check of a decided round can no longer be written; show it as cancelled without storing that.
+    const status = row?.status === "submitted" ? "submitted" : row?.status === "cancelled" || dto.result ? "cancelled" : "running";
+    dto.runnerSelfCheck = { id, status,
+      slotIds: Object.entries(round.reviewConfig.bindings).filter(([, b]) => b.actorIds.includes(RUNNER_REVIEWER)).map(([key]) => key),
+      ...(row?.nodeTree ? { reviewProgress: reviewNodeProgress(row, status), nodeTree: row.nodeTree, nodeStates: row.nodeStates } : {}) };
   }
   return dto;
 }

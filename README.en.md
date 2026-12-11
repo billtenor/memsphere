@@ -352,6 +352,8 @@ New Agent Reviewers automatically traverse a frozen rule tree. `memsphere run re
 
 After a Review starts, use `memsphere run binding show/update` or the View to change later reviewers. The current and historical rounds stay unchanged; the next round of the same Review uses the last successfully saved Binding. Saving a Binding in the View does not require the Settings operation token.
 
+A Review Slot in a graph Procedure Run can bind the Runner (reserved id `runner`), alone or mixed with other Actors, for example `memsphere run binding update --run R --slot S --actor runner`, or `{"actors":["runner"]}` in the start preflight. The Runner needs `artifact.read` and `decision.decide`. A round that binds the Runner dispatches no external reviewer; the Runner self-checks the same node tree an Agent Reviewer gets: `memsphere run review show/report/update/comment/submit --run R --review graph-review-R__S` (or `memsphere continue review ...` while bound to the Step). Node judgments can be recorded at any time; `submit` waits until every Agent opinion is in. The self-check vote is the round's Runner decision vote, so `run review vote` is rejected with `RUNNER_VOTE_IN_SELF_CHECK` in that round. Rebinding affects only the next round; legacy flow Runs cannot bind the Runner. The View shows the self-check progress, comments, vote and summary.
+
 You can also enter the following in a new Agent session:
 
 ~~~text

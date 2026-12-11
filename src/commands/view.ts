@@ -1769,7 +1769,7 @@ async function handleRequest(
         note: typeof body.note === "string" ? body.note : undefined,
         validationSummary: typeof body.validationSummary === "string" ? body.validationSummary : undefined
       });
-      sendJson(response, 200, { review: artifactReviewSummary(context.review, context.run.controlPlane) });
+      sendJson(response, 200, { review: artifactReviewSummary(context.review, context.run.controlPlane, context.run.language) });
     } catch (error) {
       sendArtifactReviewError(response, error);
     }
@@ -2385,7 +2385,7 @@ async function toViewRunPayload(runsRoot: string, run: RunState, lightweight=fal
   const review = currentArtifactReview(hydrated);
   const schemaWriting = await schemaWritingPayload(runsRoot, hydrated);
   const summary=(candidate:NonNullable<RunState["artifactReviews"]>[number])=>{
-    const value=artifactReviewSummary(candidate,hydrated.controlPlane) as {id:string;stepId?:string;status:string;artifactName:string;currentRoundId:string;policyId?:string;round?:{id:string;sequence:number;total:number;submitted:number}};
+    const value=artifactReviewSummary(candidate,hydrated.controlPlane,hydrated.language) as {id:string;stepId?:string;status:string;artifactName:string;currentRoundId:string;policyId?:string;round?:{id:string;sequence:number;total:number;submitted:number}};
     if(!lightweight)return value;
     const {id,stepId,status,artifactName,currentRoundId,policyId,round}=value;
     return {id,stepId,status,artifactName,currentRoundId,policyId,round:round?{id:round.id,sequence:round.sequence,total:round.total,submitted:round.submitted}:undefined};
@@ -2434,7 +2434,8 @@ async function schemaWritingPayload(runsRoot: string, run: RunState): Promise<un
 
 function artifactReviewSummary(
   review: NonNullable<RunState["artifactReviews"]>[number],
-  controlPlane: RunState["controlPlane"]
+  controlPlane: RunState["controlPlane"],
+  locale?: RunState["language"]
 ): unknown {
   const round = review.rounds.find((candidate) => candidate.id === review.currentRoundId);
   const runnerVote = round?.votes.find((vote) => vote.subject.kind === "runner");
@@ -2478,10 +2479,13 @@ function artifactReviewSummary(
       sequence: round.sequence,
       revision: round.revision,
       status: round.status,
-      submitted: round.assignments.filter((assignment) => assignment.status === "submitted").length,
-      total: round.assignments.length,
+      // A Runner self-check is one of the round's reviewers alongside the Assignments.
+      submitted: round.assignments.filter((assignment) => assignment.status === "submitted").length
+        + (round.runnerSelfCheck?.status === "submitted" ? 1 : 0),
+      total: round.assignments.length + (round.runnerSelfCheck ? 1 : 0),
       reviewProgress: round.reviewProgress,
-      decisionReady: round.assignments.every((assignment) => assignment.status === "submitted"),
+      decisionReady: round.assignments.every((assignment) => assignment.status === "submitted")
+        && (!round.runnerSelfCheck || round.runnerSelfCheck.status === "submitted"),
       bindingSource: round.bindingSource,
       severity,
       unresolvedBlocking: advisoryComments.filter((comment) => comment.severity === "blocking" && !resolvedCommentIds.has(reviewCommentId(comment))).length,
@@ -2502,13 +2506,15 @@ function artifactReviewSummary(
         vote: assignment.submitted?.vote,
         summary: assignment.submitted?.summary
       })),
-      runner: runnerCanDecide || runnerVote ? {
-        actorName: "Runner",
+      runner: runnerCanDecide || runnerVote || round.runnerSelfCheck ? {
+        actorName: formatViewMessage(locale, "review.runner"),
         binding: "decision",
-        status: runnerVote ? "submitted" : "pending",
+        status: round.runnerSelfCheck?.status ?? (runnerVote ? "submitted" : "pending"),
         vote: runnerVote?.value,
         automatic: runnerVote?.automatic ?? false,
-        comment: runnerVote?.comment
+        comment: runnerVote?.comment,
+        // A Runner bound as reviewer shows its self-check like an Agent: slots and node progress.
+        ...(round.runnerSelfCheck ? { slotNames: artifactReviewSlotNames(round.runnerSelfCheck.slotIds), reviewProgress: round.runnerSelfCheck.reviewProgress } : {})
       } : undefined,
       result: round.result
     } : undefined
@@ -2619,7 +2625,7 @@ async function artifactReviewContextPayload(
     return {
       ...item,
       reviewContext: review&&(!compact||material===`context:${index}`) ? {
-        review: artifactReviewSummary(review, context.run.controlPlane),
+        review: artifactReviewSummary(review, context.run.controlPlane, context.run.language),
         rounds: publicArtifactReviewRounds(review,compact?review.outcome?.roundId:undefined,opinionActor)
       } : undefined
     };
@@ -2631,7 +2637,7 @@ async function artifactReviewContextPayload(
     item.artifact = publicContextArtifact as typeof item.artifact;
   }
   return {
-    review: compact?(()=>{const summary=artifactReviewSummary(context.review,context.run.controlPlane) as Record<string,any>;return {...summary,round:summary.round?{...summary.round,assignments:undefined}:undefined};})():artifactReviewSummary(context.review, context.run.controlPlane),
+    review: compact?(()=>{const summary=artifactReviewSummary(context.review,context.run.controlPlane,context.run.language) as Record<string,any>;return {...summary,round:summary.round?{...summary.round,assignments:undefined}:undefined};})():artifactReviewSummary(context.review, context.run.controlPlane, context.run.language),
     submission: {
       id: submission.id,
       digest: submission.digest,
@@ -2685,6 +2691,8 @@ function publicArtifactReviewRounds(review: ArtifactReviewContext["review"],sele
     })),
     votes: round.votes.map(vote=>selectedRoundId?{subject:vote.subject,binding:vote.binding,value:vote.value,automatic:vote.automatic,submittedAt:vote.submittedAt}:publicArtifactReviewVote(vote)),
     runnerOpinion: publicArtifactReviewOpinion(round.runnerOpinion),
+    runnerSelfCheck: round.runnerSelfCheck ? { status: round.runnerSelfCheck.status, slotNames: artifactReviewSlotNames(round.runnerSelfCheck.slotIds),
+      reviewProgress: round.runnerSelfCheck.reviewProgress } : undefined,
     result: round.result,
     commentDispositions: structuredClone(round.commentDispositions ?? []),
     revisionSummary: review.submissions.find((submission) => submission.id === round.submissionId)?.revisionSummary

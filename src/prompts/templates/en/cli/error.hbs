@@ -34,6 +34,12 @@ The command result could not be rendered.
 {{#ifEq code "HUMAN_CONFIRMATION_REQUIRED"}}
 Ask the Human to confirm the current outputs before finishing the Run.
 {{/ifEq}}
+{{#ifEq code "RUNNER_VOTE_IN_SELF_CHECK"}}
+The Runner is bound as a reviewer in this round, so its decision vote is submitted with the self-check: finish the review nodes and submit the vote with run review submit, not run review vote.
+{{/ifEq}}
+{{#ifEq code "REVIEW_NOT_READY"}}
+The review round is not ready: wait with run review wait until every Agent reviewer has submitted before voting; a Runner self-check can record its review node judgments meanwhile.
+{{/ifEq}}
 {{#each facts}}
 {{label}}: {{value}}
 {{/each}}

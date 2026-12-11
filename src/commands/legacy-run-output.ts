@@ -105,7 +105,7 @@ const preflightSchema = z.object({
   status: z.literal("review_configuration_required"),
   reviews: z.array(z.object({ scope: z.string(), artifact: z.string(), slots: z.array(z.string()), policies: z.array(z.string()) }).strict()),
   slots: z.array(z.object({ key: z.string(), procedure: z.string(), name: z.string() }).strict()),
-  actors: z.array(z.object({ id: z.string(), name: z.string(), kind: z.enum(["human", "agent"]), permissions: z.array(z.string()) }).strict()),
+  actors: z.array(z.object({ id: z.string(), name: z.string(), kind: z.enum(["human", "agent", "runner"]), permissions: z.array(z.string()) }).strict()),
   example: z.object({
     reviews: z.record(z.object({ policy: z.string() }).strict()),
     slots: z.record(z.union([z.object({ actors: z.array(z.string()) }).strict(), z.object({ skip: z.literal(true) }).strict()]))

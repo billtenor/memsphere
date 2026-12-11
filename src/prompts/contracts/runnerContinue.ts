@@ -103,12 +103,14 @@ export const runnerContinueContracts = {
       { rule: "light 和 progressive 分别分页；轻量列表只给意见数与详情入口，正文移到 show。Reviewer 只列当前材料的固定确认。" }),
     inherit(runReviewContracts["run review list"], "cli-run-review-list-2", "runner-continue-review-list-2",
       { rule: "light 和 progressive 分别分页；轻量列表只给意见数与详情入口，正文移到 show。Reviewer 只列当前材料的固定确认。" }),
+    inherit(runReviewContracts["run review list"], "cli-run-review-list-3", "runner-continue-review-list-3",
+      { rule: "tree 递归只给节点摘要、计数和 children；禁止 node.comments、ruleResults 或正文。" }),
   ],
   "continue review show": [
     inherit(runReviewContracts["run review show"], "cli-run-review-show-1", "runner-continue-review-show-1",
       { rule: "按轻量、节点、轮次、固定确认选择形态。--all 才展开授权全文；节点只读本人允许的范围。" }),
     inherit(runReviewContracts["run review show"], "cli-run-review-show-2", "runner-continue-review-show-2",
-      { rule: "显式 --node 只给指定节点，无选项时给当前节点。已提交后禁止写动作。", omit: ["tree"] }),
+      { rule: "显式 --node 只给指定节点，无选项时给当前节点。已提交后禁止写动作。guidance 仅在 graph Runner 自检尚未报告任何节点、且未带 --node/--all 时出现，内容为按 Run 语言渲染的自检说明。", omit: ["tree"] }),
     inherit(runReviewContracts["run review show"], "cli-run-review-show-3", "runner-continue-review-show-3",
       { rule: "显式 --all 可看本人各节点已存判断及该节点意见。" }),
     inherit(runReviewContracts["run review show"], "cli-run-review-show-5", "runner-continue-review-show-4",
@@ -137,6 +139,8 @@ export const runnerContinueContracts = {
   "continue review submit": [
     inherit(runReviewContracts["run review submit"], "cli-run-review-submit-1", "runner-continue-review-submit-1",
       { rule: "只回本人提交状态；不再给写动作。", omit: ["nextAction", "tree", "nodes", "comments"] }),
+    inherit(runReviewContracts["run review submit"], "cli-run-review-submit-2", "runner-continue-review-submit-2",
+      { rule: "自检投票即本轮 Runner 决定票，不再给 vote 动作；只给轮次结果、计数与合法后继。" }),
   ],
   "continue review create": [
     inherit(runReviewContracts["run review create"], "cli-run-review-create-1", "runner-continue-review-create-1",

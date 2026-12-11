@@ -23,7 +23,8 @@ import { z } from "zod";
 import { assertSessionTarget, currentCommandState, createCommandState, findCommandStates, updateCommandState } from "../home/command-state-store.js";
 import { assertReportExecutionCapability } from "../report-execution.js";
 import { graphReviewHandle } from "../context_control/review-repository.js";
-import type { ArtifactReview, ArtifactReviewRound } from "../artifact-review.js";
+import { artifactReviewAgentsSubmitted, type ArtifactReview, type ArtifactReviewRound } from "../artifact-review.js";
+import { roundRunnerSelfCheck } from "../context_control/graph-review.js";
 import type { ContextCommandScope, Options } from "./context-control.js";
 import { appProcedureFileSource } from "../app/run.js";
 import { join } from "node:path";
@@ -99,6 +100,16 @@ async function stepResult(g: GraphRuntime, snapshot: Snapshot, step: Step, proje
   if (step.status === "awaiting_review") {
     const round = step.reviewRounds!.at(-1)!;
     const reviewId = graphReviewHandle(run.id, step.id);
+    if (roundRunnerSelfCheck(round)) {
+      // The Runner bound as reviewer starts its self-check now; it waits only once final review needs every Agent opinion.
+      const { projected } = await g.runnerSelfCheck(run.id, step.id);
+      const selfCheck = projected.runnerSelfCheck!;
+      if (selfCheck.status === "running" && (selfCheck.reviewProgress?.phase !== "final_review" || artifactReviewAgentsSubmitted(projected))) {
+        return { ...base, reviewId, roundId: round.id, nextAction: bound
+          ? cliCommand(["continue", "review", "show"])
+          : forRun(project, "review", "show", "--run", run.id, "--review", reviewId) };
+      }
+    }
     return { ...base, reviewId, roundId: round.id, nextAction: { kind: "wait", resume: bound
       ? cliCommand(["continue", "review", "wait"])
       : forRun(project, "review", "wait", "--review", reviewId) } };
@@ -185,7 +196,7 @@ export async function printGraphStart(snapshot: Snapshot) {
   return printProgress("run start", result, snapshot.run, snapshot.run.id, project);
 }
 export async function printGraphReviewOutput(
-  command: "run review wait" | "run review vote" | "run review submit-for-human",
+  command: "run review wait" | "run review vote" | "run review submit-for-human" | "run review submit",
   review: ArtifactReview<import("../run/store.js").RunEvent["artifact"]>,
   round: ArtifactReviewRound,
   runId: string,
