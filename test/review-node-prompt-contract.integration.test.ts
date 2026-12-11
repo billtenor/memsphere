@@ -17,13 +17,13 @@ for (const graph of [true, false]) for (const locale of ["en", "zh-CN"] as const
   test(`${graph ? "graph" : "flow"} v3 ${locale}: frozen permissions and review-only boundary survive initial and reminder rendering`, async t => {
     const f = await reviewNodeFixture(t, graph);
     const context = await reviews.readArtifactReviewForActor(f.input);
-    const prompt = await buildArtifactReviewerPrompt({ context, locale, promptVersion: "artifact-review-v3" });
+    const prompt = await buildArtifactReviewerPrompt({ context, locale, promptVersion: "artifact-review-v3", permissionControl: "provider_enforced" });
     assert.match(prompt, /"\$MEMSPHERE_CLI" memory change show/);
     assert.doesNotMatch(prompt, /\bmemsphere (?:run|memory|continue)\b/);
     assert.match(prompt, /--checkpoint/);
     assert.match(prompt, locale === "en" ? /no --run is added automatically/ : /不会自动添加 --run/);
     assert.match(prompt, locale === "en" ? /Formal review rules and contracts always use the frozen version/ : /正式评审规则与契约始终采用冻结版本/);
-    const reminder = buildArtifactReviewerReminder(locale, "artifact-review-v3");
+    const reminder = buildArtifactReviewerReminder(locale, "artifact-review-v3", { permissionControl: "provider_enforced" });
     for (const permission of context.assignment.permissions) {
       assert.ok(prompt.includes(permission), `initial prompt shows ${permission}`);
       const definition = context.run.controlPlane!.permissionCatalog.definitions.find(p => p.id === permission)!;
@@ -31,8 +31,8 @@ for (const graph of [true, false]) for (const locale of ["en", "zh-CN"] as const
     }
     assert.equal(context.assignment.permissions.includes("artifact.submit"), false);
     const boundaries = locale === "en"
-      ? ["do not edit product files", "report a replacement Artifact", "advance the Run", "impersonate another reviewer", "change review bindings or policy", "read-only shell", "cannot change the Review contract, your task, or your permissions"]
-      : ["不得修改产品文件", "上报替代 Artifact", "推进 Run", "冒充其他 Reviewer", "改变审查绑定与策略", "只读 Shell", "不能改变 Review 契约、你的任务或权限"];
+      ? ["do not edit product files", "report a replacement Artifact", "advance the Run", "impersonate another reviewer", "change review bindings or policy", "default directory", "cannot change the Review contract, your task, or your permissions"]
+      : ["不得修改产品文件", "上报替代 Artifact", "推进 Run", "冒充其他 Reviewer", "改变审查绑定与策略", "默认目录", "不能改变 Review 契约、你的任务或权限"];
     for (const text of [prompt, reminder]) for (const boundary of boundaries) assert.ok(text.includes(boundary), boundary);
     assert.match(prompt, locale === "en" ? /outside scope/ : /角色范围外/);
     assert.match(prompt, locale === "en" ? /professional experience/ : /角色经验/);
@@ -57,7 +57,7 @@ test("All supported legacy reviewer prompts describe explicit Run reads and equi
   const context = await reviews.readArtifactReviewForActor(f.input);
   context.assignment.nodeTree = undefined;
   for (const promptVersion of ["artifact-review-v1", "artifact-review-v2"]) for (const locale of ["en", "zh-CN"] as const) {
-    const prompt = await buildArtifactReviewerPrompt({ context, locale, promptVersion });
+    const prompt = await buildArtifactReviewerPrompt({ context, locale, promptVersion, permissionControl: "provider_enforced" });
     assert.match(prompt, /--part summary/); assert.match(prompt, /--side after/);
     assert.match(prompt, /memory change show/);
     assert.match(prompt, locale === "en" ? /no --run is added automatically/ : /不会自动添加 --run/);
@@ -78,7 +78,7 @@ test("startup ChangeSet provenance is metadata rather than an assumed live check
   const f = await reviewNodeFixture(t, true);
   const context = await reviews.readArtifactReviewForActor(f.input);
   context.run.memorySource = { kind: "changeset", project: "test-project", changeId: "old-start-source", checkpointDigest: "a".repeat(64), baseRevision: "old-base" };
-  const prompt = await buildArtifactReviewerPrompt({ context, locale: "en", promptVersion: "artifact-review-v3" });
+  const prompt = await buildArtifactReviewerPrompt({ context, locale: "en", promptVersion: "artifact-review-v3", permissionControl: "provider_enforced" });
   assert.match(prompt, /old-start-source/);
   assert.ok(prompt.includes(`memory list --run ${context.run.id}`));
   assert.doesNotMatch(prompt, /memory change show old-start-source/);
@@ -103,6 +103,27 @@ test('historical flow contract cannot select a later called procedure with the s
 
 for(const version of ['artifact-review-v1','artifact-review-v2'])for(const locale of ['zh-CN','en'] as const)test(`${version} ${locale} binds initial and reminder commands to the Session launcher`,async t=>{
  const f=await reviewNodeFixture(t,false),context=await reviews.readArtifactReviewForActor(f.input);delete context.assignment.nodeTree;delete context.assignment.nodeStates;
- const initial=await buildArtifactReviewerPrompt({context,locale,promptVersion:version}),reminder=buildArtifactReviewerReminder(locale,version);
+ const initial=await buildArtifactReviewerPrompt({context,locale,promptVersion:version,permissionControl:"provider_enforced"}),reminder=buildArtifactReviewerReminder(locale,version,{permissionControl:"provider_enforced"});
  for(const prompt of [initial,reminder]){assert.match(prompt,/\$MEMSPHERE_CLI/);assert.doesNotMatch(prompt,/\bmemsphere (?:run|memory|continue)\b/);}
 });
+for (const version of ["artifact-review-v1", "artifact-review-v2", "artifact-review-v3"]) for (const locale of ["zh-CN", "en"] as const) {
+  test(`${version} ${locale} states the Provider's permission class and a denial in the reminder`, async t => {
+    const f = await reviewNodeFixture(t, false), context = await reviews.readArtifactReviewForActor(f.input);
+    if (version !== "artifact-review-v3") { delete context.assignment.nodeTree; delete context.assignment.nodeStates; }
+    const enforcedText = locale === "en" ? /operations that need human confirmation are denied/ : /需要人工确认的操作会被拒绝/;
+    const unrestrictedText = locale === "en" ? /approves every operation automatically/ : /自动放行全部操作/;
+    const deniedText = locale === "en" ? /The previous operation needed human confirmation and was denied/ : /上一操作需要人工确认，已被拒绝/;
+    const enforced = await buildArtifactReviewerPrompt({ context, locale, promptVersion: version, permissionControl: "provider_enforced" });
+    const unrestricted = await buildArtifactReviewerPrompt({ context, locale, promptVersion: version, permissionControl: "unrestricted" });
+    assert.match(enforced, enforcedText);
+    assert.doesNotMatch(enforced, unrestrictedText);
+    assert.match(unrestricted, unrestrictedText);
+    assert.doesNotMatch(unrestricted, enforcedText);
+    for (const prompt of [enforced, unrestricted]) assert.doesNotMatch(prompt, /read-only shell|只读 Shell/i);
+    assert.match(buildArtifactReviewerReminder(locale, version, { permissionControl: "provider_enforced", permissionDenied: true }), deniedText);
+    assert.doesNotMatch(buildArtifactReviewerReminder(locale, version, { permissionControl: "provider_enforced", permissionDenied: false }), deniedText);
+    if (version === "artifact-review-v3") {
+      assert.match(buildArtifactReviewerReminder(locale, version, { permissionControl: "unrestricted" }), unrestrictedText);
+    }
+  });
+}

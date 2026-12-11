@@ -19,7 +19,7 @@ const runSession = input.launchGate ? async session => {
   await check();
  }},{spawn:launch=>{provider=spawn(launch.command,launch.args,{cwd:launch.cwd,env:launch.env,stdio:'pipe'});return provider;}});
 } : undefined;
-await runArtifactReviewAgentWorker({...input, runSession, nodeExecutable:process.execPath, providerResolver:()=>({id:'traex',buildLaunch:({actor,workspaceRoot,sessionEnv})=>({provider:'fake-test-provider',command:actor.agent.command,args:actor.agent.args,cwd:workspaceRoot,env:{...process.env,...sessionEnv,REVIEW_TEST_READY:input.ready,REVIEW_TEST_GATES:String(input.gates),...(input.setupApi?{REVIEW_TEST_SETUP_API:"yes"}:{}),...(input.submitted?{REVIEW_TEST_SUBMITTED:"yes"}:{}),...(input.completed?{REVIEW_TEST_COMPLETE:"yes"}:{})},startupTimeoutMs:10000,idleTimeoutMs:null,maxRuntimeMs:null,promptVersion:'artifact-review-v1'})})});
+await runArtifactReviewAgentWorker({...input, runSession, nodeExecutable:process.execPath, providerResolver:()=>({id:'traex',buildLaunch:({actor,workspaceRoot,sessionEnv})=>({provider:'fake-test-provider',command:actor.agent.command,args:actor.agent.args,cwd:workspaceRoot,env:{...process.env,...sessionEnv,REVIEW_TEST_READY:input.ready,REVIEW_TEST_GATES:String(input.gates),...(input.setupApi?{REVIEW_TEST_SETUP_API:"yes"}:{}),...(input.submitted?{REVIEW_TEST_SUBMITTED:"yes"}:{}),...(input.completed?{REVIEW_TEST_COMPLETE:"yes"}:{})},startupTimeoutMs:10000,idleTimeoutMs:null,maxRuntimeMs:null,promptVersion:'artifact-review-v1', runtime: { permissionControl: 'unrestricted' }})})});
 
 const {readConfig}=await import('../../dist/config.js');
 const {readArtifactReviewForActor}=await import('../../dist/context_control/review-repository.js');

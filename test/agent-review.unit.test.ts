@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { getAgentReviewProvider } from "../src/acp/provider.js";
-import { approveAgentPermission, runAgentReviewAcpSession } from "../src/acp/client.js";
+import { runAgentReviewAcpSession } from "../src/acp/client.js";
+import { approveAgentPermission } from "../src/acp/reviewer-permission.js";
 import type { ControlPlaneActor } from "../src/control-plane/index.js";
 
 
@@ -31,6 +32,7 @@ test("Traex Provider fixes the ACP process to workspace-write non-interactive ex
   assert.deepEqual(launch.args, [
     "--sandbox", "workspace-write",
     "--ask-for-approval", "never",
+    "-c", "sandbox_workspace_write.network_access=true",
     "-c", "model=\"review-model\"",
     "acp", "serve"
   ]);
@@ -107,7 +109,7 @@ test("Qwen, Kimi, and Codex Providers build their managed ACP launches", () => {
   });
   assert.deepEqual(codex.args, []);
   assert.equal(codex.env.NO_BROWSER, "1");
-  assert.equal(codex.env.INITIAL_AGENT_MODE, "read-only");
+  assert.equal(codex.env.INITIAL_AGENT_MODE, "agent");
   assert.deepEqual(JSON.parse(codex.env.CODEX_CONFIG ?? "{}"), { model: "gpt-5.5" });
 });
 
@@ -186,4 +188,25 @@ test("an already canceled ACP operation cannot spawn a Provider", async () => {
     launch, signal: controller.signal, prompt: "Review", reminder: "Submit", workspaceRoot: "/workspace",
     isSubmitted: async () => false, onSession: async () => undefined
   }, { spawn: () => { throw new Error("must not spawn"); } }), /canceled before launch/);
+});
+
+test("Claude Provider disables background tasks so review work stays inside the ACP turn", () => {
+  const launch = getAgentReviewProvider("claude").buildLaunch({
+    actor: agentIdentity("claude", [], { command: "claude-agent-acp" }),
+    workspaceRoot: "/workspace",
+    sessionEnv: { MEMSPHERE_CLI: "/tmp/memsphere" }
+  });
+  assert.equal(launch.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS, "1");
+  assert.equal(launch.env.CLAUDE_AGENT_ACP_PROTOCOL, "v1");
+});
+
+test("ACP launch without a declared permission control fails before spawning", async () => {
+  let spawned = false;
+  const launch = { provider: "test", command: "provider", args: [], cwd: "/workspace", env: {}, startupTimeoutMs: 1000,
+    idleTimeoutMs: null, maxRuntimeMs: null, promptVersion: "artifact-review-v1" } as unknown as Parameters<typeof runAgentReviewAcpSession>[0]["launch"];
+  await assert.rejects(runAgentReviewAcpSession({
+    launch, prompt: "Review", reminder: "Submit", workspaceRoot: "/workspace",
+    isSubmitted: async () => false, onSession: async () => assert.fail("undeclared provider connected")
+  }, { spawn: () => { spawned = true; throw new Error("must not spawn"); } }), /agent_provider_runtime_missing/);
+  assert.equal(spawned, false);
 });

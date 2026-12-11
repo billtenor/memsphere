@@ -5,7 +5,7 @@ import { taskSchema } from "../src/daemon/tasks.js";
 import { parseWindowsNodeShim } from "../src/runner/queue-command.js";
 import { stripRunnerEnvironment } from "../src/runner/agent-types.js";
 import { isClaudeNotificationPlatform } from "../src/runner/claude-notifications.js";
-import { authorizeClaudeTool, claudeReviewerSession } from "../src/acp/claude-reviewer.js";
+import { claude } from "../src/acp/providers/claude.js";
 import { acpProviderConfigSchema } from "../src/control-plane/schema.js";
 
 
@@ -57,22 +57,16 @@ test("Claude local inbox notifications are available on Linux", () => {
   assert.equal(isClaudeNotificationPlatform("darwin"), false);
 });
 
-test("Claude Reviewer only permits a one-time literal launcher command in its own session", async () => {
-  const request = (command: string, sessionId = "review-session") => ({
-    sessionId,
-    options: [{ optionId: "always", name: "Always", kind: "allow_always" as const }, { optionId: "once", name: "Once", kind: "allow_once" as const }],
-    toolCall: { toolCallId: "tool", kind: "execute" as const, rawInput: { command } }
-  });
-  const actual = (command: string, sessionId?: string) => authorizeClaudeTool(request(command, sessionId), "/work", "review-session");
-  assert.deepEqual(await actual(`"$MEMSPHERE_CLI" run review submit --artifact '{"vote":"approve"}'`), { outcome: { outcome: "selected", optionId: "once" } });
-  for (const command of [
-    "git status", '"$MEMSPHERE_CLI" run review assignment show && printf side-effect',
-    '"$MEMSPHERE_CLI" run review assignment "$HOME"', '"$MEMSPHERE_CLI" run review assignment show\n'
-  ]) {
-    assert.deepEqual(await actual(command), { outcome: { outcome: "cancelled" } });
-  }
-  assert.deepEqual(await actual('"$MEMSPHERE_CLI" run review assignment show', "other"), { outcome: { outcome: "cancelled" } });
-  assert.deepEqual(claudeReviewerSession("/work", "model").mcpServers, []);
+test("Claude Reviewer session keeps auto-mode options without tool whitelists or MCP servers", () => {
+  const request = claude.session.newSessionRequest("/work", "model");
+  const options = (request._meta as { claudeCode: { options: Record<string, unknown> } }).claudeCode.options;
+  assert.equal(options.tools, undefined);
+  assert.equal(options.settings, undefined);
+  assert.equal(options.allowDangerouslySkipPermissions, false);
+  assert.equal(options.strictMcpConfig, true);
+  assert.equal(options.model, "model");
+  assert.deepEqual(request.mcpServers, []);
+  assert.equal(claude.session.requiredMode, "auto");
 });
 
 test("Claude Reviewer configuration restricts adapter arguments and environment overrides", () => {

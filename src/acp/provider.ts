@@ -1,12 +1,14 @@
 import { resolve } from "node:path";
 import type { ControlPlaneActor } from "../control-plane/index.js";
-import type { AcpProviderType } from "./catalog.js";
-import { validateAcpProviderConfiguration } from "./validation.js";
+import { findAcpProviderAdapter, type AcpProviderAdapter } from "./providers/index.js";
 import { stripRunnerEnvironment } from "../runner/agent-types.js";
 
 type AgentActor = Extract<ControlPlaneActor, { kind: "agent" }>;
 
 export const currentAgentReviewPromptVersion = "artifact-review-v2";
+
+/** Provider behaviour the ACP client consults; every launch must declare it, including test doubles. */
+export type AgentReviewProviderRuntime = Pick<AcpProviderAdapter, "permissionControl" | "chooseRejection" | "session">;
 
 export type AgentReviewProviderLaunch = {
   provider: string;
@@ -19,142 +21,60 @@ export type AgentReviewProviderLaunch = {
   maxRuntimeMs: number | null;
   promptVersion: string;
   model?: string;
+  runtime: AgentReviewProviderRuntime;
+};
+
+export type AgentReviewProviderLaunchInput = {
+  actor: AgentActor;
+  workspaceRoot: string;
+  sessionEnv: Record<string, string>;
 };
 
 export type AgentReviewProvider = {
-  id: AcpProviderType;
-  buildLaunch(input: {
-    actor: AgentActor;
-    workspaceRoot: string;
-    sessionEnv: Record<string, string>;
-  }): AgentReviewProviderLaunch;
+  id: string;
+  buildLaunch(input: AgentReviewProviderLaunchInput): AgentReviewProviderLaunch;
 };
-
-const providers = new Map<string, AgentReviewProvider>();
-
-export function registerAgentReviewProvider(provider: AgentReviewProvider): void {
-  if (providers.has(provider.id)) throw new Error(`Agent Review Provider is already registered: ${provider.id}`);
-  providers.set(provider.id, provider);
-}
 
 export function getAgentReviewProvider(id: string | undefined): AgentReviewProvider {
   if (!id) throw new Error("agent_provider_missing: Agent Actor must configure agent.provider");
-  const provider = providers.get(id);
-  if (!provider) throw new Error(`agent_provider_unsupported: ${id}`);
-  return provider;
+  const adapter = findAcpProviderAdapter(id);
+  if (!adapter) throw new Error(`agent_provider_unsupported: ${id}`);
+  return { id: adapter.id, buildLaunch: input => buildProviderLaunch(adapter, input) };
 }
 
-function commonLaunch(
-  provider: AcpProviderType,
-  input: Parameters<AgentReviewProvider["buildLaunch"]>[0],
-  args: string[],
-  providerEnv: NodeJS.ProcessEnv = {}
+/** Assembles a Provider launch: fixed args around configured ones, safe host env, Actor env, session env. */
+export function buildProviderLaunch(
+  adapter: AcpProviderAdapter,
+  input: AgentReviewProviderLaunchInput
 ): AgentReviewProviderLaunch {
   const agent = input.actor.agent;
-  const sessionEnv = { ...agent.env, ...providerEnv, ...input.sessionEnv };
+  const configured = adapter.validate({ command: agent.command, args: agent.args, env: agent.env });
+  const fixed = adapter.launchArgs(agent.model);
+  const inherited: Record<string, string> = {};
+  for (const name of adapter.inheritEnv ?? []) {
+    const value = process.env[name];
+    if (!agent.env[name] && value) inherited[name] = value;
+  }
+  const sessionEnv: NodeJS.ProcessEnv = { ...agent.env, ...inherited, ...fixed.env, ...input.sessionEnv };
   stripRunnerEnvironment(sessionEnv);
   return {
-    provider,
+    provider: adapter.id,
     command: agent.command,
-    args,
+    args: [...fixed.before, ...configured, ...fixed.after],
     cwd: resolve(input.workspaceRoot),
-    env: {
-      ...safeProviderEnvironment(process.env),
-      ...sessionEnv
-    },
+    env: { ...safeProviderEnvironment(process.env), ...sessionEnv },
     startupTimeoutMs: agent.startupTimeoutMs,
     idleTimeoutMs: agent.idleTimeoutMs,
     maxRuntimeMs: agent.maxRuntimeMs,
     promptVersion: currentAgentReviewPromptVersion,
-    model: agent.model
+    model: agent.model,
+    runtime: {
+      permissionControl: adapter.permissionControl,
+      chooseRejection: adapter.chooseRejection,
+      session: adapter.session
+    }
   };
 }
-
-function configuredArgs(
-  provider: AcpProviderType,
-  input: Parameters<AgentReviewProvider["buildLaunch"]>[0]
-): string[] {
-  return validateAcpProviderConfiguration({
-    type: provider,
-    command: input.actor.agent.command,
-    args: input.actor.agent.args,
-    env: input.actor.agent.env
-  });
-}
-
-registerAgentReviewProvider({
-  id: "traex",
-  buildLaunch(input) {
-    const configured = configuredArgs("traex", input);
-    const modelArgs = input.actor.agent.model
-      ? ["-c", `model=${JSON.stringify(input.actor.agent.model)}`]
-      : [];
-    return commonLaunch("traex", input, [
-      "--sandbox", "workspace-write",
-      "--ask-for-approval", "never",
-      ...modelArgs,
-      ...configured,
-      "acp", "serve"
-    ]);
-  }
-});
-
-registerAgentReviewProvider({
-  id: "qwen",
-  buildLaunch(input) {
-    const configured = configuredArgs("qwen", input);
-    const modelArgs = input.actor.agent.model ? ["--model", input.actor.agent.model] : [];
-    return commonLaunch("qwen", input, [
-      ...modelArgs,
-      "--approval-mode=auto",
-      ...configured,
-      "--acp"
-    ]);
-  }
-});
-
-registerAgentReviewProvider({
-  id: "kimi",
-  buildLaunch(input) {
-    const configured = configuredArgs("kimi", input);
-    const modelArgs = input.actor.agent.model ? ["--model", input.actor.agent.model] : [];
-    return commonLaunch("kimi", input, [
-      ...modelArgs,
-      "--auto",
-      ...configured,
-      "acp"
-    ]);
-  }
-});
-
-registerAgentReviewProvider({
-  id: "codex",
-  buildLaunch(input) {
-    const configured = configuredArgs("codex", input);
-    return commonLaunch("codex", input, configured, {
-      NO_BROWSER: "1",
-      INITIAL_AGENT_MODE: "read-only",
-      ...(input.actor.agent.model
-        ? { CODEX_CONFIG: JSON.stringify({ model: input.actor.agent.model }) }
-        : {})
-    });
-  }
-});
-
-registerAgentReviewProvider({
-  id: "claude",
-  buildLaunch(input) {
-    const env: NodeJS.ProcessEnv = {};
-    for (const name of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CONFIG_DIR"] as const) {
-      if (!input.actor.agent.env[name] && process.env[name]) env[name] = process.env[name];
-    }
-    return commonLaunch("claude", input, configuredArgs("claude", input), {
-      ...env,
-      CLAUDE_AGENT_ACP_PROTOCOL: "v1",
-      DISABLE_AUTOUPDATER: "1"
-    });
-  }
-});
 
 export function safeProviderEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const exact = new Set([
