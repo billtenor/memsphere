@@ -244,15 +244,3 @@ createInterface({ input: process.stdin }).on("line", line => {
 
   await assert.rejects(run("unsubmitted", [], 99), /agent_submission_missing: ACP Agent ended with end_turn without run review submit/);
 });
-
-// A launch that declares no Provider permission control is refused before any process starts.
-test("ACP launch without a declared permission control fails before spawning", async () => {
-  let spawned = false;
-  const launch = { provider: "test", command: process.execPath, args: [], cwd: tmpdir(), env: process.env, startupTimeoutMs: 1000,
-    idleTimeoutMs: null, maxRuntimeMs: null, promptVersion: "artifact-review-v1" } as unknown as Parameters<typeof runAgentReviewAcpSession>[0]["launch"];
-  await assert.rejects(runAgentReviewAcpSession({
-    launch, prompt: "review", reminder: "submit", workspaceRoot: tmpdir(),
-    isSubmitted: async () => false, onSession: async () => assert.fail("undeclared provider connected")
-  }, { spawn: () => { spawned = true; throw new Error("spawned"); } }), /agent_provider_runtime_missing/);
-  assert.equal(spawned, false);
-});

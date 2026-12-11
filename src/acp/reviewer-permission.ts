@@ -9,7 +9,7 @@ export type ReviewerPermissionAnswer = {
 
 /**
  * Answers a Provider permission request for a Reviewer.
- * - unrestricted (or no runtime declared): approve, as before the layering.
+ * - unrestricted: approve, as before the layering.
  * - provider_enforced: whatever the Provider's own approval let through never
  *   reaches here, so the request needs a human; deny it with the Provider's
  *   rejection option so the Reviewer can continue. Requests from any other

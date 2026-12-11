@@ -102,8 +102,8 @@ export async function buildArtifactReviewerPrompt(input: {
 }
 
 export function buildArtifactReviewerReminder(
-  locale: PromptLocale = "zh-CN",
-  promptVersion = "artifact-review-v2",
+  locale: PromptLocale,
+  promptVersion: string,
   access: { permissionControl: ReviewerPermissionControl; permissionDenied?: boolean }
 ): string {
   const permissionDenied = access.permissionDenied ?? false;
