@@ -36,6 +36,6 @@
 - `memory-publication/`：Embedded ChangeSet 依赖的 worktree 路径与管理目录身份（birthtime），以及持锁进程退出后的 admission 释放。
 - `cli/`：Windows 命令行参数传递、CLI 输出管道关闭等原生边界。
 
-`.system.test.ts` 无论放在哪里都只在 full 的三个系统运行；只有含 OS 契约用例的系统测试才放在这里，以保持目录含义一致。目录不能覆盖文件声明的测试层级。
+`.system.test.ts` 无论放在哪里，都在 default 的 Linux 和 full 的三个系统运行，目录不会让它在 default 的 macOS、Windows 运行；只有含 OS 契约用例的系统测试才放在这里，以保持目录含义一致。目录不能覆盖文件声明的测试层级。
 
 CI 执行器自身的 OS 契约（进程回收、测试发现的路径分隔符）保留在受保护的 `test/ci/platform/`。Windows 专有用例保留适用平台 skip，不把跳过说成该系统验证通过。
