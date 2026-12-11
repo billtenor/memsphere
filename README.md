@@ -354,6 +354,8 @@ Procedure Run 的每一步会明确给出产物要求。Agent 通过 `run report
 
 Review 已开始后，可以用 `memsphere run binding show/update` 或 View 调整后续评审人。当前轮和历史轮保持不变；同一 Review 的下一轮使用最后一次成功保存的 Binding。View 中保存 Binding 不要求输入设置密钥。
 
+graph Procedure Run 的 Review Slot 可以绑定 Runner（保留 id `runner`），单独绑定或与其他 Actor 混合均可，例如 `memsphere run binding update --run R --slot S --actor runner`，或在启动预检中给 `{"actors":["runner"]}`。Runner 需要 `artifact.read` 与 `decision.decide`。绑定 Runner 的轮次不派发外部评审，Runner 用与 Agent Reviewer 相同的节点树逐项自检：`memsphere run review show/report/update/comment/submit --run R --review graph-review-R__S`（绑定当前 Step 时也可用 `memsphere continue review ...`）。节点判断可以随时记录，`submit` 需等全部 Agent 意见提交；自检提交的投票就是本轮 Runner 决定票，本轮 `run review vote` 会以 `RUNNER_VOTE_IN_SELF_CHECK` 拒绝。改绑只影响下一轮；旧 flow Run 不支持绑定 Runner。View 展示 Runner 自检的进度、意见、投票和总结。
+
 也可以直接在一个新的 Agent 会话中输入：
 
 ```text

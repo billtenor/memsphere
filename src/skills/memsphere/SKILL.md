@@ -110,7 +110,7 @@ Procedure 有 Review Slot 时，首次启动会预检所有 scope、Slot、Actor
 
 依赖满足时 Memsphere 立即创建 pending Step。只有一个可执行 Step 时自动 enter；多个时先读返回的概述列表，再执行 `memsphere run step enter --run R --step S`。enter 首次将该实例转为 running，重复 enter 复用同一实例、开始时间和 Continue 上下文；`run step show --run R --step S` 只读。
 
-进入后只完成当前 Step。使用返回的 `memsphere continue report --artifact-file <file>` 上报，原生入口必须显式带 `--run R --step S`。会话状态固定 Project、Run、Step；不会随工作进度改绑到后继实例。评审时按提示执行 `continue review wait`，从回执的 `details` 入口读取该轮正式意见，再执行 `continue review vote --vote approve` 或附修改理由的 request_changes；Agent Reviewer 失败时遵守下文显式 retry 规则，可使用 `continue review retry --assignment <actor>`。意见处置使用 `continue review resolve --comment <id> --disposition <value> --note <text>`（accepted-fixed 另需验证摘要）；取得本人明确授权后可使用 `continue review submit-for-human --assignment <actor> --vote <value> --comments-file <file> --authorization-note <text>`。这些入口自动固定当前 Run/Step/轮次，不允许传参改绑，沿用原生命令全部权限与受托审计。
+进入后只完成当前 Step。使用返回的 `memsphere continue report --artifact-file <file>` 上报，原生入口必须显式带 `--run R --step S`。会话状态固定 Project、Run、Step；不会随工作进度改绑到后继实例。评审时按提示执行 `continue review wait`，从回执的 `details` 入口读取该轮正式意见，再执行 `continue review vote --vote approve` 或附修改理由的 request_changes；本轮绑定 Runner 时改为 `continue review show/report/submit` 自检并随自检提交决定票；Agent Reviewer 失败时遵守下文显式 retry 规则，可使用 `continue review retry --assignment <actor>`。意见处置使用 `continue review resolve --comment <id> --disposition <value> --note <text>`（accepted-fixed 另需验证摘要）；取得本人明确授权后可使用 `continue review submit-for-human --assignment <actor> --vote <value> --comments-file <file> --authorization-note <text>`。这些入口自动固定当前 Run/Step/轮次，不允许传参改绑，沿用原生命令全部权限与受托审计。
 
 要求修改后在同一 Step 提交新 Artifact，必须附 `--revision-summary` 或 `--revision-summary-file`；保留旧候选与轮次。完成该 Step 后才返回新的可执行 Step 列表。跨 Step 并发由宿主 Agent 框架组织，不要求 Memsphere 调度 Agent。Human Action 必须先等待 Human 实际完成，Runner 再向同一 Step 提交，不能把 Human Review 的投票当成生产结果。
 
@@ -178,9 +178,10 @@ Agent Reviewer 收到节点提示时，系统已冻结材料并建树，按当�
 - Agent Assignment 首次失败时，Runner 用 `run review retry --review <id> --assignment <id>` 重试一次并继续 wait；再次失败时报告 Provider/Attempt/错误，取得 Human 对继续重试的授权后再执行。调试启动可按需使用 `debug.agent_review` 与 `run try-run`，后者只生成启动材料，不执行 Reviewer 或认领 Assignment。
 - 同步和异步 `review wait` 只等待 Agent：全部 Agent 提交或任一 Agent 失败即返回/通知；没有 Agent 时立即返回，Human 草稿和投票不影响等待。Agent 等待就绪不表示整体评审通过；Human 的最终验收门禁单独保留。
 - Agent 意见收齐后，阅读、处置全部 Agent 意见，由 Runner 按提示显式 `run review vote --review <id> --round <id> --vote approve`，或 `--vote request_changes --comment <reason>`，无需等待 Human。整体状态可以仍为 pending。Runner 要求修改时直接进入修订，不要求 Human 先为旧候选补票；修正后用完整 Artifact 和 `--revision-summary-file <file>` 原子重报。建议票不能替代 Runner 决定，也不扩大 Human 授权或豁免适用规则；处置用 `run review resolve`。
+- graph Run 中 Review Slot 绑定了 Runner（`runner`）的轮次不派发外部评审，Runner 按回执进入自检：`run review show --run <id> --review <graph-review-id>`（绑定 Step 时用 `continue review show`），与 Agent Reviewer 一样逐节点 report、按需 update/comment，开放审查和最终复核后 `run review submit --run <id> --review <graph-review-id> --artifact '{"vote":"approve","summary":"结论"}'`。节点判断可在 Agent 评审期间先做，submit 需等全部 Agent 意见提交（`REVIEW_NOT_READY` 时先 wait）。自检提交的投票就是本轮 Runner 决定票，该轮不再执行 `run review vote`（会返回 `RUNNER_VOTE_IN_SELF_CHECK`）。
 - Agent 处理完成且 Runner 确认候选后，再向相应 Human 收集“通过 / 要求修改 / 弃权”；通过意见可选，要求修改需意见，弃权需原因。Human 自主提前提交的票仍按原候选保存，不提前结束 Agent 等待，不迁移到修订候选。普通讨论和问题不是正式投票。明确的执行性投票在目标、所需意见均清楚且 CLI 已给出当前 Review/Round 代提交语境时，就是代提交授权，不再问同义确认。
 - 代提交前核对当前 Run/Round/Assignment 与 Human Draft 无冲突；意见写为严格 JSON array（无意见用 `[]`），使用返回的 `run review submit-for-human`，提供 `--comments-file` 与 `--authorization-note-file`。不覆盖 Human 草稿或已有票；成功后继续 wait，并在需要时另投 Runner 票。具体参数查该命令 Help。
-- 后续轮次需换参与者时，先 `run binding show --run <id>`，再 `run binding update --run <id> --slot <procedure::slot> --actor <id>` 或 `--skip`。只选 Run 已冻结 Actor；不改当前/历史轮次。正式 Artifact 意见绑定当时 Submission；Memory 修改意见另走 ChangeSet。
+- 后续轮次需换参与者时，先 `run binding show --run <id>`，再 `run binding update --run <id> --slot <procedure::slot> --actor <id>` 或 `--skip`。只选 Run 已冻结 Actor；graph Run 也可用 `--actor runner` 让 Runner 自检该视角。不改当前/历史轮次。正式 Artifact 意见绑定当时 Submission；Memory 修改意见另走 ChangeSet。
 
 ### 废弃与归档
 
