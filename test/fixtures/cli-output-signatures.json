@@ -935,6 +935,11 @@
       "run review list",
       "cli-run-review-list-2"
     ],
+    "cli-run-review-list-3": [
+      "native",
+      "run review list",
+      "cli-run-review-list-3"
+    ],
     "reviewer-run-review-list-1": [
       "reviewer",
       "run review list",
@@ -1479,6 +1484,11 @@
       "runnerContinue",
       "continue review list",
       "cli-run-review-list-2"
+    ],
+    "runner-continue-review-list-3": [
+      "runnerContinue",
+      "continue review list",
+      "cli-run-review-list-3"
     ],
     "runner-continue-review-show-1": [
       "runnerContinue",
@@ -2869,12 +2879,26 @@
       "items": "[{artifactId:string,createdAt:string,progress?:{phase:string,processed:int,total:int},reviewId:string,reviewer?:string,roundId:string,status:string,stepId:string}]",
       "nextCursor?": "string"
     },
+    "cli-run-review-list-3": {
+      "runId": "string",
+      "stepId": "string",
+      "reviewId": "string",
+      "roundId": "string",
+      "artifactId": "string",
+      "status": "string",
+      "progress": "{phase:string,processed:int,total:int}",
+      "tree": "{applicable?:boolean,assertCount:int,children:[self],commentIds:[string],complete:boolean,hasContent:boolean,isCurrent:boolean,kind?:\"open_review\",name:string,nodeId:string,reasonCommentId?:string,reported:boolean,requiresReport:boolean,suggestCount:int}",
+      "vote?": "string|{summary?:string,value:string}",
+      "summary?": "string",
+      "nextAction?": "Action"
+    },
     "reviewer-run-review-list-1": {
       "items": "[{actorId?:string,artifactId:string,comments:[{anchor?:{context?:string,location?:string,sourceHash?:string,submissionId?:string,target?:string,targetRef?:{id:string,kind:\"artifact\"|\"external\"}},body:string,commentId?:string,createdAt?:string,id?:string,severity?:string,updatedAt?:string}],id:string,kind?:string,roundId?:string,status:string,vote?:{summary?:string,value:string}}]"
     },
     "cli-run-review-show-2": {
       "status": "string",
       "progress": "{phase:string,processed:int,total:int}",
+      "guidance?": "string",
       "runId?": "string",
       "stepId?": "string",
       "reviewId?": "string",
@@ -3780,6 +3804,16 @@
       "fields": {
         "runId": "?string",
         "name": null
+      }
+    },
+    {
+      "cases": [
+        "runner-continue-review-list-3"
+      ],
+      "fields": {
+        "runId": "?string",
+        "stepId": "?string",
+        "reviewId": "?string"
       }
     }
   ]

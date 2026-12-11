@@ -77,6 +77,16 @@ for (const language of ["zh-CN", "en"] as const) test(`CLI Runner self-check dec
   assert.deepEqual(shown.nextAction.args.slice(-4), target);
   const native = await f.call("run", "review", "show", ...target);
   assert.ok(native.node, JSON.stringify(native));
+  // Opening the self-check explains it in the Run language, including the optional context-inheriting sub-agent.
+  const subAgent = language === "en" ? /sub-agent/ : /子 Agent/;
+  assert.match(shown.guidance, subAgent);
+  assert.match((await f.run(["run", "review", "show", ...target])).stdout, subAgent);
+  // The Runner lists its node tree like a reviewer, with or without --run.
+  for (const listed of [await f.call("run", "review", "list", ...target), await f.call("run", "review", "list", "--review", handle)]) {
+    assert.equal(listed.reviewId, handle);
+    assert.equal(listed.progress.phase, "reviewing");
+    assert.ok(listed.tree.children.length > 0, JSON.stringify(listed));
+  }
 
   const rejected = await f.run(["run", "review", "vote", "--review", handle, "--round", round.id, "--vote", "approve", "--output", "json"], false);
   assert.notEqual(rejected.status, 0);
@@ -89,6 +99,7 @@ for (const language of ["zh-CN", "en"] as const) test(`CLI Runner self-check dec
     const saved = await f.call("run", "review", "report", ...target, "--artifact", JSON.stringify({ applicable: true }));
     assert.equal(saved.savedNodeId, current.node.nodeId);
   }
+  assert.equal((await f.call("run", "review", "show", ...target, "--all")).guidance, undefined);
   const submitted = await f.call("run", "review", "submit", ...target, "--artifact", JSON.stringify({ vote: "approve", summary: "Checked" }));
   assert.equal(submitted.decisionVote, "included");
   assert.equal(submitted.vote, "approve");

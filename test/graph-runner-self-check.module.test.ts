@@ -156,3 +156,11 @@ test("a decided round derives an unsubmitted self-check as cancelled without sto
   assert.equal(stored.status, "running");
   await assert.rejects(reviews.mutateGraphSelfCheck(f.target, { operation: "report", expectedNodeId: currentReviewNode(stored)!.nodeId, artifact: { applicable: true } }), (error: { code?: string }) => error.code === "REVIEW_CONFLICT");
 });
+
+test("the self-check lists its node tree without opening node content", async t => {
+  const f = await fixture(t);
+  const listed = await reviews.graphSelfCheckView(f.target, { list: true });
+  assert.equal(listed.progress?.phase, "reviewing");
+  assert.ok(listed.tree, JSON.stringify(listed));
+  assert.equal(listed.node, undefined);
+});

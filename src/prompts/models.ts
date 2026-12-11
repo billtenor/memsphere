@@ -44,6 +44,7 @@ export type PromptInputMap = {
   "run.exploration-review-result": ExplorationReviewResultPromptModel;
   "run.schema-overview": SchemaOverviewPromptModel;
   "run.review-next-action": ReviewNextActionPromptModel;
+  "run.runner-self-check-guidance": Record<string, never>;
   "run.review-configuration-required": ReviewConfigurationRequiredPromptModel;
 };
 

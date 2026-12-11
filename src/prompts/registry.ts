@@ -471,6 +471,12 @@ const definitions = {
     purpose: "next_action",
     schema: reviewNextActionSchema
   },
+  "run.runner-self-check-guidance": {
+    path: "run/runner-self-check-guidance.hbs",
+    audience: "runner",
+    purpose: "receipt",
+    schema: z.object({}).strict()
+  },
   "run.review-configuration-required": {
     path: "run/review-configuration-required.hbs",
     audience: "human",

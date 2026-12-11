@@ -49,7 +49,7 @@ const operations: Array<[string[], string, string[]]> = [
   [["abandon"], "abandon", ["reason", "reasonFile", "output"]]
 ];
 /** Node commands a graph Runner self-check uses through Continue. */
-const selfCheckOperations = ["review-show", "review-report", "review-update", "review-comment-add", "review-comment-update", "review-comment-delete", "review-submit"];
+const selfCheckOperations = ["review-show", "review-list", "review-report", "review-update", "review-comment-add", "review-comment-update", "review-comment-delete", "review-submit"];
 /** Shares native option parsers and the same business handler; never shells out to another CLI. */
 export function registerContinueCommand(program: Command, nativeRun: Command) {
   const continuation = program.command("continue [command...]").description("Continue production in an existing free exploration Run or graph Step; use native run commands to read it.").helpOption(false).allowUnknownOption();

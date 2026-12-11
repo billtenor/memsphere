@@ -98,7 +98,10 @@ test("self-check prompts and error guidance exist in both languages", () => {
   for (const locale of ["zh-CN", "en"] as const) {
     const next = renderPrompt("run.review-next-action", locale, { kind: "runner_self_check", runId: "r", reviewId: "graph-review-r__s", roundId: "round-1" });
     assert.match(next, /memsphere run review show --run r --review graph-review-r__s/);
-    assert.match(next, /run review vote/);
+    assert.doesNotMatch(next, /run review vote/);
+    const guidance = renderPrompt("run.runner-self-check-guidance", locale, {});
+    assert.match(guidance, /run review vote/);
+    assert.match(guidance, locale === "en" ? /sub-agent/ : /子 Agent/);
     for (const code of ["RUNNER_VOTE_IN_SELF_CHECK", "REVIEW_NOT_READY"]) {
       const rendered = renderPrompt("cli.error", locale, { code, facts: [] });
       assert.ok(rendered.split("\n").filter(Boolean).length > 1, `${locale} ${code}`);

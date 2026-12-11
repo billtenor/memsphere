@@ -103,6 +103,8 @@ export const runnerContinueContracts = {
       { rule: "light 和 progressive 分别分页；轻量列表只给意见数与详情入口，正文移到 show。Reviewer 只列当前材料的固定确认。" }),
     inherit(runReviewContracts["run review list"], "cli-run-review-list-2", "runner-continue-review-list-2",
       { rule: "light 和 progressive 分别分页；轻量列表只给意见数与详情入口，正文移到 show。Reviewer 只列当前材料的固定确认。" }),
+    inherit(runReviewContracts["run review list"], "cli-run-review-list-3", "runner-continue-review-list-3",
+      { rule: "tree 递归只给节点摘要、计数和 children；禁止 node.comments、ruleResults 或正文。" }),
   ],
   "continue review show": [
     inherit(runReviewContracts["run review show"], "cli-run-review-show-1", "runner-continue-review-show-1",

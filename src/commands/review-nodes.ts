@@ -1,4 +1,4 @@
-import { registerResultAction, bindCliOutputs, setReviewerOutputProtocol } from "./output.js";
+import { registerResultAction, bindCliOutputs, setReviewerOutputProtocol, cliLocale } from "./output.js";
 import { artifactReviewRoundControlPlane } from "../artifact-review.js";
 import { reviewReceipt } from "./review-output.js";
 import { tryReviewerResource } from "../acp/reviewer-resources.js";
@@ -16,6 +16,7 @@ import { explorationReviewView, graphSelfCheckView, mutateGraphSelfCheck, readAr
 import { printGraphReviewOutput } from "./procedure-graph.js";
 import { invalidCliOptions } from "./cli-errors.js";
 import { failure } from "../context_control/errors.js";
+import { renderPrompt } from "../prompts/renderer.js";
 import { assertSessionTarget, currentCommandState, releaseCommandTarget, type CommandStateRow } from "../home/command-state-store.js";
 
 export type ReviewNodeOptions = { run?: string; review?: string; assignment?: string; node?: string; comment?: string; all?: boolean; artifact?: string; artifactFile?: string; output?: "text" | "json"; sessionRow?: CommandStateRow };
@@ -72,7 +73,9 @@ async function explorationReviewNodes(operation: string, options: ReviewNodeOpti
   const { run, round, row, actor } = await repository.locate(target.runId, target.recordId);
   if (actor !== "runner") throw failure("PERMISSION_DENIED", "Only the assigned Project reviewer can write to this Review");
   let saved: { operation?: string; savedNodeId?: string; savedCommentIds?: string[]; commentId?: string } = {};
-  if (operation === "submit") {
+  if (operation === "list") {
+    // Reading the tree is a plain read, like show.
+  } else if (operation === "submit") {
     const submission = nodeSubmitSchema.parse(input);
     await repository.submit(run.id, row.value.id, round.id, actor, submission.vote, submission.summary);
   } else {
@@ -107,7 +110,7 @@ async function explorationReviewNodes(operation: string, options: ReviewNodeOpti
     catch { warning = `Review submitted. Return to the Run with memsphere run enter --run ${run.id}`; }
   }
   const current = (await repository.locate(run.id, row.value.id)).row.value;
-  const result = await explorationReviewView(repository, run.id, current);
+  const result = await explorationReviewView(repository, run.id, current, operation === "list" ? { list: true } : {});
   return emitReviewNodeResult(operation, { ...result, ...saved }, { locale: run.language, project: config.project?.name });
 }
 /** Graph Runner self-check: same node commands as an Agent reviewer, on the current round's Runner row. */
@@ -117,7 +120,8 @@ async function graphSelfCheckNodes(operation: string, options: ReviewNodeOptions
   const located = await readArtifactReviewForRunner(target);
   if (located.run.id !== options.run) throw failure("INVALID_ARGUMENT", "Review does not belong to this Run");
   const project = config.project!.name;
-  if (operation !== "show") await assertSessionTarget(project, located.run.id, located.review.stepId);
+  const reading = operation === "show" || operation === "list";
+  if (!reading) await assertSessionTarget(project, located.run.id, located.review.stepId);
   let saved: Awaited<ReturnType<typeof mutateGraphSelfCheck>> | undefined;
   if (operation === "submit") {
     const submission = nodeSubmitSchema.parse(input);
@@ -127,7 +131,7 @@ async function graphSelfCheckNodes(operation: string, options: ReviewNodeOptions
     return (await printGraphReviewOutput("run review submit", result.review, round, result.run.id, { vote: submission.vote, output: options.output }))
       || reviewReceipt("run review submit", { project, ...result, round, vote: submission.vote });
   }
-  if (operation !== "show") {
+  if (!reading) {
     let mutation: NodeMutation;
     if (operation === "report") {
       const current = (await graphSelfCheckView(target)).node as { nodeId?: string } | undefined;
@@ -140,8 +144,10 @@ async function graphSelfCheckNodes(operation: string, options: ReviewNodeOptions
     else throw failure("INVALID_ARGUMENT", "Provide the required Review node or Comment target");
     saved = await mutateGraphSelfCheck(target, mutation);
   }
-  const view = await graphSelfCheckView(target, { all: options.all, nodeId: options.node });
-  return emitReviewNodeResult(operation, { ...view, ...saved }, { locale: located.run.language, project, agentsPending: !view.agentsSubmitted });
+  const view = await graphSelfCheckView(target, { all: options.all, nodeId: options.node, list: operation === "list" });
+  const opening = operation === "show" && !options.node && !options.all && view.progress?.phase === "reviewing" && view.progress.processed === 0;
+  return emitReviewNodeResult(operation, { ...view, ...saved }, { locale: located.run.language, project, agentsPending: !view.agentsSubmitted,
+    guidance: opening ? renderPrompt("run.runner-self-check-guidance", located.run.language ?? cliLocale(), {}).trim() : undefined });
 }
 // Commander can consume shared flags on a parent command. Prefer explicitly
 // supplied options over child defaults, so native and Continue agree.
@@ -174,6 +180,7 @@ export function registerReviewNodeCommands(run: Command) {
     const command = review.commands.find(c => c.name() === op)!;
     command.options.forEach(o => { if (["run", "review", "artifact"].includes(o.attributeName())) o.mandatory = false; });
     command.option("--assignment <id>").option("--round <id>", "fixed acceptance Round for an authorized context Artifact");
+    if (op === "list" && !command.options.some(o => o.attributeName() === "review")) command.option("--review <id>", "Runner self-check Review whose node tree to list");
     if (op === "show") command.option("--node <id>").option("--all")
       .option("--assignment-page <number>", "Page of assignments in authorized round details (10 per page)");
     registerResultAction(command, async o => {
@@ -207,6 +214,13 @@ export function registerReviewNodeCommands(run: Command) {
           ...context, round, project: config.project?.name,
           assignmentPage: page, fullComments: Boolean(o.all), statusOnly: round.id !== context.review.currentRoundId
         });
+      } else if (op === "list" && o.review && !o.artifact && o.assignmentPage === undefined && !o.round) {
+        // A Runner self-check lists its node tree like a reviewer; --artifact keeps listing Review history.
+        if (!o.review.startsWith("graph-review-")) return reviewNodeCommand("list", o);
+        const config = await readConfig();
+        const context = await readArtifactReviewForRunner({ runsRoot: config.runsRoot, reviewId: o.review });
+        if (o.run && o.run !== context.run.id) throw failure("NOT_FOUND", "Review is outside the requested Run");
+        return reviewNodeCommand("list", { ...o, run: context.run.id });
       } else {
         if (o.assignmentPage !== undefined) throw failure("INVALID_ARGUMENT", "Assignment pages require a formal Review round");
         return contextOnlyCommand(`review-${op}`, o as Options);

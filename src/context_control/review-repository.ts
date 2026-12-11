@@ -422,7 +422,7 @@ export async function mutateArtifactReviewNodes(input: AttemptInput & { mutation
   return { ...saved, savedCommentIds };
 }
 
-export async function explorationReviewView(repository: ExplorationReviews, runId: string, review: Review, selection: { all?: boolean; nodeId?: string } = {}) {
+export async function explorationReviewView(repository: ExplorationReviews, runId: string, review: Review, selection: { all?: boolean; nodeId?: string; list?: boolean } = {}) {
   const { round, run } = await repository.locate(runId, review.id);
   const attempt = review.attempts?.at(-1);
   const status = run.status !== "running" && review.status !== "submitted" ? "cancelled" : review.status;
@@ -434,7 +434,7 @@ export async function explorationReviewView(repository: ExplorationReviews, runI
 
 type GraphSelfCheckTarget = { runsRoot: string; reviewId: string; service?: ContextControl };
 /** Graph Runner self-check: the current round's Runner row, addressed by the Step's Review handle. */
-export async function graphSelfCheckView(input: GraphSelfCheckTarget, selection: { all?: boolean; nodeId?: string } = {}) {
+export async function graphSelfCheckView(input: GraphSelfCheckTarget, selection: { all?: boolean; nodeId?: string; list?: boolean } = {}) {
   if (!identity(input.reviewId)) throw failure("INVALID_ARGUMENT", "Runner self-check requires a graph Step Review");
   const { run, step, round, review, projected } = await use(input, (g, id) => g.runnerSelfCheck(id.runId, id.stepId));
   const status = projected.runnerSelfCheck!.status;

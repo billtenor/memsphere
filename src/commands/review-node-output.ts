@@ -34,6 +34,7 @@ const nodeResult = z.object({
   runId: opt, stepId: opt, reviewId: opt, roundId: opt, artifactId: opt, status: opt,
   operation: opt, savedNodeId: opt, commentId: opt, savedCommentIds: ids.optional(),
   progress: z.object({ phase: str, processed: count, total: count }).strict().optional(),
+  guidance: opt,
   node: node.optional(), nodes: z.array(node).optional(), tree: tree.optional(), comments: z.array(reviewComment).optional(),
   vote: z.union([str, z.object({ value: str, summary: opt }).strict()]).optional(),
   summary: opt, reviewer: opt, createdAt: opt,
@@ -54,6 +55,8 @@ type NodeReceiptOptions = ReceiptOptions & {
   boundReviewId?: string;
   /** Graph Runner self-check whose round still waits for Agent opinions: final review waits instead of submitting. */
   agentsPending?: boolean;
+  /** Localized Runner self-check guidance, shown when the self-check opens its first node. */
+  guidance?: string;
 };
 type ReviewView = z.input<typeof nodeResult>;
 
@@ -107,7 +110,7 @@ export function emitReviewNodeResult(operation: string, raw: unknown, options: N
       receipt = { ...base, operation, commentId: result.commentId, savedCommentIds: result.savedCommentIds, nextAction }; break;
     case "submit": receipt = { ...base, operation, vote: result.vote, summary: result.summary }; break;
     case "list": receipt = { ...base, tree: result.tree, vote: result.vote, summary: result.summary, nextAction }; break;
-    case "show": receipt = { ...base, node: result.node, nodes: result.nodes, comments: result.comments,
+    case "show": receipt = { ...base, guidance: options.guidance, node: result.node, nodes: result.nodes, comments: result.comments,
       vote: result.vote, summary: result.summary, nextAction: result.comments ? undefined : nextAction }; break;
     default: throw new Error("Unknown review node operation");
   }

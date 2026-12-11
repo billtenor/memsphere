@@ -1,5 +1,5 @@
 import { action, bool, either, integer, list, oneOf, text } from "./types.js";
-import { publicAction, publicCommentsItem, publicRunReviewAssignmentShowReviewprogress, publicRunReviewCreateCommentsItem, publicRunReviewListEntryItem, publicRunReviewListEntryItem2, publicRunReviewShowAssignmentsItem, publicRunReviewShowCommentsItem, publicRunReviewShowNode, reviewNodeProjection, publicRunReviewWaitStatusEntryItem, publicVote } from "./fields.js";
+import { publicAction, publicCommentsItem, publicRunReviewAssignmentShowReviewprogress, publicRunReviewCreateCommentsItem, publicRunReviewListEntryItem, publicRunReviewListEntryItem2, publicRunReviewListTree, publicRunReviewShowAssignmentsItem, publicRunReviewShowCommentsItem, publicRunReviewShowNode, reviewNodeProjection, publicRunReviewWaitStatusEntryItem, publicVote } from "./fields.js";
 import { receipt } from "./types.js";
 
 export const runReviewContracts = {
@@ -270,6 +270,20 @@ export const runReviewContracts = {
       items: list(publicRunReviewListEntryItem2),
       nextCursor: text.optional(),
     }),
+    receipt("cli-run-review-list-3", "Runner 自检 · 节点树目录",
+      { rule: "tree 递归只给节点摘要、计数和 children；禁止 node.comments、ruleResults 或正文。" }, {
+      runId: text,
+      stepId: text,
+      reviewId: text,
+      roundId: text,
+      artifactId: text,
+      status: text,
+      progress: publicRunReviewAssignmentShowReviewprogress,
+      tree: publicRunReviewListTree,
+      vote: either(text, publicVote).optional(),
+      summary: text.optional(),
+      nextAction: action.optional(),
+    }),
   ],
   "run review show": [
     receipt("cli-run-review-show-1", "自由探索 · 轻量意见",
@@ -285,6 +299,7 @@ export const runReviewContracts = {
       { nested: { node: reviewNodeProjection }, rule: "显式 --node 只给指定节点，无选项时给当前节点。已提交后禁止写动作。", omit: ["tree"] }, {
       status: text,
       progress: publicRunReviewAssignmentShowReviewprogress,
+      guidance: text.optional(),
       runId: text.optional(),
       stepId: text.optional(),
       reviewId: text.optional(),
