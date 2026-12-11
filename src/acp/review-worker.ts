@@ -172,8 +172,7 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
         PATH: [cliRuntime.directory, process.env.PATH].filter(Boolean).join(delimiter)
       }
     });
-    // Test doubles that declare no Provider runtime keep the pre-layering, approve-all behaviour.
-    const permissionControl = launch.runtime?.permissionControl ?? "unrestricted";
+    const permissionControl = launch.runtime.permissionControl;
     const promptVersion = claimed.assignment.nodeTree ? "artifact-review-v3" : claimed.attempt.promptVersion ?? launch.promptVersion;
     const locale = resolvePromptLocale(claimed.run.language);
     const prompt = await buildArtifactReviewerPrompt({ context: claimed, promptVersion, locale, permissionControl });

@@ -34,6 +34,8 @@ export async function runAgentReviewAcpSession(input: {
   onDiagnostic?(kind: string, message: string): void;
 }, dependencies: { spawn?: typeof spawnAgent } = {}): Promise<AgentReviewAcpSession> {
   input.signal?.throwIfAborted();
+  // Every launch must declare how the Provider governs out-of-directory operations; never default to approve-all.
+  if (!input.launch.runtime?.permissionControl) throw new Error("agent_provider_runtime_missing: Agent review launch must declare the Provider permission control");
   const acp = await import("@agentclientprotocol/sdk");
   if (isAbsolute(input.launch.command)) await assertAbsoluteLaunchCommand(input.launch.command);
   await input.assertLaunchValid?.();
@@ -125,7 +127,7 @@ export async function runAgentReviewAcpSession(input: {
     await waitForSpawn(process, startupSignal);
     await input.assertLaunchValid?.();
     const runtime = input.launch.runtime;
-    const sessionHooks = runtime?.permissionControl === "provider_enforced" ? runtime.session : undefined;
+    const sessionHooks = runtime.permissionControl === "provider_enforced" ? runtime.session : undefined;
     let reviewSessionId: string | undefined;
     let permissionDenied = false;
     // Mode updates per session, recorded from the framed message stream before

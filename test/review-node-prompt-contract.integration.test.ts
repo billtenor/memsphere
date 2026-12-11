@@ -17,13 +17,13 @@ for (const graph of [true, false]) for (const locale of ["en", "zh-CN"] as const
   test(`${graph ? "graph" : "flow"} v3 ${locale}: frozen permissions and review-only boundary survive initial and reminder rendering`, async t => {
     const f = await reviewNodeFixture(t, graph);
     const context = await reviews.readArtifactReviewForActor(f.input);
-    const prompt = await buildArtifactReviewerPrompt({ context, locale, promptVersion: "artifact-review-v3" });
+    const prompt = await buildArtifactReviewerPrompt({ context, locale, promptVersion: "artifact-review-v3", permissionControl: "provider_enforced" });
     assert.match(prompt, /"\$MEMSPHERE_CLI" memory change show/);
     assert.doesNotMatch(prompt, /\bmemsphere (?:run|memory|continue)\b/);
     assert.match(prompt, /--checkpoint/);
     assert.match(prompt, locale === "en" ? /no --run is added automatically/ : /不会自动添加 --run/);
     assert.match(prompt, locale === "en" ? /Formal review rules and contracts always use the frozen version/ : /正式评审规则与契约始终采用冻结版本/);
-    const reminder = buildArtifactReviewerReminder(locale, "artifact-review-v3");
+    const reminder = buildArtifactReviewerReminder(locale, "artifact-review-v3", { permissionControl: "provider_enforced" });
     for (const permission of context.assignment.permissions) {
       assert.ok(prompt.includes(permission), `initial prompt shows ${permission}`);
       const definition = context.run.controlPlane!.permissionCatalog.definitions.find(p => p.id === permission)!;
@@ -57,7 +57,7 @@ test("All supported legacy reviewer prompts describe explicit Run reads and equi
   const context = await reviews.readArtifactReviewForActor(f.input);
   context.assignment.nodeTree = undefined;
   for (const promptVersion of ["artifact-review-v1", "artifact-review-v2"]) for (const locale of ["en", "zh-CN"] as const) {
-    const prompt = await buildArtifactReviewerPrompt({ context, locale, promptVersion });
+    const prompt = await buildArtifactReviewerPrompt({ context, locale, promptVersion, permissionControl: "provider_enforced" });
     assert.match(prompt, /--part summary/); assert.match(prompt, /--side after/);
     assert.match(prompt, /memory change show/);
     assert.match(prompt, locale === "en" ? /no --run is added automatically/ : /不会自动添加 --run/);
@@ -78,7 +78,7 @@ test("startup ChangeSet provenance is metadata rather than an assumed live check
   const f = await reviewNodeFixture(t, true);
   const context = await reviews.readArtifactReviewForActor(f.input);
   context.run.memorySource = { kind: "changeset", project: "test-project", changeId: "old-start-source", checkpointDigest: "a".repeat(64), baseRevision: "old-base" };
-  const prompt = await buildArtifactReviewerPrompt({ context, locale: "en", promptVersion: "artifact-review-v3" });
+  const prompt = await buildArtifactReviewerPrompt({ context, locale: "en", promptVersion: "artifact-review-v3", permissionControl: "provider_enforced" });
   assert.match(prompt, /old-start-source/);
   assert.ok(prompt.includes(`memory list --run ${context.run.id}`));
   assert.doesNotMatch(prompt, /memory change show old-start-source/);
@@ -103,7 +103,7 @@ test('historical flow contract cannot select a later called procedure with the s
 
 for(const version of ['artifact-review-v1','artifact-review-v2'])for(const locale of ['zh-CN','en'] as const)test(`${version} ${locale} binds initial and reminder commands to the Session launcher`,async t=>{
  const f=await reviewNodeFixture(t,false),context=await reviews.readArtifactReviewForActor(f.input);delete context.assignment.nodeTree;delete context.assignment.nodeStates;
- const initial=await buildArtifactReviewerPrompt({context,locale,promptVersion:version}),reminder=buildArtifactReviewerReminder(locale,version);
+ const initial=await buildArtifactReviewerPrompt({context,locale,promptVersion:version,permissionControl:"provider_enforced"}),reminder=buildArtifactReviewerReminder(locale,version,{permissionControl:"provider_enforced"});
  for(const prompt of [initial,reminder]){assert.match(prompt,/\$MEMSPHERE_CLI/);assert.doesNotMatch(prompt,/\bmemsphere (?:run|memory|continue)\b/);}
 });
 for (const version of ["artifact-review-v1", "artifact-review-v2", "artifact-review-v3"]) for (const locale of ["zh-CN", "en"] as const) {

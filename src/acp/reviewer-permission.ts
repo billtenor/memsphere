@@ -16,11 +16,11 @@ export type ReviewerPermissionAnswer = {
  *   session, or before the review session exists, are not answered positively.
  */
 export function answerReviewerPermission(
-  runtime: AgentReviewProviderRuntime | undefined,
+  runtime: AgentReviewProviderRuntime,
   params: acp.RequestPermissionRequest,
   reviewSessionId: string | undefined
 ): ReviewerPermissionAnswer {
-  if (!runtime || runtime.permissionControl === "unrestricted") return { response: approveAgentPermission(params.options) };
+  if (runtime.permissionControl === "unrestricted") return { response: approveAgentPermission(params.options) };
   if (!reviewSessionId || params.sessionId !== reviewSessionId) return { response: cancelled };
   const rejection = (runtime.chooseRejection ?? defaultRejection)(params.options);
   if (!rejection) {

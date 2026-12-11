@@ -73,7 +73,7 @@ export async function writeAgentReviewDebugArtifacts(input: {
       context,
       promptVersion: assignment.nodeTree ? "artifact-review-v3" : attempt.promptVersion ?? launch.promptVersion,
       locale: resolvePromptLocale(input.run.language),
-      permissionControl: launch.runtime?.permissionControl ?? "unrestricted"
+      permissionControl: launch.runtime.permissionControl
     });
     const directory = join(
       input.config.debug.root,

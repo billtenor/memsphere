@@ -24,4 +24,4 @@ Provider 特有内容（目录信息、参数校验、启动参数、权限类�
 ## 验收
 
 - 本地单元、模块、集成测试；系统测试经 PR 的 CI full 运行。
-- 真实验收：Claude、Codex、Kimi 各完成评审；记录适配器与模型版本、权限模式与拒绝结果。Traex、Qwen 未安装，按待确认项处理。
+- 真实验收：Claude、Codex、Kimi、Qwen 各完成一次评审，记录适配器与模型版本、权限模式与拒绝结果；Claude 禁用 auto 时在启动阶段失败。Codex 在限制非特权 user namespace 的主机上无法启动 bwrap 沙箱，命令经 Auto review 提权执行，是否申请提权由模型决定，属既有环境限制。Traex 按决定免于真实验收。

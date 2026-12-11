@@ -7,7 +7,7 @@ type AgentActor = Extract<ControlPlaneActor, { kind: "agent" }>;
 
 export const currentAgentReviewPromptVersion = "artifact-review-v2";
 
-/** Provider behaviour the ACP client consults; omitted by test doubles, which then run unrestricted. */
+/** Provider behaviour the ACP client consults; every launch must declare it, including test doubles. */
 export type AgentReviewProviderRuntime = Pick<AcpProviderAdapter, "permissionControl" | "chooseRejection" | "session">;
 
 export type AgentReviewProviderLaunch = {
@@ -21,7 +21,7 @@ export type AgentReviewProviderLaunch = {
   maxRuntimeMs: number | null;
   promptVersion: string;
   model?: string;
-  runtime?: AgentReviewProviderRuntime;
+  runtime: AgentReviewProviderRuntime;
 };
 
 export type AgentReviewProviderLaunchInput = {

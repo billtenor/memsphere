@@ -64,7 +64,7 @@ test('restricted Schema contract rejects an unrelated Step before exposing its d
 
 test('graph Reviewer prompt directs Schema reading to the fixed contract', async t => {
   const f = await schemaReview(t);
-  const prompt = await buildArtifactReviewerPrompt({ context: await reviews.readArtifactReviewForActor(f.input), locale: 'zh-CN', promptVersion: 'artifact-review-v3' });
+  const prompt = await buildArtifactReviewerPrompt({ context: await reviews.readArtifactReviewForActor(f.input), locale: 'zh-CN', promptVersion: 'artifact-review-v3', permissionControl: 'provider_enforced' });
   assert.match(prompt, /"schema":\s*\{\s*"readCommand":.*run artifact contract show --assignment/);
   assert.doesNotMatch(prompt, /CURRENT_PROJECT|unrelated frozen/);
 });

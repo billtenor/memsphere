@@ -17,8 +17,8 @@ export async function buildArtifactReviewerPrompt(input: {
   context: ArtifactReviewAgentContext;
   promptVersion: string;
   locale?: PromptLocale;
-  /** How the Provider governs operations outside the default directory; defaults to provider_enforced. */
-  permissionControl?: ReviewerPermissionControl;
+  /** How the Provider governs operations outside the default directory. */
+  permissionControl: ReviewerPermissionControl;
 }): Promise<string> {
   const unrestricted = input.permissionControl === "unrestricted";
   if (!["artifact-review-v1", "artifact-review-v2", "artifact-review-v3"].includes(input.promptVersion)) {
@@ -104,7 +104,7 @@ export async function buildArtifactReviewerPrompt(input: {
 export function buildArtifactReviewerReminder(
   locale: PromptLocale = "zh-CN",
   promptVersion = "artifact-review-v2",
-  access: { permissionControl?: ReviewerPermissionControl; permissionDenied?: boolean } = {}
+  access: { permissionControl: ReviewerPermissionControl; permissionDenied?: boolean }
 ): string {
   const permissionDenied = access.permissionDenied ?? false;
   if (promptVersion === "artifact-review-v3") {

@@ -29,8 +29,6 @@ test("unrestricted Providers keep approving every request regardless of session"
   assert.deepEqual(answerReviewerPermission(runtime, request(always), "review").response, selected("always"));
   assert.deepEqual(answerReviewerPermission(runtime, request([option("once", "allow_once")], "other"), undefined).response, selected("once"));
   assert.deepEqual(answerReviewerPermission(runtime, request([option("no", "reject_once")]), "review"), { response: cancelled });
-  // Test doubles without a declared runtime behave as before the layering.
-  assert.deepEqual(answerReviewerPermission(undefined, request(always), "review").response, selected("always"));
 });
 
 test("provider-enforced Providers deny requests of the review session with a rejection the Reviewer can continue from", () => {
