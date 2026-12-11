@@ -181,22 +181,33 @@ test("a Run abandoned before its step was submitted keeps that Step open without
   assert.deepEqual(s.run.abandonment, { source: "cli" });
 });
 
-test("an archived Run stays archived with its terminal status; an unnamed Run is named by its id and defaults to zh-CN", async t => {
+async function donePathsRun(t: TestContext) {
   const p = await pathsProject(t);
   const run = await p.start("paths");
   for (const value of ["d", "true", "s", "false", "false", "r"]) await p.report(run.id, value);
-  // Older v3 records may lack a name and a language.
-  const { writeFile } = await import("node:fs/promises");
-  const path = join(p.runsRoot, run.id, `${run.id}.json`);
-  const { name: _name, language: _language, ...record } = JSON.parse(await readFile(path, "utf8"));
-  await writeFile(path, JSON.stringify(record));
+  return { p, run };
+}
+
+test("an archived Run is exported archived with its terminal status and the legacy Run stays archived where it was", async t => {
+  const { p, run } = await donePathsRun(t);
   const { archiveRun } = await import("../src/archive/store.js");
   await archiveRun({ id: run.id, runsRoot: p.runsRoot, archiveRoot: p.archiveRoot });
   const write = await migrate(p, { mode: "write" });
   assert.deepEqual(write.runs.map(r => [r.status, r.archived, r.issues]), [["converted", true, []]]);
   const s = await snapshot(p, run.id);
-  assert.deepEqual([s.run.status, s.run.archived, s.run.name, s.run.language], ["done", true, run.id, "zh-CN"]);
+  assert.deepEqual([s.run.status, s.run.archived], ["done", true]);
   assert.ok(await exists(join(p.archiveRoot, "runs", run.id, ".archive.json")), "the legacy Run stays archived where it was");
+});
+
+test("an older v3 Run without a name or a language is named by its id and defaults to zh-CN", async t => {
+  const { p, run } = await donePathsRun(t);
+  const { writeFile } = await import("node:fs/promises");
+  const path = join(p.runsRoot, run.id, `${run.id}.json`);
+  const { name: _name, language: _language, ...record } = JSON.parse(await readFile(path, "utf8"));
+  await writeFile(path, JSON.stringify(record));
+  assert.deepEqual((await migrate(p, { mode: "write" })).runs.map(r => [r.status, r.issues]), [["converted", []]]);
+  const s = await snapshot(p, run.id);
+  assert.deepEqual([s.run.name, s.run.language], [run.id, "zh-CN"]);
 });
 
 test("legacy, running and inconsistent records are blocked with their problem codes and left in place", async t => {

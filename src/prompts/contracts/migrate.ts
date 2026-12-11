@@ -13,7 +13,7 @@ const runFlowGraphRun = object({
   archived: yes.optional(),
   issues: list(object({ code: text, path: text.optional(), detail: text.optional() })),
   notices: list(procedureFlowGraphNotice),
-  stage: oneOf("check", "build", "publish").optional(),
+  stage: oneOf("check", "publish").optional(),
   graphPublished: either(bool, oneOf("unknown")).optional(),
   nextAction: action.optional(),
 });

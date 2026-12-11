@@ -254,7 +254,7 @@ test("a batch converts ready Runs, reuses converted ones and leaves blocked ones
   assert.deepEqual((await p.graph.service.listRuns()).map(r => r.id).sort(), [target(ready), target(converted)].sort());
 });
 
-test("--check and a --write that publishes nothing never create target Stores; a converted Run can be tagged and exported", async t => {
+test("--check and a --write that publishes nothing never create target Stores", async t => {
   const { p, ids: [id] } = await finished(t);
   const record = join(p.runsRoot, id, `${id}.json`), original = await readFile(record, "utf8");
   await writeFile(record, JSON.stringify({ ...JSON.parse(original), contractVersion: 2 }));
@@ -264,6 +264,10 @@ test("--check and a --write that publishes nothing never create target Stores; a
   await writeFile(record, original);
   assert.deepEqual(statuses(await migrate(p, { mode: "check" }, { target: recording })), [[id, "ready"]]);
   assert.deepEqual(opened, [false, false]);
+});
+
+test("a converted Run is an ordinary graph Run: it can be tagged and exported", async t => {
+  const { p, ids: [id] } = await finished(t);
   await migrate(p, { mode: "write" });
   assert.equal((await p.graph.service.setTags(target(id), { add: ["migrated"] })).changed, true);
   const exported = await exportRun(p.graph.stores, target(id), join(p.root, "export"));

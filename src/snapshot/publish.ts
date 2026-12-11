@@ -118,8 +118,8 @@ export async function publishSnapshot(stores: Stores, runId: string, request: Sn
   }
 
   const { records } = claim;
-  // The claim is the only child record written outside the plan; the shared publication contract checks
-  // that the target holds exactly these records before the Run record is written.
+  // The claim is the only child record written outside the plan; the shared publication contract reads every
+  // planned key (and the claim) back before the Run record is written.
   const stored = (await stores.external.get({}, key("external", runId, claimId)))?.value;
   let outcome: "created" | "existing";
   try {

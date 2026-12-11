@@ -24,7 +24,7 @@ import { rebuildHistory, type HistoryNotice, type RunHistory } from "./run-flow-
 
 export type MigrationIssue = { code: string; path?: string; detail?: string };
 export type MigrationStatus = "ready" | "blocked" | "converted" | "failed";
-export type MigrationStage = "check" | "build" | "publish";
+export type MigrationStage = "check" | "publish";
 export type RunOutcome = {
   /** The legacy Run id in the source Project. */
   runId: string; status: MigrationStatus; issues: MigrationIssue[]; notices: HistoryNotice[];
@@ -40,8 +40,9 @@ export type MigrationResult = { mode: "check" | "write"; runs: RunOutcome[] };
 /**
  * The target graph Run Stores. `open(false)` never creates anything (undefined: no Stores there yet);
  * `open(true)` may create them and is called only right before the first publication.
+ * `baseline` is the target Project's Store configuration fingerprint, sampled before the target StoreSet was resolved;
+ * `fingerprint()` samples it again.
  */
-/** `baseline` is the target Project's Store configuration fingerprint, sampled before the target StoreSet was resolved. */
 export type GraphTarget = { baseline: string; open(write: boolean): Promise<ImportStores | undefined>; fingerprint(): Promise<string> };
 /** Test-only fault points; production callers never pass them. */
 export type MigrationHooks = {
@@ -234,24 +235,24 @@ export async function migrateRunFlowGraph(env: MigrationEnv, options: MigrationO
   const selected = options.runIds?.length ? [...new Set(options.runIds)].map(id => byId.get(id)!) : discovered;
   const procedure: ProcedureInput = { ...env.procedure, ...(options.procedureFile ? { file: options.procedureFile } : {}) };
   const write = options.mode === "write";
-  const wrap = (opened: ImportStores | undefined) => opened && env.hooks?.stores ? env.hooks.stores(opened) : opened;
+  const withStoreHooks = (opened: ImportStores | undefined) => opened && env.hooks?.stores ? env.hooks.stores(opened) : opened;
   // Target Stores are created only when a Run is actually published; --check never creates them.
   // Every write is checked against the configuration seen before the target was resolved, so a switch at any
   // later point (before or after opening) stops the batch before that write.
-  const storeSet = env.target.baseline;
+  const storeConfigBaseline = env.target.baseline;
   const switched = async () => {
-    if (await env.target.fingerprint() === storeSet) return;
+    if (await env.target.fingerprint() === storeConfigBaseline) return;
     stopped = "The target StoreSet configuration changed during the migration; rerun it";
     throw new RunFailure("publish", stopped);
   };
-  let stores = wrap(await env.target.open(false));
+  let stores = withStoreHooks(await env.target.open(false));
   // Writes always go through a write open, which runs the target's placement and activation checks even when
   // the target already exists; the read handle above is only used to look for earlier exports.
   let writable: ImportStores | undefined;
   const writableStores = async () => {
     // Checked before opening too: opening for writing may create the target's Store locations.
     await switched();
-    if (!writable) writable = wrap(await env.target.open(true));
+    if (!writable) writable = withStoreHooks(await env.target.open(true));
     if (!writable) throw new RunFailure("publish", "The target has no graph Run Stores to publish into");
     stores = writable;
     await switched();

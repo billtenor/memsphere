@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fingerprintFiles, flowBoolean, type LegacyRunSource, type LegacyStep } from "../src/migration/legacy-flow-run-source.js";
+import { fingerprintFiles, flowBoolean, normalizeRuleEntries, type LegacyRunSource, type LegacyStep } from "../src/migration/legacy-flow-run-source.js";
 import { adaptFrozenTree, firstDifference } from "../src/migration/run-flow-graph-procedure.js";
 import { convertArtifactContent } from "../src/migration/run-flow-graph-history.js";
 import { exitCode, migratedRunId, summarize, type MigrationResult } from "../src/migration/run-flow-graph.js";
@@ -13,6 +13,24 @@ const bytes = (text: string) => Buffer.from(text, "utf8");
 test("flow reads true, yes, y, 1, 继续 and 是 as true and every other value as false", () => {
   for (const value of [true, "true", " Yes ", "y", "1", "继续", "是"]) assert.equal(flowBoolean(value), true, String(value));
   for (const value of [false, "false", "no", "0", "停止", "", "maybe", 1, null, undefined]) assert.equal(flowBoolean(value), false, String(value));
+});
+
+test("an older v3 rule entry {kind, text, ruleId} reads as rulePath (and source for <source>#<path>); anything else is left as stored", () => {
+  assert.deepEqual(normalizeRuleEntries({ kind: "rule", text: "t", ruleId: "local:asserts[0]" }), { kind: "rule", text: "t", rulePath: "asserts[0]" });
+  assert.deepEqual(normalizeRuleEntries({ kind: "rule", text: "t", ruleId: "statements/x#sections[1].asserts[2]" }),
+    { kind: "rule", text: "t", rulePath: "sections[1].asserts[2]", source: "statements/x" });
+  assert.deepEqual(normalizeRuleEntries({ kind: "rule", text: "t", ruleId: "asserts[0]" }), { kind: "rule", text: "t", rulePath: "asserts[0]" }, "an id without prefix is the path itself");
+  const kept = [
+    { kind: "rule", text: "t", rulePath: "asserts[0]", source: "statements/x" },
+    { kind: "rule", text: "t", ruleId: "local:a", extra: 1 },
+    { kind: "rule", text: "t", ruleId: 3 },
+    { kind: "note", text: "t", ruleId: "local:a" }
+  ];
+  for (const entry of kept) assert.deepEqual(normalizeRuleEntries(entry), entry);
+  // Rule trees are rewritten wherever they nest; a stored Artifact value is business content and never touched.
+  const value = { kind: "rule", text: "t", ruleId: "local:a" };
+  assert.deepEqual(normalizeRuleEntries({ steps: [{ rules: [value] }], artifact: { value } }),
+    { steps: [{ rules: [{ kind: "rule", text: "t", rulePath: "a" }] }], artifact: { value } });
 });
 
 test("the source fingerprint covers every file by path and content, independent of read order", () => {
@@ -99,41 +117,49 @@ test("the target Run id is derived from the source Project and the legacy Run id
   assert.notEqual(migratedRunId("source", "run-2"), id);
 });
 
-test("the receipt matches its public contract, names the target and points each failure at a retry, or at --check when the write result is unknown; follow-ups keep the selection and the resolved StoreSet", () => {
+const writeBatch = (): MigrationResult => ({ mode: "write", runs: [
+  outcome("a", "converted", { targetRunId: "run-new-a", notices: [{ code: "agent_attempts_not_kept", message: "m", paths: ["step_1"] }] }),
+  outcome("b", "failed", { targetRunId: "run-new-b", archived: true, stage: "publish", issues: [{ code: "write_failed", detail: "lost" }], effects: { graphPublished: "unknown" } }),
+  outcome("c", "failed", { stage: "publish", issues: [{ code: "write_failed", detail: "busy" }], effects: { graphPublished: false } }),
+  outcome("d", "blocked", { issues: [{ code: "procedure_mismatch", path: "flow[1] -> step_1", detail: "x" }] }),
+  outcome("e", "converted", { targetRunId: "run-new-e", reused: true })
+] });
+const receiptTarget = { project: "archive", storeSet: "legacy" };
+const followUp = ["--to-project", "archive", "--to-store-set", "legacy"];
+
+test("the receipt matches its public contract and reports the target, each Run's new id, reuse and whether its Run record was published", () => {
   const contract = z.object(migrateContracts["migrate run-flow-graph"][0].fields).strict();
-  const target = { project: "archive", storeSet: "legacy" };
-  const write = runFlowGraphReceipt({ mode: "write", runs: [
-    outcome("a", "converted", { targetRunId: "run-new-a", notices: [{ code: "agent_attempts_not_kept", message: "m", paths: ["step_1"] }] }),
-    outcome("b", "failed", { targetRunId: "run-new-b", archived: true, stage: "publish", issues: [{ code: "write_failed", detail: "lost" }], effects: { graphPublished: "unknown" } }),
-    outcome("c", "failed", { stage: "publish", issues: [{ code: "write_failed", detail: "busy" }], effects: { graphPublished: false } }),
-    outcome("d", "blocked", { issues: [{ code: "procedure_mismatch", path: "flow[1] -> step_1", detail: "x" }] }),
-    outcome("e", "converted", { targetRunId: "run-new-e", reused: true })
-  ] }, target, "demo", { runIds: ["a", "b", "c", "d", "e"] });
+  const write = runFlowGraphReceipt(writeBatch(), receiptTarget, "demo", { runIds: ["a", "b", "c", "d", "e"] });
   contract.parse(write);
-  assert.deepEqual(write.target, target);
-  const runs = write.runs as Array<{ runId: string; targetRunId?: string; reused?: boolean; graphPublished?: unknown; nextAction?: { args: string[] } }>;
-  const scope = ["--project", "demo", "migrate", "run-flow-graph"], to = ["--to-project", "archive", "--to-store-set", "legacy"];
-  assert.deepEqual(runs.map(run => run.nextAction?.args), [undefined, [...scope, "--check", ...to, "--run", "b"], [...scope, "--write", ...to, "--run", "c"], undefined, undefined]);
+  contract.parse(runFlowGraphReceipt({ mode: "check", runs: [outcome("a", "ready"), outcome("d", "blocked"),
+    outcome("f", "failed", { stage: "check", issues: [{ code: "check_failed" }], effects: { graphPublished: false } })] }, receiptTarget));
+  assert.deepEqual(write.target, receiptTarget);
+  const runs = write.runs as Array<{ targetRunId?: string; reused?: boolean; graphPublished?: unknown }>;
   assert.deepEqual(runs.map(run => [run.targetRunId, run.reused, run.graphPublished]),
     [["run-new-a", undefined, undefined], ["run-new-b", undefined, "unknown"], [undefined, undefined, false], [undefined, undefined, undefined], ["run-new-e", true, undefined]]);
-  assert.deepEqual(write.nextAction?.args, [...scope, "--check", ...to, ...["a", "b", "c", "d", "e"].flatMap(id => ["--run", id])]);
   assert.deepEqual(write.summary, { converted: 2, blocked: 1, failed: 2 });
+});
+
+test("follow-up commands retry a failed Run, verify an unknown write with --check, never turn a --check into a write, and keep the selection and the resolved StoreSet", () => {
+  const scope = ["--project", "demo", "migrate", "run-flow-graph"];
+  const write = runFlowGraphReceipt(writeBatch(), receiptTarget, "demo", { runIds: ["a", "b", "c", "d", "e"] });
+  const runs = write.runs as Array<{ nextAction?: { args: string[] } }>;
+  assert.deepEqual(runs.map(run => run.nextAction?.args), [undefined, [...scope, "--check", ...followUp, "--run", "b"], [...scope, "--write", ...followUp, "--run", "c"], undefined, undefined]);
+  assert.deepEqual(write.nextAction?.args, [...scope, "--check", ...followUp, ...["a", "b", "c", "d", "e"].flatMap(id => ["--run", id])]);
 
   const check = runFlowGraphReceipt({ mode: "check", runs: [outcome("a", "ready"), outcome("d", "blocked")] }, { project: "archive", storeSet: "default" });
-  contract.parse(check);
   assert.deepEqual(check.nextAction?.args, ["migrate", "run-flow-graph", "--write", "--to-project", "archive", "--to-store-set", "default"]);
-  const one = runFlowGraphReceipt({ mode: "check", runs: [outcome("a", "ready")] }, target, undefined, { runIds: ["a"], procedure: "p.yaml" });
-  assert.deepEqual(one.nextAction?.args, ["migrate", "run-flow-graph", "--write", ...to, "--run", "a", "--procedure", "p.yaml"]);
-  const failed = runFlowGraphReceipt({ mode: "write", runs: [outcome("a", "failed", { stage: "publish", issues: [{ code: "write_failed" }], effects: { graphPublished: false } })] }, target, undefined, { runIds: ["a"], procedure: "p.yaml" });
-  assert.deepEqual((failed.runs[0] as { nextAction?: { args: string[] } }).nextAction?.args, ["migrate", "run-flow-graph", "--write", ...to, "--run", "a", "--procedure", "p.yaml"]);
+  const one = runFlowGraphReceipt({ mode: "check", runs: [outcome("a", "ready")] }, receiptTarget, undefined, { runIds: ["a"], procedure: "p.yaml" });
+  assert.deepEqual(one.nextAction?.args, ["migrate", "run-flow-graph", "--write", ...followUp, "--run", "a", "--procedure", "p.yaml"]);
+  const failed = runFlowGraphReceipt({ mode: "write", runs: [outcome("a", "failed", { stage: "publish", issues: [{ code: "write_failed" }], effects: { graphPublished: false } })] }, receiptTarget, undefined, { runIds: ["a"], procedure: "p.yaml" });
+  assert.deepEqual((failed.runs[0] as { nextAction?: { args: string[] } }).nextAction?.args, ["migrate", "run-flow-graph", "--write", ...followUp, "--run", "a", "--procedure", "p.yaml"]);
   // A failure in a --check is retried with --check: following the receipt never turns a read-only call into a write.
-  const checkFailed = runFlowGraphReceipt({ mode: "check", runs: [outcome("a", "failed", { stage: "check", issues: [{ code: "check_failed" }], effects: { graphPublished: false } })] }, target);
-  contract.parse(checkFailed);
-  assert.deepEqual((checkFailed.runs[0] as { nextAction?: { args: string[] } }).nextAction?.args, ["migrate", "run-flow-graph", "--check", ...to, "--run", "a"]);
-  assert.equal(runFlowGraphReceipt({ mode: "check", runs: [outcome("d", "blocked")] }, target).nextAction, undefined);
+  const checkFailed = runFlowGraphReceipt({ mode: "check", runs: [outcome("a", "failed", { stage: "check", issues: [{ code: "check_failed" }], effects: { graphPublished: false } })] }, receiptTarget);
+  assert.deepEqual((checkFailed.runs[0] as { nextAction?: { args: string[] } }).nextAction?.args, ["migrate", "run-flow-graph", "--check", ...followUp, "--run", "a"]);
+  assert.equal(runFlowGraphReceipt({ mode: "check", runs: [outcome("d", "blocked")] }, receiptTarget).nextAction, undefined);
   // A --check with some Runs ready and others not checked suggests checking again, never writing the whole scope.
-  const mixed = runFlowGraphReceipt({ mode: "check", runs: [outcome("a", "ready"), outcome("b", "failed", { stage: "check", issues: [{ code: "check_failed" }], effects: { graphPublished: false } })] }, target);
-  assert.deepEqual(mixed.nextAction?.args, ["migrate", "run-flow-graph", "--check", ...to]);
+  const mixed = runFlowGraphReceipt({ mode: "check", runs: [outcome("a", "ready"), outcome("b", "failed", { stage: "check", issues: [{ code: "check_failed" }], effects: { graphPublished: false } })] }, receiptTarget);
+  assert.deepEqual(mixed.nextAction?.args, ["migrate", "run-flow-graph", "--check", ...followUp]);
 });
 
 test("argument rules are checked before the Project is read", async () => {

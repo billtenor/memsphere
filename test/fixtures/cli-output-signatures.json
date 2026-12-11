@@ -3046,7 +3046,7 @@
       "target": "{project:string,storeSet:string}",
       "runCount": "int",
       "summary": "{blocked:int,converted:int,failed:int,ready?:int}",
-      "runs": "[{archived?:true,graphPublished?:\"unknown\"|boolean,issues:[{code:string,detail?:string,path?:string}],nextAction?:Action,notices:[{code:string,message:string,paths:[string]}],reused?:true,runId:string,stage?:\"build\"|\"check\"|\"publish\",status:\"blocked\"|\"converted\"|\"failed\"|\"ready\",targetRunId?:string}]",
+      "runs": "[{archived?:true,graphPublished?:\"unknown\"|boolean,issues:[{code:string,detail?:string,path?:string}],nextAction?:Action,notices:[{code:string,message:string,paths:[string]}],reused?:true,runId:string,stage?:\"check\"|\"publish\",status:\"blocked\"|\"converted\"|\"failed\"|\"ready\",targetRunId?:string}]",
       "nextAction?": "Action"
     },
     "cli-migrate-syntax-1": {

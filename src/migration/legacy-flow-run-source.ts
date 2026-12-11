@@ -241,7 +241,7 @@ const issuePath = (id: string, path: (string | number)[]) => `${id}.json${path.l
  * an optional `source`, which graph uses. Rewritten wherever a rule tree is stored (Steps, every Schema node in plan,
  * snapshots, events and Review submissions), the same way flow reads them; inline Artifact values are left untouched.
  */
-function normalizeRuleEntries(value: unknown): unknown {
+export function normalizeRuleEntries(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(normalizeRuleEntries);
   if (!value || typeof value !== "object") return value;
   const object = value as Record<string, unknown>, keys = Object.keys(object);

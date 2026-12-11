@@ -119,7 +119,7 @@ test("--check writes nothing; --write exports into the target Project under a ne
   await readBack();
 });
 
-test("a mixed batch, by default and with --run, reports each Run, reuses converted ones and exits non-zero while one is blocked; a changed source conflicts", async t => {
+test("a mixed batch, by default and with --run, reports each Run, reuses converted ones and exits non-zero while one is blocked", async t => {
   const c = await project(t);
   const ready = await c.finished("Ready"), converted = await c.finished("Converted"), blocked = await c.finished("Blocked");
   assert.equal((await c.migrate("--write", "--to-project", TARGET, "--run", converted)).code, 0);
@@ -141,8 +141,12 @@ test("a mixed batch, by default and with --run, reports each Run, reuses convert
   assert.deepEqual(rest.receipt!.summary, { converted: 2, blocked: 1, failed: 0 });
   assert.ok((rest.receipt!.runs as Status[]).filter(r => r.status === "converted").every(r => r.reused === true));
   for (const id of [ready, converted]) assert.equal((await c.cliIn(TARGET, "run", "status", "--run", c.targetIds(rest.receipt!)[id]!)).code, 0);
+});
 
-  // The exported legacy Run changes afterwards: its export is kept and the rerun conflicts.
+test("a legacy Run changed after its export conflicts on rerun: the export is kept and the command exits non-zero", async t => {
+  const c = await project(t);
+  const ready = await c.finished("Ready");
+  assert.equal((await c.migrate("--write", "--to-project", TARGET, "--run", ready)).code, 0);
   await writeFile(join(c.config.runsRoot, ready, "note.txt"), "added later");
   const conflict = await c.migrate("--write", "--to-project", TARGET, "--run", ready);
   assert.deepEqual([conflict.code, (conflict.receipt!.runs as Status[]).map(r => [r.status, r.issues.map(i => i.code)])], [1, [["blocked", ["run_id_conflict"]]]]);

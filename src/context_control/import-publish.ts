@@ -21,7 +21,7 @@ export type ImportStores = Record<Entity, ValueStore>;
 /** One planned record: its Store entity, record id and content digest. */
 export type PlannedRecord = { entity: Entity; id: string; digest: string };
 export type PublishErrors = {
-  /** The target already holds something else under a planned key, or records outside the plan. */
+  /** The target holds something other than the plan under a planned key. */
   conflict: (message: string) => Error;
   /** A write failed and reading back could not tell whether it happened. */
   unknown: (stage: string, cause: unknown) => Error;
