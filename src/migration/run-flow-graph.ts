@@ -245,13 +245,17 @@ export async function migrateRunFlowGraph(env: MigrationEnv, options: MigrationO
     throw new RunFailure("publish", stopped);
   };
   let stores = wrap(await env.target.open(false));
+  // Writes always go through a write open, which runs the target's placement and activation checks even when
+  // the target already exists; the read handle above is only used to look for earlier exports.
+  let writable: ImportStores | undefined;
   const writableStores = async () => {
     // Checked before opening too: opening for writing may create the target's Store locations.
     await switched();
-    if (!stores) stores = wrap(await env.target.open(true));
-    if (!stores) throw new RunFailure("publish", "The target has no graph Run Stores to publish into");
+    if (!writable) writable = wrap(await env.target.open(true));
+    if (!writable) throw new RunFailure("publish", "The target has no graph Run Stores to publish into");
+    stores = writable;
     await switched();
-    return stores;
+    return writable;
   };
   const runs: RunOutcome[] = [];
   let stopped: string | undefined;

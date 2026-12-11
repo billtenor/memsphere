@@ -208,6 +208,15 @@ test("a StoreSet switched after the target was resolved stops the batch before a
   for (const entity of ["external", "step", "artifact", "review"] as const) assert.deepEqual((await p.graph.stores[entity].list({}, { limit: 10 })).items, [], entity);
 });
 
+test("writing into a target that already exists still goes through a write open", async t => {
+  const { p } = await finished(t);
+  const opened: boolean[] = [];
+  const result = await migrate(p, { mode: "write" }, { target: { baseline: "store-set", fingerprint: async () => "store-set",
+    open: async (write: boolean) => { opened.push(write); return p.target.open(write); } } });
+  assert.deepEqual(result.runs.map(r => r.status), ["converted"]);
+  assert.deepEqual(opened, [false, true], "the read handle finds no earlier export; the publish uses a write open with its checks");
+});
+
 test("the legacy-file layout converts and stays as it is", async t => {
   const { p, ids: [id] } = await finished(t);
   await rename(join(p.runsRoot, id, `${id}.json`), join(p.runsRoot, `${id}.json`));
