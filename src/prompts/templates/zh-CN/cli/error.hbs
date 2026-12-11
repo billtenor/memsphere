@@ -34,6 +34,12 @@ Run 记录来自当前生效的 StoreSet；如果刚切换过方案，请检查�
 {{#ifEq code "HUMAN_CONFIRMATION_REQUIRED"}}
 请在结束 Run 前取得 Human 对当前输出的明确确认。
 {{/ifEq}}
+{{#ifEq code "RUNNER_VOTE_IN_SELF_CHECK"}}
+本轮 Runner 已绑定为评审人，决定票随自检提交：完成评审节点后用 run review submit 提交投票，不要使用 run review vote。
+{{/ifEq}}
+{{#ifEq code "REVIEW_NOT_READY"}}
+评审轮次尚未就绪：请先用 run review wait 等待 Agent 评审人意见全部提交再投票；Runner 自检的评审节点判断可以先记录。
+{{/ifEq}}
 {{#each facts}}
 {{label}}：{{value}}
 {{/each}}

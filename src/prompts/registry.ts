@@ -147,6 +147,12 @@ const reviewNextActionSchema = z.discriminatedUnion("kind", [
     roundId: z.string()
   }).strict(),
   z.object({
+    kind: z.literal("runner_self_check"),
+    runId: z.string(),
+    reviewId: z.string(),
+    roundId: z.string()
+  }).strict(),
+  z.object({
     kind: z.literal("revision"),
     runId: z.string()
   }).strict(),

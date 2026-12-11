@@ -1,6 +1,6 @@
 import { action, bool, content, either, integer, list, literal, map, oneOf, text } from "./types.js";
 import { yes } from "./types.js";
-import { publicAction, publicBinding, publicRunBindingShowNextroundValue, publicRunBindingShowRoundsItem, publicRunBindingShowSlotsItem, publicRunBindingUpdateBindings, publicRunReportDependenciesItem, publicRunReportReceipt, publicRunShowRun, publicRunShowStepsItem, publicRunStartActorsItem, publicRunStartExample, publicRunStartMaterialsItem, publicRunStartReviewsItem, publicRunStartRulesItem, publicRunStartSlotsItem, publicRunStatusRunsItem, publicRunStepShowConfiguration, publicRunStepShowReviewersItem, publicRunStepShowStep, publicRunStepShowStep2, publicRunTryRunEntryItem, publicSlotsValue2, bindingActor } from "./fields.js";
+import { publicAction, publicBinding, publicRunBindingShowNextroundValue, publicRunBindingShowRoundsItem, publicRunBindingShowSlotsItem, publicRunBindingUpdateBindings, publicRunReportDependenciesItem, publicRunReportReceipt, publicRunShowRun, publicRunShowStepsItem, publicRunStartActorsItem, publicRunStartCandidatesItem, publicRunStartExample, publicRunStartMaterialsItem, publicRunStartReviewsItem, publicRunStartRulesItem, publicRunStartSlotsItem, publicRunStatusRunsItem, publicRunStepShowConfiguration, publicRunStepShowReviewersItem, publicRunStepShowStep, publicRunStepShowStep2, publicRunTryRunEntryItem, publicSlotsValue2, bindingActor } from "./fields.js";
 import { receipt } from "./types.js";
 
 export const runStateContracts = {
@@ -90,7 +90,7 @@ export const runStateContracts = {
       status: literal("review_configuration_required"),
       reviews: list(publicRunStartReviewsItem),
       slots: list(publicRunStartSlotsItem),
-      actors: list(publicRunStartActorsItem),
+      actors: list(publicRunStartCandidatesItem),
       example: publicRunStartExample,
       nextAction: action.optional(),
     }),

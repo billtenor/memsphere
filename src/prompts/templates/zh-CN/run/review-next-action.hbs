@@ -26,6 +26,10 @@ memsphere run review wait --review {{reviewId}}
 memsphere run review vote --review {{reviewId}} --round {{roundId}} --vote approve
 memsphere run review vote --review {{reviewId}} --round {{roundId}} --vote request_changes --comment <text>
 {{/ifEq}}
+{{#ifEq kind "runner_self_check"}}
+本轮 Runner 已绑定为评审人：按评审节点逐项自检，最终提交的投票即本轮 Runner 决定票，无需再执行 run review vote。
+memsphere run review show --run {{runId}} --review {{reviewId}}
+{{/ifEq}}
 {{#ifEq kind "revision"}}
 memsphere run report --run {{runId}} --artifact <value> --revision-summary <text>
 memsphere run report --run {{runId}} --artifact-file <path> --revision-summary-file <path>

@@ -26,6 +26,10 @@ memsphere run review wait --review {{reviewId}}
 memsphere run review vote --review {{reviewId}} --round {{roundId}} --vote approve
 memsphere run review vote --review {{reviewId}} --round {{roundId}} --vote request_changes --comment <text>
 {{/ifEq}}
+{{#ifEq kind "runner_self_check"}}
+The Runner is bound as a reviewer in this round: self-check each review node; the vote you finally submit is this round's Runner decision vote, so do not run run review vote.
+memsphere run review show --run {{runId}} --review {{reviewId}}
+{{/ifEq}}
 {{#ifEq kind "revision"}}
 memsphere run report --run {{runId}} --artifact <value> --revision-summary <text>
 memsphere run report --run {{runId}} --artifact-file <path> --revision-summary-file <path>

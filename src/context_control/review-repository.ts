@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { access } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import * as legacy from "../run/store.js";
-import type { ArtifactReview, ArtifactReviewComment, ArtifactReviewRound } from "../artifact-review.js";
+import type { ArtifactReview, ArtifactReviewComment, ArtifactReviewRound, ArtifactReviewVoteValue } from "../artifact-review.js";
 import { artifactReviewAssignmentId, artifactReviewDispositionValues, artifactReviewWaitReady } from "../artifact-review.js";
 import { createControlPlaneSnapshot } from "../control-plane/index.js";
 import { openContextControl } from "../project/context-control.js";
@@ -394,18 +394,22 @@ export async function resolveArtifactReviewComment(input: Parameters<typeof lega
   return readArtifactReviewForRunner(input);
 }
 
-export async function mutateArtifactReviewNodes(input: AttemptInput & { mutation: NodeMutation }) {
-  if (!isModelReviewHandle(input.reviewId)) return legacy.mutateArtifactReviewNodes(input);
-  const context = await agentContext(input);
-  if (context.review.currentRoundId !== input.roundId) throw failure("REVIEW_CONFLICT", "Review Round is no longer current");
-  const submission = context.review.submissions.find(s => s.id === context.round.submissionId)!;
-  // Reads and node writes consume the same personal, frozen context selection.
-  // The personal CAS below still checks that this Round is current at save time.
-  const materialIds = new Set([
+/** Material refs a node judgment may cite: the round's Submission and its frozen context selection. */
+function roundMaterialIds(review: ArtifactReview, round: ArtifactReviewRound) {
+  const submission = review.submissions.find(s => s.id === round.submissionId)!;
+  return new Set([
     `artifact:${submission.id}`,
     ...submission.contextArtifacts.flatMap(a => a.artifactId ? [`artifact:${a.artifactId}`] : []),
     ...(submission.contextExternals ?? []).map(e => `external:${e.externalId}`)
   ]);
+}
+export async function mutateArtifactReviewNodes(input: AttemptInput & { mutation: NodeMutation }) {
+  if (!isModelReviewHandle(input.reviewId)) return legacy.mutateArtifactReviewNodes(input);
+  const context = await agentContext(input);
+  if (context.review.currentRoundId !== input.roundId) throw failure("REVIEW_CONFLICT", "Review Round is no longer current");
+  // Reads and node writes consume the same personal, frozen context selection.
+  // The personal CAS below still checks that this Round is current at save time.
+  const materialIds = roundMaterialIds(context.review, context.round);
   let savedCommentIds: string[] = [];
   const saved = await mutateAttempt(input, (review, _attempt, now) => {
     savedCommentIds = input.mutation.operation === "comment-update" ? [input.mutation.commentId] : [];
@@ -426,4 +430,38 @@ export async function explorationReviewView(repository: ExplorationReviews, runI
     reviewer: review.exploration!.configuration.reviewer, configuration: review.exploration!.configuration, status,
     materials: review.exploration!.materials, ...reviewNodeView(review, review.comments, { ...selection, allFields: true, status }),
     vote: review.vote, attempt: attempt ? { id: attempt.id, createdAt: attempt.createdAt, startedAt: attempt.startedAt, completion: attempt.completion } : undefined };
+}
+
+type GraphSelfCheckTarget = { runsRoot: string; reviewId: string; service?: ContextControl };
+/** Graph Runner self-check: the current round's Runner row, addressed by the Step's Review handle. */
+export async function graphSelfCheckView(input: GraphSelfCheckTarget, selection: { all?: boolean; nodeId?: string } = {}) {
+  if (!identity(input.reviewId)) throw failure("INVALID_ARGUMENT", "Runner self-check requires a graph Step Review");
+  const { run, step, round, review, projected } = await use(input, (g, id) => g.runnerSelfCheck(id.runId, id.stepId));
+  const status = projected.runnerSelfCheck!.status;
+  return { runId: run.id, stepId: step.id, reviewId: input.reviewId, roundId: round.id, artifactId: round.artifactId, createdAt: review.createdAt,
+    reviewer: "runner", status, ...reviewNodeView(review, review.comments, { ...selection, allFields: true, status }), vote: review.vote,
+    roundStatus: projected.status, outcome: projected.result?.status, agentsSubmitted: projected.assignments.every(a => a.actorKind !== "agent" || a.status === "submitted") };
+}
+export async function mutateGraphSelfCheck(input: GraphSelfCheckTarget, mutation: NodeMutation) {
+  const located = await readArtifactReviewForRunner(input);
+  const materialIds = roundMaterialIds(located.review, located.round);
+  let saved: { operation: string; savedNodeId?: string; savedCommentIds: string[]; commentId?: string } = { operation: mutation.operation, savedCommentIds: [] };
+  await use(input, (g, id) => g.mutateReview(id.runId, id.stepId, located.round.id, "runner", async review => {
+    const created: string[] = [];
+    mutateModelReviewNode(review, mutation, materialIds, g.runtime.now, () => {
+      const commentId = `comment-${randomUUID()}`;
+      created.push(commentId);
+      return commentId;
+    });
+    saved = { operation: mutation.operation,
+      savedNodeId: mutation.operation === "report" ? mutation.expectedNodeId : mutation.operation === "update" ? mutation.nodeId : undefined,
+      savedCommentIds: mutation.operation === "comment-update" ? [mutation.commentId] : created,
+      commentId: "commentId" in mutation ? mutation.commentId : mutation.operation === "comment-add" ? created[0] : undefined };
+  }));
+  return saved;
+}
+/** The self-check vote is the round's Runner decision vote; the runtime still requires every Agent opinion first. */
+export async function submitGraphSelfCheck(input: GraphSelfCheckTarget, vote: ArtifactReviewVoteValue, summary?: string) {
+  const located = await readArtifactReviewForRunner(input);
+  await use(input, (g, id) => g.submitReview(id.runId, id.stepId, located.round.id, "runner", vote, [], summary, undefined, { selfCheck: true }));
 }

@@ -137,6 +137,8 @@ export const runnerContinueContracts = {
   "continue review submit": [
     inherit(runReviewContracts["run review submit"], "cli-run-review-submit-1", "runner-continue-review-submit-1",
       { rule: "只回本人提交状态；不再给写动作。", omit: ["nextAction", "tree", "nodes", "comments"] }),
+    inherit(runReviewContracts["run review submit"], "cli-run-review-submit-2", "runner-continue-review-submit-2",
+      { rule: "自检投票即本轮 Runner 决定票，不再给 vote 动作；只给轮次结果、计数与合法后继。" }),
   ],
   "continue review create": [
     inherit(runReviewContracts["run review create"], "cli-run-review-create-1", "runner-continue-review-create-1",

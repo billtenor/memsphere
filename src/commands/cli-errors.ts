@@ -62,6 +62,13 @@ export function publicCommandError(error: unknown, project?: string): PublicCliE
       runId, stepId: identifier(details.stepId), artifactId: identifier(details.artifactId)
     }, nextAction: cliCommand([...scope, "run", "status", "--run", runId]) };
   }
+  if (code === "RUNNER_VOTE_IN_SELF_CHECK") {
+    // The Runner decides this round through its self-check; point back to it read-only.
+    const runId = identifier(details.runId), stepId = identifier(details.stepId);
+    if (runId && stepId) return { code, details: { runId, stepId },
+      nextAction: cliCommand([...scope, "run", "review", "show", "--run", runId, "--review", `graph-review-${runId}__${stepId}`]) };
+    return { code };
+  }
   if (code === "NOT_FOUND") {
     // A missing Run may live in a context_control location that is not active now.
     const runId = identifier(details.runId);

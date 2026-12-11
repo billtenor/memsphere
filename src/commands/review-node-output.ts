@@ -49,6 +49,12 @@ const nodeSummary = nodeResult.pick({
 const nodePage = z.object({ runId: str, items: z.array(nodeSummary), nextCursor: opt }).strict();
 
 type ReceiptOptions = { locale?: PromptLocale; reviewer?: boolean; project?: string };
+type NodeReceiptOptions = ReceiptOptions & {
+  warnings?: ReviewView["warnings"];
+  boundReviewId?: string;
+  /** Graph Runner self-check whose round still waits for Agent opinions: final review waits instead of submitting. */
+  agentsPending?: boolean;
+};
 type ReviewView = z.input<typeof nodeResult>;
 
 function publicReviewView(raw: unknown): ReviewView {
@@ -64,10 +70,7 @@ function publicReviewView(raw: unknown): ReviewView {
   };
 }
 
-export function emitReviewNodeResult(operation: string, raw: unknown, options: ReceiptOptions & {
-  warnings?: ReviewView["warnings"];
-  boundReviewId?: string;
-}) {
+export function emitReviewNodeResult(operation: string, raw: unknown, options: NodeReceiptOptions) {
   const result = publicReviewView(raw);
   const launcher = options.reviewer ? "reviewer" : "memsphere";
   const scope = options.reviewer ? ["continue"] : [
@@ -83,6 +86,9 @@ export function emitReviewNodeResult(operation: string, raw: unknown, options: R
       ...(options.project ? ["--project", options.project] : []), "run", "review", "wait", "--review", result.reviewId!
     ]) };
   } else if (result.progress?.phase === "reviewing") result.nextAction = operation === "show" ? action(["report", "--artifact-file", "<node-result>"]) : action(["show"]);
+  else if (result.progress?.phase === "final_review" && options.agentsPending) result.nextAction = { kind: "wait", resume: cliCommand([
+    ...(options.project ? ["--project", options.project] : []), "run", "review", "wait", "--review", result.reviewId!
+  ]) };
   else if (result.progress?.phase === "final_review") result.nextAction = action(["submit", "--artifact-file", "<vote>"]);
   const command = operation.replace("comment-", "comment ");
   const changed = ["start", "report", "update", "comment-add", "comment-update", "comment-delete", "submit"].includes(operation);

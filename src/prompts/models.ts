@@ -352,6 +352,7 @@ export type ReviewNextActionPromptModel =
       }>;
     }
   | { kind: "runner_vote"; reviewId: string; roundId: string }
+  | { kind: "runner_self_check"; runId: string; reviewId: string; roundId: string }
   | { kind: "revision"; runId: string }
   | { kind: "none" };
 

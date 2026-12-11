@@ -1235,10 +1235,16 @@ class ArtifactReviewSession {
     const main = document.createElement("div");
     main.className = "artifact-review-row-main";
     const name = document.createElement("b");
-    name.textContent = runner?.actorName || tr(this.#config, "runner");
+    // A Runner bound as reviewer shows its slots and self-check progress like an Agent reviewer.
+    const selfCheck = round?.runnerSelfCheck || (runner?.reviewProgress || runner?.slotNames ? runner : undefined);
+    name.textContent = selfCheck?.slotNames?.length ? `${selfCheck.slotNames.join(" / ")} · ${tr(this.#config, "runner")}` : runner?.actorName || tr(this.#config, "runner");
     const meta = document.createElement("div");
     meta.className = "artifact-review-participant-meta";
     meta.append(pill(tr(this.#config, "decision")), pill(voteLabel(this.#config, runner?.vote)));
+    if (selfCheck?.reviewProgress) {
+      const p = selfCheck.reviewProgress;
+      meta.append(pill(p.phase === "final_review" ? (this.#config.locale?.startsWith("en") ? "Final review" : "待汇总提交") : `${p.processed}/${p.total}`));
+    }
     main.append(name, meta);
     head.append(main);
     row.append(head);
@@ -1355,7 +1361,7 @@ function roundProgress(config: Readonly<RunConfig>, round: Json): string {
 }
 function reviewStateBadge(config:Readonly<RunConfig>,status:unknown):HTMLElement{const badge=pill(reviewStatus(config,status));badge.classList.add("artifact-review-status");badge.dataset.status=String(status||"");return badge;}
 
-function selectedRound(context:Json,roundId:string):Json{const round=(context.rounds||[]).find((round:Json)=>round.id===roundId)||(context.rounds||[]).find((round:Json)=>round.id===context.review?.currentRoundId);if(!round)return context.review?.round||{};const vote=round.votes?.find((vote:Json)=>vote.subject?.kind==="runner");return {...(context.review?.round?.id===round.id?context.review.round:{}),...round,...(vote?{runner:{actorName:"Runner",vote:vote.value,status:"submitted"}}:{})};}
+function selectedRound(context:Json,roundId:string):Json{const round=(context.rounds||[]).find((round:Json)=>round.id===roundId)||(context.rounds||[]).find((round:Json)=>round.id===context.review?.currentRoundId);if(!round)return context.review?.round||{};const vote=round.votes?.find((vote:Json)=>vote.subject?.kind==="runner");return {...(context.review?.round?.id===round.id?context.review.round:{}),...round,...(vote?{runner:{...(context.review?.round?.id===round.id?context.review.round.runner:{}),vote:vote.value,status:"submitted"}}:{})};}
 function materials(context:Json):Json[]{return [{key:"candidate",artifactId:context.submission?.id,artifact:context.submission?.artifact||{},commentable:true},{key:"contract",artifact:context.submission?.contractArtifact||{},commentable:false},...(context.submission?.contextArtifacts||[]).map((item:Json,index:number)=>({key:`context:${index}`,artifactId:item.artifactId,artifact:item.artifact||{},reviewContext:item.reviewContext,commentable:false}))];}
 function materialLabel(config:Readonly<RunConfig>,material:Json|undefined):string{if(!material)return "—";const prefix=material.key==="candidate"?tr(config,"candidate"):material.key==="contract"?tr(config,"contract"):tr(config,"earlier");return `${prefix} · ${material.artifact?.name||"Artifact"}`;}
 function artifactFormatLabel(config:Readonly<RunConfig>,artifact:Json):string{const raw=typeof artifact.format==="object"?artifact.format?.name:artifact.format;const format=String(raw||artifact.contentType||"").toLowerCase();return format.includes("markdown")||format==="md"?tr(config,"document"):(format||tr(config,"document"));}

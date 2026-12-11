@@ -9,6 +9,8 @@ import { registeredWait, reviewReceipts, type ReviewReceiptCommand } from "../pr
 import type { RunProgress } from "./run-result.js";
 
 type Review = ArtifactReview<RunState["events"][number]["artifact"]>;
+/** Public identity of the Runner when it is bound as a graph reviewer. */
+const RUNNER_ACTOR_ID = "runner";
 
 export function reviewReceipt(command: ReviewReceiptCommand, input: {
   project?: string;
@@ -38,6 +40,7 @@ export function reviewReceipt(command: ReviewReceiptCommand, input: {
   else if (progress) action = progress.nextAction;
   else if (opinion && round.assignments.every(assignment => assignment.status === "submitted")) action = undefined;
   else if (result.kind === "wait" && !failed.length) action = { kind: "wait", resume };
+  else if (result.kind === "runner_self_check") action = invoke("review", "show", "--run", run.id, "--review", review.id);
   else if (result.kind === "runner_vote") action = { kind: "choose", choices: [
     invoke("review", "vote", "--review", review.id, "--round", round.id, "--vote", "approve"),
     invoke("review", "vote", "--review", review.id, "--round", round.id, "--vote", "request_changes", "--comment", "<reason>")
@@ -79,32 +82,52 @@ export function reviewReceipt(command: ReviewReceiptCommand, input: {
       return commandFacts(() => reviewReceipts[command].parse({ ...receipt, assignmentId: input.assignmentId }), options);
     case "run review submit-for-human":
       return commandFacts(() => reviewReceipts[command].parse({ ...receipt, assignmentId: input.assignmentId!, vote: input.vote! }), options);
+    case "run review submit": {
+      const vote = round.votes.find(item => item.subject.kind === "runner");
+      return commandFacts(() => reviewReceipts[command].parse({ ...receipt, vote: vote?.value ?? input.vote!, summary: vote?.comment,
+        progress: round.runnerSelfCheck?.reviewProgress, decisionVote: "included" }), options);
+    }
   }
-  const comments = round.assignments.flatMap(assignment => (assignment.submitted?.comments ?? []).map(item => {
+  const opinionComments = (actorId: string, items: NonNullable<typeof round.runnerOpinion>["comments"]) => items.map(item => {
     const commentId = reviewCommentId(item);
     const preview = input.fullComments ? undefined : previewText(item.body, 96);
     return {
-      commentId, actorId: assignment.actorId, severity: item.severity, body: preview?.text ?? item.body,
+      commentId, actorId, severity: item.severity, body: preview?.text ?? item.body,
       truncated: preview?.truncated,
       disposition: round.commentDispositions?.find(d => d.commentId === commentId)?.disposition
     };
-  }));
-  const page = input.assignmentPage ?? 1;
-  const assignments = round.assignments.slice((page - 1) * 10, page * 10);
-  const nextPage = input.fullComments && inspect && page * 10 < round.assignments.length
-    ? cliCommand([...inspect.args, "--assignment-page", String(page + 1)]) : undefined;
-  return commandFacts(() => reviewReceipts[command].parse({
-    ...receipt, details: nextPage ?? receipt.details,
-    assignments: assignments.map(assignment => ({
+  });
+  const selfCheck = round.runnerSelfCheck;
+  const comments = [
+    ...round.assignments.flatMap(assignment => opinionComments(assignment.actorId, assignment.submitted?.comments ?? [])),
+    // A Runner bound as reviewer shows its submitted self-check opinions like any reviewer.
+    ...(selfCheck?.status === "submitted" ? opinionComments(RUNNER_ACTOR_ID, round.runnerOpinion?.comments ?? []) : [])
+  ];
+  const runnerVote = round.votes.find(vote => vote.subject.kind === "runner");
+  const summaryText = (value: string | undefined) => value === undefined ? undefined : input.fullComments ? value : previewText(value, 160).text;
+  const entries = [
+    ...round.assignments.map(assignment => ({
       assignmentId: artifactReviewAssignmentId(assignment), actorId: assignment.actorId,
       name: previewText(assignment.actorName, 160).text, kind: assignment.actorKind ?? "human",
       binding: assignment.binding, status: assignment.status, vote: assignment.submitted?.vote,
-      summary: assignment.submitted?.summary === undefined ? undefined : input.fullComments
-        ? assignment.submitted.summary : previewText(assignment.submitted.summary, 160).text,
+      summary: summaryText(assignment.submitted?.summary),
       progress: reviewNodeProgress(assignment, assignment.status),
       failureCode: assignment.status === "failed" && /^[a-z0-9_]{1,64}$/i.test(assignment.attempts?.at(-1)?.failure?.code ?? "")
         ? assignment.attempts?.at(-1)?.failure?.code : undefined
     })),
+    ...(selfCheck ? [{
+      assignmentId: RUNNER_ACTOR_ID, actorId: RUNNER_ACTOR_ID, name: "Runner", kind: "runner" as const, binding: "decision" as const,
+      status: selfCheck.status, vote: selfCheck.status === "submitted" ? runnerVote?.value : undefined,
+      summary: selfCheck.status === "submitted" ? summaryText(runnerVote?.comment) : undefined, progress: selfCheck.reviewProgress
+    }] : [])
+  ];
+  const page = input.assignmentPage ?? 1;
+  const assignments = entries.slice((page - 1) * 10, page * 10);
+  const nextPage = input.fullComments && inspect && page * 10 < entries.length
+    ? cliCommand([...inspect.args, "--assignment-page", String(page + 1)]) : undefined;
+  return commandFacts(() => reviewReceipts[command].parse({
+    ...receipt, details: nextPage ?? receipt.details,
+    assignments,
     comments: input.fullComments ? comments : comments.slice(0, 8)
   }), { ...options });
 }

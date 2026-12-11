@@ -22,7 +22,7 @@ import type { Arrival, Artifact, Body, ContentRef, External, GraphFrame, GraphJo
 import { Records } from "./records.js";
 import { failure } from "./errors.js";
 import { graphBody, mimeType, decodeGraphContent, validateGraphBody, validateGraphSpec } from "./graph-content.js";
-import { createGraphRound, graphPermissionConfig, graphReviewId, graphScope, pendingGraphReviews, projectGraphRound, requireGraphVote, storeGraphComments } from "./graph-review.js";
+import { createGraphRound, graphPermissionConfig, graphReviewId, graphScope, pendingGraphReviews, projectGraphRound, requireGraphVote, roundRunnerSelfCheck, RUNNER_REVIEWER, storeGraphComments } from "./graph-review.js";
 import { deriveOutputs } from "./outputs.js";
 import { assertContextControlRecord } from "./invariants.js";
 import { collectMemberTriggerIds, collectReplayReady, effectiveStep, mergeArrivals, planRewind, requireEffectiveStep, triggerArrivals } from "./graph-rewind.js";
@@ -110,7 +110,7 @@ export class GraphRuntime {
     const cp = input.controlPlane && createControlPlaneSnapshot(input.controlPlane);
     if (cp && Object.hasOwn(cp.actors, "runner")) throw failure("INVALID_ARGUMENT", graphRunnerActorConflict);
     const template: RunProcedureTemplate = { memoryName: procedure.names[0], steps: procedure.actions.map(a => ({ id: `actions[${a.id}]`, instruction: a.description, artifact: a.artifact?.name, reviewSlots: a.artifact?.review })) };
-    const review = validateRunReviewConfiguration(buildRunReviewPreflight({ [procedure.names[0]]: template }, cp), input.reviewConfiguration, cp, input.controlPlane?.actorErrors);
+    const review = validateRunReviewConfiguration(buildRunReviewPreflight({ [procedure.names[0]]: template }, cp, { runnerBinding: true }), input.reviewConfiguration, cp, input.controlPlane?.actorErrors, { runnerBinding: true });
     const memoryRef = `procedures/${procedure.names[0]}`;
     const snapshot = structuredClone(input.memorySnapshot ?? { memories: { [memoryRef]: { memoryRef, payload: { contentType: "application/yaml", content: serializeMemoryYaml(procedure) } } } });
     for (const memory of Object.values(snapshot.memories)) if (memory.app && !memory.app.enabled) throw failure("APP_DISABLED", `App is disabled: ${memory.app.id}`);
@@ -160,19 +160,45 @@ export class GraphRuntime {
   }
 
   async snapshot(runId: string): Promise<Snapshot> { return this.snapshotValue(runId); }
+  /** The current round's Runner self-check row with its round projection; rounds without a Runner binding have none. */
+  async runnerSelfCheck(runId: string, stepId: string) {
+    const run = (await this.run(runId)).value, step = (await this.step(run, stepId)).value;
+    const round = step.reviewRounds?.at(-1);
+    if (!round || !roundRunnerSelfCheck(round)) throw failure("REVIEW_CONFLICT", "This round has no Runner self-check; vote with run review vote");
+    const reviews = await this.records.list<Review>("review", runId);
+    const review = reviews.find(r => r.id === graphReviewId(round.id, RUNNER_REVIEWER));
+    if (!review) throw failure("NOT_FOUND", "Runner self-check is not ready; run memsphere run status");
+    return { run, step, round, review, projected: projectGraphRound(run, step, round, reviews) };
+  }
   /** Personal Review writes use their own record revision; graph recovery is separate. */
   async mutateReview<T>(runId: string, stepId: string, roundId: string, actor: string, action: (value: Review, run: Run, step: Step) => Promise<T>): Promise<T> {
     const run = (await this.run(runId)).value; this.active(run);
     const step = (await this.step(run, stepId)).value; requireEffectiveStep(run, stepId);
     if (step.status !== "awaiting_review" || step.reviewRounds?.at(-1)?.id !== roundId) throw failure("REVIEW_CONFLICT", "Review Round is no longer active");
+    if (actor === RUNNER_REVIEWER && !roundRunnerSelfCheck(step.reviewRounds.at(-1)!)) throw failure("REVIEW_CONFLICT", "This round has no Runner self-check; vote with run review vote");
     const row = await this.records.require<Review>("review", runId, graphReviewId(roundId, actor));
-    if (row.value.roundId !== roundId || row.value.artifactId !== step.reviewRounds.at(-1)!.artifactId || row.value.reviewer.actorId !== actor) throw failure("INVALID_STATE", "Personal Review identity mismatch");
+    const owner = row.value.reviewer.role === "runner" ? RUNNER_REVIEWER : row.value.reviewer.actorId;
+    if (row.value.roundId !== roundId || row.value.artifactId !== step.reviewRounds.at(-1)!.artifactId || owner !== actor) throw failure("INVALID_STATE", "Personal Review identity mismatch");
+    if (actor === RUNNER_REVIEWER && row.value.status !== "running") throw failure("REVIEW_CONFLICT", "Runner self-check is no longer writable");
     const value = structuredClone(row.value);
     const result = await action(value, run, step);
     requireEffectiveStep((await this.run(runId)).value, stepId);
     await this.records.update("review", runId, row, value);
     requireEffectiveStep((await this.run(runId)).value, stepId);
     return result;
+  }
+  /** Progressive Review nodes for one frozen candidate: Procedure, Step and Artifact rules, Schema sources, then open review. */
+  private async reviewNodes(run: Run, step: Step, artifact: Artifact) {
+    const procedure = this.procedure(run);
+    const actionIndex = procedure.actions.findIndex(action => action.id === step.source?.actionId);
+    if (actionIndex < 0) throw failure("INVALID_STATE", "Frozen Review Action is missing");
+    const action = procedure.actions[actionIndex], rules = await this.rules(run, action);
+    return createReviewNodes([
+      { source: { kind: "procedure", memoryRef: run.memoryRef, path: "." }, name: procedure.names[0], defines: procedure.defines, asserts: rules.procedure },
+      { source: { kind: "step", memoryRef: run.memoryRef, path: `actions[${actionIndex}]` }, name: action.description, asserts: rules.asserts, suggests: rules.suggests },
+      { source: { kind: "step", memoryRef: run.memoryRef, path: `actions[${actionIndex}].artifact` }, name: action.artifact!.name, asserts: rules.artifactAsserts, suggests: rules.artifactSuggests },
+      ...(run.schemaContracts?.[action.id] ? await schemaReviewSources(run.schemaContracts[action.id], action.artifact!.payload.contentType, (await graphBody(artifact, this.reader)).bytes) : [])
+    ], run.language === "en" ? "Open review" : "开放审查");
   }
   async recordReviewProcesses(runId: string, stepId: string, roundId: string, actorId: string, attemptId: string, workerPid: number, providerPid?: number) {
     if (!tracksProcessIdentity(this.runtime.workers.platform)) return;
@@ -443,18 +469,9 @@ export class GraphRuntime {
     if (stage.round) for (const review of pendingGraphReviews(stage.round)) {
       const old = await this.records.get<Review>("review", runId, review.id);
       if (!old) {
-        if (stage.round.reviewConfig.reviewers[review.reviewer.actorId!]?.kind === "agent") {
-          const procedure = this.procedure(run);
-          const actionIndex = procedure.actions.findIndex(action => action.id === step.source?.actionId);
-          if (actionIndex < 0) throw failure("INVALID_STATE", "Frozen Review Action is missing");
-          const action = procedure.actions[actionIndex], rules = await this.rules(run, action);
-          Object.assign(review, createReviewNodes([
-            { source: { kind: "procedure", memoryRef: run.memoryRef, path: "." }, name: procedure.names[0], defines: procedure.defines, asserts: rules.procedure },
-            { source: { kind: "step", memoryRef: run.memoryRef, path: `actions[${actionIndex}]` }, name: action.description, asserts: rules.asserts, suggests: rules.suggests },
-            { source: { kind: "step", memoryRef: run.memoryRef, path: `actions[${actionIndex}].artifact` }, name: action.artifact!.name, asserts: rules.artifactAsserts, suggests: rules.artifactSuggests },
-            ...(run.schemaContracts?.[action.id] ? await schemaReviewSources(run.schemaContracts[action.id], spec.payload.contentType, (await graphBody(stage.artifact, this.reader)).bytes) : [])
-          ], run.language === "en" ? "Open review" : "开放审查"));
-        }
+        // Agent Reviewers and the Runner self-check judge the same frozen rule tree.
+        if (review.reviewer.role === "runner" || stage.round.reviewConfig.reviewers[review.reviewer.actorId!]?.kind === "agent")
+          Object.assign(review, await this.reviewNodes(run, step, stage.artifact));
         await this.records.create("review", runId, review);
       }
       else if (old.value.roundId !== review.roundId || old.value.artifactId !== review.artifactId || !isDeepStrictEqual(old.value.reviewer, review.reviewer)) throw failure("RECOVERY_CONFLICT", `Review identity differs: ${review.id}`);
@@ -954,13 +971,20 @@ export class GraphRuntime {
       throw Object.assign(error as object, { details: { ...details, message: savedSubmission === "sealed" ? "Draft submission sealed; recover status before repeating report" : "Submission identity saved; recover status before repeating report" } });
     }
   }
-  async submitReview(runId: string, stepId: string, roundId: string, actorId: string | "runner", vote: ArtifactReviewVoteValue, comments: ArtifactReviewComment[] = [], summary?: string, delegationNote?: string, guard?: { expectedRevision?: number; attemptId?: string; human?: boolean }) {
+  async submitReview(runId: string, stepId: string, roundId: string, actorId: string | "runner", vote: ArtifactReviewVoteValue, comments: ArtifactReviewComment[] = [], summary?: string, delegationNote?: string, guard?: { expectedRevision?: number; attemptId?: string; human?: boolean; selfCheck?: boolean }) {
     requireGraphVote(vote);
     const run = (await this.run(runId)).value; this.active(run);
     requireEffectiveStep(run, stepId);
     const step = (await this.step(run, stepId)).value; const round = step.reviewRounds?.at(-1);
     if (step.status !== "awaiting_review" || !round || round.id !== roundId) throw failure("REVIEW_CONFLICT", "Review round is no longer current");
     const config = round.reviewConfig; const runner = actorId === "runner";
+    if (guard?.selfCheck && !runner) throw failure("INVALID_ARGUMENT", "Only the Runner submits a self-check");
+    if (runner) {
+      // A Runner-bound round has exactly one decision entry: the self-check submission.
+      const selfCheck = roundRunnerSelfCheck(round);
+      if (selfCheck && !guard?.selfCheck) throw Object.assign(failure("RUNNER_VOTE_IN_SELF_CHECK", "The Runner is bound as a reviewer in this round; its decision vote is submitted with the self-check (run review submit)"), { details: { runId, stepId } });
+      if (!selfCheck && guard?.selfCheck) throw failure("REVIEW_CONFLICT", "This round has no Runner self-check; vote with run review vote");
+    }
     const actor = !runner ? config.reviewers[actorId] : undefined;
     if (guard?.human && actor?.kind !== "human") throw failure("INVALID_ARGUMENT", "Expected Human Reviewer");
     if (guard?.expectedRevision !== undefined) {
@@ -983,6 +1007,7 @@ export class GraphRuntime {
       if (actor?.kind !== "agent" || old?.value.status !== "running" || attempt?.id !== guard.attemptId || attempt.completion || !attempt.cliReadyAt) throw failure("REVIEW_CONFLICT", "Current Agent attempt requires its CLI handshake");
     }
     if (old?.value.status === "submitted") throw failure("REVIEW_CONFLICT", "Review was already submitted");
+    if (guard?.selfCheck && old?.value.status !== "running") throw failure("REVIEW_CONFLICT", "Runner self-check is no longer writable");
     if (delegationNote && old && (old.value.comments.length || old.value.vote)) throw failure("REVIEW_CONFLICT", "Human Draft contains an opinion; do not overwrite it");
     if (old?.value.nodeTree) {
       assertReviewNodes(old.value, old.value.comments, true);
