@@ -34,6 +34,24 @@ The command result could not be rendered.
 {{#ifEq code "HUMAN_CONFIRMATION_REQUIRED"}}
 Ask the Human to confirm the current outputs before finishing the Run.
 {{/ifEq}}
+{{#ifEq code "SNAPSHOT_CUT_INVALID"}}
+Check the cut list: each version must be a submitted version of the source Run, none may depend on another, and one Step gives one version; reviewed needs a finished review, and a version that writes business data needs reviewed after acceptance.
+{{/ifEq}}
+{{#ifEq code "SNAPSHOT_SOURCE_NOT_FOUND"}}
+Check the source Project, StoreSet and Run ID; snapshots support Store-backed graph and free exploration Runs.
+{{/ifEq}}
+{{#ifEq code "SNAPSHOT_STORE_SET_INVALID"}}
+The target StoreSet must not overlap the source storage; choose another target StoreSet.
+{{/ifEq}}
+{{#ifEq code "SNAPSHOT_REQUEST_CONFLICT"}}
+This --request-id was used for a different request; retry with the original arguments or use a new --request-id.
+{{/ifEq}}
+{{#ifEq code "SNAPSHOT_RESULT_UNKNOWN"}}
+The write result is unknown; retry with the same --request-id.
+{{/ifEq}}
+{{#ifEq code "SNAPSHOT_STORE_SET_CHANGED"}}
+A StoreSet configuration changed during creation; check it, then retry with the same --request-id.
+{{/ifEq}}
 {{#each facts}}
 {{label}}: {{value}}
 {{/each}}

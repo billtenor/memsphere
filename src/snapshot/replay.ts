@@ -2,6 +2,7 @@ import { MemoryValueStore } from "../data/memory-value-store.js";
 import { failure } from "../context_control/errors.js";
 import { ContextControl, type Stores } from "../context_control/service.js";
 import { systemContextRuntime, type ContextRuntime } from "../context_control/runtime.js";
+import type { ControlPlaneSource } from "../context_control/graph-runtime.js";
 import { ENTITIES, modelId, storeId, type Entity } from "../context_control/model-assets.js";
 import type { Artifact, External, Review, Run, Step } from "../context_control/types.js";
 import type { SelectionPlan, SourceRecords } from "./select.js";
@@ -31,10 +32,10 @@ async function readAll(stores: Stores, runId: string): Promise<RunRecords> {
 }
 
 /** Build the new Run in memory through the runtime's import operations and return its records. */
-export async function replaySnapshot(input: { source: SourceRecords; plan: SelectionPlan; runId: string; name: string; createdAt: string; extra: Pick<Run, "tags" | "origin">; runtime?: ContextRuntime }): Promise<RunRecords> {
+export async function replaySnapshot(input: { source: SourceRecords; plan: SelectionPlan; runId: string; name: string; createdAt: string; extra: Pick<Run, "tags"> & Required<Pick<Run, "origin">>; runtime?: ContextRuntime; controlPlane?: ControlPlaneSource }): Promise<RunRecords> {
   const { source, plan, runId } = input;
   const stores = memoryStores();
-  const service = new ContextControl(stores, noContentReader, input.runtime ?? systemContextRuntime);
+  const service = new ContextControl(stores, noContentReader, input.runtime ?? systemContextRuntime, undefined, input.controlPlane);
   if (plan.kind === "exploration") {
     const run: Run = { id: runId, name: input.name, status: "running", language: source.run.language, createdAt: input.createdAt, ...structuredClone(input.extra) };
     await service.importExploration({ run, steps: plan.steps, artifacts: plan.artifacts, externals: plan.externals, reviews: plan.reviews });
@@ -48,7 +49,7 @@ export async function replaySnapshot(input: { source: SourceRecords; plan: Selec
 
   await service.withGraph(async graph => {
     await graph.importRun({ id: runId, name: input.name, language: source.run.language, createdAt: input.createdAt, memoryRef: source.run.memoryRef!, memorySnapshot: source.run.memorySnapshot!,
-      permissionConfig: source.run.permissionConfig, reviewConfig: source.run.reviewConfig, schemaContracts: source.run.schemaContracts, extra: input.extra });
+      reviewConfig: source.run.reviewConfig, schemaContracts: source.run.schemaContracts, extra: input.extra });
     for (const external of plan.externals) await graph.importExternal(runId, external);
     for (const trigger of plan.triggers) if (!trigger.stepId) await graph.importTrigger(runId, trigger);
     // Steps are created in source creation order, then completed in source completion order: every Step that

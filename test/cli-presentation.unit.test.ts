@@ -99,3 +99,11 @@ test("previews count Unicode characters, including astral ones, and truncate onl
   }
   assert.deepEqual(previewText("", 200), { text: "", truncated: false });
 });
+
+test("snapshot errors that a retry can finish tell the user to reuse the request ID", () => {
+  for (const code of ["SNAPSHOT_RESULT_UNKNOWN", "SNAPSHOT_STORE_SET_CHANGED"]) {
+    assert.match(renderCliError({ code }, "text", "zh-CN"), /相同的 --request-id 重试/);
+    assert.match(renderCliError({ code }, "text", "en"), /same --request-id/);
+  }
+  assert.match(renderCliError({ code: "SNAPSHOT_CUT_INVALID" }, "text", "en"), /cut list/);
+});

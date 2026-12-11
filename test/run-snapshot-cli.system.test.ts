@@ -57,7 +57,7 @@ ${artifact("A result")}
 ${artifact("B result")}
 `));
   const cli = (project: string, args: string[]) => {
-    const result = spawnSync(process.execPath, [builtCliPath, ...args], { cwd: dirs[project], env: { ...process.env, MEMSPHERE_HOME: home, MEMSPHERE_PROJECT: project }, encoding: "utf8" });
+    const result = spawnSync(process.execPath, [builtCliPath, ...args], { cwd: dirs[project], env: { ...process.env, MEMSPHERE_HOME: home, MEMSPHERE_PROJECT: project }, encoding: "utf8", timeout: 30000, killSignal: "SIGKILL" });
     if (result.error) throw result.error;
     return { status: result.status, stdout: result.stdout, stderr: result.stderr, json: () => JSON.parse(result.stdout) };
   };
@@ -146,13 +146,16 @@ test("a snapshot of another Project's Run becomes an ordinary Run of this Projec
   assert.notEqual(source(["run", "tag", "add", "--run", runId, "--tag", " bad", "--output", "json"]).status, 0);
 });
 
-test("a snapshot into a Project without review configuration succeeds and keeps the source Run's frozen review setup", async t => {
+test("a snapshot into a Project without review configuration is created; its review opens only under that Project's own configuration", async t => {
   const { root, dirs, cli } = await projects(t);
   const source = (args: string[]) => cli("source", args), consumer = (args: string[]) => cli("consumer", args);
-  // Only the source Project defines a reviewer and binds the Review Slot.
-  const sourceConfig = join(dirs.source, "config.json");
-  await writeFile(sourceConfig, JSON.stringify({ ...JSON.parse(await readFile(sourceConfig, "utf8")),
-    control_plane: { runner: { permissions: ["artifact.read", "artifact.submit", "decision.decide"] }, actors: { reviewer: { kind: "human", name: "Reviewer", permissions: ["artifact.read", "decision.decide"] } } } }));
+  // Only the source Project defines a reviewer; the Review Slot binding is part of the source Run.
+  const controlPlane = { runner: { permissions: ["artifact.read", "artifact.submit", "decision.decide"] }, actors: { reviewer: { kind: "human", name: "Reviewer", permissions: ["artifact.read", "decision.decide"] } } };
+  const withControlPlane = async (project: string) => {
+    const path = join(dirs[project], "config.json");
+    await writeFile(path, JSON.stringify({ ...JSON.parse(await readFile(path, "utf8")), control_plane: controlPlane }));
+  };
+  await withControlPlane("source");
   await writeFile(join(dirs.source, "memory", "procedures", "reviewed.yaml"), withCurrentMemorySyntax(`!procedure
 names: [snapshot-reviewed]
 defines: [A reviewed graph for snapshot CLI checks.]
@@ -184,13 +187,27 @@ ${artifact("A result").replace("      payload:", "      review: [approval]\n    
   assert.equal(created.status, 0, created.stderr);
   const snapshotRun = created.json().runId as string;
 
-  // The copied step waits for review by the reviewer frozen in the source Run.
+  // The candidate is carried, but no Round is opened and no permissions come from the source Run.
+  const stepOf = (id: string) => consumer(["run", "show", "--run", id, "--output", "json"]).json().steps.find((s: { actionId: string }) => s.actionId === "A") as { id: string; status: string };
+  const copied = stepOf(snapshotRun);
+  assert.equal(copied.status, "running");
   const out = join(root, "review-export");
   const exported = consumer(["run", "export", "--run", snapshotRun, "--out", out, "--output", "json"]);
   assert.equal(exported.status, 0, exported.stderr);
   const manifest = JSON.parse(await readFile(join(out, "manifest.json"), "utf8"));
-  const copied = manifest.records.steps.find((s: { source?: { actionId: string } }) => s.source?.actionId === "A");
-  const rounds = [...(copied.reviewRounds ?? []), ...(copied.frames ?? []).map((f: { submissionFrame?: { round?: unknown } }) => f.submissionFrame?.round).filter(Boolean)];
-  assert.ok(rounds.some((r: { artifactId: string; reviewConfig: { reviewers: Record<string, unknown> } }) => r.artifactId === artifactA && Object.keys(r.reviewConfig.reviewers).join() === "reviewer"), JSON.stringify(copied));
-  assert.notEqual(consumer(["run", "show", "--run", snapshotRun, "--output", "json"]).json().steps.find((s: { actionId: string }) => s.actionId === "A").status, "done");
+  const record = manifest.records.steps.find((s: { id: string }) => s.id === copied.id);
+  assert.deepEqual([record.artifact, record.reviewRounds, record.frames], [{ mode: "produce", id: artifactA }, undefined, undefined]);
+  assert.equal(manifest.records.run.permissionConfig, undefined);
+
+  // Continuing into the review fails at the ordinary entry while the consumer has no reviewer.
+  const refused = consumer(["run", "step", "enter", "--run", snapshotRun, "--step", copied.id, "--output", "json"]);
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stdout + refused.stderr, /PERMISSION_DENIED/);
+  assert.equal(stepOf(snapshotRun).status, "running");
+
+  // Once the consumer configures the reviewer, the same entry opens the Round under the consumer's configuration.
+  await withControlPlane("consumer");
+  const entered = consumer(["run", "step", "enter", "--run", snapshotRun, "--step", copied.id, "--output", "json"]);
+  assert.equal(entered.status, 0, entered.stderr);
+  assert.equal(stepOf(snapshotRun).status, "awaiting_review");
 });

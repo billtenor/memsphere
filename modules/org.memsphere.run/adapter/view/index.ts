@@ -326,7 +326,6 @@ function registerRunSecondary(
   route: RouteToken,
   selectedStatus: string
 ): void {
-  void selectedStatus;
   ctx.slots.register(slots.navigationSecondary, {
     id: `run.secondary.${route.key}`,
     when: route.activation,
@@ -922,7 +921,7 @@ class RunApplication {
     detail.querySelector(".run-detail-content")?.dispatchEvent(new Event("disclosure-state-restored"));
     return detail;
   }
-  /** Tags and source of a Run. Each tag links to the list filtered by it; a parent Run in this Project links to its detail. */
+  /** Tags and snapshot source of a Run. Each tag links to the list filtered by it; the source is shown as text. */
   #renderClassification(run: Json): HTMLElement {
     const facts = document.createElement("dl"); facts.className = "run-classification";
     const row = (label: string, value: Node | string) => {

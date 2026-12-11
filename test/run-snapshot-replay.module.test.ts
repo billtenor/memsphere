@@ -4,7 +4,7 @@ import { contextModuleFixture } from "./helpers/module-context.js";
 import { parseMemoryEntity } from "../src/memory/store.js";
 import { graphMemorySyntax } from "../src/memory/syntax.js";
 import type { GraphAction, GraphProcedureMemory } from "../src/memory/ast.js";
-import type { GraphRuntime } from "../src/context_control/graph-runtime.js";
+import type { ControlPlaneSource, GraphRuntime } from "../src/context_control/graph-runtime.js";
 import { textContent, type Review, type Step } from "../src/context_control/types.js";
 import type { ControlPlaneConfig, RunReviewConfiguration } from "../src/control-plane/index.js";
 import { selectSnapshot, type SnapshotCut, type SnapshotMode, type SourceRecords } from "../src/snapshot/select.js";
@@ -47,17 +47,21 @@ async function records(service: ContextControl, runId: string): Promise<SourceRe
   return { run: snap.run, steps: snap.steps, artifacts: snap.artifacts, externals: snap.externals, reviews: snap.reviews };
 }
 
-/** Select, replay, then reopen the produced records with the normal runtime: they must form a readable, continuable Run. */
-async function snapshot(src: SourceRecords, cuts: SnapshotCut[], mode: SnapshotMode = "full") {
+const origin = { snapshot: { sourceProject: "source", sourceStoreSet: "default", sourceRunId: "run-source", sourceStores: {}, at: "[]", mode: "full" as const, claimExternalId: "external-claim", claimDigest: "", requestDigest: "" } };
+/**
+ * Select, replay, then reopen the produced records with the normal runtime: they must form a readable, continuable Run.
+ * `controlPlane` is the target Project's configuration; by default it is the one the source ran with.
+ */
+async function snapshot(src: SourceRecords, cuts: SnapshotCut[], mode: SnapshotMode = "full", controlPlane: ControlPlaneSource = async () => cp) {
   const plan = selectSnapshot(src, cuts, mode);
-  const out = await replaySnapshot({ source: src, plan, runId: "run-snapshot-1", name: "copy", createdAt: "2026-11-30T00:00:00.000Z", extra: { tags: ["eval"] }, runtime });
+  const out = await replaySnapshot({ source: src, plan, runId: "run-snapshot-1", name: "copy", createdAt: "2026-11-30T00:00:00.000Z", extra: { tags: ["eval"], origin }, runtime, controlPlane });
   verifyReplay(plan, out);
   const stores = Object.fromEntries(ENTITIES.map(e => [e, new MemoryValueStore(storeId(e), modelId(e))])) as unknown as Stores;
   const key = (e: string, id: string) => e === "run" ? id : `run-snapshot-1/${id}`;
   for (const [entity, rows] of [["step", out.steps], ["artifact", out.artifacts], ["external", out.externals], ["review", out.reviews]] as const)
     for (const row of rows as Array<{ id: string }>) await stores[entity].create({}, key(entity, row.id), row);
   await stores.run.create({}, "run-snapshot-1", out.run);
-  const service = new ContextControl(stores, async () => { throw new Error("no refs"); }, runtime);
+  const service = new ContextControl(stores, async () => { throw new Error("no refs"); }, runtime, undefined, controlPlane);
   return { plan, out, service, snap: await service.withGraph(g => g.snapshot("run-snapshot-1")) };
 }
 
@@ -121,6 +125,12 @@ test("stages on a reviewed step: submitted reopens review, reviewed keeps the de
   const accepted = await snapshot(src, [{ artifactId: passed, stage: "reviewed" }], "direct");
   assert.equal(stepOf(accepted.snap, passed).status, "done");
   assert.ok(!accepted.snap.artifacts.some(a => a.id === changed), "direct carries no earlier version");
+  assert.ok(!accepted.snap.reviews.some(r => r.artifactId === changed), "nor its Reviews");
+  // A replay that does not hold the selected records as they are is refused before publishing.
+  const altered = structuredClone(accepted.out);
+  altered.artifacts.find(a => a.id === passed)!.name = "changed";
+  assert.throws(() => verifyReplay(accepted.plan, altered), code("INVALID_STATE"));
+  assert.throws(() => verifyReplay(accepted.plan, { ...accepted.out, reviews: [] }), code("INVALID_STATE"));
   assert.equal(pendingOf(accepted.snap.steps, "C").length, 1);
   // full also carries the earlier version and its Round.
   const full = await snapshot(src, [{ artifactId: passed, stage: "reviewed" }], "full");
@@ -146,6 +156,48 @@ test("stages on a reviewed step: submitted reopens review, reviewed keeps the de
   // reviewed while the review is still open is refused.
   assert.throws(() => selectSnapshot(src, [{ artifactId: open, stage: "reviewed" }], "full"), code("SNAPSHOT_CUT_INVALID"));
   assert.equal(stepOf((await snapshot(src, [{ artifactId: open, stage: "submitted" }])).snap, open).status, "awaiting_review");
+});
+
+test("a snapshot takes permissions from the target Project when it needs them, never from the source", async t => {
+  const f = await source(t);
+  const { runId, candidate } = await f.use(async g => {
+    const snap = await g.start({ name: "target", procedure: procedure([action("A", "START", ["approval"]), action("B")]), controlPlane: cp, reviewConfiguration: reviewOn("A") });
+    const a = await produce(g, snap.run.id, pendingOf(snap.steps, "A")[0].id, "a");
+    return { runId: snap.run.id, candidate: a.artifact.id };
+  });
+  const src = await records(f.service, runId);
+  const stepId = src.artifacts.find(a => a.id === candidate)!.stepId;
+
+  // The target's own configuration staffs the Round; the source's frozen one is not carried.
+  const renamed: ControlPlaneConfig = { ...cp, actors: { alice: { ...cp.actors.alice, name: "Alice in target" } } };
+  const same = await snapshot(src, [{ artifactId: candidate, stage: "submitted" }], "full", async () => renamed);
+  assert.equal(same.snap.run.permissionConfig!.actors.alice.name, "Alice in target");
+  const opened = same.snap.steps.find(s => s.id === stepId)!;
+  assert.equal(opened.status, "awaiting_review");
+  assert.equal(opened.reviewRounds!.at(-1)!.reviewConfig.reviewers.alice.name, "Alice in target");
+
+  // A target without a control plane still gets the snapshot; the candidate waits and the Round is not open.
+  let target: ControlPlaneConfig | undefined;
+  const missing = await snapshot(src, [{ artifactId: candidate, stage: "submitted" }], "full", async () => target);
+  assert.equal(missing.snap.run.permissionConfig, undefined);
+  const waiting = missing.snap.steps.find(s => s.id === stepId)!;
+  assert.equal(waiting.status, "running");
+  assert.deepEqual([waiting.artifact, waiting.reviewRounds], [{ mode: "produce", id: candidate }, undefined]);
+  // Other work continues; entering the waiting Step is where the missing configuration is reported.
+  await missing.service.withGraph(async g => {
+    const b = (await g.advance("run-snapshot-1")).steps.find(s => s.source?.actionId === "B" && s.status !== "done")!;
+    await produce(g, "run-snapshot-1", b.id, "b");
+    await assert.rejects(g.enter("run-snapshot-1", stepId), code("PERMISSION_DENIED"));
+    await assert.rejects(g.report("run-snapshot-1", stepId, { text: JSON.stringify("other") }), code("STEP_NOT_RUNNING"), "the candidate is not replaced before its review");
+  });
+  // Once the target Project has a configuration, entering the Step opens the Round under it.
+  target = cp;
+  const entered = await missing.service.withGraph(async g => { await g.enter("run-snapshot-1", stepId); return g.snapshot("run-snapshot-1"); });
+  const now = entered.steps.find(s => s.id === stepId)!;
+  assert.equal(now.status, "awaiting_review");
+  assert.equal(now.reviewRounds!.length, 1);
+  assert.deepEqual(Object.keys(now.reviewRounds![0].reviewConfig.reviewers), ["alice"]);
+  assert.ok(entered.reviews.some(r => r.roundId === now.reviewRounds![0].id && r.status === "pending"));
 });
 
 test("cut list errors: unknown, draft, already a dependency, two current versions of one task", async t => {
@@ -483,7 +535,7 @@ test("a free exploration source carries the dependency closure and the cut's Rev
   assert.deepEqual([reviewed.reviews.map(r => r.id), reviewed.externals.map(e => e.id)], [["review-1"], [evidence]]);
   const submitted = selectSnapshot(src, [{ artifactId: y, stage: "submitted" }], "direct");
   assert.deepEqual([submitted.reviews.length, submitted.externals.length], [0, 0]);
-  const out = await replaySnapshot({ source: src, plan: reviewed, runId: "run-snapshot-x", name: "copy", createdAt: "2026-11-30T00:00:00.000Z", extra: {}, runtime });
+  const out = await replaySnapshot({ source: src, plan: reviewed, runId: "run-snapshot-x", name: "copy", createdAt: "2026-11-30T00:00:00.000Z", extra: { origin }, runtime });
   verifyReplay(reviewed, out);
   assert.ok(out.steps.every(s => s.runId === "run-snapshot-x"));
 });
@@ -494,7 +546,7 @@ test("a free exploration snapshot keeps an unfinished Review on a carried upstre
   const withUpstream = { ...src, reviews: [...src.reviews, upstream] };
   const plan = selectSnapshot(withUpstream, [{ artifactId: y, stage: "reviewed" }], "direct");
   assert.deepEqual(plan.reviews.map(r => r.id).sort(), ["review-1", "review-up"]);
-  const out = await replaySnapshot({ source: withUpstream, plan, runId: "run-snapshot-up", name: "copy", createdAt: "2026-11-30T00:00:00.000Z", extra: {}, runtime });
+  const out = await replaySnapshot({ source: withUpstream, plan, runId: "run-snapshot-up", name: "copy", createdAt: "2026-11-30T00:00:00.000Z", extra: { origin }, runtime });
   const carried = out.reviews.find(r => r.id === "review-up")!;
   assert.deepEqual([carried.status, carried.endedAt], ["cancelled", upstream.createdAt]);
   assert.equal(out.reviews.find(r => r.id === "review-1")!.status, "submitted");
