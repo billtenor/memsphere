@@ -140,6 +140,8 @@ test("graph rebinding to the Runner affects the next round and the View shows th
     assert.equal(context.review.round.runner.status, "running");
     assert.deepEqual(context.review.round.runner.slotNames, ["approval"]);
     assert.equal(context.review.round.runner.reviewProgress.phase, "reviewing");
+    // The self-check counts as one of the round's reviewers next to the Human Assignment.
+    assert.deepEqual([context.review.round.submitted, context.review.round.total, context.review.round.decisionReady], [0, 2, false]);
     assert.equal(context.rounds.at(-1).runnerSelfCheck.status, "running");
   } finally {
     server.close();

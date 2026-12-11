@@ -2479,10 +2479,13 @@ function artifactReviewSummary(
       sequence: round.sequence,
       revision: round.revision,
       status: round.status,
-      submitted: round.assignments.filter((assignment) => assignment.status === "submitted").length,
-      total: round.assignments.length,
+      // A Runner self-check is one of the round's reviewers alongside the Assignments.
+      submitted: round.assignments.filter((assignment) => assignment.status === "submitted").length
+        + (round.runnerSelfCheck?.status === "submitted" ? 1 : 0),
+      total: round.assignments.length + (round.runnerSelfCheck ? 1 : 0),
       reviewProgress: round.reviewProgress,
-      decisionReady: round.assignments.every((assignment) => assignment.status === "submitted"),
+      decisionReady: round.assignments.every((assignment) => assignment.status === "submitted")
+        && (!round.runnerSelfCheck || round.runnerSelfCheck.status === "submitted"),
       bindingSource: round.bindingSource,
       severity,
       unresolvedBlocking: advisoryComments.filter((comment) => comment.severity === "blocking" && !resolvedCommentIds.has(reviewCommentId(comment))).length,
