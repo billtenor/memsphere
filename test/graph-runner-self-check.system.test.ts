@@ -81,7 +81,7 @@ for (const language of ["zh-CN", "en"] as const) test(`CLI Runner self-check dec
   const rejected = await f.run(["run", "review", "vote", "--review", handle, "--round", round.id, "--vote", "approve", "--output", "json"], false);
   assert.notEqual(rejected.status, 0);
   assert.match(rejected.stderr, /RUNNER_VOTE_IN_SELF_CHECK/);
-  assert.match(rejected.stderr, new RegExp(`run review show --run ${start.runId} --review ${handle}`));
+  assert.deepEqual(JSON.parse(rejected.stderr).error.nextAction.args, ["--project", "test-project", "run", "review", "show", ...target]);
   const text = await f.run(["run", "review", "vote", "--review", handle, "--round", round.id, "--vote", "approve"], false);
   assert.match(text.stderr, language === "en" ? /run review submit/ : /随自检提交/);
 
