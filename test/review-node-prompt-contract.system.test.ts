@@ -32,7 +32,7 @@ test("restricted material CLI preserves both legitimate input Artifact IDs for e
     assert.equal(input.artifact.name, name);
     assert.match(input.artifact.value, new RegExp(name));
   }
-  const prompt = await buildArtifactReviewerPrompt({ context: await reviews.readArtifactReviewForActor(f.input), locale: "en", promptVersion: "artifact-review-v3" });
+  const prompt = await buildArtifactReviewerPrompt({ context: await reviews.readArtifactReviewForActor(f.input), locale: "en", promptVersion: "artifact-review-v3", permissionControl: "provider_enforced" });
   assert.ok(prompt.includes(f.result.materials.inputA));
   assert.ok(prompt.includes(f.result.materials.inputB));
   assert.equal(prompt.includes(f.result.materials.unrelated), false);

@@ -6,6 +6,7 @@ import { reviewNodePromptModel } from "../prompts/review-nodes.js";
 import type { ArtifactReviewAgentContext } from "../run/store.js";
 import { activeProcedureAssertTrees, currentStep, renderEffectiveRuleTree } from "../run/store.js";
 import { renderPrompt, type PromptLocale } from "../prompts/index.js";
+import type { ReviewerPermissionControl } from "./providers/index.js";
 import {
   buildAgentReviewContract,
   formatArtifactFormat,
@@ -16,7 +17,10 @@ export async function buildArtifactReviewerPrompt(input: {
   context: ArtifactReviewAgentContext;
   promptVersion: string;
   locale?: PromptLocale;
+  /** How the Provider governs operations outside the default directory. */
+  permissionControl: ReviewerPermissionControl;
 }): Promise<string> {
+  const unrestricted = input.permissionControl === "unrestricted";
   if (!["artifact-review-v1", "artifact-review-v2", "artifact-review-v3"].includes(input.promptVersion)) {
     throw new Error(`agent_prompt_version_unsupported: ${input.promptVersion}`);
   }
@@ -63,7 +67,7 @@ export async function buildArtifactReviewerPrompt(input: {
     };
     return renderPrompt("acp.review-v3.initial", locale, reviewNodePromptModel(
       reviewNodeView(assignment, assignment.draft.comments, { status: assignment.status }),
-      rolePrompts, JSON.stringify(materials, null, 2), permissions
+      rolePrompts, JSON.stringify(materials, null, 2), permissions, { unrestricted }
     ));
   }
   if (!step) throw new Error("Review node state is unavailable");
@@ -71,6 +75,7 @@ export async function buildArtifactReviewerPrompt(input: {
     ? "acp.artifact-review.initial"
     : "acp.artifact-review.initial-v2";
   return renderPrompt(promptId, locale, {
+    unrestricted,
     rolePrompts,
     contract: {
       actionInstruction: contract.action.instruction,
@@ -97,15 +102,22 @@ export async function buildArtifactReviewerPrompt(input: {
 }
 
 export function buildArtifactReviewerReminder(
-  locale: PromptLocale = "zh-CN",
-  promptVersion = "artifact-review-v2"
+  locale: PromptLocale,
+  promptVersion: string,
+  access: { permissionControl: ReviewerPermissionControl; permissionDenied?: boolean }
 ): string {
-  if (promptVersion === "artifact-review-v3") return renderPrompt("acp.review-v3.reminder", locale, reviewNodePromptModel({}));
+  const permissionDenied = access.permissionDenied ?? false;
+  if (promptVersion === "artifact-review-v3") {
+    return renderPrompt("acp.review-v3.reminder", locale, reviewNodePromptModel({}, [], "", [], {
+      unrestricted: access.permissionControl === "unrestricted",
+      permissionDenied
+    }));
+  }
   return renderPrompt(
     promptVersion === "artifact-review-v1"
       ? "acp.artifact-review.reminder"
       : "acp.artifact-review.reminder-v2",
     locale,
-    {}
+    { permissionDenied }
   );
 }
