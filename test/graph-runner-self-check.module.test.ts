@@ -91,14 +91,15 @@ test("request_changes from the self-check sends the Step to revision", async t =
   assert.equal(after.review.status, "awaiting_revision");
 });
 
-test("the round summary counts the submitted self-check comments it lists", async t => {
+test("the round summary counts the self-check and its submitted comments", async t => {
   const f = await fixture(t);
   const first = (await reviews.graphSelfCheckView(f.target)).node as unknown as { nodeId: string };
   await reviews.mutateGraphSelfCheck(f.target, { operation: "comment-add", nodeId: first.nodeId, artifact: { body: "Purpose is missing", severity: "blocking" } } as never);
   await reportAll(f.target);
   await reviews.submitGraphSelfCheck(f.target, "request_changes", "Missing purpose");
   const after = await reviews.readArtifactReviewForRunner(f.target);
-  const facts = reviewReceipt("run review show", { project: "p", run: after.run, review: after.review, round: after.round }).facts() as { commentCount: number; comments?: { actorId: string }[] };
+  const facts = reviewReceipt("run review show", { project: "p", run: after.run, review: after.review, round: after.round }).facts() as { assignmentCount: number; commentCount: number; comments?: { actorId: string }[] };
+  assert.equal(facts.assignmentCount, 1);
   assert.equal(facts.commentCount, 1);
   assert.deepEqual(facts.comments?.map(c => c.actorId), ["runner"]);
 });

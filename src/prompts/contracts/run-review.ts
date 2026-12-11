@@ -296,7 +296,7 @@ export const runReviewContracts = {
       source: oneOf("human", "agent").optional(),
     }),
     receipt("cli-run-review-show-2", "当前节点或 --node",
-      { nested: { node: reviewNodeProjection }, rule: "显式 --node 只给指定节点，无选项时给当前节点。已提交后禁止写动作。", omit: ["tree"] }, {
+      { nested: { node: reviewNodeProjection }, rule: "显式 --node 只给指定节点，无选项时给当前节点。已提交后禁止写动作。guidance 仅在 graph Runner 自检尚未报告任何节点、且未带 --node/--all 时出现，内容为按 Run 语言渲染的自检说明。", omit: ["tree"] }, {
       status: text,
       progress: publicRunReviewAssignmentShowReviewprogress,
       guidance: text.optional(),

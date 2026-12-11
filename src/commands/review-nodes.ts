@@ -73,9 +73,7 @@ async function explorationReviewNodes(operation: string, options: ReviewNodeOpti
   const { run, round, row, actor } = await repository.locate(target.runId, target.recordId);
   if (actor !== "runner") throw failure("PERMISSION_DENIED", "Only the assigned Project reviewer can write to this Review");
   let saved: { operation?: string; savedNodeId?: string; savedCommentIds?: string[]; commentId?: string } = {};
-  if (operation === "list") {
-    // Reading the tree is a plain read, like show.
-  } else if (operation === "submit") {
+  if (operation === "submit") {
     const submission = nodeSubmitSchema.parse(input);
     await repository.submit(run.id, row.value.id, round.id, actor, submission.vote, submission.summary);
   } else {
@@ -110,7 +108,7 @@ async function explorationReviewNodes(operation: string, options: ReviewNodeOpti
     catch { warning = `Review submitted. Return to the Run with memsphere run enter --run ${run.id}`; }
   }
   const current = (await repository.locate(run.id, row.value.id)).row.value;
-  const result = await explorationReviewView(repository, run.id, current, operation === "list" ? { list: true } : {});
+  const result = await explorationReviewView(repository, run.id, current);
   return emitReviewNodeResult(operation, { ...result, ...saved }, { locale: run.language, project: config.project?.name });
 }
 /** Graph Runner self-check: same node commands as an Agent reviewer, on the current round's Runner row. */
@@ -214,9 +212,10 @@ export function registerReviewNodeCommands(run: Command) {
           ...context, round, project: config.project?.name,
           assignmentPage: page, fullComments: Boolean(o.all), statusOnly: round.id !== context.review.currentRoundId
         });
-      } else if (op === "list" && o.review && !o.artifact && o.assignmentPage === undefined && !o.round) {
-        // A Runner self-check lists its node tree like a reviewer; --artifact keeps listing Review history.
-        if (!o.review.startsWith("graph-review-")) return reviewNodeCommand("list", o);
+      } else if (op === "list" && o.review && !o.review.startsWith("graph-review-")) {
+        throw failure("INVALID_ARGUMENT", "run review list --review only lists a graph Runner self-check");
+      } else if (op === "list" && o.review?.startsWith("graph-review-") && !o.artifact && o.assignmentPage === undefined && !o.round) {
+        // A graph Runner self-check lists its node tree like a reviewer; --artifact keeps listing Review history.
         const config = await readConfig();
         const context = await readArtifactReviewForRunner({ runsRoot: config.runsRoot, reviewId: o.review });
         if (o.run && o.run !== context.run.id) throw failure("NOT_FOUND", "Review is outside the requested Run");

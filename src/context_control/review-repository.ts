@@ -422,7 +422,7 @@ export async function mutateArtifactReviewNodes(input: AttemptInput & { mutation
   return { ...saved, savedCommentIds };
 }
 
-export async function explorationReviewView(repository: ExplorationReviews, runId: string, review: Review, selection: { all?: boolean; nodeId?: string; list?: boolean } = {}) {
+export async function explorationReviewView(repository: ExplorationReviews, runId: string, review: Review, selection: { all?: boolean; nodeId?: string } = {}) {
   const { round, run } = await repository.locate(runId, review.id);
   const attempt = review.attempts?.at(-1);
   const status = run.status !== "running" && review.status !== "submitted" ? "cancelled" : review.status;

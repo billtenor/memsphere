@@ -80,7 +80,7 @@ test("next action enters the self-check before waiting, and waits only for final
 test("self-check submission and rejected votes have their own public contracts", () => {
   const scope = { role: "native" as const, route: "run review submit", options: {}, args: [] };
   const submitted = { runId: "r", stepId: "s", reviewId: "graph-review-r__s", roundId: "round-1", candidateId: "a", scope: "decision", status: "passed",
-    roundStatus: "passed", assignmentCount: 0, commentCount: 0, vote: "approve", progress: { phase: "submitted", processed: 1, total: 1 }, decisionVote: "included", outcome: "passed" };
+    roundStatus: "passed", assignmentCount: 1, commentCount: 0, vote: "approve", progress: { phase: "submitted", processed: 1, total: 1 }, decisionVote: "included", outcome: "passed" };
   assert.equal(selectReceipt(scope, submitted).id, "cli-run-review-submit-2");
   assert.equal(selectReceipt(scope, { status: "submitted", progress: { phase: "submitted", processed: 1, total: 1 }, vote: "approve" }).id, "cli-run-review-submit-1");
   assert.throws(() => selectReceipt(scope, { ...submitted, decisionVote: "pending" }), /contract mismatch/);

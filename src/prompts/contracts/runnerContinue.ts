@@ -110,7 +110,7 @@ export const runnerContinueContracts = {
     inherit(runReviewContracts["run review show"], "cli-run-review-show-1", "runner-continue-review-show-1",
       { rule: "按轻量、节点、轮次、固定确认选择形态。--all 才展开授权全文；节点只读本人允许的范围。" }),
     inherit(runReviewContracts["run review show"], "cli-run-review-show-2", "runner-continue-review-show-2",
-      { rule: "显式 --node 只给指定节点，无选项时给当前节点。已提交后禁止写动作。", omit: ["tree"] }),
+      { rule: "显式 --node 只给指定节点，无选项时给当前节点。已提交后禁止写动作。guidance 仅在 graph Runner 自检尚未报告任何节点、且未带 --node/--all 时出现，内容为按 Run 语言渲染的自检说明。", omit: ["tree"] }),
     inherit(runReviewContracts["run review show"], "cli-run-review-show-3", "runner-continue-review-show-3",
       { rule: "显式 --all 可看本人各节点已存判断及该节点意见。" }),
     inherit(runReviewContracts["run review show"], "cli-run-review-show-5", "runner-continue-review-show-4",

@@ -87,6 +87,10 @@ for (const language of ["zh-CN", "en"] as const) test(`CLI Runner self-check dec
     assert.equal(listed.progress.phase, "reviewing");
     assert.ok(listed.tree.children.length > 0, JSON.stringify(listed));
   }
+  const outside = await f.run(["run", "review", "list", "--run", "run-other", "--review", handle, "--output", "json"], false);
+  assert.equal(JSON.parse(outside.stderr).error.code, "NOT_FOUND");
+  const exploration = await f.run(["run", "review", "list", "--run", start.runId, "--review", "exploration-review-x", "--output", "json"], false);
+  assert.equal(JSON.parse(exploration.stderr).error.code, "INVALID_ARGUMENT");
 
   const rejected = await f.run(["run", "review", "vote", "--review", handle, "--round", round.id, "--vote", "approve", "--output", "json"], false);
   assert.notEqual(rejected.status, 0);
@@ -98,6 +102,8 @@ for (const language of ["zh-CN", "en"] as const) test(`CLI Runner self-check dec
   for (let current = native; current.node; current = await f.call("run", "review", "show", ...target)) {
     const saved = await f.call("run", "review", "report", ...target, "--artifact", JSON.stringify({ applicable: true }));
     assert.equal(saved.savedNodeId, current.node.nodeId);
+    // Guidance opens the self-check only; once a node is reported the next show omits it.
+    if (current.node.kind !== "open_review") assert.equal((await f.call("run", "review", "show", ...target)).guidance, undefined);
   }
   assert.equal((await f.call("run", "review", "show", ...target, "--all")).guidance, undefined);
   const submitted = await f.call("run", "review", "submit", ...target, "--artifact", JSON.stringify({ vote: "approve", summary: "Checked" }));
@@ -106,6 +112,7 @@ for (const language of ["zh-CN", "en"] as const) test(`CLI Runner self-check dec
   assert.equal(submitted.outcome, "passed");
   const summary = await f.call("run", "review", "show", "--review", handle);
   assert.deepEqual(summary.assignments.map((a: { kind: string; status: string; vote?: string }) => [a.kind, a.status, a.vote]), [["runner", "submitted", "approve"]]);
+  assert.equal(summary.assignmentCount, 1);
   const again = await f.run(["run", "review", "vote", "--review", handle, "--round", round.id, "--vote", "approve", "--output", "json"], false);
   assert.match(again.stderr, /RUNNER_VOTE_IN_SELF_CHECK/);
 });

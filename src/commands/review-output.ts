@@ -61,7 +61,8 @@ export function reviewReceipt(command: ReviewReceiptCommand, input: {
     candidateId: round.submissionId, scope: opinion ? "opinion" as const : "decision" as const,
     status: opinion ? round.assignments[0]?.status ?? review.status :
       round.id !== review.currentRoundId ? (round.status === "changes_requested" ? "awaiting_revision" : round.status) : review.status,
-    roundStatus: round.status, assignmentCount: round.assignments.length,
+    // A Runner self-check is listed among the assignments and counts as one of them.
+    roundStatus: round.status, assignmentCount: round.assignments.length + (round.runnerSelfCheck ? 1 : 0),
     commentCount: round.assignments.reduce((total, item) => total + (item.submitted?.comments.length ?? 0), 0)
       + (round.runnerSelfCheck?.status === "submitted" ? round.runnerOpinion?.comments.length ?? 0 : 0),
     details: input.fullComments ? undefined : inspect,
