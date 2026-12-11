@@ -72,7 +72,9 @@ for (const language of ["zh-CN", "en"] as const) test(`CLI Runner self-check dec
   // The receipt's next action is executable as returned, by the same bound identity.
   const shown = await f.call("continue", "review", "show");
   assert.equal(shown.progress.phase, "reviewing");
-  assert.deepEqual(shown.nextAction.args.slice(0, 3), ["continue", "review", "report"]);
+  // Continue delegates to the native self-check command, whose next action names the Run and Review explicitly.
+  assert.deepEqual(shown.nextAction.args.slice(0, 5), ["--project", "test-project", "run", "review", "report"]);
+  assert.deepEqual(shown.nextAction.args.slice(-4), target);
   const native = await f.call("run", "review", "show", ...target);
   assert.ok(native.node, JSON.stringify(native));
 
@@ -94,7 +96,7 @@ for (const language of ["zh-CN", "en"] as const) test(`CLI Runner self-check dec
   const summary = await f.call("run", "review", "show", "--review", handle);
   assert.deepEqual(summary.assignments.map((a: { kind: string; status: string; vote?: string }) => [a.kind, a.status, a.vote]), [["runner", "submitted", "approve"]]);
   const again = await f.run(["run", "review", "vote", "--review", handle, "--round", round.id, "--vote", "approve", "--output", "json"], false);
-  assert.match(again.stderr, /RUNNER_VOTE_IN_SELF_CHECK|REVIEW_CONFLICT/);
+  assert.match(again.stderr, /RUNNER_VOTE_IN_SELF_CHECK/);
 });
 
 test("graph rebinding to the Runner affects the next round and the View shows the self-check", { timeout: 180000 }, async t => {
@@ -103,7 +105,7 @@ test("graph rebinding to the Runner affects the next round and the View shows th
   const start = await f.call("run", "start", "--file", f.procedure, "--review-config", f.binding, "--name", "Rebind");
   await f.call("continue", "report", "--artifact", "candidate");
   const updated = await f.call("run", "binding", "update", "--run", start.runId, "--slot", "self-check::approval", "--actor", "runner");
-  assert.deepEqual(updated.nextRound["self-check::approval"], { actors: ["runner"] });
+  assert.deepEqual(updated.nextRound["self-check::approval"], { actorIds: ["runner"], skipped: false });
   const first = (await f.inspect(start.runId)).steps[0];
   const handle = `graph-review-${start.runId}__${first.id}`;
   const blocked = await f.run(["run", "review", "submit", "--run", start.runId, "--review", handle, "--artifact", JSON.stringify({ vote: "approve" }), "--output", "json"], false);

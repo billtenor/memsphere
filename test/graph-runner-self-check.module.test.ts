@@ -9,6 +9,7 @@ import { currentReviewNode } from "../src/review-nodes.js";
 import { graphReviewId } from "../src/context_control/graph-review.js";
 import type { PermissionId } from "../src/control-plane/catalog.js";
 import * as reviews from "../src/context_control/review-repository.js";
+import { reviewReceipt } from "../src/commands/review-output.js";
 
 type Options = { actorIds?: string[]; agent?: boolean; runnerPermissions?: PermissionId[] };
 const procedure: GraphProcedureMemory = { tag: "!procedure", syntax: graphMemorySyntax, mode: "graph", names: ["review-graph"], defines: ["Review"], actions: [{ tag: "!action", id: "A", description: "Deliver", dependencies: [{ tag: "!dependency", from: "START" }], artifact: { name: "Result", model: { definedBy: "raw.json", definition: "{}" }, payload: { contentType: "text/markdown" }, review: ["approval"] } }] };
@@ -66,8 +67,9 @@ test("the self-check vote decides the round and is the only Runner decision entr
   assert.equal(after.round.runnerSelfCheck?.status, "submitted");
   assert.deepEqual(after.round.votes.map(v => [v.subject.kind, v.value]), [["runner", "approve"]]);
   assert.equal((await f.service.snapshot(f.runId)).steps[0].status, "done");
+  // The round is decided, yet the refusal still explains that the vote went with the self-check.
   await assert.rejects(reviews.submitArtifactReviewRunnerVote({ ...f.target, roundId: f.roundId, vote: "approve" }), (error: { code?: string }) =>
-    error.code === "RUNNER_VOTE_IN_SELF_CHECK" || error.code === "REVIEW_CONFLICT");
+    error.code === "RUNNER_VOTE_IN_SELF_CHECK");
 });
 
 test("a submitted self-check rejects run review vote while the round stays current", async t => {
@@ -87,6 +89,18 @@ test("request_changes from the self-check sends the Step to revision", async t =
   const after = await reviews.readArtifactReviewForRunner(f.target);
   assert.equal(after.round.status, "changes_requested");
   assert.equal(after.review.status, "awaiting_revision");
+});
+
+test("the round summary counts the submitted self-check comments it lists", async t => {
+  const f = await fixture(t);
+  const first = (await reviews.graphSelfCheckView(f.target)).node as unknown as { nodeId: string };
+  await reviews.mutateGraphSelfCheck(f.target, { operation: "comment-add", nodeId: first.nodeId, artifact: { body: "Purpose is missing", severity: "blocking" } } as never);
+  await reportAll(f.target);
+  await reviews.submitGraphSelfCheck(f.target, "request_changes", "Missing purpose");
+  const after = await reviews.readArtifactReviewForRunner(f.target);
+  const facts = reviewReceipt("run review show", { project: "p", run: after.run, review: after.review, round: after.round }).facts() as { commentCount: number; comments?: { actorId: string }[] };
+  assert.equal(facts.commentCount, 1);
+  assert.deepEqual(facts.comments?.map(c => c.actorId), ["runner"]);
 });
 
 test("node judgments start before Agents finish but submission waits for every Agent opinion", async t => {

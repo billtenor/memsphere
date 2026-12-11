@@ -976,15 +976,16 @@ export class GraphRuntime {
     const run = (await this.run(runId)).value; this.active(run);
     requireEffectiveStep(run, stepId);
     const step = (await this.step(run, stepId)).value; const round = step.reviewRounds?.at(-1);
-    if (step.status !== "awaiting_review" || !round || round.id !== roundId) throw failure("REVIEW_CONFLICT", "Review round is no longer current");
-    const config = round.reviewConfig; const runner = actorId === "runner";
+    const runner = actorId === "runner";
     if (guard?.selfCheck && !runner) throw failure("INVALID_ARGUMENT", "Only the Runner submits a self-check");
-    if (runner) {
-      // A Runner-bound round has exactly one decision entry: the self-check submission.
-      const selfCheck = roundRunnerSelfCheck(round);
-      if (selfCheck && !guard?.selfCheck) throw Object.assign(failure("RUNNER_VOTE_IN_SELF_CHECK", "The Runner is bound as a reviewer in this round; its decision vote is submitted with the self-check (run review submit)"), { details: { runId, stepId } });
-      if (!selfCheck && guard?.selfCheck) throw failure("REVIEW_CONFLICT", "This round has no Runner self-check; vote with run review vote");
-    }
+    // A Runner-bound round has exactly one decision entry: the self-check submission. Report that
+    // before currency so a vote on an already decided self-check round still explains why.
+    const targeted = step.reviewRounds?.find(r => r.id === roundId);
+    if (runner && !guard?.selfCheck && targeted && roundRunnerSelfCheck(targeted))
+      throw Object.assign(failure("RUNNER_VOTE_IN_SELF_CHECK", "The Runner is bound as a reviewer in this round; its decision vote is submitted with the self-check (run review submit)"), { details: { runId, stepId } });
+    if (step.status !== "awaiting_review" || !round || round.id !== roundId) throw failure("REVIEW_CONFLICT", "Review round is no longer current");
+    const config = round.reviewConfig;
+    if (runner && guard?.selfCheck && !roundRunnerSelfCheck(round)) throw failure("REVIEW_CONFLICT", "This round has no Runner self-check; vote with run review vote");
     const actor = !runner ? config.reviewers[actorId] : undefined;
     if (guard?.human && actor?.kind !== "human") throw failure("INVALID_ARGUMENT", "Expected Human Reviewer");
     if (guard?.expectedRevision !== undefined) {
