@@ -28,6 +28,7 @@ memsphere run review vote --review {{reviewId}} --round {{roundId}} --vote reque
 {{/ifEq}}
 {{#ifEq kind "runner_self_check"}}
 本轮 Runner 已绑定为评审人：按评审节点逐项自检，最终提交的投票即本轮 Runner 决定票，无需再执行 run review vote。
+评审节点较多时，可自行决定把逐节点检查交给宿主提供的子 Agent；委派时须让其继承 Runner 当前上下文，否则自检等同于独立评审。开放审查、最终复核和提交由 Runner 本人完成。
 memsphere run review show --run {{runId}} --review {{reviewId}}
 {{/ifEq}}
 {{#ifEq kind "revision"}}
