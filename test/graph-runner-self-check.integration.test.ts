@@ -99,7 +99,7 @@ test("an Agent reviewer is told how to vote only when it reaches final review", 
   const facts = async (operation: string, options: ReviewNodeOptions = {}) =>
     (await reviewNodeCommand(operation, { ...options, ...(operation === "report" ? { artifact: JSON.stringify({ applicable: true, comments: [] }) } : {}) })).facts() as Facts;
   try {
-    const votes = /request_changes[\s\S]*approve[\s\S]*abstain/;
+    const votes = /request_changes[\s\S]*approve[\s\S]*abstain[\s\S]*continue submit --artifact .{"vote":"approve","summary":/;
     let receipt = await facts("show");
     assert.equal(receipt.guidance, undefined);
     while (receipt.progress?.phase === "reviewing") {
