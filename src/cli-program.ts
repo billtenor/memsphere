@@ -1,4 +1,6 @@
 import { registerResultAction, bindCliOutputs } from "./commands/output.js";
+import { runExportFacts, runExportVerifyFacts, snapshotCreateFacts } from "./commands/run-snapshot.js";
+import { runTagAddFacts, runTagRemoveFacts } from "./commands/run-tag.js";
 import { registerReviewNodeCommands, reviewNodeCommand } from "./commands/review-nodes.js";
 import { withConfigReadScope } from "./config-read-scope.js";
 import { installReviewerCommands, inReviewerSession } from "./acp/reviewer-commands.js";
@@ -338,7 +340,8 @@ registerResultAction(run
   .requiredOption("--name <name>", "name for this run")
   .option("--file <path>", "Procedure YAML file instead of a procedure name")
   .option("--change <id>", "Procedure only: validated candidate Memory in an active ChangeSet")
-  .option("--review-config <path>", "Procedure only: bind formal Review Slots"), (procedureName, options) => runStartFacts(procedureName, options));
+  .option("--review-config <path>", "Procedure only: bind formal Review Slots")
+  .option("--tag <tag>", "Run tag; repeatable", (value: string, previous: string[] = []) => [...previous, value]), (procedureName, options) => runStartFacts(procedureName, options));
 
 registerResultAction(run
   .command("report")
@@ -616,7 +619,42 @@ registerResultAction(run
 registerResultAction(run
   .command("status")
   .description("Show either Run mode's status or list recent Runs.")
-  .option("--run <id>", "run id"), runStatusCommand);
+  .option("--run <id>", "run id")
+  .option("--tag <tag>", "list only: require this tag; repeatable", (value: string, previous: string[] = []) => [...previous, value])
+  .option("--search <text>", "list only: match Run ID or name")
+  .option("--archived", "list only: list archived Runs instead of active ones"), runStatusCommand);
+
+const runTag = run.command("tag").description("Add or remove free-form tags of a Run; tags are the caller's own labels.");
+const tagOption = (value: string, previous: string[] = []) => [...previous, value];
+registerResultAction(addCliOutput(runTag.command("add")
+  .description("Add tags to one Store-backed Run (active, finished or archived).")
+  .requiredOption("--run <id>", "run id")
+  .requiredOption("--tag <tag>", "tag to add; repeatable", tagOption)), runTagAddFacts);
+registerResultAction(addCliOutput(runTag.command("remove")
+  .description("Remove tags from one Store-backed Run.")
+  .requiredOption("--run <id>", "run id")
+  .requiredOption("--tag <tag>", "tag to remove; repeatable", tagOption)), runTagRemoveFacts);
+
+const snapshot = run.command("snapshot").description("Create a Run from another Run's dependency closure, between StoreSets.");
+registerResultAction(addCliOutput(snapshot.command("create")
+  .description("Create a snapshot Run from a source Run in one Project's StoreSet, written to a StoreSet of the target Project.")
+  .requiredOption("--from-project <project>", "Project of the source Run")
+  .option("--from-store-set <id>", "source StoreSet; default: that Project's active context_control StoreSet")
+  .option("--to-project <project>", "target Project; default: the current Project")
+  .option("--to-store-set <id>", "target StoreSet; default: that Project's active context_control StoreSet")
+  .requiredOption("--source-run <id>", "source Run ID")
+  .requiredOption("--snapshot-at <json>", "cut points JSON list: [{\"artifactId\":…,\"stage\":\"submitted\"|\"reviewed\"}, …]; the snapshot carries what these submitted versions actually depended on")
+  .requiredOption("--request-id <id>", "caller-saved request ID; the same ID retries the same snapshot")
+  .requiredOption("--mode <mode>", "full: also carry earlier versions of every carried Artifact; direct: only the versions the cut points depended on")
+  .option("--name <name>", "name of the new Run")
+  .option("--tag <tag>", "tag of the new Run; repeatable", (value: string, previous: string[] = []) => [...previous, value])), snapshotCreateFacts);
+const runExport = registerResultAction(addCliOutput(run.command("export")
+  .description("Export a graph or free exploration Run's current records and bodies into a new directory (legacy flow Runs are not supported).")
+  .option("--run <id>", "run id")
+  .option("--out <dir>", "new directory to create")), runExportFacts);
+registerResultAction(addCliOutput(runExport.command("verify")
+  .description("Verify an exported Run directory using only its own files.")
+  .option("--dir <dir>", "export directory")), runExportVerifyFacts);
 
 registerExplorationCommands(run);
 registerReviewNodeCommands(run);

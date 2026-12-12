@@ -18,7 +18,8 @@ import { MEMSPHERE_SCHEMA_MODEL } from "../memory/schema-model.js";
 /** Basic list metadata must not depend on any child records. */
 export function contextRunSummary(run: Run & { unavailable?: boolean; error?: string }) {
   return { id:run.id,name:run.name,status:run.status,language:run.language,createdAt:run.createdAt,...(run.unavailable?{unavailable:true,error:run.error}:{}),representation: "context-control", procedureName: "", updatedAt: run.endedAt ?? run.createdAt,
-    archived: Boolean(run.archived), readOnly: Boolean(run.archived || run.unavailable) };
+    archived: Boolean(run.archived), readOnly: Boolean(run.archived || run.unavailable),
+    ...(run.tags?.length ? { tags: run.tags } : {}), ...(run.origin ? { origin: run.origin } : {}) };
 }
 
 

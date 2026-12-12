@@ -18,7 +18,7 @@ export type InlineReviewHistory = { roundIds: readonly string[]; selectRound: (r
 export type InlineReview = { id: string; roundId: string; history?: InlineReviewHistory };
 export type InlineReviewNote = { reviewer: { source?: string }; comments: { body: string }[]; createdAt: string };
 type RunWorkflow = { procedure: ProcedureDefinition; work: WorkflowStep[] };
-type Snapshot = { lazy?:boolean; graph?: RunWorkflow; workflow?: RunWorkflow; explorationReviews?: ExplorationReview[]; run: { id: string; status: string; frames?: Array<{ type: string; graphFrame?: JoinFrame }> }; outputArtifactIds: string[]; artifacts: Artifact[]; externals?: Array<{ id: string; source: string }>; steps: Array<{ id: string; createdAt: string }>; completeIds: string[]; reviews: Array<InlineReviewNote & { artifactId: string }> };
+type Snapshot = { lazy?:boolean; graph?: RunWorkflow; workflow?: RunWorkflow; explorationReviews?: ExplorationReview[]; run: { id: string; status: string; frames?: Array<{ type: string; graphFrame?: JoinFrame }>; origin?: { snapshot?: { claimExternalId: string } } }; outputArtifactIds: string[]; artifacts: Artifact[]; externals?: Array<{ id: string; source: string }>; steps: Array<{ id: string; createdAt: string }>; completeIds: string[]; reviews: Array<InlineReviewNote & { artifactId: string }> };
 const element = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text?: string): HTMLElementTagNameMap[K] => {
   const node = document.createElement(tag); node.className = className; if (text !== undefined) node.textContent = text; return node;
 };
@@ -116,7 +116,9 @@ export function createContextGraph(ui: ViewUi, request: (path: string, init?: Re
       stopDrag();
       const referenced = new Set(visible.flatMap(a => a.dependencies.filter(d => d.kind === "external").map(d => d.id)));
       const used = new Set(snapshot.artifacts.filter(a => snapshot.completeIds.includes(a.id)).flatMap(a => a.dependencies.filter(d => d.kind === "external").map(d => d.id)));
-      const externals = (snapshot.externals ?? []).filter(e => referenced.has(e.id) || !selected && snapshot.run.status === "running" && !used.has(e.id));
+      // The snapshot's internal claim record is not material of the Run.
+      const claim = snapshot.run.origin?.snapshot?.claimExternalId;
+      const externals = (snapshot.externals ?? []).filter(e => e.id !== claim && (referenced.has(e.id) || !selected && snapshot.run.status === "running" && !used.has(e.id)));
       const key = (kind: string, id: string) => `${kind}:${id}`;
       artifactCanvas.world.replaceChildren();
       if (!visible.length && !externals.length) { artifactCanvas.world.append(element("div", "cc-state", label("暂无成果", "No outputs"))); return; }

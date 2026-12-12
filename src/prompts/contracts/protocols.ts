@@ -139,5 +139,10 @@ export const nativeProtocols = {
   "migrate schema-contract-v2": "result",
   "archive list": "result",
   "archive run": "result",
+  "run tag add": "result",
+  "run tag remove": "result",
+  "run snapshot create": "result",
+  "run export": "result",
+  "run export verify": "result",
   "archive restore run": "result"
 } as const;

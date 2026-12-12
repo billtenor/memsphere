@@ -25,6 +25,17 @@ export type Run = {
   };
   reviewConfig?: { reviewPolicies: RunReviewConfiguration["reviews"]; reviewBindings: RunReviewConfiguration["slots"] };
   frames?: Array<{ id: string; type: "graph"; graphFrame: GraphFrame }>;
+  /** Free-form caller tags; Memsphere does not interpret them. */
+  tags?: string[];
+  origin?: RunOrigin;
+};
+export type RunOrigin = {
+  snapshot?: {
+    sourceProject: string; sourceStoreSet: string; sourceRunId: string; sourceStores: Record<string, string>;
+    /** The requested cut list (JSON, sorted by Artifact ID) and the snapshot mode. */
+    at: string; mode: "full" | "direct";
+    claimExternalId: string; claimDigest: string; requestDigest: string;
+  };
 };
 export type StepResult = { mode: "produce"; id: string } | { mode: "collect"; items: Record<string, string[]> };
 export type StepReviewConfiguration = {

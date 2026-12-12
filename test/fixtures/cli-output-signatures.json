@@ -935,11 +935,6 @@
       "run review list",
       "cli-run-review-list-2"
     ],
-    "cli-run-review-list-3": [
-      "native",
-      "run review list",
-      "cli-run-review-list-3"
-    ],
     "reviewer-run-review-list-1": [
       "reviewer",
       "run review list",
@@ -1485,11 +1480,6 @@
       "continue review list",
       "cli-run-review-list-2"
     ],
-    "runner-continue-review-list-3": [
-      "runnerContinue",
-      "continue review list",
-      "cli-run-review-list-3"
-    ],
     "runner-continue-review-show-1": [
       "runnerContinue",
       "continue review show",
@@ -1684,6 +1674,41 @@
       "native",
       "data store-set deactivate",
       "cli-data-store-set-deactivate-2"
+    ],
+    "cli-run-snapshot-create-1": [
+      "native",
+      "run snapshot create",
+      "cli-run-snapshot-create-1"
+    ],
+    "cli-run-export-1": [
+      "native",
+      "run export",
+      "cli-run-export-1"
+    ],
+    "cli-run-export-verify-1": [
+      "native",
+      "run export verify",
+      "cli-run-export-verify-1"
+    ],
+    "cli-run-tag-add-1": [
+      "native",
+      "run tag add",
+      "cli-run-tag-add-1"
+    ],
+    "cli-run-tag-remove-1": [
+      "native",
+      "run tag remove",
+      "cli-run-tag-remove-1"
+    ],
+    "cli-run-review-list-3": [
+      "native",
+      "run review list",
+      "cli-run-review-list-3"
+    ],
+    "runner-continue-review-list-3": [
+      "runnerContinue",
+      "continue review list",
+      "cli-run-review-list-3"
     ],
     "cli-run-review-submit-2": [
       "native",
@@ -2424,7 +2449,7 @@
       "nextAction?": "Action"
     },
     "cli-run-show-1": {
-      "run": "{id:string,name:string,status:string}",
+      "run": "{id:string,name:string,snapshot?:{at:[{artifactId:string,stage:string}],mode:string,sourceProject:string,sourceRunId:string,sourceStoreSet:string},status:string}",
       "steps": "[{actionId?:string,artifactId?:string,effective?:boolean,id:string,status:string}]",
       "stepCount": "int",
       "outputArtifactIds": "[string]",
@@ -2879,26 +2904,12 @@
       "items": "[{artifactId:string,createdAt:string,progress?:{phase:string,processed:int,total:int},reviewId:string,reviewer?:string,roundId:string,status:string,stepId:string}]",
       "nextCursor?": "string"
     },
-    "cli-run-review-list-3": {
-      "runId": "string",
-      "stepId": "string",
-      "reviewId": "string",
-      "roundId": "string",
-      "artifactId": "string",
-      "status": "string",
-      "progress": "{phase:string,processed:int,total:int}",
-      "tree": "{applicable?:boolean,assertCount:int,children:[self],commentIds:[string],complete:boolean,hasContent:boolean,isCurrent:boolean,kind?:\"open_review\",name:string,nodeId:string,reasonCommentId?:string,reported:boolean,requiresReport:boolean,suggestCount:int}",
-      "vote?": "string|{summary?:string,value:string}",
-      "summary?": "string",
-      "nextAction?": "Action"
-    },
     "reviewer-run-review-list-1": {
       "items": "[{actorId?:string,artifactId:string,comments:[{anchor?:{context?:string,location?:string,sourceHash?:string,submissionId?:string,target?:string,targetRef?:{id:string,kind:\"artifact\"|\"external\"}},body:string,commentId?:string,createdAt?:string,id?:string,severity?:string,updatedAt?:string}],id:string,kind?:string,roundId?:string,status:string,vote?:{summary?:string,value:string}}]"
     },
     "cli-run-review-show-2": {
       "status": "string",
       "progress": "{phase:string,processed:int,total:int}",
-      "guidance?": "string",
       "runId?": "string",
       "stepId?": "string",
       "reviewId?": "string",
@@ -2907,7 +2918,8 @@
       "node?": "{applicable?:boolean,assertCount?:int,asserts?:[{rulePath:string,text:string}],commentIds:[string],comments?:[{anchor?:{context?:string,location?:string,sourceHash?:string,submissionId?:string,target?:string,targetRef?:{id:string,kind:\"artifact\"|\"external\"}},body:string,commentId?:string,createdAt?:string,id?:string,severity?:string,updatedAt?:string}],complete:boolean,defines?:[string],hasContent:boolean,isCurrent:boolean,kind?:\"open_review\",name:string,nodeId:string,path?:[string],reasonCommentId?:string,reported:boolean,requiresReport:boolean,ruleResults?:[{commentIds:[string],result:\"not_satisfied\"|\"undetermined\",rulePath:string}],source?:{kind:\"procedure\"|\"schema\"|\"statement\"|\"step\",memoryRef?:string,path:string},suggestCount?:int,suggests?:[{rulePath:string,text:string}]}",
       "vote?": "string|{summary?:string,value:string}",
       "summary?": "string",
-      "nextAction?": "Action"
+      "nextAction?": "Action",
+      "guidance?": "string"
     },
     "cli-run-review-show-3": {
       "status": "string",
@@ -2974,7 +2986,8 @@
     },
     "cli-run-status-7": {
       "runs": "[{name:string,runId:string,status:string}]",
-      "nextCursor?": "string"
+      "nextCursor?": "string",
+      "total?": "int"
     },
     "cli-run-enter-1": {
       "runId": "string",
@@ -3277,6 +3290,48 @@
       "deactivated": "[string]",
       "warnings": "{apps:{ids:[string],reason?:string,status:string},procedures:{ids:[string],reason?:string,status:string},runs:{ids:[string],reason?:string,status:string}}",
       "noChange?": "boolean",
+      "nextAction?": "Action"
+    },
+    "cli-run-snapshot-create-1": {
+      "runId": "string",
+      "project": "string",
+      "storeSet": "string",
+      "reused": "boolean",
+      "mode": "string",
+      "nextAction?": "Action"
+    },
+    "cli-run-export-1": {
+      "runId": "string",
+      "digest": "string",
+      "materialCount": "int"
+    },
+    "cli-run-export-verify-1": {
+      "runId": "string",
+      "digest": "string",
+      "materialCount": "int",
+      "valid": "boolean"
+    },
+    "cli-run-tag-add-1": {
+      "runId": "string",
+      "tags": "[string]",
+      "changed": "boolean"
+    },
+    "cli-run-tag-remove-1": {
+      "runId": "string",
+      "tags": "[string]",
+      "changed": "boolean"
+    },
+    "cli-run-review-list-3": {
+      "runId": "string",
+      "stepId": "string",
+      "reviewId": "string",
+      "roundId": "string",
+      "artifactId": "string",
+      "status": "string",
+      "progress": "{phase:string,processed:int,total:int}",
+      "tree": "{applicable?:boolean,assertCount:int,children:[self],commentIds:[string],complete:boolean,hasContent:boolean,isCurrent:boolean,kind?:\"open_review\",name:string,nodeId:string,reasonCommentId?:string,reported:boolean,requiresReport:boolean,suggestCount:int}",
+      "vote?": "string|{summary?:string,value:string}",
+      "summary?": "string",
       "nextAction?": "Action"
     },
     "cli-run-review-submit-2": {

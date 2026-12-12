@@ -352,6 +352,14 @@ export const publicRunShowRun: z.ZodTypeAny = object({
   status: text
 });
 
+/** run show: a snapshot Run also names where it came from. */
+export const publicRunShowRunWithSource: z.ZodTypeAny = object({
+  id: text,
+  name: text,
+  status: text,
+  snapshot: object({ sourceProject: text, sourceStoreSet: text, sourceRunId: text, at: list(object({ artifactId: text, stage: text })), mode: text }).optional()
+});
+
 export const publicRunShowStepsItem: z.ZodTypeAny = object({
   id: text,
   status: text,
