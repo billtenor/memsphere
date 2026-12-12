@@ -20,7 +20,7 @@ export type ReviewNodePromptNode = {
 /** A review node view in reading order. Internal flags become node state; raw view JSON never reaches the text. */
 export type ReviewNodePromptModel = {
   open: boolean; hasNode: boolean; progress?: { phase: string; processed: number; total: number };
-  node?: ReviewNodePromptNode; nodes: ReviewNodePromptNode[]; tree: ReviewNodePromptNode[]; comments: ReviewPromptComment[];
+  node?: ReviewNodePromptNode; nodes: ReviewNodePromptNode[]; hasIncomplete: boolean; tree: ReviewNodePromptNode[]; comments: ReviewPromptComment[];
   guidance?: string; vote?: { value: string; summary?: string }; summary?: string;
   saved?: { operation: string; nodeId?: string; commentId?: string; commentIds: string[]; keptRule?: { rulePath: string; result: string }; reasonMissing?: boolean };
   action?: ReviewPromptAction;

@@ -58,7 +58,9 @@ function promptNode(node: NodeView, pool: readonly Comment[], depth = 0): Review
 export function reviewNodePromptModel(value: unknown, action?: ReviewPromptAction): ReviewNodePromptModel {
   const view = value as View;
   const pool = view.comments ?? [];
-  const nodes = (view.nodes ?? []).map(node => promptNode(node, pool));
+  // show --all lists every node in tree order; its first entry is the root, which only groups the review.
+  const isRoot = (node: NodeView, index: number) => index === 0 && !node.requiresReport && !node.kind;
+  const nodes = (view.nodes ?? []).filter((node, index) => !isRoot(node, index)).map(node => promptNode(node, pool));
   const tree: ReviewNodePromptNode[] = [];
   const visit = (node: NodeView, depth: number) => { tree.push(promptNode(node, pool, depth)); for (const child of node.children ?? []) visit(child, depth + 1); };
   // The root only groups the review; its children are the first level the reader acts on.
@@ -74,7 +76,7 @@ export function reviewNodePromptModel(value: unknown, action?: ReviewPromptActio
     open: view.node?.kind === "open_review", hasNode: Boolean(view.node),
     ...(view.progress ? { progress: view.progress } : {}),
     ...(view.node ? { node: promptNode(view.node, pool) } : {}),
-    nodes, tree,
+    nodes, tree, hasIncomplete: nodes.some(node => node.incomplete),
     comments: pool.filter(comment => !listed.has(commentId(comment))).map(comment => promptComment(comment)),
     ...(view.guidance ? { guidance: view.guidance } : {}),
     ...(vote ? { vote: { value: vote.value, ...(vote.summary ? { summary: vote.summary } : {}) } } : {}),

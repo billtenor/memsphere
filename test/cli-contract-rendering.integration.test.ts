@@ -58,18 +58,24 @@ const worded = new Set(["phase", "status", "kind", "severity", "result", "protoc
  * Facts a Reviewer receipt leaves out of its text on purpose; --output json keeps them. Assignment show drops binding
  * internals (slots, permission IDs, steps, rounds) and names the frozen Memory Run once; the candidate read points to
  * assignment show for premises instead of inlining them and keeps only the revision text; raw dependency references are never repeated.
- * The review tree's root only groups the nodes ("tree.root": its own fields are hidden, its children are checked).
+ * The review tree's root only groups the nodes: "tree.root" hides its own fields in list and checks its children;
+ * "nodes.root" drops it from the first entry of show --all.
  */
 const hiddenInReviewerText: Record<string, string[]> = {
   "reviewer-run-review-assignment-show": ["slots", "permissions", "stepId", "roundId", "memoryReads"],
   "reviewer-run-artifact-show": ["dependencies", "contextArtifacts", "contextExternals", "confirmations", "digest", "previousSubmissionId"],
   "reviewer-run-external-show": ["dependencies"],
   "reviewer-run-review-list": ["tree.root"],
-  "reviewer-continue-continue-list": ["tree.root"]
+  "reviewer-continue-continue-list": ["tree.root"],
+  "reviewer-run-review-show": ["nodes.root"],
+  "reviewer-continue-continue-show": ["nodes.root"]
 };
 function assertReadableFacts(text: string, value: unknown, id: string, key = ""): void {
   const hidden = hiddenInReviewerText[id.replace(/-\d+$/, "")] ?? [];
   if (hidden.includes(key)) return;
+  if (key === "nodes" && hidden.includes("nodes.root") && Array.isArray(value) && (value[0] as { requiresReport?: boolean })?.requiresReport === false) {
+    for (const item of value.slice(1)) assertReadableFacts(text, item, id, key); return;
+  }
   if (key === "tree" && hidden.includes("tree.root")) { assertReadableFacts(text, (value as { children: unknown }).children, id, "children"); return; }
   if (worded.has(key) && key !== "createdAt") return;
   if (key === "createdAt" && !id.includes("artifact-show")) return;

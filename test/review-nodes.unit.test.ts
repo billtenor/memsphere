@@ -204,3 +204,15 @@ for (const locale of ["zh-CN", "en"] as const) test(`${locale} a deletion receip
   const reason = receipt({ reasonMissing: true });
   assert.match(reason, /continue comment add --node 2/);
 });
+
+for (const locale of ["zh-CN", "en"] as const) test(`${locale} show --all leaves out the grouping root and final review mentions missing content only when a node lacks it`, async () => {
+  const f = await fixture();
+  report(f); report(f);
+  const all = renderReviewNodeOutput("show-all", reviewNodeView(f.value, f.comments, { all: true }), locale);
+  assert.doesNotMatch(all, /Review[：:]/);
+  const summary = renderReviewNodeOutput("show", reviewNodeView(f.value, f.comments), locale);
+  assert.doesNotMatch(summary, /需补充内容|content missing/);
+  const view = reviewNodeView(f.value, f.comments) as { nodes: Array<{ complete: boolean }> };
+  view.nodes[0]!.complete = false;
+  assert.match(renderReviewNodeOutput("show", view, locale), /需补充内容”的节点必须先补齐|"content missing" must be completed/);
+});

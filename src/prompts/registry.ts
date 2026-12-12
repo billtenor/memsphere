@@ -337,6 +337,7 @@ const reviewNodePromptSchema = z.object({
   open: z.boolean(), hasNode: z.boolean(), progress: reviewPromptProgress.optional(), node: reviewPromptNode.optional(),
   nodes: z.array(reviewPromptNode), tree: z.array(reviewPromptNode), comments: z.array(reviewPromptComment),
   guidance: z.string().optional(), vote: reviewPromptVote.optional(), summary: z.string().optional(),
+  hasIncomplete: z.boolean(),
   saved: z.object({ operation: z.string(), nodeId: z.string().optional(), commentId: z.string().optional(), commentIds: z.array(z.string()),
     keptRule: z.object({ rulePath: z.string(), result: z.string() }).strict().optional(), reasonMissing: z.boolean().optional() }).strict().optional(),
   action: reviewPromptAction.optional()
