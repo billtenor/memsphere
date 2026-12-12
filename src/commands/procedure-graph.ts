@@ -1,4 +1,5 @@
 import { graphArtifactCollection, graphBindingResult, graphContractDetail, graphRewindResult, graphStepDetail, publicBindings } from "./graph-output.js";
+import type { RunClassification } from "../context_control/labels.js";
 import { emitSchemaExport, emitSchemaWriting } from "./schema-output.js";
 import { reviewReceipt } from "./review-output.js";
 import { exportArtifactBytes } from "./run.js";
@@ -12,12 +13,12 @@ import { parseMemoryYaml } from "../memory/yaml.js";
 import { serializeMemoryYaml } from "../memory/serializer.js";
 import { openContextControl } from "../project/context-control.js";
 import { effectiveStep, supersedingRewind } from "../context_control/graph-rewind.js";
-import { graphRunnerActorConflict, isGraphRun, type GraphRuntime } from "../context_control/graph-runtime.js";
+import { graphControlPlane, isGraphRun, type GraphRuntime } from "../context_control/graph-runtime.js";
 import { failure } from "../context_control/errors.js";
 import type { Run, Snapshot, Step } from "../context_control/types.js";
 import type { ControlPlaneConfig, RunReviewConfiguration } from "../control-plane/index.js";
 import { CliOutputError, cliCommand, commandFacts, paginateCliItems, previewText } from "./output.js";
-import { runEvidenceSchema, runOverviewSchema, runProgressSchema, type RunProgress } from "./run-result.js";
+import { runEvidenceSchema, runOverviewSchema, runProgressSchema, runSnapshotSource, type RunProgress } from "./run-result.js";
 import { cliCommandSchema, nextAction } from "../prompts/cli-output.js";
 import { z } from "zod";
 import { assertSessionTarget, currentCommandState, createCommandState, findCommandStates, updateCommandState } from "../home/command-state-store.js";
@@ -32,7 +33,7 @@ import { readRun as readLegacyRun } from "../run/store.js";
 import { flattenEffectiveRules } from "../memory/rules.js";
 
 const needed = (v: string | undefined, key: string) => { if (!v?.trim()) throw failure("INVALID_ARGUMENT", `${key} is required`); return v; };
-export async function startGraphIfApplicable(input: { catalog: MemoryCatalog; projectCatalogs?: Record<string, MemoryCatalog>; memoryRoot: string; procedure?: string; file?: string; root: string; name: string; language: Run["language"]; controlPlane?: ControlPlaneConfig; reviewConfiguration?: RunReviewConfiguration; memorySource?: Run["memorySource"] }): Promise<Snapshot | undefined> {
+export async function startGraphIfApplicable(input: { catalog: MemoryCatalog; projectCatalogs?: Record<string, MemoryCatalog>; memoryRoot: string; procedure?: string; file?: string; root: string; name: string; language: Run["language"]; controlPlane?: ControlPlaneConfig; reviewConfiguration?: RunReviewConfiguration; memorySource?: Run["memorySource"]; classification?: RunClassification }): Promise<Snapshot | undefined> {
   let p = input.file ? parseMemoryEntity("procedures", parseMemoryYaml(await readFile(input.file, "utf8"))) : await input.catalog.read(input.procedure!, { kind: "procedures" });
   if (p.tag !== "!procedure" || p.mode !== "graph") return undefined;
   const selected = input.file ? undefined : await input.catalog.resolve(input.procedure!, { kind: "procedures" });
@@ -53,16 +54,9 @@ export async function startGraphIfApplicable(input: { catalog: MemoryCatalog; pr
     for (const ref of collectMemoryReferenceTargets(entity)) await freeze(ref);
   };
   await freeze(`procedures/${p.names[0]}`, true);
-  let controlPlane = input.controlPlane;
-  // An Actor can be valid in the Project while its ID is reserved in Graph.
-  if (controlPlane && Object.hasOwn(controlPlane.actors, "runner")) {
-    const { runner: _reserved, ...actors } = controlPlane.actors;
-    const actorErrors = new Map(controlPlane.actorErrors);
-    actorErrors.set("runner", graphRunnerActorConflict);
-    controlPlane = { ...controlPlane, actors, actorErrors };
-  }
+  const controlPlane = input.controlPlane && graphControlPlane(input.controlPlane);
   const service = (await openContextControl(input.root, true))!;
-  const started = await service.withGraph(g => g.start({ name: input.name, language: input.language, procedure: p, memorySnapshot: { memories }, controlPlane, reviewConfiguration: input.reviewConfiguration, ...(input.memorySource ? { memorySource: input.memorySource } : {}) }));
+  const started = await service.withGraph(g => g.start({ name: input.name, language: input.language, procedure: p, memorySnapshot: { memories }, controlPlane, reviewConfiguration: input.reviewConfiguration, ...(input.memorySource ? { memorySource: input.memorySource } : {}), ...(input.classification ? { classification: input.classification } : {}) }));
   startedOn.set(started, service);
   return started;
 }
@@ -254,7 +248,7 @@ export async function graphCommand(operation: string, input: object, scope?: Con
         effective: effectiveStep(run, step.id)
       })), { limit: options.limit, cursor: options.cursor }, { command: "run.show", scope: { project, runId: run.id } }, "summary");
       return commandFacts(() => runOverviewSchema.parse({
-        run: { id: run.id, name: previewText(run.name ?? run.id, 160).text, status: run.status },
+        run: { id: run.id, name: previewText(run.name ?? run.id, 160).text, status: run.status, ...runSnapshotSource(run) },
         steps: page.items, stepCount: snapshot.steps.length,
         outputArtifactIds: snapshot.outputArtifactIds.slice(0, 20),
         outputArtifactCount: snapshot.outputArtifactIds.length, nextCursor: page.nextCursor

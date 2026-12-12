@@ -1,8 +1,8 @@
 import { resolveSchemaContract } from "../memory/schema.js";
 import type { SchemaNode, ArtifactFormatSpec } from "../memory/ast.js";
 import { createHash } from "node:crypto";
-import type { RunStep } from "../run/store.js";
-import { compileSchemaSteps, compileRepeatBody } from "../run/store.js";
+import type { RunStep } from "../procedure-steps/types.js";
+import { compileSchemaSteps, compileRepeatBody } from "./schema-steps.js";
 import { ArtifactValidationFailure, createBuiltInArtifactValidatorRegistry, prepareArtifactCandidate, type CompiledArtifactContract } from "../artifact-validation.js";
 import { schemaRuntime } from "./schema-contract.js";
 import type { Artifact, SubmissionFrame } from "./types.js";

@@ -1,6 +1,6 @@
 import { reviewCommentId, reviewNodeProgress } from "../review-nodes.js";
 import { createHash, randomUUID } from "node:crypto";
-import { authorizeArtifactOperation, createControlPlaneSnapshot, type ArtifactControlPlane, type ControlPlaneConfig, type PermissionId } from "../control-plane/index.js";
+import { authorizeArtifactOperation, createControlPlaneSnapshot, type ArtifactControlPlane, type ControlPlaneConfig, type ControlPlaneSnapshot, type PermissionId } from "../control-plane/index.js";
 import { artifactReviewAgentsSubmitted, evaluateArtifactReviewRound, type ArtifactReviewAssignment, type ArtifactReviewComment, type ArtifactReviewRound, type ArtifactReviewVoteValue } from "../artifact-review.js";
 import type { GraphAction, GraphProcedureMemory } from "../memory/ast.js";
 import type { NewReviewComment, Review, ReviewRound, Run, Step } from "./types.js";
@@ -25,7 +25,10 @@ export function storeGraphComments(comments: ArtifactReviewComment[], artifactId
   });
 }
 export function graphPermissionConfig(config: ControlPlaneConfig, language: Run["language"]): NonNullable<Run["permissionConfig"]> {
-  const snapshot = createControlPlaneSnapshot(config);
+  return graphPermissionConfigFromSnapshot(createControlPlaneSnapshot(config), language);
+}
+/** The graph permission configuration of an already frozen control plane snapshot. */
+export function graphPermissionConfigFromSnapshot(snapshot: ControlPlaneSnapshot, language: Run["language"]): NonNullable<Run["permissionConfig"]> {
   const actors = Object.fromEntries(Object.entries(snapshot.actors).map(([id, actor]) => {
     const value = JSON.parse(JSON.stringify({ ...actor, name: actor.name || id }));
     if (value.agent?.idleTimeoutMs == null) delete value.agent?.idleTimeoutMs;

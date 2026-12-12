@@ -277,6 +277,105 @@
         ],
         "additionalProperties": false
       }
+    },
+    "tags": {
+      "type": "array",
+      "title": "标签",
+      "description": "标记实验、MR 或批次的少量可选标签。",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "maxItems": 16,
+      "uniqueItems": true
+    },
+    "origin": {
+      "type": "object",
+      "title": "来源",
+      "description": "本 Run 由快照生成时的来源定位。",
+      "properties": {
+        "snapshot": {
+          "type": "object",
+          "title": "快照来源",
+          "description": "本 Run 由 run snapshot create 生成时的来源：源 Project、StoreSet、Run，切片点（Artifact 版本与 stage）及 mode。",
+          "properties": {
+            "sourceProject": {
+              "type": "string",
+              "minLength": 1,
+              "title": "源 Project",
+              "description": "源 Run 所在的 Project。"
+            },
+            "sourceStoreSet": {
+              "type": "string",
+              "minLength": 1,
+              "title": "源 StoreSet",
+              "description": "源 Run 所在的 StoreSet。"
+            },
+            "sourceRunId": {
+              "type": "string",
+              "minLength": 1,
+              "title": "源 Run",
+              "description": "源 Run ID。"
+            },
+            "sourceStores": {
+              "type": "object",
+              "title": "源存储位置",
+              "description": "五个源 Store 的存储位置（不含凭据），用于核对快照来自哪一组存储。",
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "at": {
+              "type": "string",
+              "minLength": 1,
+              "title": "切片点",
+              "description": "创建时给出的切片点列表（JSON，按 Artifact ID 排序），每项为 artifactId 与 stage（submitted 或 reviewed）。"
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "full",
+                "direct"
+              ],
+              "title": "快照方式",
+              "description": "full：同时带上每个被带入 Artifact 的早期版本；direct：只带切片点实际依赖的版本。"
+            },
+            "claimExternalId": {
+              "type": "string",
+              "minLength": 1,
+              "title": "内部认领记录",
+              "description": "保证同一请求重试一致的内部 External ID。"
+            },
+            "claimDigest": {
+              "type": "string",
+              "minLength": 1,
+              "title": "认领摘要",
+              "description": "内部认领记录内容的 SHA-256。"
+            },
+            "requestDigest": {
+              "type": "string",
+              "minLength": 1,
+              "title": "请求摘要",
+              "description": "规范化创建请求的 SHA-256。"
+            }
+          },
+          "required": [
+            "sourceProject",
+            "sourceStoreSet",
+            "sourceRunId",
+            "sourceStores",
+            "at",
+            "mode",
+            "claimExternalId",
+            "claimDigest",
+            "requestDigest"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
     }
   },
   "required": [

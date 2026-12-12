@@ -1,7 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import type { RunClassification } from "./labels.js";
 import { parseArtifactWriteOptions, type ModelArtifactWriteOptions } from "../project/model-artifact.js";
 import { schemaRuntime } from "./schema-contract.js";
-import type { GraphBusinessStores } from "./business-artifact.js";
+import type { BusinessReceipt, GraphBusinessStores } from "./business-artifact.js";
 import { startSchemaWriting, writingPosition, checkWritingPosition, reportSchemaItem, skipSchemaItem, repeatSchemaItem, assembleSchemaDraft } from "./schema-writing.js";
 import { MEMSPHERE_SCHEMA_MODEL } from "../memory/schema-model.js";
 import { freezeSchemaContract, resolvedArtifact, sameModel, schemaReviewSources, type ResolvedArtifactSpec } from "./schema-contract.js";
@@ -9,16 +10,17 @@ import { createReviewNodes, assertReviewNodes, reviewCommentId } from "../review
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import jsonata from "jsonata";
-import type { GraphAction, GraphProcedureMemory, StatementMemory } from "../memory/ast.js";
+import type { GraphAction, GraphDependency, GraphProcedureMemory, StatementMemory } from "../memory/ast.js";
 import { parseMemoryEntity } from "../memory/store.js";
 import { parseMemoryYaml } from "../memory/yaml.js";
 import { serializeMemoryYaml } from "../memory/serializer.js";
 import { resolveRuleParts } from "../memory/rules.js";
 import { createControlPlaneSnapshot, type ControlPlaneConfig, type PermissionId, type RunReviewConfiguration } from "../control-plane/index.js";
-import { buildRunReviewPreflight, validateRunReviewConfiguration, type RunProcedureTemplate } from "../run/store.js";
+import { buildRunReviewPreflight, validateRunReviewConfiguration } from "../control-plane/review-preflight.js";
+import type { RunProcedureTemplate } from "../procedure-steps/types.js";
 import type { ArtifactReviewComment, ArtifactReviewVoteValue } from "../artifact-review.js";
 import type { ContentReader, Stores } from "./service.js";
-import type { Arrival, Artifact, Body, ContentRef, External, GraphFrame, GraphJoin, Ref, Review, ReviewRound, Run, Snapshot, Step, SubmissionFrame } from "./types.js";
+import type { Arrival, Artifact, Body, ContentRef, External, GraphFrame, GraphJoin, GraphRewind, GraphTrigger, Ref, Review, ReviewRound, Run, Snapshot, Step, SubmissionFrame } from "./types.js";
 import { Records } from "./records.js";
 import { failure } from "./errors.js";
 import { graphBody, mimeType, decodeGraphContent, validateGraphBody, validateGraphSpec } from "./graph-content.js";
@@ -34,19 +36,79 @@ const newId = (kind: string) => `${kind}-${randomUUID()}`;
 const own = (value: object, key: string) => Object.hasOwn(value, key);
 export const isGraphRun = (run: Run) => run.frames?.some(frame => frame.type === "graph") === true;
 export const graphRunnerActorConflict = "Graph Actor id runner conflicts with the Runner permission identity; use a distinct Actor id";
+/** A Project Actor may be valid while its ID is reserved in Graph: drop it and record why. */
+export function graphControlPlane(controlPlane: ControlPlaneConfig): ControlPlaneConfig {
+  if (!Object.hasOwn(controlPlane.actors, "runner")) return controlPlane;
+  const { runner: _reserved, ...actors } = controlPlane.actors;
+  const actorErrors = new Map(controlPlane.actorErrors);
+  actorErrors.set("runner", graphRunnerActorConflict);
+  return { ...controlPlane, actors, actorErrors };
+}
+/**
+ * A snapshot candidate imported before its Round could be staffed: the Step is running with the candidate as its
+ * result, but no Round is on it. (A Step reopened by a Review always has the requesting Round on its result.)
+ */
+const awaitsRound = (step: Step) => step.status === "running" && step.artifact?.mode === "produce" && !step.frames?.length && step.reviewRounds?.at(-1)?.artifactId !== step.artifact.id;
+/** Reads the current Project's control plane; a snapshot Run takes its permissions from it. */
+export type ControlPlaneSource = () => Promise<ControlPlaneConfig | undefined>;
 export type GraphStartInput = {
   name: string; language?: Run["language"]; procedure: GraphProcedureMemory;
   memorySnapshot?: Run["memorySnapshot"]; memorySource?: Run["memorySource"];
   controlPlane?: ControlPlaneConfig; reviewConfiguration?: RunReviewConfiguration;
+  classification?: RunClassification;
 };
 export type GraphReport = { text?: string; content?: Body["content"]; contentRef?: ContentRef; revisionSummary?: string; dependencies?: Ref[]; writeOptions?: ModelArtifactWriteOptions };
+
+/** The materials a fired slot delivers: each arrival's Artifacts under its source Action (or collect member) key. */
+export function slotInputs(arrivals: Record<string, Arrival>): Record<string, Ref[]> {
+  const inputs: Record<string, Ref[]> = Object.create(null);
+  for (const [source, arrival] of Object.entries(arrivals)) {
+    const groups = arrival.kind === "start" ? {} : arrival.kind === "artifact" ? { [source]: [arrival.id] } : arrival.items;
+    for (const [key, ids] of Object.entries(groups)) {
+      if (own(inputs, key)) throw failure("GRAPH_CONTEXT_CONFLICT", `Duplicate material Action key: ${key}`);
+      inputs[key] = ids.map(id => ({ kind: "artifact" as const, id }));
+    }
+  }
+  return inputs;
+}
+
+/**
+ * Decide one complete dependency slot without side effects: bind its inputs and, when it has a `when`,
+ * evaluate it over the decoded arrived Artifacts as a strict JSONata boolean. `decode` returns an
+ * accepted Artifact's decoded value under its Action's contract. This is the one definition of the
+ * slot semantics; the scheduler and importers that rebuild history both use it.
+ */
+export async function evaluateDependencySlot(actionId: string, dependencyIndex: number, dep: GraphDependency, arrivals: Record<string, Arrival>, decode: (artifactId: string) => Promise<unknown>): Promise<{ inputs: Record<string, Ref[]>; accepted: boolean }> {
+  const inputs = slotInputs(arrivals);
+  if (dep.when === undefined) return { inputs, accepted: true };
+  const artifacts: Record<string, unknown> = Object.create(null);
+  for (const [id, material] of Object.entries(arrivals)) {
+    if (material.kind === "artifact") artifacts[id] = await decode(material.id);
+    else if (material.kind === "collect") for (const [key, ids] of Object.entries(material.items)) artifacts[key] = await Promise.all(ids.map(decode));
+  }
+  try {
+    const result: unknown = await jsonata(dep.when).evaluate({ artifacts });
+    if (typeof result !== "boolean") throw failure("GRAPH_CONDITION_TYPE", "JSONata when result must be boolean");
+    return { inputs, accepted: result };
+  } catch (error) {
+    throw Object.assign(failure("GRAPH_CONDITION_FAILED", `Action ${actionId} dependency ${dependencyIndex}: ${error && typeof error === "object" && "message" in error ? error.message : String(error)}`), { details: { actionId, dependencyIndex, inputs } });
+  }
+}
+
+/** A Review carried into a snapshot is history: a finished vote stays submitted, anything unfinished is closed as cancelled. */
+export function historicalReview(review: Review, runId: string): Review {
+  const { attempts: _attempts, ...rest } = structuredClone(review);
+  const value: Review = { ...rest, status: review.status === "submitted" ? "submitted" : "cancelled", ...(review.status === "submitted" || review.endedAt ? {} : { endedAt: review.createdAt }) };
+  if (value.exploration) value.exploration = { ...value.exploration, runId };
+  return value;
+}
 
 /** Graph persistence uses the same model Stores as exploration, with its own completion/recovery rules. */
 export class GraphRuntime {
   readonly records: Records;
   private parsedProcedure?: { reference: string; content: string; value: GraphProcedureMemory };
   private readonly writeLock = new AsyncLocalStorage<string>();
-  constructor(stores: Stores, private readonly reader: ContentReader, readonly runtime: ContextRuntime = systemContextRuntime, private readonly business?: GraphBusinessStores) { this.records = new Records(stores); }
+  constructor(stores: Stores, private readonly reader: ContentReader, readonly runtime: ContextRuntime = systemContextRuntime, private readonly business?: GraphBusinessStores, private readonly controlPlane?: ControlPlaneSource) { this.records = new Records(stores); }
   private businessStores(): GraphBusinessStores {
     if (!this.business) throw failure("UNSUPPORTED_CAPABILITY", "Graph business Store support is unavailable");
     return this.business;
@@ -102,6 +164,20 @@ export class GraphRuntime {
     return row;
   }
   private async saveRun(row: Awaited<ReturnType<GraphRuntime["run"]>>, value: Run) { await this.records.update("run", value.id, row, value); }
+  /**
+   * A snapshot Run carries no permissions from its source. It freezes the current Project's control plane the first
+   * time it is needed, as run start does; while the Project has none, the Run stays without one and Review entries
+   * fail as they would for any Run.
+   */
+  private async ensurePermissions(runId: string): Promise<Run> {
+    const row = await this.run(runId);
+    if (!row.value.origin?.snapshot || row.value.permissionConfig || !this.controlPlane) return row.value;
+    const source = await this.controlPlane();
+    if (!source) return row.value;
+    const value = { ...structuredClone(row.value), permissionConfig: graphPermissionConfig(graphControlPlane(source), row.value.language) };
+    await this.saveRun(row, value);
+    return value;
+  }
   async start(input: GraphStartInput): Promise<Snapshot> {
     if (!input.name.trim()) throw failure("INVALID_ARGUMENT", "Run name must be nonblank");
     const procedure = parseMemoryEntity("procedures", input.procedure) as GraphProcedureMemory;
@@ -116,6 +192,7 @@ export class GraphRuntime {
     for (const memory of Object.values(snapshot.memories)) if (memory.app && !memory.app.enabled) throw failure("APP_DISABLED", `App is disabled: ${memory.app.id}`);
     const run: Run = { id: newId("run"), name: input.name, language: input.language ?? "zh-CN", status: "running", createdAt: this.runtime.now(), memoryRef, memorySnapshot: snapshot,
       ...(input.memorySource ? { memorySource: structuredClone(input.memorySource) } : {}),
+      ...structuredClone(input.classification ?? {}),
       ...(input.controlPlane ? { permissionConfig: graphPermissionConfig(input.controlPlane, input.language ?? "zh-CN") } : {}),
       ...(review ? { reviewConfig: { reviewPolicies: review.reviews, reviewBindings: review.slots } } : {}),
       frames: [{ id: newId("frame"), type: "graph", graphFrame: { memoryRef, triggers: [], pendingSteps: [], joins: [], processedStepIds: [], nextCompletionSequence: 1 } }] };
@@ -243,6 +320,7 @@ export class GraphRuntime {
     return { runId, bindings: snapshot.run.reviewConfig?.reviewBindings ?? {}, rounds: snapshot.steps.flatMap(step => (step.reviewRounds ?? []).map(round => ({ stepId: step.id, roundId: round.id, bindings: round.reviewConfig.bindings }))) };
   }
   async updateBinding(runId: string, slot: string, value: { actorIds: string[] } | { skip: true }) {
+    await this.ensurePermissions(runId);
     const row = await this.run(runId); const run = structuredClone(row.value); this.active(run); this.authorize(run, "decision.decide");
     if (!run.reviewConfig || !Object.hasOwn(run.reviewConfig.reviewBindings, slot)) throw failure("NOT_FOUND", `Review Slot is not declared: ${slot}`);
     if ("actorIds" in value && (!value.actorIds.length || new Set(value.actorIds).size !== value.actorIds.length)) throw failure("INVALID_ARGUMENT", "Provide distinct Reviewer Actors or skip");
@@ -356,17 +434,6 @@ export class GraphRuntime {
     if (!spec) throw failure("INVALID_STATE", "Collect cannot produce an Artifact");
     return (await validateGraphBody(a, spec, this.reader)).decoded;
   }
-  private bindings(arrivals: Record<string, Arrival>) {
-    const inputs: Record<string, Ref[]> = Object.create(null);
-    for (const [source, arrival] of Object.entries(arrivals)) {
-      const groups = arrival.kind === "start" ? {} : arrival.kind === "artifact" ? { [source]: [arrival.id] } : arrival.items;
-      for (const [key, ids] of Object.entries(groups)) {
-        if (own(inputs, key)) throw failure("GRAPH_CONTEXT_CONFLICT", `Duplicate material Action key: ${key}`);
-        inputs[key] = ids.map(id => ({ kind: "artifact" as const, id }));
-      }
-    }
-    return inputs;
-  }
   private async dispatch(run: Run, source: string, arrival: Arrival) {
     const frame = this.frame(run);
     for (const action of this.procedure(run).actions) for (const [dependencyIndex, dep] of action.dependencies.entries()) {
@@ -391,22 +458,7 @@ export class GraphRuntime {
     const sources = typeof dep.from === "string" ? [dep.from] : dep.from;
     if (!sources.every(id => own(join.arrivals, id))) return;
     const frame = this.frame(run);
-      const inputs = this.bindings(join.arrivals);
-      let accepted = true;
-      if (dep.when !== undefined) {
-        const artifacts: Record<string, unknown> = Object.create(null);
-        for (const [id, material] of Object.entries(join.arrivals)) {
-          if (material.kind === "artifact") artifacts[id] = await this.contentValue(run, material.id);
-          else if (material.kind === "collect") for (const [key, ids] of Object.entries(material.items)) artifacts[key] = await Promise.all(ids.map(id => this.contentValue(run, id)));
-        }
-        try {
-          const result: unknown = await jsonata(dep.when).evaluate({ artifacts });
-          if (typeof result !== "boolean") throw failure("GRAPH_CONDITION_TYPE", "JSONata when result must be boolean");
-          accepted = result;
-        } catch (error) {
-          throw Object.assign(failure("GRAPH_CONDITION_FAILED", `Action ${action.id} dependency ${dependencyIndex}: ${error && typeof error === "object" && "message" in error ? error.message : String(error)}`), { details: { actionId: action.id, dependencyIndex, inputs } });
-        }
-      }
+      const { inputs, accepted } = await evaluateDependencySlot(action.id, dependencyIndex, dep, join.arrivals, id => this.contentValue(run, id));
       const trigger = { id: newId("trigger"), actionId: action.id, dependencyIndex, arrivals: structuredClone(join.arrivals) };
       if (accepted) {
         const step: Step = { id: newId("step"), runId: run.id, status: "pending", createdAt: this.runtime.now(), source: { memoryRef: run.memoryRef!, actionId: action.id }, inputs };
@@ -759,8 +811,23 @@ export class GraphRuntime {
         return { snapshot, step: current };
       }
     }
+    if (awaitsRound(step)) return this.openRound(runId, stepId);
     const snapshot = await this.snapshotValue(runId); this.productionReady(snapshot.run); requireEffectiveStep(snapshot.run, stepId);
     return { snapshot, step };
+  }
+  /** Open the Round on a snapshot candidate under the Project's current configuration, as its submission would have. */
+  private async openRound(runId: string, stepId: string) {
+    const run = await this.ensurePermissions(runId);
+    const row = await this.step(run, stepId); const step = structuredClone(row.value);
+    const artifact = (await this.records.require<Artifact>("artifact", runId, (step.artifact as { id: string }).id)).value;
+    const round = createGraphRound(run, this.procedure(run), this.action(run, step), artifact.id);
+    if (!round) throw failure("INVALID_STATE", "The candidate's Review has no Reviewer");
+    step.frames = [{ id: newId("frame"), type: "submission", submissionFrame: { artifact, nextStatus: "awaiting_review", round } }];
+    await this.productionStep(runId, stepId);
+    await this.records.update("step", runId, row, step);
+    await this.recoverSubmission(runId, stepId);
+    const snapshot = await this.snapshotValue(runId); requireEffectiveStep(snapshot.run, stepId);
+    return { snapshot, step: snapshot.steps.find(s => s.id === stepId)! };
   }
   /** Select the writing path on the Step before creating its single draft. */
   async enterSchema(runId: string, stepId: string) {
@@ -768,6 +835,7 @@ export class GraphRuntime {
     let row = await this.step(run, stepId), step = structuredClone(row.value);
     const spec = this.action(run, step).artifact;
     if (step.status !== "running" || !spec || spec.model.definedBy !== MEMSPHERE_SCHEMA_MODEL) throw failure("INVALID_ARGUMENT", "Enter a running Step with a Memsphere Schema model first");
+    if (awaitsRound(step)) throw failure("STEP_NOT_RUNNING", `Step ${stepId} has a candidate awaiting review; enter it to open the Review`);
     if (step.frames?.length) { await this.recoverSubmission(runId, stepId); return this.schemaShow(runId, stepId); }
     if (!step.writing) {
       const base = step.artifact?.mode === "produce" ? step.artifact.id : undefined;
@@ -858,11 +926,13 @@ export class GraphRuntime {
     return this.advance(runId);
   }
   async report(runId: string, stepId: string, input: GraphReport): Promise<{ snapshot: Snapshot; step: Step; artifact: Artifact }> {
+    await this.ensurePermissions(runId);
     const run = await this.productionStep(runId, stepId); this.authorize(run, "artifact.submit");
     const row = await this.step(run, stepId); const step = structuredClone(row.value); const action = this.action(run, step);
     if (action.artifact?.store && this.writeLock.getStore() !== runId)
       return this.withBusinessLock(runId, () => this.report(runId, stepId, input));
     if (!action.artifact || step.status !== "running") throw failure("STEP_NOT_RUNNING", `Step ${stepId} is ${step.status}; enter it before reporting`);
+    if (awaitsRound(step)) throw failure("STEP_NOT_RUNNING", `Step ${stepId} has a candidate awaiting review; enter it to open the Review`);
     if (step.frames?.length) throw Object.assign(failure("RECOVERY_REQUIRED", "A saved submission must be recovered before reporting again"), { details: { runId, stepId, artifactId: step.frames[0].submissionFrame.artifact.id, recoveryCommand: `memsphere run status --run ${runId}` } });
     if ([input.text, input.content, input.contentRef].filter(v => v !== undefined).length !== 1) throw failure("INVALID_ARGUMENT", "Provide exactly one Artifact body");
     if (step.reviewRounds?.length && !input.revisionSummary?.trim()) throw failure("REVISION_SUMMARY_REQUIRED", "A revised Artifact requires a revision summary");
@@ -910,8 +980,11 @@ export class GraphRuntime {
     const dependencies = [...new Map([...Object.values(step.inputs ?? {}).flat(), ...extra].map(r => [`${r.kind}:${r.id}`, r])).values()];
     for (const ref of dependencies) if (ref.kind === "artifact") await this.contentValue(run, ref.id);
     const options = input.writeOptions === undefined ? undefined : parseArtifactWriteOptions(input.writeOptions);
-    const target = own(run.businessTargets ?? {}, action.id) ? run.businessTargets![action.id] : undefined;
-    if (action.artifact.store && !target) throw failure("INVALID_STATE", "Frozen business Store target missing");
+    // A Run built by snapshot import has no business target yet. It is resolved here exactly
+    // as run start freezes it, and saved only once this report is a valid business candidate.
+    const unfrozen = Boolean(action.artifact.store) && !own(run.businessTargets ?? {}, action.id);
+    const target = unfrozen ? await this.businessStores().freeze(action.artifact.store!, resolvedArtifact(run, action.id, action.artifact))
+      : own(run.businessTargets ?? {}, action.id) ? run.businessTargets![action.id] : undefined;
     if (!target && options !== undefined) throw failure("INVALID_ARGUMENT", "--write-options requires an Artifact business Store");
     let business: Artifact["business"];
     if (target) {
@@ -928,6 +1001,13 @@ export class GraphRuntime {
       const valueJson = JSON.stringify(value);
       if (valueJson === undefined) throw failure("CONTENT_INVALID", "Business value cannot be encoded");
       business = { destination, sha256: checked.sha256, valueJson };
+      if (unfrozen) {
+        const latest = await this.run(runId), value = structuredClone(latest.value);
+        if (own(value.businessTargets ?? {}, action.id)) throw failure("REVISION_CONFLICT", "Business target was frozen concurrently; report again");
+        (value.businessTargets ??= Object.create(null))[action.id] = structuredClone(target);
+        await this.saveRun(latest, value);
+        (run.businessTargets ??= Object.create(null))[action.id] = structuredClone(target);
+      }
       body = { content: { model: structuredClone(action.artifact.model), payload: { contentType: checked.contentType, content: Buffer.from(checked.bytes).toString("utf8") } } };
     }
     const artifact: Artifact = { id: draft?.value.id ?? newId("artifact"), stepId, name: action.artifact.name, status: "submitted", tags: ["default"], dependencies, ...body, ...(business ? { business } : {}),
@@ -1038,6 +1118,282 @@ export class GraphRuntime {
     }
     catch (error) { throw Object.assign(error as object, { details: { ...(error as { details?: object }).details, runId, stepId, reviewId: id, roundId, recoveryCommand: (error as { details?: { recoveryCommand?: string } }).details?.recoveryCommand ?? `memsphere run status --run ${runId}`, message: "Review saved; follow the recovery command before repeating the vote" } }); }
   }
+  // ---------------------------------------------------------------------------
+  // Snapshot import. These operations build a new Run from an existing Run's
+  // records with fixed identities. Automatic dispatch is off while importing;
+  // finishImport hands the imported state over to normal scheduling. They never
+  // freeze business targets or call business adapters.
+  //
+  // Call protocol (the snapshot replay is the only caller):
+  //  1. importRun, then importExternal and importTrigger (collect members that
+  //     never created a Step) in any order.
+  //  2. importStep for every carried Step in source creation order, passing the
+  //     Step IDs imported so far and all carried trigger IDs; an arrival naming a
+  //     Step that is not yet imported is refused.
+  //  3. One completing call per Step (importAccepted, importCandidate,
+  //     importCollect or importSuperseded) in source completion order, then
+  //     importArtifact for earlier versions and importRewinds.
+  //  4. finishImport once, with the dependency arrivals the snapshot dropped.
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Create a Run from a frozen snapshot without dispatching START. The source's Review Slot bindings are Run data and
+   * come along. A snapshot's permissions are the current Project's, frozen here when it has a control plane, otherwise
+   * later; an importer that converts a Run passes the permissions that Run had already frozen.
+   */
+  async importRun(input: { id: string; name: string; language: Run["language"]; createdAt: string; memoryRef: string; memorySnapshot: NonNullable<Run["memorySnapshot"]>;
+    permissionConfig?: Run["permissionConfig"]; reviewConfig?: Run["reviewConfig"]; schemaContracts?: Run["schemaContracts"]; businessTargets?: Run["businessTargets"]; extra?: Pick<Run, "tags" | "origin"> }): Promise<void> {
+    const run: Run = { id: input.id, name: input.name, language: input.language, status: "running", createdAt: input.createdAt, memoryRef: input.memoryRef, memorySnapshot: structuredClone(input.memorySnapshot),
+      ...(input.permissionConfig ? { permissionConfig: structuredClone(input.permissionConfig) } : {}),
+      ...(input.reviewConfig ? { reviewConfig: structuredClone(input.reviewConfig) } : {}),
+      ...(input.schemaContracts ? { schemaContracts: structuredClone(input.schemaContracts) } : {}),
+      ...(input.businessTargets ? { businessTargets: Object.assign(Object.create(null), structuredClone(input.businessTargets)) } : {}),
+      ...structuredClone(input.extra ?? {}),
+      frames: [{ id: `frame-${input.id}`, type: "graph", graphFrame: { memoryRef: input.memoryRef, triggers: [], pendingSteps: [], joins: [], processedStepIds: [], nextCompletionSequence: 1 } }] };
+    const procedure = this.procedure(run);
+    if (procedure.mode !== "graph") throw failure("INVALID_ARGUMENT", "Expected a graph Procedure");
+    await this.records.create("run", run.id, run);
+    await this.ensurePermissions(run.id);
+  }
+
+  /**
+   * Materialize one Step instance with its source identity, trigger identity,
+   * inputs and arrivals. Arrivals must name Steps already imported into this Run.
+   * Without a Step it records a trigger whose condition was false: the slot fired
+   * and created nothing, which keeps "this dependency was dispatched" a stored fact.
+   */
+  async importStep(runId: string, input: { step?: Step; trigger: GraphTrigger; importedStepIds: ReadonlySet<string>; importedTriggerIds: ReadonlySet<string> }): Promise<void> {
+    const row = await this.run(runId); const run = structuredClone(row.value);
+    const actionId = input.step ? input.step.source?.actionId : input.trigger.actionId;
+    const action = this.procedure(run).actions.find(a => a.id === actionId);
+    if (!action || input.trigger.actionId !== actionId || !action.dependencies[input.trigger.dependencyIndex]) throw failure("INVALID_STATE", `Imported Step does not match its frozen Action: ${input.step?.id ?? input.trigger.id}`);
+    const arrivals: Record<string, Arrival> = Object.create(null);
+    for (const [source, arrival] of Object.entries(input.trigger.arrivals ?? {})) {
+      if (arrival.kind !== "start" && arrival.stepId && !input.importedStepIds.has(arrival.stepId)) throw failure("INVALID_STATE", `Imported Step ${input.step?.id ?? input.trigger.id} has an arrival from a Step outside the snapshot: ${arrival.stepId}`);
+      Object.defineProperty(arrivals, source, { value: structuredClone(arrival), enumerable: true, writable: true, configurable: true });
+    }
+    if (!input.step) {
+      if (input.trigger.collection) throw failure("INVALID_STATE", "A collect trigger always creates its Step");
+      this.frame(run).triggers.push({ id: input.trigger.id, actionId: action.id, dependencyIndex: input.trigger.dependencyIndex, arrivals, inputs: structuredClone(input.trigger.inputs ?? {}) });
+      await this.saveRun(row, run);
+      return;
+    }
+    const trigger: GraphTrigger = { id: input.trigger.id, actionId: action.id, dependencyIndex: input.trigger.dependencyIndex, stepId: input.step.id, arrivals,
+      ...(input.trigger.collection ? { collection: { items: structuredClone(input.trigger.collection.items), triggerIds: input.trigger.collection.triggerIds.filter(id => input.importedTriggerIds.has(id)) } } : {}) };
+    this.frame(run).triggers.push(trigger);
+    const step: Step = { id: input.step.id, runId, status: "pending", createdAt: input.step.createdAt, source: { memoryRef: run.memoryRef!, actionId: action.id }, ...(input.step.inputs ? { inputs: structuredClone(input.step.inputs) } : {}) };
+    await this.records.create("step", runId, step);
+    await this.saveRun(row, run);
+  }
+
+  /** Import a collect member trigger that never created a Step, as it is. */
+  async importTrigger(runId: string, trigger: GraphTrigger): Promise<void> {
+    const row = await this.run(runId); const run = structuredClone(row.value);
+    if (trigger.stepId) throw failure("INVALID_STATE", `Trigger ${trigger.id} created a Step; import it with importStep`);
+    this.frame(run).triggers.push(structuredClone(trigger));
+    await this.saveRun(row, run);
+  }
+
+  /** Import an Artifact version that is not a Step result (an earlier version), as it is. */
+  async importArtifact(runId: string, artifact: Artifact): Promise<void> {
+    await this.step((await this.run(runId)).value, artifact.stepId);
+    await this.records.create("artifact", runId, structuredClone(artifact));
+  }
+
+  /** Import source rewind records; every Step and trigger they name must already be imported. */
+  async importRewinds(runId: string, rewinds: GraphRewind[]): Promise<void> {
+    if (!rewinds.length) return;
+    const row = await this.run(runId); const run = structuredClone(row.value); const frame = this.frame(run);
+    frame.rewinds = [...(frame.rewinds ?? []), ...structuredClone(rewinds)];
+    await this.saveRun(row, run);
+  }
+
+  /** Import a captured External as it is; it keeps its identity, source and body. */
+  async importExternal(runId: string, external: External): Promise<void> {
+    await this.run(runId);
+    await this.records.create("external", runId, { ...structuredClone(external), runId });
+  }
+
+  /**
+   * Check an imported Review history before anything is written: every Round reviews one of this Step's
+   * submissions, and every Review belongs to a Round, reviews that Round's submission and has the identity
+   * graph derives from its Round and reviewer.
+   */
+  private checkImportedHistory(stepId: string, artifacts: Artifact[], history: { rounds: ReviewRound[]; reviews: Review[] }) {
+    const ids = new Set<string>();
+    for (const artifact of artifacts) {
+      if (artifact.stepId !== stepId || ids.has(artifact.id)) throw failure("INVALID_STATE", `Imported submission ${artifact.id} does not belong to Step ${stepId} or repeats`);
+      ids.add(artifact.id);
+    }
+    const rounds = new Map<string, ReviewRound>();
+    for (const round of history.rounds) {
+      if (!ids.has(round.artifactId) || rounds.has(round.id)) throw failure("INVALID_STATE", `Imported Review Round ${round.id} reviews no submission of Step ${stepId}`);
+      rounds.set(round.id, round);
+    }
+    for (const review of history.reviews) {
+      const round = review.roundId ? rounds.get(review.roundId) : undefined;
+      const actor = review.reviewer.role === "runner" ? "runner" : review.reviewer.actorId;
+      if (!round || review.artifactId !== round.artifactId || !actor || review.id !== graphReviewId(round.id, actor)
+        || (actor !== "runner" && !Object.hasOwn(round.reviewConfig.reviewers, actor))) throw failure("INVALID_STATE", `Imported Review ${review.id} does not match its Round`);
+    }
+  }
+
+  /**
+   * Accept a historical Artifact as this Step's result, with optional read-only Review history.
+   * history.submissions are this Step's earlier submissions that Rounds rejected; when they are given the
+   * whole history is checked first. The business receipt is the record of the Store write that already happened.
+   */
+  async importAccepted(runId: string, stepId: string, input: { artifact: Artifact; history?: { rounds: ReviewRound[]; reviews: Review[]; submissions?: Artifact[] }; startedAt?: string; endedAt?: string; businessReceipt?: Step["businessReceipt"] }): Promise<void> {
+    const run = (await this.run(runId)).value; const row = await this.step(run, stepId); const step = structuredClone(row.value);
+    if (step.status !== "pending" || input.artifact.stepId !== stepId) throw failure("INVALID_STATE", `Cannot import an accepted Artifact into Step ${stepId}`);
+    if (this.action(run, step).collect) throw failure("INVALID_STATE", "collect Steps are imported with importCollect");
+    if (input.businessReceipt && input.businessReceipt.artifactId !== input.artifact.id) throw failure("INVALID_STATE", `The business receipt of Step ${stepId} belongs to another Artifact`);
+    if (input.history?.submissions) this.checkImportedHistory(stepId, [...input.history.submissions, input.artifact], input.history);
+    for (const submission of input.history?.submissions ?? []) await this.records.create("artifact", runId, structuredClone(submission));
+    await this.records.create("artifact", runId, structuredClone(input.artifact));
+    for (const review of input.history?.reviews ?? []) await this.records.create("review", runId, historicalReview(review, runId));
+    const sequence = await this.reserveCompletion(runId);
+    const latest = await this.step(run, stepId); const value = structuredClone(latest.value);
+    Object.assign(value, { status: "done", artifact: { mode: "produce", id: input.artifact.id }, completionSequence: sequence,
+      ...(input.startedAt ? { startedAt: input.startedAt } : {}), endedAt: input.endedAt ?? this.runtime.now(),
+      ...(input.history?.rounds.length ? { reviewRounds: structuredClone(input.history.rounds) } : {}),
+      ...(input.businessReceipt ? { businessReceipt: structuredClone(input.businessReceipt) } : {}) });
+    await this.records.update("step", runId, latest, value);
+  }
+
+  /**
+   * Restore a Step instance that a carried rewind replaced, as the source left it (status, result, Review history).
+   * It is only the origin of earlier versions; the rewind keeps it out of scheduling.
+   */
+  async importSuperseded(runId: string, stepId: string, input: { step: Step; history: { rounds: ReviewRound[]; reviews: Review[] } }): Promise<void> {
+    const run = (await this.run(runId)).value; const row = await this.step(run, stepId);
+    if (row.value.status !== "pending" || input.step.id !== stepId) throw failure("INVALID_STATE", `Cannot import a replaced instance into Step ${stepId}`);
+    for (const review of input.history.reviews) await this.records.create("review", runId, historicalReview(review, runId));
+    const sequence = input.step.status === "done" ? await this.reserveCompletion(runId) : undefined;
+    const latest = await this.step(run, stepId); const value = structuredClone(latest.value);
+    const { status, artifact, startedAt, endedAt } = structuredClone(input.step);
+    Object.assign(value, { status, ...(artifact ? { artifact } : {}), ...(startedAt ? { startedAt } : {}), ...(endedAt ? { endedAt } : {}),
+      ...(sequence !== undefined ? { completionSequence: sequence } : {}), ...(input.history.rounds.length ? { reviewRounds: structuredClone(input.history.rounds) } : {}) });
+    await this.records.update("step", runId, latest, value);
+  }
+
+  /**
+   * Import a Step that never finished, exactly as it stood; nothing is opened, dispatched or reviewed.
+   * running: no submission yet. revise: the last Round requested changes on `artifact`.
+   * awaiting_review: the last Round on `artifact` has no result; its Reviews are kept as they are.
+   */
+  async importUnfinished(runId: string, stepId: string, input: { state: "running" } | { state: "revise" | "awaiting_review"; artifact: Artifact; history: { rounds: ReviewRound[]; reviews: Review[]; submissions: Artifact[] } }): Promise<void> {
+    const run = (await this.run(runId)).value; const row = await this.step(run, stepId); const step = structuredClone(row.value);
+    if (step.status !== "pending" || !this.action(run, step).artifact) throw failure("INVALID_STATE", `Cannot import an unfinished Step into ${stepId}`);
+    if (input.state === "running") { await this.records.update("step", runId, row, { ...step, status: "running" }); return; }
+    this.checkImportedHistory(stepId, [...input.history.submissions, input.artifact], input.history);
+    if (input.history.rounds.at(-1)?.artifactId !== input.artifact.id) throw failure("INVALID_STATE", "An unfinished Step's history must end with the Round on its last submission");
+    for (const submission of input.history.submissions) await this.records.create("artifact", runId, structuredClone(submission));
+    await this.records.create("artifact", runId, structuredClone(input.artifact));
+    for (const review of input.history.reviews) await this.records.create("review", runId, historicalReview(review, runId));
+    await this.records.update("step", runId, row, { ...step, status: input.state === "revise" ? "running" : "awaiting_review",
+      artifact: { mode: "produce", id: input.artifact.id }, reviewRounds: structuredClone(input.history.rounds) });
+  }
+
+  /** Complete an imported collect Step with its historical membership. */
+  async importCollect(runId: string, stepId: string, items: Record<string, string[]>, endedAt?: string): Promise<void> {
+    const run = (await this.run(runId)).value; const row = await this.step(run, stepId); const step = structuredClone(row.value);
+    if (step.status !== "pending" || !this.action(run, step).collect) throw failure("INVALID_STATE", `Cannot import collect result into Step ${stepId}`);
+    const sequence = await this.reserveCompletion(runId);
+    const latest = await this.step(run, stepId); const value = structuredClone(latest.value);
+    Object.assign(value, { status: "done", artifact: { mode: "collect", items: structuredClone(items) }, completionSequence: sequence, startedAt: endedAt ?? this.runtime.now(), endedAt: endedAt ?? this.runtime.now() });
+    await this.records.update("step", runId, latest, value);
+  }
+
+  /**
+   * Submit a historical candidate without completing the Step.
+   * revise: the given history ends with the Round that requested changes; the Step is open for revision.
+   * review: a new Round is opened under the Run's Review configuration; the runtime creates its Review rows and
+   * rule trees. When the Action has no Reviewer to assign, the candidate is accepted as a normal submission would be.
+   * When the current Project cannot staff the Round, the candidate is saved and the Round opens when the Step is entered.
+   */
+  async importCandidate(runId: string, stepId: string, input: { artifact: Artifact; history: { rounds: ReviewRound[]; reviews: Review[] }; next: "revise" | "review"; startedAt?: string; endedAt?: string }): Promise<void> {
+    const run = structuredClone((await this.run(runId)).value);
+    const row = await this.step(run, stepId); const step = structuredClone(row.value); const action = this.action(run, step);
+    if (step.status !== "pending" || input.artifact.stepId !== stepId || !action.artifact) throw failure("INVALID_STATE", `Cannot import a candidate into Step ${stepId}`);
+    const procedure = this.procedure(run);
+    const assigned = (action.artifact.review ?? []).some(slot => { const b = run.reviewConfig?.reviewBindings[`${procedure.names[0]}::${slot}`]; return !b || !("skip" in b) && b.actorIds.length > 0; });
+    let round: ReviewRound | undefined;
+    if (input.next === "review" && assigned) try { round = createGraphRound(run, procedure, action, input.artifact.id); }
+    catch (error) { if (!["REVIEW_CONFIGURATION_REQUIRED", "PERMISSION_DENIED"].includes((error as { code?: string }).code ?? "")) throw error; }
+    if (input.next === "review" && !assigned) return this.importAccepted(runId, stepId, { artifact: input.artifact, history: input.history, startedAt: input.startedAt, endedAt: input.endedAt });
+    for (const review of input.history.reviews) await this.records.create("review", runId, historicalReview(review, runId));
+    if (input.next === "revise") {
+      const last = input.history.rounds.at(-1);
+      if (!last || last.artifactId !== input.artifact.id) throw failure("INVALID_STATE", "Rework history must end with the Round on the candidate");
+      await this.records.create("artifact", runId, structuredClone(input.artifact));
+      Object.assign(step, { status: "running", startedAt: this.runtime.now(), artifact: { mode: "produce", id: input.artifact.id }, reviewRounds: structuredClone(input.history.rounds) });
+      await this.records.update("step", runId, row, step);
+      return;
+    }
+    Object.assign(step, { status: "running", startedAt: this.runtime.now(), ...(input.history.rounds.length ? { reviewRounds: structuredClone(input.history.rounds) } : {}) });
+    if (round) step.frames = [{ id: newId("frame"), type: "submission", submissionFrame: { artifact: structuredClone(input.artifact), nextStatus: "awaiting_review", round } }];
+    else {
+      // The Round opens when the Step is entered (awaitsRound).
+      await this.records.create("artifact", runId, structuredClone(input.artifact));
+      step.artifact = { mode: "produce", id: input.artifact.id };
+    }
+    await this.records.update("step", runId, row, step);
+    if (round) await this.recoverSubmission(runId, stepId);
+  }
+
+  /**
+   * Import the Run as already finished: the imported triggers are the whole dispatch history, so every completed
+   * Step is only registered as processed and the terminal state is written once. No join fires, no Step is
+   * materialized and nothing advances, so no execution or Review starts.
+   */
+  async finishTerminalImport(runId: string, terminal: { status: "done" | "abandoned"; endedAt: string; abandonment?: Run["abandonment"]; archived?: boolean; outputOverrides?: Run["outputOverrides"] }): Promise<Snapshot> {
+    const row = await this.run(runId); const run = structuredClone(row.value); const frame = this.frame(run);
+    if ((terminal.status === "abandoned") !== Boolean(terminal.abandonment)) throw failure("INVALID_STATE", "Only an abandoned Run carries abandonment");
+    const steps = await this.records.list<Step>("step", runId);
+    if (terminal.status === "done" && steps.some(s => s.status !== "done")) throw failure("INVALID_STATE", "A done Run cannot hold unfinished Steps");
+    frame.processedStepIds = steps.filter(s => s.status === "done").sort((a, b) => a.completionSequence! - b.completionSequence!).map(s => s.id);
+    Object.assign(run, { status: terminal.status, endedAt: terminal.endedAt, ...(terminal.abandonment ? { abandonment: structuredClone(terminal.abandonment) } : {}),
+      ...(terminal.archived ? { archived: true } : {}), ...(terminal.outputOverrides ? { outputOverrides: structuredClone(terminal.outputOverrides) } : {}) });
+    await this.saveRun(row, run);
+    return this.snapshotValue(runId);
+  }
+
+  /**
+   * Hand the imported Run to normal scheduling: deliver START and each effective
+   * imported result to the dependency slots they did not already trigger, then
+   * advance normally. Results of superseded instances are not delivered again;
+   * `dropped` names outputs a join dropped in the source Run.
+   */
+  async finishImport(runId: string, dropped: ReadonlyArray<{ stepId: string; actionId: string; dependencyIndex: number }> = []): Promise<Snapshot> {
+    const row = await this.run(runId); const run = structuredClone(row.value); const frame = this.frame(run);
+    const retired = new Set(frame.rewinds?.flatMap(r => r.affectedTriggerIds) ?? []);
+    const live = frame.triggers.filter(t => !retired.has(t.id));
+    const deliver = async (sourceAction: string, arrival: Arrival, consumed: (t: GraphTrigger) => boolean) => {
+      for (const action of this.procedure(run).actions) for (const [dependencyIndex, dep] of action.dependencies.entries()) {
+        const sources = typeof dep.from === "string" ? [dep.from] : dep.from;
+        if (!sources.includes(sourceAction)) continue;
+        if (live.some(t => t.actionId === action.id && t.dependencyIndex === dependencyIndex && consumed(t))) continue;
+        if (arrival.kind !== "start" && dropped.some(d => d.stepId === arrival.stepId && d.actionId === action.id && d.dependencyIndex === dependencyIndex)) continue;
+        let join = frame.joins.find(j => j.actionId === action.id && j.dependencyIndex === dependencyIndex);
+        if (!join) { join = { actionId: action.id, dependencyIndex, arrivals: {} }; frame.joins.push(join); }
+        Object.defineProperty(join.arrivals, sourceAction, { value: structuredClone(arrival), enumerable: true, writable: true, configurable: true });
+        if (sources.every(id => own(join!.arrivals, id))) await this.fireJoin(run, action, dependencyIndex, join);
+      }
+    };
+    await deliver("START", { kind: "start" }, t => Object.values(t.arrivals ?? {}).some(a => a.kind === "start"));
+    const steps = (await this.records.list<Step>("step", runId)).filter(s => s.status === "done").sort((a, b) => a.completionSequence! - b.completionSequence!);
+    for (const source of steps) {
+      const result = source.artifact!, actionId = source.source!.actionId;
+      const arrival: Arrival = result.mode === "produce" ? { kind: "artifact", id: result.id, stepId: source.id } : { kind: "collect", items: result.items, stepId: source.id };
+      if (effectiveStep(run, source.id)) await deliver(actionId, arrival, t => Object.values(t.arrivals ?? {}).some(a => a.kind !== "start" && a.stepId === source.id));
+      frame.processedStepIds.push(source.id);
+    }
+    await this.saveRun(row, run);
+    await this.materialize(runId);
+    return this.advance(runId);
+  }
+
   ready(snapshot: Snapshot) { const order = this.creationOrder(snapshot.run, snapshot.steps); return snapshot.steps.filter(s => effectiveStep(snapshot.run, s.id) && (s.status === "pending" || s.status === "running") && this.action(snapshot.run, s).artifact).sort((a, b) => order.get(a.id)! - order.get(b.id)!); }
   async finish(runId: string) {
     await this.advance(runId);

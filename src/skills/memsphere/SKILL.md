@@ -183,6 +183,12 @@ Agent Reviewer 收到节点提示时，系统已冻结材料并建树，按当�
 - 代提交前核对当前 Run/Round/Assignment 与 Human Draft 无冲突；意见写为严格 JSON array（无意见用 `[]`），使用返回的 `run review submit-for-human`，提供 `--comments-file` 与 `--authorization-note-file`。不覆盖 Human 草稿或已有票；成功后继续 wait，并在需要时另投 Runner 票。具体参数查该命令 Help。
 - 后续轮次需换参与者时，先 `run binding show --run <id>`，再 `run binding update --run <id> --slot <procedure::slot> --actor <id>` 或 `--skip`。只选 Run 已冻结 Actor；graph Run 也可用 `--actor runner` 让 Runner 自检该视角。不改当前/历史轮次。正式 Artifact 意见绑定当时 Submission；Memory 修改意见另走 ChangeSet。
 
+### Run 标签与快照
+
+`run start`、自由探索与 `run snapshot create` 可用可重复的 `--tag` 记录调用方自定的标签，Memsphere 不解释标签含义。之后用 `run tag add|remove --run R --tag X` 随时增减标签（已结束、已归档的 Run 也可以）。`run status --tag X`（可与 `--search`、`--archived` 组合）先过滤再分页，并返回筛选范围的 `total`。
+
+`run snapshot create --from-project P [--from-store-set S] [--to-project Q] [--to-store-set T] --source-run R --snapshot-at '<JSON>' --mode full|direct --request-id ID` 从 P 的 StoreSet（省略时为 P 生效的 context_control StoreSet）中的源 Run 生成一条新的普通 Run，写入目标 Project（省略为当前 Project）的 StoreSet。`--snapshot-at` 是切片点列表：`[{"artifactId":…,"stage":"submitted"|"reviewed"}, …]`，submitted 停在该版本待评审，reviewed 保留其评审结论（评审未结束时报错；会写业务数据的版本只能在已接受后用 reviewed）。`--mode direct` 只带切片点实际依赖的版本，`full` 再带上早期版本；源 Run 的标签随快照带上。同一 `--request-id` 重试返回同一快照，换参数报冲突；名称与标签也属于请求。之后按回执中的 run_id 使用普通入口：`run show` 显示快照来源，`run step enter`、`run report`、评审入口继续执行。评审人与权限取目标 Project 的 control_plane，不从源 Run 带入；目标缺评审配置时快照照样创建，submitted 的步骤保持执行中，`run step enter` 该步骤时才开启评审，缺配置在此报错。`run export --run R --out DIR` 把 Store 中的 graph 或自由探索 Run 的当前记录与正文导出为目录（legacy flow Run 不支持），`run export verify --dir DIR` 只用目录自身核验。快照按依赖闭包原样复制现有记录，不判断摘录能否投喂。
+
 ### 废弃与归档
 
 只有 Human 明确决定停止时才 `run abandon --run <id> --reason <text>`（多行用 `--reason-file`）。终态只读，不能恢复执行；done/abandoned 可 `archive run <id>`，用 `archive list runs` 查找、`archive restore run <id>` 恢复展示，归档与废弃分别决定。缺 Memory manifest 导致无法读取或归档时，按“修复历史 Run 的 Memory 清单”处理。
@@ -276,7 +282,7 @@ View 的模型市场提供精选模型的显式导入；未导入模型不在 Pr
 
 ### 在 Procedure 中写入业务数据
 
-普通 Action 的 Artifact 可用 `store` 绑定业务 JSON ValueStore，`model` 可从 Store 推导且须一致，不能同时声明 schema。Run 冻结目标和模型指纹。格式、模型及 Review 通过后才整条 upsert 业务记录，写入成功后才推进，历史 Artifact 快照独立保留。
+普通 Action 的 Artifact 可用 `store` 绑定业务 JSON ValueStore，`model` 可从 Store 推导且须一致，不能同时声明 schema。Run 启动时冻结目标和模型指纹；快照生成的 Run 在首次提交该 Action 的业务候选时按目标 Project 当时的配置冻结，缺配置则报错。格式、模型及 Review 通过后才整条 upsert 业务记录，写入成功后才推进，历史 Artifact 快照独立保留。
 
 稳定业务 ID 用 `run report --write-options '{"data_id":"<id>"}'`，仅支持内联 JSON 对象；首个合法候选冻结 ID，后续重试和修订沿用。写入不做字段合并或 revision 条件检查；接受后状态保存失败按 CLI 指示重试同一步，不另建业务对象。
 
@@ -334,6 +340,8 @@ Managed 系统升级使用专用 ChangeSet，校验后发布，无差异不创�
 旧格式先分别 `migrate syntax --check`、`migrate artifact-contract-v2 --check`、`migrate schema-contract-v2 --check` 诊断实际需要的迁移。真实 Store 写迁移需 Human 明确确认；`--write` 只用于 Embedded，Managed 通过候选和正常 publish。迁移不是每次升级必做步骤；旧 running Run 不跨契约版本续跑，历史终态与 Review snapshot 保持只读。
 
 flow Procedure 转 graph 用 `memsphere migrate procedure-flow-graph <input> --out <file>`，转换结果、提示项与阻塞问题的处理见 `memsphere migrate procedure-flow-graph --help`。
+
+flow Run 转 graph 并导出到另一个 Project 用 `memsphere migrate run-flow-graph --check|--write --to-project <project>`（源 Run 只读），详见 `--help`。
 
 ### 修复历史 Run 的 Memory 清单
 

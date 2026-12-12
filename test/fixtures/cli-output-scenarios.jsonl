@@ -150,7 +150,7 @@
 {"id":"cli-run-status-4","value":{"runId":"run-1","name":"Example","status":"running","reviewId":"reviewId-1"},"omitted":["name"]}
 {"id":"cli-run-status-5","like":"cli-run-start-5"}
 {"id":"cli-run-status-6","value":{"runId":"run-1","name":"Example","status":"done"},"omitted":["name"]}
-{"id":"cli-run-status-7","value":{"runs":[{"runId":"run-1","name":"Example","status":"running"}]}}
+{"id":"cli-run-status-7","value":{"runs":[{"runId":"run-1","name":"Example","status":"running"}],"total":1}}
 {"id":"cli-run-enter-1","value":{"runId":"run-1"}}
 {"id":"cli-run-outputs-list-1","value":{"runId":"run-1","items":[{"id":"item-1","name":"Example","status":"running"}]}}
 {"id":"cli-run-outputs-update-1","like":"cli-run-outputs-list-1"}
@@ -224,6 +224,7 @@
 {"id":"cli-run-review-update-1","value":{"status":"running","progress":{"phase":"reviewing","processed":1,"total":1},"operation":"update","savedNodeId":"node-1"},"omitted":["operation"]}
 {"id":"cli-continue-1","value":{"project":"example","runId":"run-1","status":"running","available":true,"commands":["commands-1"]}}
 {"id":"cli-migrate-procedure-flow-graph-1","value":{"status":"ready","input":"flow.yaml","out":"graph.yaml","syntax":"memsphere-20261027-stable","issueCount":0,"issues":[],"noticeCount":1,"notices":[{"code":"structural_conversion_only","message":"ready only means the structure converted; review the notices below before using the graph Procedure.","paths":["$"]}]},"omitted":["issues"]}
+{"id":"cli-migrate-run-flow-graph-1","value":{"mode":"write","target":{"project":"archive","storeSet":"context_control-local"},"runCount":3,"summary":{"converted":2,"blocked":0,"failed":1},"runs":[{"runId":"run-1","status":"converted","targetRunId":"run-0a1b2c3d-0000-4000-8000-000000000001","issues":[],"notices":[{"code":"agent_attempts_not_kept","message":"Agent attempts are not kept.","paths":["step_1"]}]},{"runId":"run-3","status":"converted","targetRunId":"run-0a1b2c3d-0000-4000-8000-000000000003","reused":true,"issues":[],"notices":[]},{"runId":"run-2","status":"failed","targetRunId":"run-0a1b2c3d-0000-4000-8000-000000000002","archived":true,"issues":[{"code":"write_failed","detail":"Write result unknown while publishing the Run record"}],"notices":[],"stage":"publish","graphPublished":"unknown","nextAction":{"kind":"command","launcher":"memsphere","args":["migrate","run-flow-graph","--check","--to-project","archive","--run","run-2"]}}],"nextAction":{"kind":"command","launcher":"memsphere","args":["migrate","run-flow-graph","--check","--to-project","archive"]}}}
 {"id":"cli-migrate-syntax-1","value":{"mode":"check","migration":"memory-syntax","status":"ready","affectedFiles":1,"issueCount":1,"issues":[]},"omitted":["issues"]}
 {"id":"cli-migrate-artifact-contract-v2-1","value":{"mode":"check","migration":"artifact-contract-v2","status":"ready","affectedFiles":1,"issueCount":1,"issues":[]},"omitted":["issues"]}
 {"id":"cli-migrate-schema-contract-v2-1","value":{"mode":"check","migration":"schema-contract-v2","status":"ready","affectedFiles":1,"issueCount":1,"issues":[]},"omitted":["issues"]}
@@ -337,3 +338,8 @@
 {"id":"reviewer-continue-continue-show-3","like":"cli-run-review-show-5"}
 {"id":"reviewer-continue-continue-submit-1","like":"cli-run-review-submit-1"}
 {"id":"cli-run-step-show-4","options":{"candidates":true},"value":{"runId":"run-1","stepId":"step-1","candidates":["artifact:source","external:notes"]}}
+{"id":"cli-run-tag-add-1","value":{"runId":"run-1","tags":["mr-180","replay"],"changed":true}}
+{"id":"cli-run-tag-remove-1","value":{"runId":"run-1","tags":["mr-180"],"changed":true}}
+{"id":"cli-run-snapshot-create-1","value":{"runId":"run-1","project":"evaluation","storeSet":"context_control-local","reused":false,"mode":"full"}}
+{"id":"cli-run-export-1","value":{"runId":"run-1","digest":"sha256:abc","materialCount":2}}
+{"id":"cli-run-export-verify-1","value":{"runId":"run-1","digest":"sha256:abc","materialCount":2,"valid":true}}

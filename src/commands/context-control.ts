@@ -1,5 +1,7 @@
 import { artifactImpact, artifactItems, emitExplorationStep, explorationReceipt, lightReviewDetail,
   lightReviewPage, previewResult, publicLightReview, runReference } from "./exploration-output.js";
+import { filterRuns, isFilterEmpty, parseRunListFilter, runListFilterScope, type RunListRow } from "../context_control/run-query.js";
+import type { RunClassification } from "../context_control/labels.js";
 import { invalidCliOptions } from "./cli-errors.js";
 import { emitSchemaExport, emitSchemaWriting } from "./schema-output.js";
 import { tryReviewerResource } from "../acp/reviewer-resources.js";
@@ -17,7 +19,7 @@ import { textContent, type Body, type ReportInput } from "../context_control/typ
 import { downstream, scopedSnapshot } from "../context_control/graph.js";
 import { emitReviewNodeList, emitReviewNodeResult } from "./review-node-output.js";
 import { registerResultAction, CliOutputError, cliCommand, commandFacts, paginateCliItems, previewText } from "./output.js";
-import { runOverviewSchema, runPageSchema, runProgressSchema } from "./run-result.js";
+import { runOverviewSchema, runPageSchema, runProgressSchema, runSnapshotSource } from "./run-result.js";
 import { graphCommand } from "./procedure-graph.js";
 import { isGraphRun } from "../context_control/graph-runtime.js";
 import { explorationReviewerConfigError, explorationReviewerOptions, explorationRules, freezeExplorationSchema } from "../context_control/exploration-contract.js";
@@ -26,7 +28,7 @@ import { explorationReviewView, readArtifactReviewForRunner } from "../context_c
 import { dispatchArtifactReviewAgents } from "../acp/dispatcher.js";
 import { reviewNodeProgress } from "../review-nodes.js";
 
-export type Options = { candidates?: boolean; checkpoint?: string; position?: string; count?: string; force?: boolean; authorization?: string; sessionStateId?: string; add?: string[]; remove?: string[]; run?: string; name?: string; target?: string; artifact?: string | string[]; artifactFile?: string; file?: string; content?: string; contentType?: string; revisedFrom?: string; tag?: string[]; dependsOn?: string[]; external?: string; review?: string; reviewer?: string; comment?: string[]; commentFile?: string; source?: string; reason?: string; reasonFile?: string; root?: string; for?: string; out?: string; output?: "text" | "json"; change?: string; reviewConfig?: string; step?: string; assignment?: string; writeOptions?: string; revisionSummary?: string; revisionSummaryFile?: string; actor?: string;
+export type Options = { search?: string; archived?: boolean; candidates?: boolean; checkpoint?: string; position?: string; count?: string; force?: boolean; authorization?: string; sessionStateId?: string; add?: string[]; remove?: string[]; run?: string; name?: string; target?: string; artifact?: string | string[]; artifactFile?: string; file?: string; content?: string; contentType?: string; revisedFrom?: string; tag?: string[]; dependsOn?: string[]; external?: string; review?: string; reviewer?: string; comment?: string[]; commentFile?: string; source?: string; reason?: string; reasonFile?: string; root?: string; for?: string; out?: string; output?: "text" | "json"; change?: string; reviewConfig?: string; step?: string; assignment?: string; writeOptions?: string; revisionSummary?: string; revisionSummaryFile?: string; actor?: string;
   schemaName?: string; asserts?: string[]; suggests?: string[]; clearAsserts?: boolean; clearSuggests?: boolean; clearReviewer?: boolean; progressive?: boolean; node?: string; all?: boolean; commentId?: string; sessionRow?: CommandStateRow; limit?: string; cursor?: string };
 export type ContextCommandScope = { config: MemsphereConfig; service: ContextControl };
 const requireOption = (value: string | undefined, name: string) => { if (!value?.trim()) throw failure("INVALID_ARGUMENT", `${name} is required`); return value; };
@@ -253,7 +255,7 @@ export async function tryContextCommand(operation: string, options: object, scop
       command: "run.show", scope: { project, runId, root: o.root }
     }, "summary");
     return commandFacts(() => runOverviewSchema.parse({
-      run: { id: runId, name: previewText(run.name, 160).text, status: run.status },
+      run: { id: runId, name: previewText(run.name, 160).text, status: run.status, ...runSnapshotSource(run) },
       steps: page.items, stepCount: steps.length,
       outputArtifactIds: snapshot.outputArtifactIds.slice(0, 20), outputArtifactCount: snapshot.outputArtifactIds.length,
       nextCursor: page.nextCursor
@@ -409,7 +411,7 @@ export async function startExploration(options: object) {
   if (o.change || o.reviewConfig) throw failure("INVALID_ARGUMENT", "Free exploration does not use change/review-config");
   const config = await readConfig(); await openCommandStates(true);
   const s = (await openContextControl(config.scopeRoot, true))!;
-  const run = await s.start(requireOption(o.name, "--name"), config.language);
+  const run = await s.start(requireOption(o.name, "--name"), config.language, (options as { classification?: RunClassification }).classification);
   const inspect = cliCommand(["--project", config.project!.name, "run", "show", "--run", run.id]);
   try {
     const context = await createCommandState(config.project!.name, run.id);
@@ -470,12 +472,18 @@ export async function contextRunList(options: object) {
   const o = options as Options; const config = await readConfig(); const service = await openContextControl(config.scopeRoot);
   const [legacy, archived, current] = await Promise.all([listRuns(config.runsRoot), listRuns(join(config.archiveRoot, "runs")), service?.listRunEntries() ?? []]);
   if (current.some(entry => [...legacy, ...archived].some(old => old.id === entry.id))) throw failure("AMBIGUOUS_RUN", "Run ID exists in both storage sources");
-  const runs = [...legacy, ...current.filter(e => !e.run?.archived).map(e =>
+  const filter = parseRunListFilter({ tags: o.tag, search: o.search, archived: o.archived ? true : undefined });
+  // Without --archived the established scope stays: active legacy Runs plus unarchived model Runs.
+  const archivedLegacy = filter.archived ? (await listRuns(join(config.archiveRoot, "runs"))).map(run => ({ ...run, archived: true })) : [];
+  const rows: RunListRow[] = [...legacy, ...archivedLegacy, ...current.filter(e => filter.archived || !e.run?.archived).map(e =>
     e.run ?? { id: e.id, name: e.id, status: "unavailable", createdAt: "" }
-  )].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
-  const page = paginateCliItems(runs.map(run => ({
-    runId: run.id, name: previewText(run.name ?? run.id, 110).text, status: run.status
-  })), { limit: o.limit, cursor: o.cursor }, { command: "run.status", scope: { project: config.project?.name ?? null } }, "summary");
-  return commandFacts(() => runPageSchema.parse({ runs: page.items, nextCursor: page.nextCursor }), { locale: config.language });
+  )].map(run => ({ ...run, name: run.name ?? run.id }));
+  const filtered = filterRuns(rows, filter).sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
+  const page = paginateCliItems(filtered.map(run => ({
+    runId: run.id, name: previewText(run.name, 110).text, status: run.status
+  })), { limit: o.limit, cursor: o.cursor }, { command: "run.status", scope: { project: config.project?.name ?? null }, filters: runListFilterScope(filter) }, "summary");
+  // The total adds information only for a filtered or paginated list (every page of it, including the last); an unfiltered single page already shows every Run.
+  const total = page.nextCursor || o.cursor || !isFilterEmpty(filter) ? { total: filtered.length } : {};
+  return commandFacts(() => runPageSchema.parse({ runs: page.items, ...total, nextCursor: page.nextCursor }), { locale: config.language });
 
 }
