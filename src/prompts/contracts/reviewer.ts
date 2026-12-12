@@ -186,9 +186,10 @@ export const reviewerContracts = {
       nextAction: action.optional(),
     }),
     receipt("reviewer-run-review-show-4", "本人无当前节点 · 已存判断",
-      { items: { nodes: reviewNodeProjection }, rule: "只给可见节点结果和获准的已存意见。 绑定身份隐式确定目标；动作使用 Session launcher。" }, {
+      { items: { nodes: reviewNodeProjection }, rule: "只给可见节点结果和获准的已存意见。 绑定身份隐式确定目标；动作使用 Session launcher。guidance 仅在最终复核阶段且未带 --node/--all 时出现，内容为按 Run 语言渲染的投票说明。" }, {
       progress: publicRunReviewAssignmentShowReviewprogress,
       nodes: list(publicRunReviewShowNode),
+      guidance: text.optional(),
       status: text.optional(),
       comments: list(publicCommentsItem).optional(),
       vote: either(text, publicVote).optional(),
@@ -381,12 +382,13 @@ export const reviewerContracts = {
   ],
   "run review report": [
     receipt("reviewer-run-review-report-1", "保存节点判断",
-      { remove: ["operation"], omitEmpty: ["savedCommentIds"], rule: "操作标识仅限本人、该节点和本次保存。 绑定身份隐式确定目标；动作使用 Session launcher。", omit: ["tree", "nodes", "comments"] }, {
+      { remove: ["operation"], omitEmpty: ["savedCommentIds"], rule: "操作标识仅限本人、该节点和本次保存。 绑定身份隐式确定目标；动作使用 Session launcher。guidance 仅在本次报告进入最终复核时出现，内容为按 Run 语言渲染的投票说明。", omit: ["tree", "nodes", "comments"] }, {
       status: text,
       progress: publicRunReviewAssignmentShowReviewprogress,
       operation: text,
       savedNodeId: text,
       savedCommentIds: list(text).optional(),
+      guidance: text.optional(),
       nextAction: action.optional(),
     }),
   ],
