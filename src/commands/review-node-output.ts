@@ -105,7 +105,7 @@ export function emitReviewNodeResult(operation: string, raw: unknown, options: N
   switch (operation) {
     case "start": receipt = { ...base, warnings: result.warnings, nextAction }; break;
     case "report": case "update":
-      receipt = { ...base, operation, savedNodeId: result.savedNodeId, savedCommentIds: result.savedCommentIds, nextAction }; break;
+      receipt = { ...base, operation, savedNodeId: result.savedNodeId, savedCommentIds: result.savedCommentIds, guidance: options.guidance, nextAction }; break;
     case "comment-add": case "comment-update": case "comment-delete":
       receipt = { ...base, operation, commentId: result.commentId, savedCommentIds: result.savedCommentIds, nextAction }; break;
     case "submit": receipt = { ...base, operation, vote: result.vote, summary: result.summary }; break;

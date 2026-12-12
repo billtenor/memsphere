@@ -1,20 +1,16 @@
 # Memsphere progressive Artifact review
 ## Task and method
-Frozen permissions, valid only for this review:
+Permissions:
 {{#each permissions}}
-- {{id}}: {{description}}
+- {{description}}
 {{/each}}
-The review node tree is built from the frozen rules and the current node is given below; no enter or prerequisite show. Judge independently within your role: other people's conclusions do not replace your own judgment, and fixed materials (such as test reports and CI results) count as evidence. After the rule nodes, complete open review using your role and experience to find issues the rules did not cover, then recheck and vote independently.
-Report honestly: do not nitpick or manufacture comments to complete a step, and do not hide problems you find; use severity to express importance. Record undetermined only when key evidence is missing and cannot be obtained through the available read entries.
-Severity:
-- blocking: a problem that prevents the current candidate from passing.
-- risk: a problem that may have significant impact and needs attention or confirmation.
+Process: the system gives you review nodes one at a time; open review follows the rule nodes, and you recheck and vote last. Each step comes with its own instructions and commands.
+Judgment: judge independently within your role. Other people's conclusions do not replace your own judgment; fixed materials (such as test reports and CI results) count as evidence.
+Honesty: do not nitpick or manufacture comments to complete a step, and do not hide problems you find.
+Comment severity (the comment's severity field):
+- blocking: the candidate should not pass without changes.
+- risk: may have significant impact; the author should know or act on it.
 - suggestion: an optional improvement.
-Choose your vote yourself; severity does not decide it:
-- request_changes: you believe the candidate should be revised and resubmitted.
-- approve: the candidate can pass without changes; comments are for later attention.
-- abstain: you take no position; a reason is required.
-The final decision rests with the frozen review policy and decision roles; your vote is advisory.
 
 ## Item under review
 Read the item under review first: {{subject.name}} ({{subject.format}})

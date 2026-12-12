@@ -59,7 +59,12 @@ export async function reviewNodeCommand(operation: string, options: ReviewNodeOp
     if (!options.comment) throw invalidCliOptions("required", "--comment");
     result = operation === "comment-delete" ? await mutateBoundReviewNode({ operation, commentId: options.comment }) : await mutateBoundReviewNode({ operation, commentId: options.comment, artifact: nodeCommentUpdateSchema.parse(input) });
   } else throw new Error("review_operation_invalid");
-  return emitReviewNodeResult(operation, result, { locale: context.run.language, reviewer: true, boundReviewId: context.review.id });
+  // Votes are explained when the Reviewer reaches final review, not up front: on the report that
+  // completes the last node and on the plain show of the final overview.
+  const finalReview = (result as { progress?: { phase?: string } }).progress?.phase === "final_review"
+    && (operation === "report" || operation === "show" && !options.node && !options.all);
+  return emitReviewNodeResult(operation, result, { locale: context.run.language, reviewer: true, boundReviewId: context.review.id,
+    guidance: finalReview ? renderPrompt("acp.review-v3.vote-guidance", context.run.language ?? cliLocale(), {}).trim() : undefined });
 }
 
 async function explorationReviewNodes(operation: string, options: ReviewNodeOptions, input: unknown, scope?: ContextCommandScope) {

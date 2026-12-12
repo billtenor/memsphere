@@ -30,6 +30,7 @@ export type PromptInputMap = {
   "acp.review-v3.system": ReviewerSystemPromptModel;
   "acp.review-v3.initial": ReviewerInitialPromptModel;
   "acp.review-v3.node": ReviewNodePromptModel;
+  "acp.review-v3.vote-guidance": Record<string, never>;
   "acp.review-v3.summary": ReviewNodePromptModel;
   "acp.review-v3.edit-receipt": ReviewNodePromptModel;
   "acp.review-v3.submit-receipt": ReviewNodePromptModel;

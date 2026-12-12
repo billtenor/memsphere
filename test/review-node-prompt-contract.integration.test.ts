@@ -12,6 +12,8 @@ import { buildArtifactReviewerPrompt, buildArtifactReviewerReminder } from "../s
 import * as reviews from "../src/context_control/review-repository.js";
 import { reviewNodeFixture } from "./helpers/review-nodes.js";
 import { reviewMaterialFixture } from "./helpers/review-node-materials.js";
+import { renderPrompt } from "../src/prompts/index.js";
+import { reviewNodePromptModel } from "../src/prompts/review-nodes.js";
 
 
 const boundaryTexts = {
@@ -47,7 +49,8 @@ for (const graph of [true, false]) for (const locale of ["en", "zh-CN"] as const
     assert.deepEqual([...positions].sort((a, b) => a - b), positions);
     for (const permission of context.assignment.permissions) {
       const definition = context.run.controlPlane!.permissionCatalog.definitions.find(p => p.id === permission)!;
-      assert.ok(firstMessage.includes(`${permission}: ${definition.descriptions[locale] ?? definition.descriptions.en}`));
+      assert.ok(firstMessage.includes(`- ${definition.descriptions[locale] ?? definition.descriptions.en}`));
+      assert.equal(firstMessage.includes(`${permission}:`), false, permission);
     }
     // One command set: Continue commands only; the candidate read carries the real assignment ID and comes first.
     const candidateRead = `"$MEMSPHERE_CLI" run artifact show --assignment ${context.assignment.id}`;
@@ -61,17 +64,21 @@ for (const graph of [true, false]) for (const locale of ["en", "zh-CN"] as const
     assert.match(firstMessage, /"\$MEMSPHERE_CLI" memory change show <change-id> --checkpoint <digest>/);
   });
 
-  test(`${graph ? "graph" : "flow"} v3 ${locale}: review scale explains severities and votes without tying them together`, async t => {
+  test(`${graph ? "graph" : "flow"} v3 ${locale}: severities come first, votes only at final review, without tying them together`, async t => {
     const f = await reviewNodeFixture(t, graph);
     const { firstMessage } = await buildArtifactReviewerPrompt({ context: await reviews.readArtifactReviewForActor(f.input), locale, promptVersion: "artifact-review-v3", permissionControl: "provider_enforced" });
-    const expected = locale === "en"
-      ? [/do not nitpick or manufacture comments/, /do not hide problems/, /undetermined only when key evidence is missing and cannot be obtained/, /fixed materials \(such as test reports and CI results\) count as evidence/,
-        /- blocking: /, /- risk: /, /- suggestion: /, /- request_changes: you believe the candidate should be revised and resubmitted/, /- approve: the candidate can pass without changes; comments are for later attention/, /- abstain: you take no position; a reason is required/,
-        /severity does not decide it/, /your vote is advisory/]
-      : [/不为完成步骤挑刺或制造意见/, /也不隐瞒发现的问题/, /只有关键证据缺失、且无法通过可用读取入口获得时，才记录 undetermined/, /固定材料（如测试报告、CI 结果）可以作为证据/,
-        /- blocking：/, /- risk：/, /- suggestion：/, /- request_changes：你认为候选应修改后重新提交/, /- approve：候选可以不修改通过，意见留给后续工作注意/, /- abstain：不表态，须说明原因/,
-        /严重性不自动决定投票/, /你的投票是建议/];
-    for (const pattern of expected) assert.match(firstMessage, pattern);
+    const finalReview = renderPrompt("acp.review-v3.summary", locale, reviewNodePromptModel({ progress: { phase: "final_review" }, nodes: [], comments: [] }));
+    const first = locale === "en"
+      ? [/do not nitpick or manufacture comments/, /do not hide problems/, /use undetermined only when key evidence is missing and cannot be obtained/, /fixed materials \(such as test reports and CI results\) count as evidence/,
+        /- blocking: /, /- risk: /, /- suggestion: /]
+      : [/不为完成步骤挑刺或制造意见/, /也不隐瞒发现的问题/, /关键证据缺失且无法通过可用读取入口获得时记录 undetermined/, /固定材料（如测试报告、CI 结果）可以作为证据/,
+        /- 阻断 blocking：/, /- 风险 risk：/, /- 建议 suggestion：/];
+    const votes = locale === "en"
+      ? [/- request_changes: the candidate should be revised and resubmitted/, /- approve: the candidate can pass without changes/, /- abstain: you take no position; a reason is required/, /comment severity does not decide it/, /Your vote is advisory/]
+      : [/- 要求修改 request_changes：候选应修改后重新提交/, /- 通过 approve：候选可以不修改通过/, /- 弃权 abstain：不表态，须说明原因/, /不由意见严重性自动决定/, /你的票是建议/];
+    for (const pattern of first) assert.match(firstMessage, pattern);
+    for (const pattern of votes) { assert.match(finalReview, pattern); assert.doesNotMatch(firstMessage, pattern); }
+    assert.doesNotMatch(firstMessage, /request_changes|approve|abstain/);
     assert.doesNotMatch(firstMessage, locale === "en" ? /outside scope|only blocking/ : /角色范围外|只有 blocking/);
   });
 }

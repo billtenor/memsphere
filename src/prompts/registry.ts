@@ -344,6 +344,7 @@ const definitions = {
   "acp.review-v3.submit-receipt": { path: "acp-review-v3/submit-receipt.hbs", schema: reviewNodePromptSchema, audience: "acp_reviewer", purpose: "instruction" },
   "acp.review-v3.list": { path: "acp-review-v3/list.hbs", schema: reviewNodePromptSchema, audience: "acp_reviewer", purpose: "instruction" },
   "acp.review-v3.results": { path: "acp-review-v3/results.hbs", schema: reviewNodePromptSchema, audience: "acp_reviewer", purpose: "instruction" },
+  "acp.review-v3.vote-guidance": { path: "acp-review-v3/vote-guidance.hbs", schema: z.object({}).strict(), audience: "acp_reviewer", purpose: "instruction" },
   "acp.review-v3.reminder": { path: "acp-review-v3/reminder.hbs", schema: reviewerReminderPromptSchema, audience: "acp_reviewer", purpose: "instruction" },
 
   "run.async-wait": { path: "run/async-wait.hbs", schema: z.object({ taskId: z.string() }).strict(), audience: "runner", purpose: "receipt" },

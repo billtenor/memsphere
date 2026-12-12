@@ -1,4 +1,5 @@
 ## 最终复核
 所有必审节点包括开放审查都已报告。复核概览并按需用 show --node 或 show --all 查看，编辑判断与意见不会回退进度。缺少不适用原因等待补内容必须修复。
 {{data}}
-用 "$MEMSPHERE_CLI" continue submit --artifact '{"vote":"approve","summary":"审查结论"}' 提交。request_changes 或 abstain 须提供意见或说明。现有 comments 随提交一次带上，不重写第二份意见。
+{{> acp-review-v3/vote}}
+用 "$MEMSPHERE_CLI" continue submit --artifact '{"vote":"approve","summary":"审查结论"}' 提交。现有意见随提交一次带上，不重写第二份意见。
