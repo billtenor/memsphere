@@ -4,8 +4,69 @@ import type { CliContinuePrompt, CliErrorPrompt, CliHelpPrompt, CliNotification,
 
 /** `unrestricted`: the Provider approves every operation; `permissionDenied`: the previous turn had a request denied. */
 export type ReviewerPermissionPromptModel = { unrestricted: boolean; permissionDenied: boolean };
-export type ReviewNodePromptModel = { data: string; open: boolean; hasNode: boolean; rolePrompts: string[]; materials: string; permissions: Array<{ id: string; description: string }> } & ReviewerPermissionPromptModel;
-export type ReviewNodePromptId = "acp.review-v3.initial" | "acp.review-v3.node" | "acp.review-v3.summary" | "acp.review-v3.edit-receipt" | "acp.review-v3.submit-receipt" | "acp.review-v3.list" | "acp.review-v3.results" | "acp.review-v3.reminder";
+/** Next step of a CLI receipt: what kind of action it is and the commands to run. */
+export type ReviewPromptAction = { kind: "command" | "choose" | "wait" | "human_confirmation"; commands: string[] };
+export type ReviewPromptComment = {
+  id?: string; body: string; severity?: string; rulePath?: string; result?: "not_satisfied" | "undetermined";
+  /** The single comment explaining why the node does not apply. */
+  reason: boolean; location?: string;
+};
+export type ReviewPromptRule = { rulePath: string; text: string; result?: "not_satisfied" | "undetermined" };
+export type ReviewNodePromptNode = {
+  id: string; name: string; path?: string; depth: number; open: boolean; current: boolean; needsReport: boolean;
+  state: "pending" | "draft" | "reported" | "not_applicable"; incomplete: boolean; source?: string;
+  defines: string[]; asserts: ReviewPromptRule[]; suggests: ReviewPromptRule[]; ruleCount: number; comments: ReviewPromptComment[];
+};
+/** A review node view in reading order. Internal flags become node state; raw view JSON never reaches the text. */
+export type ReviewNodePromptModel = {
+  open: boolean; hasNode: boolean; progress?: { phase: string; processed: number; total: number };
+  node?: ReviewNodePromptNode; nodes: ReviewNodePromptNode[]; hasIncomplete: boolean; tree: ReviewNodePromptNode[]; comments: ReviewPromptComment[];
+  guidance?: string; vote?: { value: string; summary?: string }; summary?: string;
+  saved?: { operation: string; nodeId?: string; commentId?: string; commentIds: string[]; keptRule?: { rulePath: string; result: string }; reasonMissing?: boolean };
+  action?: ReviewPromptAction;
+};
+export type ReviewNodePromptId = "acp.review-v3.node" | "acp.review-v3.summary" | "acp.review-v3.edit-receipt" | "acp.review-v3.submit-receipt" | "acp.review-v3.list" | "acp.review-v3.results";
+export type ReviewerArtifactPromptModel = {
+  id?: string; name: string; format?: string; contentType?: string; fileName?: string; content?: string;
+  business?: string; businessValue?: string;
+};
+/** run review assignment show: the reviewer's own binding, the fixed materials and how to read each. */
+export type ReviewerAssignmentPromptModel = {
+  materials: Array<{ kind: string; id: string; confirmation?: string; source?: string; via: string[]; artifactId?: string; readCommand?: string }>;
+  memoryRunId?: string; progress?: { phase: string; processed: number; total: number };
+  comments: ReviewPromptComment[]; vote?: string; summary?: string;
+};
+/** run artifact show without a selector: the candidate with its fixed premises and confirmations. */
+export type ReviewerCandidatePromptModel = {
+  candidate: ReviewerArtifactPromptModel; premiseCount: number;
+  revision?: { body: string };
+};
+/** One selected Artifact or External: preview, binary location or export receipt. */
+export type ReviewerFixedMaterialPromptModel = {
+  kind: "artifact" | "external"; runId?: string; id?: string; contentType?: string; source?: string; via: string[];
+  out?: string; content?: string; truncated: boolean; business?: string; businessValue?: string; businessTruncated?: boolean;
+  action?: ReviewPromptAction;
+};
+/** One line of a rule tree in reading order; indent carries the nesting under references and sections. */
+export type ReviewerRuleLine = { indent: string; kind: "rule" | "suggest" | "reference" | "section" | "define"; text: string };
+/** run artifact contract show: the frozen contract of the selected Artifact, rules listed line by line. */
+export type ReviewerContractPromptModel = {
+  procedure?: string; procedureRules: ReviewerRuleLine[]; instruction: string; asserts: ReviewerRuleLine[]; suggests: ReviewerRuleLine[];
+  notes: string[]; model?: { definedBy: string; reference?: string; definition?: string };
+  artifact: { name: string; type?: string; format?: string; final: boolean; review?: string; target?: string };
+  artifactRules: ReviewerRuleLine[]; schema?: string;
+};
+/** Session-level Reviewer instructions: the Actor's role prompts and the fixed review boundaries. */
+export type ReviewerSystemPromptModel = { rolePrompts: string[]; unrestricted: boolean };
+/** First message: task and method, the item under review, its premises, then the current node. */
+export type ReviewerInitialPromptModel = ReviewNodePromptModel & {
+  permissions: Array<{ id: string; description: string }>;
+  subject: { name: string; format: string; readCommand: string; contractCommand: string; revised: boolean; revisionCommand: string };
+  /** Premises are listed by one command; the message itself carries no per-item details. */
+  premises: { present: boolean; command: string };
+  /** Run whose frozen Memory snapshot can be read explicitly; absent when the Run has none. */
+  memoryRunId?: string;
+};
 
 export type PromptInputMap = {
   "cli.data.read.metadata": DataReadPrompt;
@@ -15,14 +76,20 @@ export type PromptInputMap = {
   "cli.help": CliHelpPrompt;
   "cli.continue": CliContinuePrompt;
   "cli.notification": CliNotification;
-  "acp.review-v3.initial": ReviewNodePromptModel;
+  "acp.review-v3.system": ReviewerSystemPromptModel;
+  "acp.review-v3.initial": ReviewerInitialPromptModel;
   "acp.review-v3.node": ReviewNodePromptModel;
+  "acp.review-v3.vote-guidance": Record<string, never>;
   "acp.review-v3.summary": ReviewNodePromptModel;
   "acp.review-v3.edit-receipt": ReviewNodePromptModel;
   "acp.review-v3.submit-receipt": ReviewNodePromptModel;
   "acp.review-v3.list": ReviewNodePromptModel;
   "acp.review-v3.results": ReviewNodePromptModel;
-  "acp.review-v3.reminder": ReviewNodePromptModel;
+  "acp.review-v3.assignment": ReviewerAssignmentPromptModel;
+  "acp.review-v3.candidate": ReviewerCandidatePromptModel;
+  "acp.review-v3.material": ReviewerFixedMaterialPromptModel;
+  "acp.review-v3.contract": ReviewerContractPromptModel;
+  "acp.review-v3.reminder": Pick<ReviewerPermissionPromptModel, "permissionDenied">;
 
   "run.async-wait": { taskId: string };
   "run.graph-selection": { runId: string; steps: Array<{ id: string; description: string; actor: string; artifact: string }>; command: string };

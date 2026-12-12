@@ -52,6 +52,6 @@ export const cliContinueSchema = z.object({
 export type CliContinuePrompt = z.infer<typeof cliContinueSchema>;
 
 export const cliHelpSchema = z.object({
-  topic: z.enum(["project-repair", "validate", "reviewer-protocol"])
+  topic: z.enum(["project-repair", "validate", "reviewer-protocol", "review-report", "review-update", "review-comment-add", "review-comment-update", "review-comment-delete", "review-submit"])
 }).strict();
 export type CliHelpPrompt = z.infer<typeof cliHelpSchema>;

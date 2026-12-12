@@ -9,6 +9,7 @@ import type { GraphAction, GraphProcedureMemory } from "../src/memory/ast.js";
 import { graphReviewId } from "../src/context_control/graph-review.js";
 import * as reviews from "../src/context_control/review-repository.js";
 import { tryReviewerResource } from "../src/acp/reviewer-resources.js";
+import { reviewNodeCommand, type ReviewNodeOptions } from "../src/commands/review-nodes.js";
 
 // The Runner self-check over real Context Control Stores: per-record CAS,
 // reopened persistence, and downstream Agent resources reading the decision.
@@ -73,6 +74,42 @@ test("a downstream Agent reads the submitted Runner self-check as the upstream a
     assert.ok(result);
     const items = (result.facts() as { items: Array<{ id: string }> }).items;
     assert.deepEqual(items.map(item => item.id), [graphReviewId(a.step.reviewRounds![0].id, "runner")]);
+  } finally {
+    process.chdir(previous.cwd);
+    for (const key of Object.keys(process.env)) if (!(key in previous.env)) delete process.env[key];
+    Object.assign(process.env, previous.env);
+  }
+});
+
+test("an Agent reviewer is pointed to the vote command only when it reaches final review", { timeout: 60000 }, async t => {
+  const { f, service, runId, a, target, produce } = await fixture(t);
+  await reportAll(target);
+  await reviews.submitGraphSelfCheck(target, "approve");
+  const c = await produce("C", "candidate");
+  const input = { service, runsRoot: join(f.root, "runs"), reviewId: reviews.graphReviewHandle(runId, c.step.id), roundId: c.step.reviewRounds![0].id, actorId: "tester" };
+  const claim = (await reviews.claimArtifactReviewAgentAssignment(input))!;
+  const attempt = join(f.directory, "attempt"); await mkdir(attempt);
+  const previous = { cwd: process.cwd(), env: { ...process.env } };
+  for (const key of Object.keys(process.env)) if (key.startsWith("MEMSPHERE_")) delete process.env[key];
+  Object.assign(process.env, { MEMSPHERE_HOME: f.home, MEMSPHERE_CONFIG_PATH: join(f.root, "config.json"), MEMSPHERE_PROJECT: "test-project", MEMSPHERE_REVIEW_RUN_ID: runId,
+    MEMSPHERE_REVIEW_MEMORY_RUN_ID: runId, MEMSPHERE_REVIEW_ASSIGNMENT_ID: claim.assignment.id!, MEMSPHERE_REVIEW_ATTEMPT_ID: claim.attempt.id,
+    MEMSPHERE_WORKSPACE_ROOT: attempt, MEMSPHERE_REVIEW_SOURCE_WORKSPACE: f.cwd });
+  process.chdir(attempt);
+  type Facts = { progress?: { phase: string }; guidance?: string };
+  const facts = async (operation: string, options: ReviewNodeOptions = {}) =>
+    (await reviewNodeCommand(operation, { ...options, ...(operation === "report" ? { artifact: JSON.stringify({ applicable: true, comments: [] }) } : {}) })).facts() as Facts;
+  try {
+    const votes = /continue submit[^\n]*--help/;
+    let receipt = await facts("show");
+    assert.equal(receipt.guidance, undefined);
+    while (receipt.progress?.phase === "reviewing") {
+      receipt = await facts("report");
+      if (receipt.progress?.phase === "reviewing") assert.equal(receipt.guidance, undefined);
+    }
+    assert.equal(receipt.progress?.phase, "final_review");
+    assert.match(receipt.guidance!, votes);
+    assert.match((await facts("show")).guidance!, votes);
+    assert.equal((await facts("show", { all: true })).guidance, undefined);
   } finally {
     process.chdir(previous.cwd);
     for (const key of Object.keys(process.env)) if (!(key in previous.env)) delete process.env[key];

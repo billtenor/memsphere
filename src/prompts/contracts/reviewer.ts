@@ -1,4 +1,4 @@
-import { action, bool, content, either, integer, list, nil, oneOf, text } from "./types.js";
+import { action, bool, content, either, integer, list, nil, object, oneOf, text } from "./types.js";
 import { publicCommentsItem, publicMemoryChangeShowFilesItem, publicMemoryChangeShowFilesItem2, publicMemoryChangeShowValidation, publicMemoryListEntryItem, publicMemoryListEntryItem2, publicMemoryListMemory, publicMemoryReadContext, publicMemoryReadMemory, publicRunArtifactContractShowAction, publicRunArtifactContractShowArtifact, publicRunArtifactContractShowProcedure, publicRunArtifactShowArtifact, publicRunArtifactShowArtifact2, publicRunArtifactShowBusiness, publicRunArtifactShowConfirmationsItem, publicRunArtifactShowContextartifactsItem, publicRunArtifactShowContextartifactsItem2, publicRunArtifactShowContextexternalsItem, publicRunArtifactShowRevisionsummary, publicRunReportDependenciesItem, publicRunReviewAssignmentShowMemoryreads, publicRunReviewAssignmentShowReferencesItem, publicRunReviewAssignmentShowReviewprogress, publicRunReviewListTree, publicRunReviewShowNode, reviewNodeProjection, publicRunShowStepsItem2, publicVote } from "./fields.js";
 import { receipt } from "./types.js";
 
@@ -186,9 +186,10 @@ export const reviewerContracts = {
       nextAction: action.optional(),
     }),
     receipt("reviewer-run-review-show-4", "本人无当前节点 · 已存判断",
-      { items: { nodes: reviewNodeProjection }, rule: "只给可见节点结果和获准的已存意见。 绑定身份隐式确定目标；动作使用 Session launcher。" }, {
+      { items: { nodes: reviewNodeProjection }, rule: "只给可见节点结果和获准的已存意见。 绑定身份隐式确定目标；动作使用 Session launcher。guidance 仅在最终复核阶段且未带 --node/--all 时出现，内容为按 Run 语言渲染的投票说明。" }, {
       progress: publicRunReviewAssignmentShowReviewprogress,
       nodes: list(publicRunReviewShowNode),
+      guidance: text.optional(),
       status: text.optional(),
       comments: list(publicCommentsItem).optional(),
       vote: either(text, publicVote).optional(),
@@ -370,23 +371,27 @@ export const reviewerContracts = {
   ],
   "run review comment delete": [
     receipt("reviewer-run-review-comment-delete-1", "修改本人意见",
-      { savedComments: true, remove: ["operation"], omitEmpty: ["savedCommentIds"], rule: "操作标识仅限本人、该节点和本次保存。 绑定身份隐式确定目标；动作使用 Session launcher。", omit: ["tree", "nodes", "comments"] }, {
+      { savedComments: true, remove: ["operation"], omitEmpty: ["savedCommentIds"], rule: "操作标识仅限本人、该节点和本次保存。 绑定身份隐式确定目标；动作使用 Session launcher。仅当删除留下无意见的规则结果或缺少不适用原因时给出 keptRuleResult 或 reasonMissing。", omit: ["tree", "nodes", "comments"] }, {
       status: text,
       progress: publicRunReviewAssignmentShowReviewprogress,
       operation: text,
       commentId: text,
+      savedNodeId: text.optional(),
+      keptRuleResult: object({ rulePath: text, result: oneOf("not_satisfied", "undetermined") }).optional(),
+      reasonMissing: bool.optional(),
       savedCommentIds: list(text).optional(),
       nextAction: action.optional(),
     }),
   ],
   "run review report": [
     receipt("reviewer-run-review-report-1", "保存节点判断",
-      { remove: ["operation"], omitEmpty: ["savedCommentIds"], rule: "操作标识仅限本人、该节点和本次保存。 绑定身份隐式确定目标；动作使用 Session launcher。", omit: ["tree", "nodes", "comments"] }, {
+      { remove: ["operation"], omitEmpty: ["savedCommentIds"], rule: "操作标识仅限本人、该节点和本次保存。 绑定身份隐式确定目标；动作使用 Session launcher。guidance 仅在本次报告进入最终复核时出现，内容为按 Run 语言渲染的投票说明。", omit: ["tree", "nodes", "comments"] }, {
       status: text,
       progress: publicRunReviewAssignmentShowReviewprogress,
       operation: text,
       savedNodeId: text,
       savedCommentIds: list(text).optional(),
+      guidance: text.optional(),
       nextAction: action.optional(),
     }),
   ],

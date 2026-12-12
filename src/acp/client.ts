@@ -16,10 +16,19 @@ export type AgentReviewAcpSession = {
   stderr: string;
 };
 
+/** `system`: instructions delivered through the ACP session system prompt rather than a turn. */
+export type AgentReviewPromptKind = "system" | "initial" | "reminder";
+
 export async function runAgentReviewAcpSession(input: {
   launch: AgentReviewProviderLaunch;
   signal?: AbortSignal;
   prompt: string;
+  /**
+   * Session-level instructions delivered exactly once: as the ACP `session/new` system prompt
+   * (append mode, keeping the Agent's own base prompt) when the Agent declares
+   * `sessionCapabilities.systemPrompt`, otherwise placed ahead of `prompt`. Never repeated in reminders.
+   */
+  systemPrompt?: string;
   /** Reminder for a turn that ended unsubmitted; told whether a permission request was denied in it. */
   reminder: string | ((context: { permissionDenied: boolean }) => string);
   workspaceRoot: string;
@@ -29,7 +38,7 @@ export async function runAgentReviewAcpSession(input: {
   onBeforeStop?(providerPid: number | undefined): Promise<void>;
   onSession(metadata: Omit<AgentReviewAcpSession, "stopReason" | "stderr">): Promise<void>;
   onUpdate?(update: acp.SessionUpdate): void | Promise<void>;
-  onPrompt?(kind: "initial" | "reminder", prompt: string): void | Promise<void>;
+  onPrompt?(kind: AgentReviewPromptKind, prompt: string): void | Promise<void>;
   /** Provider diagnostics worth keeping with the Attempt (adapter identity, denials, mode changes). */
   onDiagnostic?(kind: string, message: string): void;
 }, dependencies: { spawn?: typeof spawnAgent } = {}): Promise<AgentReviewAcpSession> {
@@ -188,7 +197,21 @@ export async function runAgentReviewAcpSession(input: {
         input.onDiagnostic?.("agent", `ACP adapter ${initialized.agentInfo?.name ?? "(unnamed)"} ${initialized.agentInfo?.version ?? "(no version)"}`);
         const cwd = resolve(input.launch.cwd);
         sessionHooks?.assertAgent?.(initialized.agentInfo);
-        const sessionRequest = sessionHooks?.newSessionRequest?.(cwd, input.launch.model);
+        const providerRequest = sessionHooks?.newSessionRequest?.(cwd, input.launch.model);
+        const sessionSystemPrompt = input.systemPrompt !== undefined && acceptsSessionSystemPrompt(initialized.agentCapabilities)
+          ? input.systemPrompt
+          : undefined;
+        const sessionRequest: acp.NewSessionRequest | undefined = sessionSystemPrompt === undefined
+          ? providerRequest
+          : withSessionSystemPrompt(providerRequest ?? { cwd, mcpServers: [] }, sessionSystemPrompt);
+        const firstMessage = input.systemPrompt !== undefined && sessionSystemPrompt === undefined
+          ? `${input.systemPrompt}\n\n${input.prompt}`
+          : input.prompt;
+        if (input.systemPrompt !== undefined) {
+          input.onDiagnostic?.("system_prompt", sessionSystemPrompt === undefined
+            ? "Agent does not declare session system prompts; delivered ahead of the first message"
+            : "Delivered as the ACP session system prompt");
+        }
         const builder = sessionRequest ? context.buildSession(sessionRequest) : context.buildSession(cwd);
         return builder.withSession(async (session) => {
           const requiredMode = sessionHooks?.requiredMode;
@@ -225,10 +248,11 @@ export async function runAgentReviewAcpSession(input: {
             agentVersion: initialized.agentInfo?.version
           };
           await input.onSession(metadata);
+          if (sessionSystemPrompt !== undefined) await input.onPrompt?.("system", sessionSystemPrompt);
           idleTimeout?.touch();
           let outcome = await promptUntilSubmission(
             session,
-            input.prompt,
+            firstMessage,
             "initial",
             runtimeSignal,
             input.waitForSubmission,
@@ -390,13 +414,30 @@ async function promptTurn(
   return session.prompt(prompt, { cancellationSignal: signal });
 }
 
+/**
+ * ACP `session/new.systemPrompt` and its `sessionCapabilities.systemPrompt` advertisement are
+ * not yet in the SDK types; an Agent that declares the capability accepts at least `append`.
+ */
+type NewSessionRequestWithSystemPrompt = acp.NewSessionRequest & {
+  systemPrompt: { mode: "append"; content: Array<{ type: "text"; text: string }> };
+};
+
+function withSessionSystemPrompt(request: acp.NewSessionRequest, text: string): NewSessionRequestWithSystemPrompt {
+  return { ...request, systemPrompt: { mode: "append", content: [{ type: "text", text }] } };
+}
+
+function acceptsSessionSystemPrompt(capabilities: acp.AgentCapabilities | undefined): boolean {
+  const sessionCapabilities = capabilities?.sessionCapabilities as { systemPrompt?: unknown } | null | undefined;
+  return sessionCapabilities?.systemPrompt != null;
+}
+
 async function promptUntilSubmission(
   session: acp.ActiveSession,
   prompt: string,
   kind: "initial" | "reminder",
   timeoutSignal: AbortSignal,
   waitForSubmission: (() => Promise<void>) | undefined,
-  onPrompt: ((kind: "initial" | "reminder", prompt: string) => void | Promise<void>) | undefined
+  onPrompt: ((kind: AgentReviewPromptKind, prompt: string) => void | Promise<void>) | undefined
 ): Promise<{ submitted: true } | { submitted: false; response: acp.PromptResponse }> {
   timeoutSignal.throwIfAborted();
   await onPrompt?.(kind, prompt);

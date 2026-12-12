@@ -1,0 +1,13 @@
+## Candidate
+{{#with candidate}}
+{{> acp-review-v3/artifact}}
+{{/with}}
+{{#if revision}}
+
+This is a revised version. Revision summary:
+{{revision.body}}
+{{/if}}
+{{#if premiseCount}}
+
+{{premiseCount}} premise materials; list them with read commands using "$MEMSPHERE_CLI" run review assignment show.
+{{/if}}

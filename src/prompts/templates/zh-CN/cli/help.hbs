@@ -7,3 +7,38 @@
 {{#ifEq topic "reviewer-protocol"}}
 当前 Session 缺少协议提示。请用 run review assignment show 查阅绑定的协议。Graph 支持固定 Artifact、External 和确认目标。Flow 支持按绑定的 Assignment 或 Step 读取。
 {{/ifEq}}
+{{#ifEq topic "review-report"}}
+确认当前审查节点的判断并推进到下一节点。JSON：{"applicable":true|false,"comments":[意见]}
+- applicable=false 表示节点不适用，comments 里需有一条说明原因的意见（不填 rulePath/result）。
+- 省略 comments 保留已保存的意见；给出数组时完整替换本节点的意见；[] 表示规则全部满足，或开放审查没有新增问题。
+意见：{"body":"…","severity":"blocking|risk|suggestion"}；开放审查的意见只有这两项。
+规则意见只给有问题的规则记，另带 "rulePath"（照抄规则前的标记，如 asserts[0]）和 "result"：
+- not_satisfied：规则不满足。
+- undetermined：缺少关键证据，用可用的读取命令也拿不到；body 写明缺什么。
+示例：--artifact '{"applicable":true,"comments":[{"rulePath":"asserts[0]","result":"not_satisfied","body":"问题描述","severity":"risk"}]}'
+内容较长时用 --artifact-file F 代替 --artifact。
+{{/ifEq}}
+{{#ifEq topic "review-submit"}}
+最终复核后提交投票和总体说明，完成本次审查；已保存的意见随提交一并带上，不需要重写。JSON：{"vote":"…","summary":"…"}
+投票由你自主选择，不由意见严重性自动决定。
+- request_changes 要求修改：候选应修改后重新提交，须附意见或说明。
+- approve 通过：候选可以不修改通过，意见留给后续工作。
+- abstain 弃权：不表态，须说明原因。
+示例：--artifact '{"vote":"approve","summary":"审查结论"}'
+{{/ifEq}}
+{{#ifEq topic "review-update"}}
+完整替换指定节点的判断，只保存不推进。JSON 与 report 相同：{"applicable":true|false,"comments":[意见]}，省略 comments 保留已保存的意见。
+示例：--node 3 --artifact '{"applicable":false,"comments":[{"body":"不适用的原因","severity":"suggestion"}]}'
+{{/ifEq}}
+{{#ifEq topic "review-comment-add"}}
+给当前节点添加一条意见，只保存不推进；最终复核阶段没有当前节点，需加 --node N。
+JSON：{"body":"…","severity":"blocking|risk|suggestion"}；规则意见另带 "rulePath" 和 "result":"not_satisfied|undetermined"。
+示例：--artifact '{"rulePath":"asserts[0]","result":"not_satisfied","body":"问题描述","severity":"risk"}'
+{{/ifEq}}
+{{#ifEq topic "review-comment-update"}}
+修改一条意见的 body 或 severity，只保存不推进。
+示例：--comment C --artifact '{"body":"更新后的描述"}'
+{{/ifEq}}
+{{#ifEq topic "review-comment-delete"}}
+删除一条意见，不改变节点的适用判断和进度。
+{{/ifEq}}

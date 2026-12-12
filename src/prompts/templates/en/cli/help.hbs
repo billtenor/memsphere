@@ -7,3 +7,38 @@ Validate the current Project Store or use --memory-root for stateless validation
 {{#ifEq topic "reviewer-protocol"}}
 The Session protocol hint is unavailable. Use run review assignment show to inspect the bound protocol. Graph supports fixed Artifact, External, and confirmation targets. Flow supports pinned assignment and Step reads.
 {{/ifEq}}
+{{#ifEq topic "review-report"}}
+Confirms the judgment for the current review node and advances. JSON: {"applicable":true|false,"comments":[comment]}
+- applicable=false means the node does not apply; comments must include one comment giving the reason (no rulePath/result).
+- Omit comments to keep saved comments; an array replaces this node's comments; [] means all rules are satisfied, or open review found no further issues.
+Comment: {"body":"…","severity":"blocking|risk|suggestion"}; open-review comments have only these two fields.
+Comment only on rules with problems; rule comments also carry "rulePath" (copied from the rule's label, such as asserts[0]) and "result":
+- not_satisfied: the rule does not hold.
+- undetermined: key evidence is missing and the available read commands cannot get it; say what is missing in body.
+Example: --artifact '{"applicable":true,"comments":[{"rulePath":"asserts[0]","result":"not_satisfied","body":"Issue","severity":"risk"}]}'
+Use --artifact-file F instead of --artifact for long content.
+{{/ifEq}}
+{{#ifEq topic "review-submit"}}
+Submits the vote and overall summary after final review and completes this review; saved comments go with it and need not be repeated. JSON: {"vote":"…","summary":"…"}
+The vote is your own choice; comment severity does not decide it.
+- request_changes: the candidate should be revised and resubmitted; a comment or explanation is required.
+- approve: the candidate can pass without changes; comments are for later work.
+- abstain: you take no position; a reason is required.
+Example: --artifact '{"vote":"approve","summary":"Review conclusion"}'
+{{/ifEq}}
+{{#ifEq topic "review-update"}}
+Replaces the judgment of the given node; saves without advancing. Same JSON as report: {"applicable":true|false,"comments":[comment]}; omit comments to keep saved comments.
+Example: --node 3 --artifact '{"applicable":false,"comments":[{"body":"Why it does not apply","severity":"suggestion"}]}'
+{{/ifEq}}
+{{#ifEq topic "review-comment-add"}}
+Adds a comment to the current node; saves without advancing. Final review has no current node, so add --node N.
+JSON: {"body":"…","severity":"blocking|risk|suggestion"}; rule comments also carry "rulePath" and "result":"not_satisfied|undetermined".
+Example: --artifact '{"rulePath":"asserts[0]","result":"not_satisfied","body":"Issue","severity":"risk"}'
+{{/ifEq}}
+{{#ifEq topic "review-comment-update"}}
+Edits a comment's body or severity; saves without advancing.
+Example: --comment C --artifact '{"body":"Updated issue"}'
+{{/ifEq}}
+{{#ifEq topic "review-comment-delete"}}
+Deletes a comment without changing the node's applicability or progress.
+{{/ifEq}}

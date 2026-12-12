@@ -30,6 +30,7 @@ test("future-node comment receipts support immediate update and delete without a
   const update = f.cli(["run", "review", "comment", "update", "--comment", id, "--artifact", '{"body":"Updated"}', "--output", "json"]);
   assert.equal(update.savedNodeId, undefined); assert.equal(update.commentId, id); assert.equal(update.savedCommentIds, undefined); assert.equal(update.progress.processed, 0);
   const deleted = f.cli(["continue", "comment", "delete", "--comment", id, "--output", "json"]);
+  // A plain comment leaves nothing behind, so the receipt names no node.
   assert.equal(deleted.savedNodeId, undefined); assert.equal(deleted.commentId, id); assert.equal(deleted.savedCommentIds, undefined); assert.equal(deleted.progress.processed, 0);
   assert.deepEqual((await reviews.readArtifactReviewForActor(f.input)).assignment.draft.comments, []);
 });

@@ -1,3 +1,14 @@
-冻结审查树与当前进度（只读）：
-{{data}}
-使用 show --node N 查看单节点，show --all 查看全部当前结果。
+{{> acp-review-v3/progress}}
+
+审查树（只读）：
+{{#each tree}}
+{{#ifEq depth 0}}{{else ifEq depth 1}}  {{else ifEq depth 2}}    {{else}}      {{/ifEq}}- 节点 {{id}} {{name}}：{{#if needsReport}}{{> acp-review-v3/state value=state}}{{#if incomplete}}，需补充内容{{/if}}{{else}}分组{{/if}}{{#if ruleCount}}，{{ruleCount}} 条规则{{/if}}{{#if comments.length}}，{{comments.length}} 条意见{{/if}}{{#if current}}（当前）{{/if}}
+{{/each}}
+用 "$MEMSPHERE_CLI" continue show --node N 查看单个节点，"$MEMSPHERE_CLI" continue show --all 查看全部当前结果。
+{{#if vote}}
+投票：{{> acp-review-v3/word value=vote.value}}{{#if vote.summary}}，{{vote.summary}}{{/if}}
+{{/if}}
+{{#if summary}}
+结论：{{summary}}
+{{/if}}
+{{> acp-review-v3/action}}

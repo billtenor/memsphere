@@ -107,9 +107,12 @@ export async function writeAgentReviewDebugArtifacts(input: {
       promptVersion: assignment.nodeTree ? "artifact-review-v3" : attempt.promptVersion ?? launch.promptVersion,
       model: launch.model,
       cliSource,
-      promptFile: "prompt.md"
+      promptFile: "prompt.md",
+      // Delivered as the ACP session system prompt when the Agent declares support; otherwise
+      // the session places it ahead of prompt.md. try-run never contacts the Agent, so both apply.
+      ...(prompt.systemPrompt === undefined ? {} : { systemPrompt: prompt.systemPrompt })
     }, null, 2)}\n`, "utf8");
-    await writeFile(promptPath, `${prompt}\n`, "utf8");
+    await writeFile(promptPath, `${prompt.firstMessage}\n`, "utf8");
     generated.push({ assignmentId, directory, promptPath, launchPath });
   }
   return generated;

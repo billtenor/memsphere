@@ -77,7 +77,7 @@ test("different Statement sources preserve root rule paths and parent-before-chi
 });
 for (const locale of ["zh-CN", "en"] as const) test(`open-review ${locale} prompt asks for independent additional issues without inventing findings`, async () => {
   const f = await fixture(false), text = renderReviewNodeOutput("show", reviewNodeView(f.value, f.comments), locale);
-  assert.match(text, locale === "en" ? /professional experience/ : /专业经验/); assert.match(text, locale === "en" ? /Do not manufacture/ : /不要求为了完成/); assert.match(text, /report/);
+  assert.match(text, locale === "en" ? /professional experience/ : /专业经验/); assert.match(text, locale === "en" ? /Do not manufacture/ : /不要求为了完成/); assert.doesNotMatch(text, /"nodeId"|\{"/);
 });
 
 
@@ -135,4 +135,84 @@ for (const stage of ["node", "overview", "all"] as const) test(`${stage} renders
   const serialized = JSON.stringify(view);
   for (const c of f.comments) assert.ok(serialized.includes(c.commentId!));
   assert.equal(f.comments.length, 2);
+});
+
+for (const locale of ["zh-CN", "en"] as const) test(`${locale} node, tree and final review read as text with rules, recorded results and comments`, async () => {
+  const f = await fixture();
+  const node = renderReviewNodeOutput("show", reviewNodeView(f.value, f.comments), locale);
+  assert.match(node, /`actions\[0\]\.asserts\[0\]`[：:] ?Check a/); assert.match(node, /`actions\[0\]\.asserts\[1\]`[：:] ?Check b/);
+  assert.match(node, /procedures\/p/);
+  edit(f, { operation: "report", expectedNodeId: "2", artifact: { applicable: true, comments: [{ rulePath: "actions[0].asserts[1]", result: "not_satisfied", body: "Scope is missing", severity: "blocking" }] } });
+  const list = renderReviewNodeOutput("list", reviewNodeView(f.value, f.comments, { list: true }), locale);
+  // The root only groups the review, so the first level starts unindented.
+  assert.doesNotMatch(list, /Review[：:]/); assert.match(list, /\n- [^\n]*A[^\n]*2/); assert.match(list, /Open review/);
+  report(f);
+  const summary = renderReviewNodeOutput("show", reviewNodeView(f.value, f.comments), locale);
+  const comment = f.comments[0]!.commentId!;
+  assert.match(summary, new RegExp(`${comment} \\[(?:阻断|blocking)\\] \`actions\\[0\\]\\.asserts\\[1\\]\` (?:不满足|not satisfied)[：:] ?Scope is missing`));
+  assert.match(summary, /continue submit[^\n]*--help/);
+  for (const text of [node, list, summary]) assert.doesNotMatch(text, /"nodeId"|requiresReport|hasContent|isCurrent|commentIds/);
+});
+
+test("frozen contract reads as text: nested references, sections, Artifact rules and model from details", async () => {
+  const { reviewerReceiptPrompt } = await import("../src/prompts/reviewer-receipts.js");
+  const { renderPrompt } = await import("../src/prompts/renderer.js");
+  const artifactAsserts = await resolveRuleParts("asserts", ["Keep evidence"], async () => { throw new Error("unexpected lookup"); });
+  const artifactSuggests = await resolveRuleParts("suggests", ["Prefer tables"], async () => { throw new Error("unexpected lookup"); });
+  const data = {
+    procedure: { name: "p", asserts: [{ reference: "statements/base", asserts: ["Base rule"], sections: [{ name: "Scope", defines: ["Only code"], suggests: ["Small diff"] }] }] },
+    action: { instruction: "Write plan", asserts: ["Use real code"], suggests: ["Be brief"],
+      details: [JSON.stringify({ definedBy: "json-schema/draft-07.json", definition: "{\"type\":\"object\"}" }), JSON.stringify({ artifactAsserts, artifactSuggests }), "min: 1"] },
+    artifact: { name: "Plan", format: { name: "markdown", options: {} }, final: true }
+  };
+  const scene = reviewerReceiptPrompt("reviewer-run-artifact-contract-show-1", data)!;
+  const text = renderPrompt(scene.template, "zh-CN", scene.input as never);
+  for (const line of ["流程：p", "流程规则：", "- 引用 statements/base：", "  - Base rule", "  - Scope：", "    - 说明：Only code", "    - （建议）Small diff",
+    "必须满足的规则：\n- Use real code", "建议遵循的规则：\n- Be brief", "补充说明：\n- min: 1", "最终产物", "产物模型：json-schema/draft-07.json\n```\n{\"type\":\"object\"}\n```",
+    "产物规则：\n- Keep evidence\n- （建议）Prefer tables"]) assert.ok(text.includes(line), line + "\n" + text);
+  assert.doesNotMatch(text.replace(/^```[^\n]*\n[\s\S]*?^```$/gm, ""), /\{"|artifactAsserts|channel/);
+});
+
+test("viewing another node is labelled read-only instead of as the current node", async () => {
+  const { reviewNodePromptModel } = await import("../src/prompts/review-nodes.js");
+  const { renderPrompt } = await import("../src/prompts/renderer.js");
+  const f = await fixture(), view = reviewNodeView(f.value, f.comments) as { node: { isCurrent: boolean } };
+  for (const [current, heading] of [[true, "## 当前规则节点"], [false, "## 查看节点"]] as const) {
+    const text = renderPrompt("acp.review-v3.node", "zh-CN", reviewNodePromptModel({ ...view, node: { ...view.node, isCurrent: current } }));
+    assert.ok(text.includes(heading), text);
+    assert.equal(text.includes(current ? "## 查看节点" : "## 当前规则节点"), false, text);
+  }
+});
+
+test("only the current node is reported next; viewing another node or all results returns to it first", async () => {
+  const { emitReviewNodeResult } = await import("../src/commands/review-node-output.js");
+  const f = await fixture();
+  report(f);
+  const next = (view: unknown) => ((emitReviewNodeResult("show", view, { reviewer: true }).facts as () => { nextAction?: { args: string[] } })()).nextAction?.args;
+  assert.deepEqual(next(reviewNodeView(f.value, f.comments)), ["continue", "report", "--artifact-file", "<node-result>"]);
+  assert.deepEqual(next(reviewNodeView(f.value, f.comments, { nodeId: "2" })), ["continue", "show"]);
+  assert.deepEqual(next(reviewNodeView(f.value, f.comments, { all: true })), ["continue", "show"]);
+});
+
+for (const locale of ["zh-CN", "en"] as const) test(`${locale} a deletion receipt mentions what it left behind only when it matters`, () => {
+  const receipt = (extra: object) => renderReviewNodeOutput("comment-delete", { operation: "comment-delete", savedNodeId: "2", commentId: "comment-1", savedCommentIds: [], progress: { phase: "reviewing", processed: 0, total: 2 }, ...extra }, locale);
+  const plain = receipt({});
+  assert.doesNotMatch(plain, /update --node|comment add --node/);
+  const kept = receipt({ keptRuleResult: { rulePath: "actions[0].asserts[1]", result: "not_satisfied" } });
+  assert.match(kept, /`actions\[0\]\.asserts\[1\]`[^\n]*(?:不满足|not satisfied)[^\n]*continue update --node 2/);
+  assert.doesNotMatch(kept, /comment add --node/);
+  const reason = receipt({ reasonMissing: true });
+  assert.match(reason, /continue comment add --node 2/);
+});
+
+for (const locale of ["zh-CN", "en"] as const) test(`${locale} show --all leaves out the grouping root and final review mentions missing content only when a node lacks it`, async () => {
+  const f = await fixture();
+  report(f); report(f);
+  const all = renderReviewNodeOutput("show-all", reviewNodeView(f.value, f.comments, { all: true }), locale);
+  assert.doesNotMatch(all, /Review[：:]/);
+  const summary = renderReviewNodeOutput("show", reviewNodeView(f.value, f.comments), locale);
+  assert.doesNotMatch(summary, /需补充内容|content missing/);
+  const view = reviewNodeView(f.value, f.comments) as { nodes: Array<{ complete: boolean }> };
+  view.nodes[0]!.complete = false;
+  assert.match(renderReviewNodeOutput("show", view, locale), /需补充内容”的节点必须先补齐|"content missing" must be completed/);
 });

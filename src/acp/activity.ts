@@ -1,5 +1,6 @@
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { SessionUpdate } from "@agentclientprotocol/sdk";
+import type { AgentReviewPromptKind } from "./client.js";
 import { z } from "zod";
 import type { AppendableDataStore } from "../data/api/data-store.js";
 import { bytesContent } from "../data/extensions/shared/payload.js";
@@ -48,7 +49,7 @@ const rawActivityRecordSchema = z.object({
   update: z.unknown().optional(),
   lifecycle: z.object({ status: z.string(), title: z.string() }).strict().optional(),
   prompt: z.object({
-    kind: z.enum(["initial", "reminder"]),
+    kind: z.enum(["system", "initial", "reminder"]),
     text: z.string()
   }).strict().optional()
 }).strict().refine((record) => (
@@ -123,7 +124,7 @@ export class AgentActivityRecorder {
     applySessionUpdate(this.projection, update, now, this.workspaceRoot);
   }
 
-  recordPrompt(kind: "initial" | "reminder", text: string, now = new Date().toISOString()): void {
+  recordPrompt(kind: AgentReviewPromptKind, text: string, now = new Date().toISOString()): void {
     this.rawLines.push(rawActivityLine({
       version: 1,
       recordedAt: now,

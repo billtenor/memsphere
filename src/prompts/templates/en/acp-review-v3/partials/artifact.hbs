@@ -1,0 +1,12 @@
+{{name}}{{#if id}} ({{id}}){{/if}}{{#if format}}, format {{format}}{{/if}}{{#if contentType}}, {{contentType}}{{/if}}{{#if fileName}}, file {{fileName}}{{/if}}
+{{#if business}}
+Business write: {{business}}
+{{/if}}
+{{#if businessValue}}
+Written value:
+{{businessValue}}
+{{/if}}
+{{#unlessNil content}}
+Content:
+{{content}}
+{{/unlessNil}}

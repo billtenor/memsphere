@@ -48,6 +48,8 @@ test("Runner and Reviewer Continue use the native choices and keep distinct rout
   assert.ok(choices(runner).includes("review wait"));
   assert.ok(choices(runner).includes("review vote"));
   assert.deepEqual(choices(reviewer).sort(), ["comment add", "comment delete", "comment update", "list", "report", "show", "submit", "update"]);
+  // Native show/list/comment are shared with free exploration; the Reviewer router describes them as review-node commands.
+  for (const command of reviewer.commands) assert.doesNotMatch(command.description(), /free exploration|light feedback|Agent Assignment/i, command.name());
   for (const key of choices(runner)) {
     assert.equal(requestedCliOutput(program, ["continue", ...key.split(" "), "--output=json"]), "json", key);
   }
@@ -231,4 +233,23 @@ test("a public field cannot be introduced against the approved disclosure rule",
   const { receipt, text } = await import("../src/prompts/contracts/types.js");
   assert.throws(() => receipt("tool", "read", { rule: "Only public identity", omit: ["invocation"] },
     { id: text, invocation: text }), /Invalid public field policy/);
+});
+
+test("review node commands carry their JSON usage in --help on both native and Reviewer Continue routes", () => {
+  const nativeRun = createCliProgram().commands.find(command => command.name() === "run")!;
+  const helpOf = (router: Command, path: string[]) => {
+    let command = router;
+    for (const name of path) command = command.commands.find(c => c.name() === name)!;
+    let out = "";
+    command.configureOutput({ writeOut: text => { out += text; } }).outputHelp();
+    return out;
+  };
+  const review = nativeRun.commands.find(c => c.name() === "review")!, reviewer = createReviewerContinueRouter(nativeRun);
+  for (const [path, text] of [[["report"], '"applicable":true|false'], [["update"], '"applicable":true|false'], [["comment", "add"], '"rulePath"'],
+    [["report"], "undetermined"], [["submit"], "request_changes"], [["submit"], /不由意见严重性自动决定|comment severity does not decide it/], [["comment", "update"], "--artifact '{\"body\""], [["comment", "delete"], /删除一条意见|Deletes a comment/]] as const) {
+    for (const router of [review, reviewer]) {
+      const help = helpOf(router, [...path]);
+      assert.ok(typeof text === "string" ? help.includes(text) : text.test(help), `${path.join(" ")}: ${text}`);
+    }
+  }
 });
