@@ -13,9 +13,17 @@ export class RunReviewControlPlaneRequired extends Error {
   readonly code = "CONTROL_PLANE_REQUIRED";
 }
 
+/** Graph Runs may bind the reserved `runner` id to a Review Slot; flow Runs keep Actor-only bindings. */
+export type RunReviewBindingOptions = { runnerBinding?: boolean };
+const RUNNER_BINDING_ID = "runner";
+const RUNNER_SELF_CHECK_PERMISSIONS = ["artifact.read", "decision.decide"];
+const runnerCanSelfCheck = (snapshot: ControlPlaneSnapshot | undefined) =>
+  !!snapshot && RUNNER_SELF_CHECK_PERMISSIONS.every((permission) => snapshot.runner.permissions.includes(permission as never));
+
 export function buildRunReviewPreflight(
   procedureSnapshots: Record<string, RunProcedureTemplate>,
-  snapshot: ControlPlaneSnapshot | undefined
+  snapshot: ControlPlaneSnapshot | undefined,
+  options: RunReviewBindingOptions = {}
 ): RunReviewPreflight {
   const templates = [...new Map(
     Object.values(procedureSnapshots).map((template) => [template.memoryName, template])
@@ -35,12 +43,15 @@ export function buildRunReviewPreflight(
       }
     }
   }
-  const actors = Object.entries(snapshot?.actors ?? {}).map(([id, actor]) => ({
+  const actors: RunReviewPreflight["actors"] = Object.entries(snapshot?.actors ?? {}).map(([id, actor]) => ({
     id,
     name: actor.name,
     kind: actor.kind,
     permissions: [...actor.permissions]
   }));
+  if (options.runnerBinding && runnerCanSelfCheck(snapshot)) {
+    actors.push({ id: RUNNER_BINDING_ID, name: "Runner", kind: "runner", permissions: [...snapshot!.runner.permissions] });
+  }
   const defaultPolicy = policies[0] ?? "artifact_acceptance.unanimous";
   const defaultActor = actors[0]?.id;
   return {
@@ -64,7 +75,8 @@ export function validateRunReviewConfiguration(
   preflight: RunReviewPreflight,
   configuration: RunReviewConfiguration | undefined,
   snapshot: ControlPlaneSnapshot | undefined,
-  actorErrors?: ReadonlyMap<string, string>
+  actorErrors?: ReadonlyMap<string, string>,
+  options: RunReviewBindingOptions = {}
 ): RunReviewConfiguration | undefined {
   if (!preflight.reviews.length) return undefined;
   if (!configuration) throw new RunReviewConfigurationRequired(preflight);
@@ -101,6 +113,14 @@ export function validateRunReviewConfiguration(
           continue;
         }
         seenActorIds.add(actorId);
+        if (options.runnerBinding && actorId === RUNNER_BINDING_ID) {
+          // A Project Actor that also claims the reserved id keeps its conflict error instead of silently meaning the Runner.
+          if (actorErrors?.has(actorId)) issues.push(`slots.${key}.actors: ${actorErrors.get(actorId)}`);
+          else if (snapshot && !runnerCanSelfCheck(snapshot)) {
+            issues.push(`slots.${key}.actors: Runner self-check requires ${RUNNER_SELF_CHECK_PERMISSIONS.join(" and ")}`);
+          }
+          continue;
+        }
         if (snapshot && !Object.hasOwn(snapshot.actors, actorId)) {
           issues.push(`slots.${key}.actors: ${actorErrors?.get(actorId) ?? `unknown Actor id ${actorId}`}`);
         }

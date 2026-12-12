@@ -1,5 +1,5 @@
 import { action, bool, either, integer, list, oneOf, text } from "./types.js";
-import { publicAction, publicCommentsItem, publicRunReviewAssignmentShowReviewprogress, publicRunReviewCreateCommentsItem, publicRunReviewListEntryItem, publicRunReviewListEntryItem2, publicRunReviewShowAssignmentsItem, publicRunReviewShowCommentsItem, publicRunReviewShowNode, reviewNodeProjection, publicRunReviewWaitStatusEntryItem, publicVote } from "./fields.js";
+import { publicAction, publicCommentsItem, publicRunReviewAssignmentShowReviewprogress, publicRunReviewCreateCommentsItem, publicRunReviewListEntryItem, publicRunReviewListEntryItem2, publicRunReviewListTree, publicRunReviewShowAssignmentsItem, publicRunReviewShowCommentsItem, publicRunReviewShowNode, reviewNodeProjection, publicRunReviewWaitStatusEntryItem, publicVote } from "./fields.js";
 import { receipt } from "./types.js";
 
 export const runReviewContracts = {
@@ -204,6 +204,26 @@ export const runReviewContracts = {
       operation: text.optional(),
       summary: text.optional(),
     }),
+    receipt("cli-run-review-submit-2", "Runner 自检提交 · 决定票",
+      { frozenReviewDetail: true, rule: "自检投票即本轮 Runner 决定票，不再给 vote 动作；只给轮次结果、计数与合法后继。", omit: ["assignments", "comments", "tree", "nodes"] }, {
+      runId: text,
+      stepId: text,
+      reviewId: text,
+      roundId: text,
+      candidateId: text,
+      scope: oneOf("decision", "opinion"),
+      status: text,
+      roundStatus: text,
+      assignmentCount: integer,
+      commentCount: integer,
+      vote: text,
+      progress: publicRunReviewAssignmentShowReviewprogress,
+      decisionVote: oneOf("included"),
+      summary: text.optional(),
+      outcome: text.optional(),
+      details: publicAction.optional(),
+      nextAction: action.optional(),
+    }),
   ],
   "run review agent-worker": [
     receipt("cli-run-review-agent-worker-1", "后台专用",
@@ -250,6 +270,20 @@ export const runReviewContracts = {
       items: list(publicRunReviewListEntryItem2),
       nextCursor: text.optional(),
     }),
+    receipt("cli-run-review-list-3", "Runner 自检 · 节点树目录",
+      { rule: "tree 递归只给节点摘要、计数和 children；禁止 node.comments、ruleResults 或正文。" }, {
+      runId: text,
+      stepId: text,
+      reviewId: text,
+      roundId: text,
+      artifactId: text,
+      status: text,
+      progress: publicRunReviewAssignmentShowReviewprogress,
+      tree: publicRunReviewListTree,
+      vote: either(text, publicVote).optional(),
+      summary: text.optional(),
+      nextAction: action.optional(),
+    }),
   ],
   "run review show": [
     receipt("cli-run-review-show-1", "自由探索 · 轻量意见",
@@ -262,9 +296,10 @@ export const runReviewContracts = {
       source: oneOf("human", "agent").optional(),
     }),
     receipt("cli-run-review-show-2", "当前节点或 --node",
-      { nested: { node: reviewNodeProjection }, rule: "显式 --node 只给指定节点，无选项时给当前节点。已提交后禁止写动作。", omit: ["tree"] }, {
+      { nested: { node: reviewNodeProjection }, rule: "显式 --node 只给指定节点，无选项时给当前节点。已提交后禁止写动作。guidance 仅在 graph Runner 自检尚未报告任何节点、且未带 --node/--all 时出现，内容为按 Run 语言渲染的自检说明。", omit: ["tree"] }, {
       status: text,
       progress: publicRunReviewAssignmentShowReviewprogress,
+      guidance: text.optional(),
       runId: text.optional(),
       stepId: text.optional(),
       reviewId: text.optional(),

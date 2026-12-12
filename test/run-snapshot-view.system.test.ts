@@ -72,7 +72,7 @@ test("the View snapshot API rejects mistyped fields without creating anything", 
   // A malformed cut list gets the same error code as on the CLI.
   for (const at of [[], [{ artifactId: "artifact-x" }], { artifactId: "artifact-x", stage: "reviewed" }]) {
     const response = await f.post({ ...f.request, at });
-    assert.deepEqual([response.status, response.json.code], [400, "SNAPSHOT_LOCATOR_INVALID"], JSON.stringify(at));
+    assert.deepEqual([response.status, response.json.code], [400, "SNAPSHOT_CUT_INVALID"], JSON.stringify(at));
   }
   // Nothing was published for the rejected requests: the first valid create is new.
   assert.equal((await f.post(f.request)).json.reused, false);

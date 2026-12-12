@@ -1740,17 +1740,14 @@ ${modelRegistrationSetupEnabled ? `<button class="btn" data-action="initialize-m
   }
 
   providerPreview(provider: JsonObject): string {
-    const args = [provider.command];
+    // Fixed launch arguments come from the server-side Provider adapter; the
+    // edited arguments go between them, and the model token is localized here.
+    const definition = (this.#scopes.global.data?.acpProviderCatalog ?? []).find((candidate: JsonObject) => candidate.type === provider.type);
+    const preview = definition?.launchPreview ?? { before: [], after: [], env: {}, modelToken: "" };
     const model = `<${this.t("settings.participantModelPlaceholder", "参与者模型")}>`;
-    if (provider.type === "traex") args.push("--sandbox", "workspace-write", "--ask-for-approval", "never", "-c", `model=\"${model}\"`);
-    else if (provider.type === "qwen") args.push("--model", model, "--approval-mode=auto");
-    else if (provider.type === "kimi") args.push("--model", model, "--auto");
-    else if (provider.type === "codex") args.unshift(`CODEX_CONFIG={\"model\":\"${model}\"}`, "NO_BROWSER=1", "INITIAL_AGENT_MODE=read-only");
-    else if (provider.type === "claude") args.unshift("CLAUDE_AGENT_ACP_PROTOCOL=v1", "DISABLE_AUTOUPDATER=1");
-    args.push(...(provider.args ?? []));
-    if (provider.type === "traex") args.push("acp", "serve");
-    else if (provider.type === "qwen") args.push("--acp");
-    else if (provider.type === "kimi") args.push("acp");
+    const localize = (value: string) => preview.modelToken ? value.replaceAll(preview.modelToken, model) : value;
+    const env = Object.entries(preview.env as Record<string, string>).map(([name, value]) => `${name}=${localize(value)}`);
+    const args = [...env, provider.command, ...preview.before.map(localize), ...(provider.args ?? []), ...preview.after.map(localize)];
     return args.map(shellArgument).join(" ");
   }
 

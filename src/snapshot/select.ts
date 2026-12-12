@@ -50,7 +50,7 @@ export type SelectionPlan = {
 
 export function isGraphSource(run: Run): boolean { return Boolean(run.frames?.some(frame => frame.type === "graph")); }
 
-const invalid = (message: string) => failure("SNAPSHOT_LOCATOR_INVALID", message);
+const invalid = (message: string) => failure("SNAPSHOT_CUT_INVALID", message);
 const corrupt = (message: string) => failure("SNAPSHOT_SOURCE_CORRUPT", message);
 
 /** Parse the cut list shared by the CLI and the View: a non-empty list of {artifactId, stage}, no other fields, no repeats. */
@@ -266,43 +266,44 @@ function selectGraph(source: SourceRecords, cuts: SnapshotCut[], mode: SnapshotM
   const reviewsOf = (rounds: ReviewRound[]) => source.reviews.filter(r => r.roundId && rounds.some(round => round.id === r.roundId));
   const plans: Record<string, StepPlan> = {};
   const replaced = new Set((frame.rewinds ?? []).filter(r => carried.steps.has(r.targetStepId) && carried.steps.has(r.replacementStepId)).flatMap(r => r.affectedStepIds));
-  for (const stepId of carried.steps) {
+  /** How one carried Step is recreated: the cut decides its stage; every other carried Step is copied as accepted (or superseded across a rewind). */
+  const planStep = (stepId: string): StepPlan => {
     const step = idx.steps.get(stepId)!;
     if (step.artifact?.mode === "collect") {
       if (step.status !== "done") throw corrupt(`Collect ${stepId} is used as a control source but has not finished`);
-      plans[stepId] = { kind: "collect" }; continue;
+      return { kind: "collect" };
     }
-    const mine = [...carried.artifacts].filter(id => idx.artifacts.get(id)!.stepId === stepId);
-    const head = mine.find(id => current.artifacts.has(id));
-    const cut = head ? cutOf.get(head) : undefined;
-    const rounds = (step.reviewRounds ?? []).filter(r => mine.includes(r.artifactId));
+    const carriedVersions = [...carried.artifacts].filter(id => idx.artifacts.get(id)!.stepId === stepId);
+    const currentVersion = carriedVersions.find(id => current.artifacts.has(id));
+    const cut = currentVersion ? cutOf.get(currentVersion) : undefined;
+    const rounds = (step.reviewRounds ?? []).filter(r => carriedVersions.includes(r.artifactId));
     if (cut) {
-      const onCut = rounds.filter(r => r.artifactId === cut.artifactId);
-      const before = rounds.slice(0, rounds.findIndex(r => r.artifactId === cut.artifactId) < 0 ? rounds.length : rounds.findIndex(r => r.artifactId === cut.artifactId));
-      if (cut.stage === "submitted") { plans[stepId] = { kind: "review", artifactId: cut.artifactId, rounds: before, reviews: reviewsOf(before) }; continue; }
-      const last = onCut.at(-1);
-      const upTo = last ? rounds.slice(0, rounds.indexOf(last) + 1) : before;
-      const status = last ? projectGraphRound(source.run, step, last, source.reviews).status : undefined;
-      if (status === "passed" || (!last && accepted(idx.artifacts.get(cut.artifactId)!))) plans[stepId] = { kind: "accepted", artifactId: cut.artifactId, rounds: upTo, reviews: reviewsOf(upTo) };
-      else if (status === "changes_requested") plans[stepId] = { kind: "revise", artifactId: cut.artifactId, rounds: upTo, reviews: reviewsOf(upTo) };
-      else throw invalid(`The review of ${cut.artifactId} has not finished; wait for it to finish or cut at "submitted"`);
-      continue;
+      const firstCutRound = rounds.findIndex(r => r.artifactId === cut.artifactId);
+      const roundsBeforeCut = firstCutRound < 0 ? rounds : rounds.slice(0, firstCutRound);
+      if (cut.stage === "submitted") return { kind: "review", artifactId: cut.artifactId, rounds: roundsBeforeCut, reviews: reviewsOf(roundsBeforeCut) };
+      const lastCutRound = rounds.filter(r => r.artifactId === cut.artifactId).at(-1);
+      const roundsThroughCut = lastCutRound ? rounds.slice(0, rounds.indexOf(lastCutRound) + 1) : roundsBeforeCut;
+      const status = lastCutRound ? projectGraphRound(source.run, step, lastCutRound, source.reviews).status : undefined;
+      if (status === "passed" || (!lastCutRound && accepted(idx.artifacts.get(cut.artifactId)!))) return { kind: "accepted", artifactId: cut.artifactId, rounds: roundsThroughCut, reviews: reviewsOf(roundsThroughCut) };
+      if (status === "changes_requested") return { kind: "revise", artifactId: cut.artifactId, rounds: roundsThroughCut, reviews: reviewsOf(roundsThroughCut) };
+      throw invalid(`The review of ${cut.artifactId} has not finished; wait for it to finish or cut at "submitted"`);
     }
     // Every other carried instance holds a version something depended on, so it was accepted: copy that state.
     const result = step.artifact?.mode === "produce" ? step.artifact.id : undefined;
-    const accepts = step.status === "done" && !!result && mine.includes(result);
+    const acceptedProducer = step.status === "done" && !!result && carriedVersions.includes(result);
     // full reaches earlier versions across rewinds: the replaced instance comes along as the source left it.
-    if (!accepts && replaced.has(stepId)) { const all = step.reviewRounds ?? []; plans[stepId] = { kind: "superseded", rounds: all, reviews: reviewsOf(all) }; continue; }
-    if (!accepts || !result) throw corrupt(`Step ${stepId} is not the accepted producer of ${mine.join(", ")}`);
-    plans[stepId] = { kind: "accepted", artifactId: result, rounds, reviews: reviewsOf(rounds) };
-  }
+    if (!acceptedProducer && replaced.has(stepId)) { const all = step.reviewRounds ?? []; return { kind: "superseded", rounds: all, reviews: reviewsOf(all) }; }
+    if (!acceptedProducer || !result) throw corrupt(`Step ${stepId} is not the accepted producer of ${carriedVersions.join(", ")}`);
+    return { kind: "accepted", artifactId: result, rounds, reviews: reviewsOf(rounds) };
+  };
+  for (const stepId of carried.steps) plans[stepId] = planStep(stepId);
 
   // Rewinds stay only when both ends are carried; a rewind whose replacement is not carried happened after the cut.
   const carriedTriggers = new Set([...carried.steps].map(id => triggerOf.get(id)!.id).concat([...carried.looseTriggers]));
-  const holders = new Set([...current.artifacts].map(id => idx.artifacts.get(id)!.stepId));
+  const cutDependencyHolders = new Set([...current.artifacts].map(id => idx.artifacts.get(id)!.stepId));
   const rewinds = (frame.rewinds ?? []).filter(r => carried.steps.has(r.targetStepId) && carried.steps.has(r.replacementStepId)).map(r => {
     const kept = { ...structuredClone(r), affectedStepIds: r.affectedStepIds.filter(id => carried.steps.has(id)), affectedTriggerIds: r.affectedTriggerIds.filter(id => carriedTriggers.has(id)) };
-    const superseded = kept.affectedStepIds.find(id => holders.has(id));
+    const superseded = kept.affectedStepIds.find(id => cutDependencyHolders.has(id));
     if (superseded) throw invalid(`Step ${superseded} holds a cut-point dependency but was replaced by rewind ${r.id} inside the snapshot`);
     return kept;
   });

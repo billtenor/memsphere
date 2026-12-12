@@ -13,7 +13,7 @@ import { parseMemoryYaml } from "../memory/yaml.js";
 import { serializeMemoryYaml } from "../memory/serializer.js";
 import { openContextControl } from "../project/context-control.js";
 import { effectiveStep, supersedingRewind } from "../context_control/graph-rewind.js";
-import { graphRunnerActorConflict, isGraphRun, type GraphRuntime } from "../context_control/graph-runtime.js";
+import { graphControlPlane, isGraphRun, type GraphRuntime } from "../context_control/graph-runtime.js";
 import { failure } from "../context_control/errors.js";
 import type { Run, Snapshot, Step } from "../context_control/types.js";
 import type { ControlPlaneConfig, RunReviewConfiguration } from "../control-plane/index.js";
@@ -24,7 +24,8 @@ import { z } from "zod";
 import { assertSessionTarget, currentCommandState, createCommandState, findCommandStates, updateCommandState } from "../home/command-state-store.js";
 import { assertReportExecutionCapability } from "../report-execution.js";
 import { graphReviewHandle } from "../context_control/review-repository.js";
-import type { ArtifactReview, ArtifactReviewRound } from "../artifact-review.js";
+import { artifactReviewAgentsSubmitted, type ArtifactReview, type ArtifactReviewRound } from "../artifact-review.js";
+import { roundRunnerSelfCheck } from "../context_control/graph-review.js";
 import type { ContextCommandScope, Options } from "./context-control.js";
 import { appProcedureFileSource } from "../app/run.js";
 import { join } from "node:path";
@@ -53,14 +54,7 @@ export async function startGraphIfApplicable(input: { catalog: MemoryCatalog; pr
     for (const ref of collectMemoryReferenceTargets(entity)) await freeze(ref);
   };
   await freeze(`procedures/${p.names[0]}`, true);
-  let controlPlane = input.controlPlane;
-  // An Actor can be valid in the Project while its ID is reserved in Graph.
-  if (controlPlane && Object.hasOwn(controlPlane.actors, "runner")) {
-    const { runner: _reserved, ...actors } = controlPlane.actors;
-    const actorErrors = new Map(controlPlane.actorErrors);
-    actorErrors.set("runner", graphRunnerActorConflict);
-    controlPlane = { ...controlPlane, actors, actorErrors };
-  }
+  const controlPlane = input.controlPlane && graphControlPlane(input.controlPlane);
   const service = (await openContextControl(input.root, true))!;
   const started = await service.withGraph(g => g.start({ name: input.name, language: input.language, procedure: p, memorySnapshot: { memories }, controlPlane, reviewConfiguration: input.reviewConfiguration, ...(input.memorySource ? { memorySource: input.memorySource } : {}), ...(input.classification ? { classification: input.classification } : {}) }));
   startedOn.set(started, service);
@@ -100,6 +94,16 @@ async function stepResult(g: GraphRuntime, snapshot: Snapshot, step: Step, proje
   if (step.status === "awaiting_review") {
     const round = step.reviewRounds!.at(-1)!;
     const reviewId = graphReviewHandle(run.id, step.id);
+    if (roundRunnerSelfCheck(round)) {
+      // The Runner bound as reviewer starts its self-check now; it waits only once final review needs every Agent opinion.
+      const { projected } = await g.runnerSelfCheck(run.id, step.id);
+      const selfCheck = projected.runnerSelfCheck!;
+      if (selfCheck.status === "running" && (selfCheck.reviewProgress?.phase !== "final_review" || artifactReviewAgentsSubmitted(projected))) {
+        return { ...base, reviewId, roundId: round.id, nextAction: bound
+          ? cliCommand(["continue", "review", "show"])
+          : forRun(project, "review", "show", "--run", run.id, "--review", reviewId) };
+      }
+    }
     return { ...base, reviewId, roundId: round.id, nextAction: { kind: "wait", resume: bound
       ? cliCommand(["continue", "review", "wait"])
       : forRun(project, "review", "wait", "--review", reviewId) } };
@@ -186,7 +190,7 @@ export async function printGraphStart(snapshot: Snapshot) {
   return printProgress("run start", result, snapshot.run, snapshot.run.id, project);
 }
 export async function printGraphReviewOutput(
-  command: "run review wait" | "run review vote" | "run review submit-for-human",
+  command: "run review wait" | "run review vote" | "run review submit-for-human" | "run review submit",
   review: ArtifactReview<import("../run/store.js").RunEvent["artifact"]>,
   round: ArtifactReviewRound,
   runId: string,

@@ -72,7 +72,8 @@ export async function writeAgentReviewDebugArtifacts(input: {
     const prompt = await buildArtifactReviewerPrompt({
       context,
       promptVersion: assignment.nodeTree ? "artifact-review-v3" : attempt.promptVersion ?? launch.promptVersion,
-      locale: resolvePromptLocale(input.run.language)
+      locale: resolvePromptLocale(input.run.language),
+      permissionControl: launch.runtime.permissionControl
     });
     const directory = join(
       input.config.debug.root,

@@ -110,7 +110,7 @@ Procedure 有 Review Slot 时，首次启动会预检所有 scope、Slot、Actor
 
 依赖满足时 Memsphere 立即创建 pending Step。只有一个可执行 Step 时自动 enter；多个时先读返回的概述列表，再执行 `memsphere run step enter --run R --step S`。enter 首次将该实例转为 running，重复 enter 复用同一实例、开始时间和 Continue 上下文；`run step show --run R --step S` 只读。
 
-进入后只完成当前 Step。使用返回的 `memsphere continue report --artifact-file <file>` 上报，原生入口必须显式带 `--run R --step S`。会话状态固定 Project、Run、Step；不会随工作进度改绑到后继实例。评审时按提示执行 `continue review wait`，从回执的 `details` 入口读取该轮正式意见，再执行 `continue review vote --vote approve` 或附修改理由的 request_changes；Agent Reviewer 失败时遵守下文显式 retry 规则，可使用 `continue review retry --assignment <actor>`。意见处置使用 `continue review resolve --comment <id> --disposition <value> --note <text>`（accepted-fixed 另需验证摘要）；取得本人明确授权后可使用 `continue review submit-for-human --assignment <actor> --vote <value> --comments-file <file> --authorization-note <text>`。这些入口自动固定当前 Run/Step/轮次，不允许传参改绑，沿用原生命令全部权限与受托审计。
+进入后只完成当前 Step。使用返回的 `memsphere continue report --artifact-file <file>` 上报，原生入口必须显式带 `--run R --step S`。会话状态固定 Project、Run、Step；不会随工作进度改绑到后继实例。评审时按提示执行 `continue review wait`，从回执的 `details` 入口读取该轮正式意见，再执行 `continue review vote --vote approve` 或附修改理由的 request_changes；本轮绑定 Runner 时改为 `continue review show/report/submit` 自检并随自检提交决定票；Agent Reviewer 失败时遵守下文显式 retry 规则，可使用 `continue review retry --assignment <actor>`。意见处置使用 `continue review resolve --comment <id> --disposition <value> --note <text>`（accepted-fixed 另需验证摘要）；取得本人明确授权后可使用 `continue review submit-for-human --assignment <actor> --vote <value> --comments-file <file> --authorization-note <text>`。这些入口自动固定当前 Run/Step/轮次，不允许传参改绑，沿用原生命令全部权限与受托审计。
 
 要求修改后在同一 Step 提交新 Artifact，必须附 `--revision-summary` 或 `--revision-summary-file`；保留旧候选与轮次。完成该 Step 后才返回新的可执行 Step 列表。跨 Step 并发由宿主 Agent 框架组织，不要求 Memsphere 调度 Agent。Human Action 必须先等待 Human 实际完成，Runner 再向同一 Step 提交，不能把 Human Review 的投票当成生产结果。
 
@@ -178,15 +178,16 @@ Agent Reviewer 收到节点提示时，系统已冻结材料并建树，按当�
 - Agent Assignment 首次失败时，Runner 用 `run review retry --review <id> --assignment <id>` 重试一次并继续 wait；再次失败时报告 Provider/Attempt/错误，取得 Human 对继续重试的授权后再执行。调试启动可按需使用 `debug.agent_review` 与 `run try-run`，后者只生成启动材料，不执行 Reviewer 或认领 Assignment。
 - 同步和异步 `review wait` 只等待 Agent：全部 Agent 提交或任一 Agent 失败即返回/通知；没有 Agent 时立即返回，Human 草稿和投票不影响等待。Agent 等待就绪不表示整体评审通过；Human 的最终验收门禁单独保留。
 - Agent 意见收齐后，阅读、处置全部 Agent 意见，由 Runner 按提示显式 `run review vote --review <id> --round <id> --vote approve`，或 `--vote request_changes --comment <reason>`，无需等待 Human。整体状态可以仍为 pending。Runner 要求修改时直接进入修订，不要求 Human 先为旧候选补票；修正后用完整 Artifact 和 `--revision-summary-file <file>` 原子重报。建议票不能替代 Runner 决定，也不扩大 Human 授权或豁免适用规则；处置用 `run review resolve`。
+- graph Run 中 Review Slot 绑定了 Runner（`runner`）的轮次不派发外部评审，Runner 按回执进入自检：`run review show --run <id> --review <graph-review-id>`（绑定 Step 时用 `continue review show`），与 Agent Reviewer 一样逐节点 report、按需 update/comment，`run review list --run <id> --review <graph-review-id>` 查看整体节点树，开放审查和最终复核后 `run review submit --run <id> --review <graph-review-id> --artifact '{"vote":"approve","summary":"结论"}'`。节点判断可在 Agent 评审期间先做，submit 需等全部 Agent 意见提交（`REVIEW_NOT_READY` 时先 wait）。自检提交的投票就是本轮 Runner 决定票，该轮不再执行 `run review vote`（会返回 `RUNNER_VOTE_IN_SELF_CHECK`）。节点较多时，Runner 可自行决定把逐节点 show/report/comment 交给宿主 Agent 框架提供的子 Agent，主线程只接收各节点结论；委派须让子 Agent 继承 Runner 的上下文（需求来龙去脉、已定决定与取舍、前几轮意见及处置），宿主支持时采用继承上下文的方式。开放审查、最终复核和 submit 由 Runner 本人完成，因为提交的投票就是 Runner 决定票。
 - Agent 处理完成且 Runner 确认候选后，再向相应 Human 收集“通过 / 要求修改 / 弃权”；通过意见可选，要求修改需意见，弃权需原因。Human 自主提前提交的票仍按原候选保存，不提前结束 Agent 等待，不迁移到修订候选。普通讨论和问题不是正式投票。明确的执行性投票在目标、所需意见均清楚且 CLI 已给出当前 Review/Round 代提交语境时，就是代提交授权，不再问同义确认。
 - 代提交前核对当前 Run/Round/Assignment 与 Human Draft 无冲突；意见写为严格 JSON array（无意见用 `[]`），使用返回的 `run review submit-for-human`，提供 `--comments-file` 与 `--authorization-note-file`。不覆盖 Human 草稿或已有票；成功后继续 wait，并在需要时另投 Runner 票。具体参数查该命令 Help。
-- 后续轮次需换参与者时，先 `run binding show --run <id>`，再 `run binding update --run <id> --slot <procedure::slot> --actor <id>` 或 `--skip`。只选 Run 已冻结 Actor；不改当前/历史轮次。正式 Artifact 意见绑定当时 Submission；Memory 修改意见另走 ChangeSet。
+- 后续轮次需换参与者时，先 `run binding show --run <id>`，再 `run binding update --run <id> --slot <procedure::slot> --actor <id>` 或 `--skip`。只选 Run 已冻结 Actor；graph Run 也可用 `--actor runner` 让 Runner 自检该视角。不改当前/历史轮次。正式 Artifact 意见绑定当时 Submission；Memory 修改意见另走 ChangeSet。
 
 ### Run 标签与快照
 
 `run start`、自由探索与 `run snapshot create` 可用可重复的 `--tag` 记录调用方自定的标签，Memsphere 不解释标签含义。之后用 `run tag add|remove --run R --tag X` 随时增减标签（已结束、已归档的 Run 也可以）。`run status --tag X`（可与 `--search`、`--archived` 组合）先过滤再分页，并返回筛选范围的 `total`。
 
-`run snapshot create --from-project P [--from-store-set S] [--to-project Q] [--to-store-set T] --source-run R --snapshot-at '<JSON>' --mode full|direct --request-id ID` 从 P 的 StoreSet（省略时为 P 生效的 context_control StoreSet）中的源 Run 生成一条新的普通 Run，写入目标 Project（省略为当前 Project）的 StoreSet。`--snapshot-at` 是切片点列表：`[{"artifactId":…,"stage":"submitted"|"reviewed"}, …]`，submitted 停在该版本待评审，reviewed 保留其评审结论（评审未结束时报错；会写业务数据的版本只能在已接受后用 reviewed）。`--mode direct` 只带切片点实际依赖的版本，`full` 再带上早期版本；源 Run 的标签随快照带上。同一 `--request-id` 重试返回同一快照，换参数报冲突；名称与标签也属于请求。之后按回执中的 run_id 使用普通入口：`run show` 显示快照来源，`run step enter`、`run report`、评审入口继续执行。`run export --run R --out DIR` 把 Store 中的 graph 或自由探索 Run 的当前记录与正文导出为目录（legacy flow Run 不支持），`run export verify --dir DIR` 只用目录自身核验。快照按依赖闭包原样复制现有记录，不判断摘录能否投喂。
+`run snapshot create --from-project P [--from-store-set S] [--to-project Q] [--to-store-set T] --source-run R --snapshot-at '<JSON>' --mode full|direct --request-id ID` 从 P 的 StoreSet（省略时为 P 生效的 context_control StoreSet）中的源 Run 生成一条新的普通 Run，写入目标 Project（省略为当前 Project）的 StoreSet。`--snapshot-at` 是切片点列表：`[{"artifactId":…,"stage":"submitted"|"reviewed"}, …]`，submitted 停在该版本待评审，reviewed 保留其评审结论（评审未结束时报错；会写业务数据的版本只能在已接受后用 reviewed）。`--mode direct` 只带切片点实际依赖的版本，`full` 再带上早期版本；源 Run 的标签随快照带上。同一 `--request-id` 重试返回同一快照，换参数报冲突；名称与标签也属于请求。之后按回执中的 run_id 使用普通入口：`run show` 显示快照来源，`run step enter`、`run report`、评审入口继续执行。评审人与权限取目标 Project 的 control_plane，不从源 Run 带入；目标缺评审配置时快照照样创建，submitted 的步骤保持执行中，`run step enter` 该步骤时才开启评审，缺配置在此报错。`run export --run R --out DIR` 把 Store 中的 graph 或自由探索 Run 的当前记录与正文导出为目录（legacy flow Run 不支持），`run export verify --dir DIR` 只用目录自身核验。快照按依赖闭包原样复制现有记录，不判断摘录能否投喂。
 
 ### 废弃与归档
 
@@ -281,7 +282,7 @@ View 的模型市场提供精选模型的显式导入；未导入模型不在 Pr
 
 ### 在 Procedure 中写入业务数据
 
-普通 Action 的 Artifact 可用 `store` 绑定业务 JSON ValueStore，`model` 可从 Store 推导且须一致，不能同时声明 schema。Run 冻结目标和模型指纹。格式、模型及 Review 通过后才整条 upsert 业务记录，写入成功后才推进，历史 Artifact 快照独立保留。
+普通 Action 的 Artifact 可用 `store` 绑定业务 JSON ValueStore，`model` 可从 Store 推导且须一致，不能同时声明 schema。Run 启动时冻结目标和模型指纹；快照生成的 Run 在首次提交该 Action 的业务候选时按目标 Project 当时的配置冻结，缺配置则报错。格式、模型及 Review 通过后才整条 upsert 业务记录，写入成功后才推进，历史 Artifact 快照独立保留。
 
 稳定业务 ID 用 `run report --write-options '{"data_id":"<id>"}'`，仅支持内联 JSON 对象；首个合法候选冻结 ID，后续重试和修订沿用。写入不做字段合并或 revision 条件检查；接受后状态保存失败按 CLI 指示重试同一步，不另建业务对象。
 

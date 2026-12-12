@@ -34,6 +34,30 @@ Run 记录来自当前生效的 StoreSet；如果刚切换过方案，请检查�
 {{#ifEq code "HUMAN_CONFIRMATION_REQUIRED"}}
 请在结束 Run 前取得 Human 对当前输出的明确确认。
 {{/ifEq}}
+{{#ifEq code "SNAPSHOT_CUT_INVALID"}}
+请检查切片点：版本须属于源 Run 且已提交，彼此不依赖，同一步骤只取一个版本；reviewed 要求评审已结束，会写业务数据的版本只能在已接受后用 reviewed。
+{{/ifEq}}
+{{#ifEq code "SNAPSHOT_SOURCE_NOT_FOUND"}}
+请核对源 Project、StoreSet 与 Run ID；快照只支持 Store 中的 graph 与自由探索 Run。
+{{/ifEq}}
+{{#ifEq code "SNAPSHOT_STORE_SET_INVALID"}}
+目标 StoreSet 不能与源存储重叠，请换一个目标 StoreSet。
+{{/ifEq}}
+{{#ifEq code "SNAPSHOT_REQUEST_CONFLICT"}}
+该 --request-id 已用于不同的请求；按原参数重试，或换一个新的 --request-id。
+{{/ifEq}}
+{{#ifEq code "SNAPSHOT_RESULT_UNKNOWN"}}
+写入结果未知，请用相同的 --request-id 重试。
+{{/ifEq}}
+{{#ifEq code "SNAPSHOT_STORE_SET_CHANGED"}}
+创建期间 StoreSet 配置发生变化，请确认配置后用相同的 --request-id 重试。
+{{/ifEq}}
+{{#ifEq code "RUNNER_VOTE_IN_SELF_CHECK"}}
+本轮 Runner 已绑定为评审人，决定票随自检提交：完成评审节点后用 run review submit 提交投票，不要使用 run review vote。
+{{/ifEq}}
+{{#ifEq code "REVIEW_NOT_READY"}}
+评审轮次尚未就绪：请先用 run review wait 等待 Agent 评审人意见全部提交再投票；Runner 自检的评审节点判断可以先记录。
+{{/ifEq}}
 {{#each facts}}
 {{label}}：{{value}}
 {{/each}}

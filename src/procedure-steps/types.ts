@@ -105,7 +105,7 @@ export type RunReviewPreflight = {
   actors: Array<{
     id: string;
     name: string;
-    kind: "human" | "agent";
+    kind: "human" | "agent" | "runner";
     permissions: string[];
   }>;
   example: {

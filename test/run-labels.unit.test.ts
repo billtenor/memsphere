@@ -10,7 +10,9 @@ test("Run tags must be distinct, trimmed, bounded strings; none is fine", () => 
   assert.deepEqual(parseRunClassification({}), {});
   assert.deepEqual(parseRunClassification({ tags: ["mr-4", "batch-1"] }).tags, ["mr-4", "batch-1"]);
   assert.deepEqual(parseRunClassification({ tags: [] }), {});
-  for (const tags of [["a", "a"], [" a"], [""], ["x".repeat(65)], Array.from({ length: 17 }, (_, i) => `t${i}`)])
+  const limits = Array.from({ length: 16 }, (_, i) => i === 0 ? "x".repeat(64) : `t${i}`);
+  assert.deepEqual(parseRunClassification({ tags: limits }).tags, limits, "64 characters and 16 tags are the inclusive limits");
+  for (const tags of [["a", "a"], [" a"], [""], ["x".repeat(65)], Array.from({ length: 17 }, (_, i) => `t${i}`), [1], "eval", { eval: true }])
     assert.throws(() => parseRunClassification({ tags }), /tags/, JSON.stringify(tags));
 });
 

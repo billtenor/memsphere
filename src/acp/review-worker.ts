@@ -172,11 +172,10 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
         PATH: [cliRuntime.directory, process.env.PATH].filter(Boolean).join(delimiter)
       }
     });
-    const prompt = await buildArtifactReviewerPrompt({
-      context: claimed,
-      promptVersion: claimed.assignment.nodeTree ? "artifact-review-v3" : claimed.attempt.promptVersion ?? launch.promptVersion,
-      locale: resolvePromptLocale(claimed.run.language)
-    });
+    const permissionControl = launch.runtime.permissionControl;
+    const promptVersion = claimed.assignment.nodeTree ? "artifact-review-v3" : claimed.attempt.promptVersion ?? launch.promptVersion;
+    const locale = resolvePromptLocale(claimed.run.language);
+    const prompt = await buildArtifactReviewerPrompt({ context: claimed, promptVersion, locale, permissionControl });
     const result = await (options.runSession ?? runAgentReviewAcpSession)({
       launch,
       signal: sessionSignal,
@@ -185,10 +184,7 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
       prompt: `${prompt}\n\n${claimed.run.language === "en"
         ? "Use the current directory for this Attempt. Read or download Artifacts only when needed and keep local material and temporary files here. No source code is copied into this directory."
         : "当前目录是本次 Attempt 的独立工作目录。按需读取或下载 Artifact，本地材料和临时文件自行在当前目录组织。此目录未复制代码。"}`,
-      reminder: buildArtifactReviewerReminder(
-        resolvePromptLocale(claimed.run.language),
-        claimed.assignment.nodeTree ? "artifact-review-v3" : claimed.attempt.promptVersion ?? launch.promptVersion
-      ),
+      reminder: ({ permissionDenied }) => buildArtifactReviewerReminder(locale, promptVersion, { permissionControl, permissionDenied }),
       workspaceRoot,
       isSubmitted,
       onSession: async (metadata) => {
@@ -196,7 +192,8 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
         activity.recordLifecycle("connected", "ACP session connected");
       },
       onUpdate: (update) => activity.recordSessionUpdate(update),
-      onPrompt: (kind, text) => activity.recordPrompt(kind, text)
+      onPrompt: (kind, text) => activity.recordPrompt(kind, text),
+      onDiagnostic: (kind, message) => activity.recordLifecycle(kind, message)
     });
     activity.recordLifecycle(result.stopReason === "submitted" ? "submitted" : "stopped", "Agent review stopped");
     await recordArtifactReviewAgentStop({ ...common, stopReason: result.stopReason });

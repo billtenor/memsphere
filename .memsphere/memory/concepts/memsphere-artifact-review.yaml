@@ -6,10 +6,10 @@ names:
   - 产物评审
 defines:
   - Run 中针对一份不可变 Artifact 提交（Submission）的评审，用于让 Human 或 Agent 从不同视角检查产物。执行 Procedure 时，正式评审是产物的接纳门禁，未通过评审的候选不会成为下游输入；自由探索可对已提交产物发起渐进评审，结论记录在评审中，不改变产物的提交状态。
-  - Review Slot 是 Procedure 声明的评审视角；Binding 是 Run 中评审视角与实际 Actor 的对应关系；Decision Policy 表达各参与者结论的汇总方式。
+  - Review Slot 是 Procedure 声明的评审视角；Binding 是 Run 中评审视角与实际参与者（Actor，graph Run 中也可以是 Runner）的对应关系；Decision Policy 表达各参与者结论的汇总方式。
   - Round 是围绕同一份 Submission 的一轮评审，固定当时的材料、参与者、适用规则与评审配置；Assignment 是其中分配给单个 Reviewer 的评审任务；Attempt 是 Agent Reviewer 执行某个 Assignment 的一次启动，重试会新建 Attempt，旧 Attempt 随之失效。
   - Comment 表达具体评审意见，Vote 表达参与者的评审结论。每位参与者的意见与结论相互独立。
-  - Reviewer 负责审查产物并形成意见；Runner 负责产物的生产、修订和接纳决定，其决定同样以投票记录在评审中。产物修订对应新的 Submission 和 Round，历史材料与评审记录保留原有对应关系。
+  - Reviewer 负责审查产物并形成意见；Runner 负责产物的生产、修订和接纳决定，其决定同样以投票记录在评审中。绑定了 Runner 的轮次不派发外部评审，Runner 对本轮冻结规则做与 Agent Reviewer 相同的渐进自检，决定票随自检提交，不再单独投票；改绑只影响之后的轮次。产物修订对应新的 Submission 和 Round，历史材料与评审记录保留原有对应关系。
   - Human 委托 Runner 提交的评审仍归属于 Human；Runner 是该次提交的受托执行者，不因此成为 Review Actor。
   - Agent Reviewer 在受限的 Session 中评审：只能读取本轮候选、其声明的依赖 Artifact、这些依赖引用的 External 及其原接纳评审，且全部以冻结版本为准；只能写入自己的 Assignment，不能读取其他参与者的草稿或 Run 中无关的分支。
   - 渐进评审把本轮冻结的规则来源（Procedure、Step、Schema 及引用的 Statement）组织为节点树，Reviewer 逐节点判断适用性并记录不满足或无法判定的规则，再完成规则之外的开放审查，最终复核后独立投票；投票不由逐项判断自动推导。

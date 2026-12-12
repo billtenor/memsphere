@@ -352,6 +352,8 @@ New Agent Reviewers automatically traverse a frozen rule tree. `memsphere run re
 
 After a Review starts, use `memsphere run binding show/update` or the View to change later reviewers. The current and historical rounds stay unchanged; the next round of the same Review uses the last successfully saved Binding. Saving a Binding in the View does not require the Settings operation token.
 
+A Review Slot in a graph Procedure Run can bind the Runner (reserved id `runner`), alone or mixed with other Actors, for example `memsphere run binding update --run R --slot S --actor runner`, or `{"actors":["runner"]}` in the start preflight. The Runner needs `artifact.read` and `decision.decide`. A round that binds the Runner dispatches no external reviewer; the Runner self-checks the same node tree an Agent Reviewer gets: `memsphere run review show/report/update/comment/submit --run R --review graph-review-R__S` (or `memsphere continue review ...` while bound to the Step). Node judgments can be recorded at any time; `submit` waits until every Agent opinion is in. The self-check vote is the round's Runner decision vote, so `run review vote` is rejected with `RUNNER_VOTE_IN_SELF_CHECK` in that round. Rebinding affects only the next round; legacy flow Runs cannot bind the Runner. The View shows the self-check progress, comments, vote and summary.
+
 You can also enter the following in a new Agent session:
 
 ~~~text
@@ -518,7 +520,14 @@ memsphere run finish --run R
 
 Continue uses the calling Agent session. Detect Codex, Traex, or Claude Code under Settings → Runner Agent and enable identity first; use native `run` commands when no session is recognized. `review wait` returns available results immediately; otherwise Runner settings choose asynchronous registration or synchronous waiting, without a `--sync` option. Queue notifications use the Run’s frozen language for the sender label and instruction. The third line is a native wait command for the delivered review round. Open the notification to read that round. Running `continue review wait` afterwards follows the current session. Repeated calls reuse active tasks; terminal history does not block a new necessary wait. Use `run review wait status --review R` to inspect tasks and `run review wait retry --review R --round ROUND` to retry a failed delivery explicitly.
 
-For Claude Code Reviewers, install `@agentclientprotocol/claude-agent-acp` separately and authenticate Claude Code. The adapter must support the compatible ACP protocol version and provide the `default` session permission mode. You can choose a model on the Agent Actor.
+For Claude Code Reviewers, install `@agentclientprotocol/claude-agent-acp` separately and authenticate Claude Code. The adapter must support the compatible ACP protocol version and the session runs in `auto` permission mode; the chosen model must support auto mode (and Claude settings must not disable it), otherwise startup fails with the reason. You can choose a model on the Agent Actor.
+
+Reviewer permissions: every review gets a fresh empty default directory where the Reviewer may read, write and run commands freely, checking out code itself when needed; Memsphere copies no code. Operations outside it fall into two classes by Provider:
+
+- Provider-controlled (Claude Code, Codex, Traex): Claude Code's automatic approval decides in `auto` mode; Codex runs in `agent` (Auto review) mode, whose automatic review decides on leaving the workspace or going online; Traex uses the workspace-write sandbox without approval prompts and with network access. Requests that still need human confirmation are always denied; the Reviewer continues after the denial and the next reminder says so. If the session cannot enter the required mode, startup fails.
+- Unrestricted (Kimi, Qwen): all operations stay automatically approved, without directory limits.
+
+The default directory is not write protection for files outside it or for review data. Reviewers submit comments and votes through `"$MEMSPHERE_CLI"` under the session's identity; this binding prevents mistakes but cannot stop a Reviewer from deliberately impersonating another assignment (see issue #205). Verified adapter versions: claude-agent-acp 0.109.1 and codex-acp 2.12.1; re-verify this behavior after upgrading an adapter.
 
 On Linux, you can enable asynchronous waits for the Claude Code Runner. When registering a wait and sending a notification, Memsphere uses `claude agents --json` to verify the original session and checks its local inbox. The session handles incoming messages according to Claude Code's `crossSessionInbound` policy. If the session capability is unavailable, turn off asynchronous execution to wait synchronously. Task status records when Memsphere writes to the inbox (`sentAt`) and when the original session reads the review result (`readAt`).
 

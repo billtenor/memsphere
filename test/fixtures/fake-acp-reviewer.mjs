@@ -32,7 +32,9 @@ const app = acp
     const sessionId = `fake-${randomUUID()}`;
     sessions.add(sessionId);
     if (process.env.EXPLORATION_TEST_LAUNCHES) await appendFile(process.env.EXPLORATION_TEST_LAUNCHES, `${sessionId}\n`);
-    return { sessionId };
+    // Some callers launch this fixture through the codex adapter, which
+    // requires the session to run in codex-acp's `agent` (Auto review) mode.
+    return { sessionId, modes: { currentModeId: "agent", availableModes: [{ id: "agent", name: "Agent" }] } };
   })
   .onRequest(acp.methods.agent.session.prompt, async ({ params, client, signal }) => {
     if (!sessions.has(params.sessionId)) throw new Error(`unknown session: ${params.sessionId}`);

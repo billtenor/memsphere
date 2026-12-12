@@ -8,10 +8,12 @@ const TAG_LENGTH = 64;
 export type RunClassification = { tags?: string[] };
 
 export function parseRunClassification(input: { tags?: string[] }): RunClassification {
-  return input.tags !== undefined && input.tags.length ? { tags: parseRunTags(input.tags) } : {};
+  const tags = input.tags === undefined ? [] : parseRunTags(input.tags);
+  return tags.length ? { tags } : {};
 }
 
 export function parseRunTags(tags: string[]): string[] {
+  if (!Array.isArray(tags)) throw failure("INVALID_ARGUMENT", "Run tags must be a list of strings");
   if (tags.length > MAX_RUN_TAGS) throw failure("INVALID_ARGUMENT", `A Run accepts at most ${MAX_RUN_TAGS} tags`);
   for (const tag of tags) if (typeof tag !== "string" || !tag.trim() || tag !== tag.trim() || tag.length > TAG_LENGTH) throw failure("INVALID_ARGUMENT", `Run tags must be 1-${TAG_LENGTH} characters without surrounding spaces: ${JSON.stringify(tag)}`);
   if (new Set(tags).size !== tags.length) throw failure("INVALID_ARGUMENT", "Run tags must be distinct");

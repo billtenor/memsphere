@@ -2,7 +2,9 @@ import type { DataReadPrompt } from "./data-read.js";
 import type { PromptLocale } from "./locale.js";
 import type { CliContinuePrompt, CliErrorPrompt, CliHelpPrompt, CliNotification, CliResultPrompt } from "./cli-output.js";
 
-export type ReviewNodePromptModel = { data: string; open: boolean; hasNode: boolean; rolePrompts: string[]; materials: string; permissions: Array<{ id: string; description: string }> };
+/** `unrestricted`: the Provider approves every operation; `permissionDenied`: the previous turn had a request denied. */
+export type ReviewerPermissionPromptModel = { unrestricted: boolean; permissionDenied: boolean };
+export type ReviewNodePromptModel = { data: string; open: boolean; hasNode: boolean; rolePrompts: string[]; materials: string; permissions: Array<{ id: string; description: string }> } & ReviewerPermissionPromptModel;
 export type ReviewNodePromptId = "acp.review-v3.initial" | "acp.review-v3.node" | "acp.review-v3.summary" | "acp.review-v3.edit-receipt" | "acp.review-v3.submit-receipt" | "acp.review-v3.list" | "acp.review-v3.results" | "acp.review-v3.reminder";
 
 export type PromptInputMap = {
@@ -27,9 +29,9 @@ export type PromptInputMap = {
   "run.graph-waiting": { runId: string; message: string; command: string };
   "run.graph-step": { runId: string; stepId: string; instruction: string; human: boolean; rules: string; materials: string; artifact: string; command: string };
   "acp.artifact-review.initial": AcpArtifactReviewPromptModel;
-  "acp.artifact-review.reminder": Record<string, never>;
+  "acp.artifact-review.reminder": Pick<ReviewerPermissionPromptModel, "permissionDenied">;
   "acp.artifact-review.initial-v2": AcpArtifactReviewPromptModel;
-  "acp.artifact-review.reminder-v2": Record<string, never>;
+  "acp.artifact-review.reminder-v2": Pick<ReviewerPermissionPromptModel, "permissionDenied">;
   "control-plane.permission-guidance": PermissionGuidancePromptModel;
   "control-plane.permission-description": PermissionDescriptionPromptModel;
   "run.current-step": RunCurrentStepPromptModel;
@@ -42,6 +44,7 @@ export type PromptInputMap = {
   "run.exploration-review-result": ExplorationReviewResultPromptModel;
   "run.schema-overview": SchemaOverviewPromptModel;
   "run.review-next-action": ReviewNextActionPromptModel;
+  "run.runner-self-check-guidance": Record<string, never>;
   "run.review-configuration-required": ReviewConfigurationRequiredPromptModel;
 };
 
@@ -58,6 +61,7 @@ export type ExplorationReviewResultPromptModel = {
 };
 
 export type AcpArtifactReviewPromptModel = {
+  unrestricted: boolean;
   rolePrompts: string[];
   contract: {
     actionInstruction: string;
@@ -349,6 +353,7 @@ export type ReviewNextActionPromptModel =
       }>;
     }
   | { kind: "runner_vote"; reviewId: string; roundId: string }
+  | { kind: "runner_self_check"; runId: string; reviewId: string; roundId: string }
   | { kind: "revision"; runId: string }
   | { kind: "none" };
 

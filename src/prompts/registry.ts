@@ -25,6 +25,7 @@ const permissionSchema = z.object({
 }).strict();
 
 const acpArtifactReviewPromptSchema = z.object({
+  unrestricted: z.boolean(),
   rolePrompts: z.array(z.string()),
   contract: z.object({
     actionInstruction: z.string(),
@@ -142,6 +143,12 @@ const reviewNextActionSchema = z.discriminatedUnion("kind", [
   }).strict(),
   z.object({
     kind: z.literal("runner_vote"),
+    reviewId: z.string(),
+    roundId: z.string()
+  }).strict(),
+  z.object({
+    kind: z.literal("runner_self_check"),
+    runId: z.string(),
     reviewId: z.string(),
     roundId: z.string()
   }).strict(),
@@ -311,7 +318,7 @@ const schemaOverviewSchema = z.object({
   }).strict().optional()
 }).strict();
 
-const reviewNodePromptSchema = z.object({ data: z.string(), open: z.boolean(), hasNode: z.boolean(), rolePrompts: z.array(z.string()), materials: z.string(), permissions: z.array(permissionSchema) }).strict();
+const reviewNodePromptSchema = z.object({ data: z.string(), open: z.boolean(), hasNode: z.boolean(), rolePrompts: z.array(z.string()), materials: z.string(), permissions: z.array(permissionSchema), unrestricted: z.boolean(), permissionDenied: z.boolean() }).strict();
 
 const definitions = {
   "cli.data.read.metadata": { path: "cli/data-read-metadata.hbs", schema: dataReadPrompt, audience: "shared", purpose: "receipt" },
@@ -344,7 +351,7 @@ const definitions = {
     path: "acp-review/reminder.hbs",
     audience: "acp_reviewer",
     purpose: "next_action",
-    schema: z.object({}).strict()
+    schema: z.object({ permissionDenied: z.boolean() }).strict()
   },
   "acp.artifact-review.initial-v2": {
     path: "acp-review-v2/initial.hbs",
@@ -356,7 +363,7 @@ const definitions = {
     path: "acp-review-v2/reminder.hbs",
     audience: "acp_reviewer",
     purpose: "next_action",
-    schema: z.object({}).strict()
+    schema: z.object({ permissionDenied: z.boolean() }).strict()
   },
   "control-plane.permission-guidance": {
     path: "control-plane/partials/permission-guidance.hbs",
@@ -463,6 +470,12 @@ const definitions = {
     audience: "runner",
     purpose: "next_action",
     schema: reviewNextActionSchema
+  },
+  "run.runner-self-check-guidance": {
+    path: "run/runner-self-check-guidance.hbs",
+    audience: "runner",
+    purpose: "receipt",
+    schema: z.object({}).strict()
   },
   "run.review-configuration-required": {
     path: "run/review-configuration-required.hbs",

@@ -1020,7 +1020,7 @@ flow:
         startupTimeoutMs: 30_000,
         idleTimeoutMs: 30_000,
         maxRuntimeMs: 60_000,
-        promptVersion: "artifact-review-v1"
+        promptVersion: "artifact-review-v1", runtime: { permissionControl: "unrestricted" }
       };
     }
   };
