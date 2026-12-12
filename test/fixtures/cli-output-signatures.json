@@ -1283,7 +1283,7 @@
     "reviewer-run-review-comment-delete-1": [
       "reviewer",
       "run review comment delete",
-      "reviewer-run-review-comment-add-1"
+      "reviewer-run-review-comment-delete-1"
     ],
     "reviewer-run-review-submit-2": [
       "reviewer",
@@ -1603,7 +1603,7 @@
     "reviewer-continue-continue-comment-delete-1": [
       "reviewerContinue",
       "continue comment delete",
-      "reviewer-run-review-comment-add-1"
+      "reviewer-run-review-comment-delete-1"
     ],
     "reviewer-continue-continue-list-1": [
       "reviewerContinue",
@@ -3307,6 +3307,17 @@
       "savedNodeId": "string",
       "savedCommentIds?": "[string]",
       "nextAction?": "Action"
+    },
+    "reviewer-run-review-comment-delete-1": {
+      "status": "string",
+      "progress": "{phase:string,processed:int,total:int}",
+      "operation": "string",
+      "commentId": "string",
+      "savedCommentIds?": "[string]",
+      "nextAction?": "Action",
+      "savedNodeId?": "string",
+      "keptRuleResult?": "{result:\"not_satisfied\"|\"undetermined\",rulePath:string}",
+      "reasonMissing?": "boolean"
     }
   },
   "outputOverrides": [

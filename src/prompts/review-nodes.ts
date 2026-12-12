@@ -14,6 +14,7 @@ type View = {
   progress?: { phase: string; processed: number; total: number }; node?: NodeView; nodes?: NodeView[]; tree?: NodeView; comments?: Comment[];
   guidance?: string; vote?: string | { value: string; summary?: string }; summary?: string;
   operation?: string; savedNodeId?: string; commentId?: string; savedCommentIds?: string[];
+  keptRuleResult?: { rulePath: string; result: "not_satisfied" | "undetermined" }; reasonMissing?: boolean;
 };
 
 const commentId = (comment: Comment) => comment.commentId ?? comment.id;
@@ -60,12 +61,14 @@ export function reviewNodePromptModel(value: unknown, action?: ReviewPromptActio
   const nodes = (view.nodes ?? []).map(node => promptNode(node, pool));
   const tree: ReviewNodePromptNode[] = [];
   const visit = (node: NodeView, depth: number) => { tree.push(promptNode(node, pool, depth)); for (const child of node.children ?? []) visit(child, depth + 1); };
-  if (view.tree) visit(view.tree, 0);
+  // The root only groups the review; its children are the first level the reader acts on.
+  for (const child of view.tree?.children ?? []) visit(child, 0);
   const listed = new Set(nodes.flatMap(node => node.comments.map(comment => comment.id)));
   const vote = typeof view.vote === "string" ? { value: view.vote } : view.vote;
   const saved = view.operation ? {
     operation: view.operation, ...(view.savedNodeId ? { nodeId: view.savedNodeId } : {}),
-    ...(view.commentId ? { commentId: view.commentId } : {}), commentIds: view.savedCommentIds ?? []
+    ...(view.commentId ? { commentId: view.commentId } : {}), commentIds: view.savedCommentIds ?? [],
+    ...(view.keptRuleResult ? { keptRule: view.keptRuleResult } : {}), ...(view.reasonMissing ? { reasonMissing: true } : {})
   } : undefined;
   return {
     open: view.node?.kind === "open_review", hasNode: Boolean(view.node),

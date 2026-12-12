@@ -17,6 +17,6 @@
 {{/if}}
 {{else}}
 ## 查看节点
-只读查看，当前审查位置不变；修改这个节点的判断用 update --node。
+只读查看，当前审查位置不变；修改这个节点的判断用 "$MEMSPHERE_CLI" continue update --node {{node.id}}。
 {{> acp-review-v3/node-facts}}
 {{/if}}

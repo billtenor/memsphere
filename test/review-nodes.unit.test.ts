@@ -144,7 +144,8 @@ for (const locale of ["zh-CN", "en"] as const) test(`${locale} node, tree and fi
   assert.match(node, /procedures\/p/);
   edit(f, { operation: "report", expectedNodeId: "2", artifact: { applicable: true, comments: [{ rulePath: "actions[0].asserts[1]", result: "not_satisfied", body: "Scope is missing", severity: "blocking" }] } });
   const list = renderReviewNodeOutput("list", reviewNodeView(f.value, f.comments, { list: true }), locale);
-  assert.match(list, /Review/); assert.match(list, /\n {2}- [^\n]*A[^\n]*2/); assert.match(list, /Open review/);
+  // The root only groups the review, so the first level starts unindented.
+  assert.doesNotMatch(list, /Review[：:]/); assert.match(list, /\n- [^\n]*A[^\n]*2/); assert.match(list, /Open review/);
   report(f);
   const summary = renderReviewNodeOutput("show", reviewNodeView(f.value, f.comments), locale);
   const comment = f.comments[0]!.commentId!;
@@ -181,4 +182,25 @@ test("viewing another node is labelled read-only instead of as the current node"
     assert.ok(text.includes(heading), text);
     assert.equal(text.includes(current ? "## 查看节点" : "## 当前规则节点"), false, text);
   }
+});
+
+test("only the current node is reported next; viewing another node or all results returns to it first", async () => {
+  const { emitReviewNodeResult } = await import("../src/commands/review-node-output.js");
+  const f = await fixture();
+  report(f);
+  const next = (view: unknown) => ((emitReviewNodeResult("show", view, { reviewer: true }).facts as () => { nextAction?: { args: string[] } })()).nextAction?.args;
+  assert.deepEqual(next(reviewNodeView(f.value, f.comments)), ["continue", "report", "--artifact-file", "<node-result>"]);
+  assert.deepEqual(next(reviewNodeView(f.value, f.comments, { nodeId: "2" })), ["continue", "show"]);
+  assert.deepEqual(next(reviewNodeView(f.value, f.comments, { all: true })), ["continue", "show"]);
+});
+
+for (const locale of ["zh-CN", "en"] as const) test(`${locale} a deletion receipt mentions what it left behind only when it matters`, () => {
+  const receipt = (extra: object) => renderReviewNodeOutput("comment-delete", { operation: "comment-delete", savedNodeId: "2", commentId: "comment-1", savedCommentIds: [], progress: { phase: "reviewing", processed: 0, total: 2 }, ...extra }, locale);
+  const plain = receipt({});
+  assert.doesNotMatch(plain, /update --node|comment add --node/);
+  const kept = receipt({ keptRuleResult: { rulePath: "actions[0].asserts[1]", result: "not_satisfied" } });
+  assert.match(kept, /`actions\[0\]\.asserts\[1\]`[^\n]*(?:不满足|not satisfied)[^\n]*continue update --node 2/);
+  assert.doesNotMatch(kept, /comment add --node/);
+  const reason = receipt({ reasonMissing: true });
+  assert.match(reason, /continue comment add --node 2/);
 });

@@ -22,7 +22,7 @@ export type ReviewNodePromptModel = {
   open: boolean; hasNode: boolean; progress?: { phase: string; processed: number; total: number };
   node?: ReviewNodePromptNode; nodes: ReviewNodePromptNode[]; tree: ReviewNodePromptNode[]; comments: ReviewPromptComment[];
   guidance?: string; vote?: { value: string; summary?: string }; summary?: string;
-  saved?: { operation: string; nodeId?: string; commentId?: string; commentIds: string[] };
+  saved?: { operation: string; nodeId?: string; commentId?: string; commentIds: string[]; keptRule?: { rulePath: string; result: string }; reasonMissing?: boolean };
   action?: ReviewPromptAction;
 };
 export type ReviewNodePromptId = "acp.review-v3.node" | "acp.review-v3.summary" | "acp.review-v3.edit-receipt" | "acp.review-v3.submit-receipt" | "acp.review-v3.list" | "acp.review-v3.results";

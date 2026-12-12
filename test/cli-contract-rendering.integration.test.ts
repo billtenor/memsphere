@@ -58,14 +58,19 @@ const worded = new Set(["phase", "status", "kind", "severity", "result", "protoc
  * Facts a Reviewer receipt leaves out of its text on purpose; --output json keeps them. Assignment show drops binding
  * internals (slots, permission IDs, steps, rounds) and names the frozen Memory Run once; the candidate read points to
  * assignment show for premises instead of inlining them and keeps only the revision text; raw dependency references are never repeated.
+ * The review tree's root only groups the nodes ("tree.root": its own fields are hidden, its children are checked).
  */
 const hiddenInReviewerText: Record<string, string[]> = {
   "reviewer-run-review-assignment-show": ["slots", "permissions", "stepId", "roundId", "memoryReads"],
   "reviewer-run-artifact-show": ["dependencies", "contextArtifacts", "contextExternals", "confirmations", "digest", "previousSubmissionId"],
-  "reviewer-run-external-show": ["dependencies"]
+  "reviewer-run-external-show": ["dependencies"],
+  "reviewer-run-review-list": ["tree.root"],
+  "reviewer-continue-continue-list": ["tree.root"]
 };
 function assertReadableFacts(text: string, value: unknown, id: string, key = ""): void {
-  if (hiddenInReviewerText[id.replace(/-\d+$/, "")]?.includes(key)) return;
+  const hidden = hiddenInReviewerText[id.replace(/-\d+$/, "")] ?? [];
+  if (hidden.includes(key)) return;
+  if (key === "tree" && hidden.includes("tree.root")) { assertReadableFacts(text, (value as { children: unknown }).children, id, "children"); return; }
   if (worded.has(key) && key !== "createdAt") return;
   if (key === "createdAt" && !id.includes("artifact-show")) return;
   const command = cliCommandSchema.safeParse(value);

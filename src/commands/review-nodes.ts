@@ -237,12 +237,19 @@ const reviewNodeHelpTopics: Record<string, Parameters<typeof cliHelpNote>[0]> = 
   report: "review-report", update: "review-update", "comment add": "review-comment-add",
   "comment update": "review-comment-update", "comment delete": "review-comment-delete", submit: "review-submit",
 };
+// Some native review commands are shared with free exploration or named after internal records; Continue describes them in review-node terms.
+const reviewNodeDescriptions: Record<string, string> = {
+  comment: "Add, update or delete a comment on a review node.",
+  list: "List the review tree and progress.",
+  show: "Show the current node, one node (--node) or all saved results (--all).",
+  submit: "Submit the vote and summary and finish this review.",
+};
 /** Continue reuses native option definitions and handlers, without Runner CommandState. */
 export function createReviewerContinueRouter(nativeRun: Command): Command {
   const review = nativeRun.commands.find(c => c.name() === "review")!, router = new Command("continue");
   for (const path of [["report"], ["update"], ["comment", "add"], ["comment", "update"], ["comment", "delete"], ["list"], ["show"], ["submit"]]) {
     let native = review, route = router;
-    for (const name of path) { native = native.commands.find(c => c.name() === name)!; route = route.commands.find(c => c.name() === name) ?? route.command(name).description(native.description()); }
+    for (const name of path) { native = native.commands.find(c => c.name() === name)!; route = route.commands.find(c => c.name() === name) ?? route.command(name).description(reviewNodeDescriptions[name] ?? native.description()); }
     for (const o of native.options.filter(o => ["node", "comment", "artifact", "artifactFile", "all", "output"].includes(o.attributeName()))) {
       const copy = new Option(o.flags, o.description); copy.mandatory = o.mandatory; if (o.defaultValue !== undefined) copy.default(o.defaultValue); if (o.argChoices) copy.choices(o.argChoices); route.addOption(copy);
     }

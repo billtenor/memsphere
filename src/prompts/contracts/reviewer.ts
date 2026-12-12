@@ -1,4 +1,4 @@
-import { action, bool, content, either, integer, list, nil, oneOf, text } from "./types.js";
+import { action, bool, content, either, integer, list, nil, object, oneOf, text } from "./types.js";
 import { publicCommentsItem, publicMemoryChangeShowFilesItem, publicMemoryChangeShowFilesItem2, publicMemoryChangeShowValidation, publicMemoryListEntryItem, publicMemoryListEntryItem2, publicMemoryListMemory, publicMemoryReadContext, publicMemoryReadMemory, publicRunArtifactContractShowAction, publicRunArtifactContractShowArtifact, publicRunArtifactContractShowProcedure, publicRunArtifactShowArtifact, publicRunArtifactShowArtifact2, publicRunArtifactShowBusiness, publicRunArtifactShowConfirmationsItem, publicRunArtifactShowContextartifactsItem, publicRunArtifactShowContextartifactsItem2, publicRunArtifactShowContextexternalsItem, publicRunArtifactShowRevisionsummary, publicRunReportDependenciesItem, publicRunReviewAssignmentShowMemoryreads, publicRunReviewAssignmentShowReferencesItem, publicRunReviewAssignmentShowReviewprogress, publicRunReviewListTree, publicRunReviewShowNode, reviewNodeProjection, publicRunShowStepsItem2, publicVote } from "./fields.js";
 import { receipt } from "./types.js";
 
@@ -371,11 +371,14 @@ export const reviewerContracts = {
   ],
   "run review comment delete": [
     receipt("reviewer-run-review-comment-delete-1", "修改本人意见",
-      { savedComments: true, remove: ["operation"], omitEmpty: ["savedCommentIds"], rule: "操作标识仅限本人、该节点和本次保存。 绑定身份隐式确定目标；动作使用 Session launcher。", omit: ["tree", "nodes", "comments"] }, {
+      { savedComments: true, remove: ["operation"], omitEmpty: ["savedCommentIds"], rule: "操作标识仅限本人、该节点和本次保存。 绑定身份隐式确定目标；动作使用 Session launcher。仅当删除留下无意见的规则结果或缺少不适用原因时给出 keptRuleResult 或 reasonMissing。", omit: ["tree", "nodes", "comments"] }, {
       status: text,
       progress: publicRunReviewAssignmentShowReviewprogress,
       operation: text,
       commentId: text,
+      savedNodeId: text.optional(),
+      keptRuleResult: object({ rulePath: text, result: oneOf("not_satisfied", "undetermined") }).optional(),
+      reasonMissing: bool.optional(),
       savedCommentIds: list(text).optional(),
       nextAction: action.optional(),
     }),

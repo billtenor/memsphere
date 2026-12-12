@@ -7,7 +7,13 @@
 {{else ifEq saved.operation "comment-update"}}
 已修改意见 {{saved.commentId}}，审查位置不变。
 {{else}}
-已删除意见 {{saved.commentId}}，审查位置不变。删除异常意见会保留该规则的判断；删除唯一的不适用原因后，需在提交前补齐。
+已删除意见 {{saved.commentId}}，审查位置不变。
+{{#if saved.keptRule}}
+节点 {{saved.nodeId}} 的 `{{saved.keptRule.rulePath}}` 仍记为{{> acp-review-v3/word value=saved.keptRule.result}}；要改判用 "$MEMSPHERE_CLI" continue update --node {{saved.nodeId}}。
+{{/if}}
+{{#if saved.reasonMissing}}
+节点 {{saved.nodeId}} 仍为不适用，但已没有原因；提交前用 "$MEMSPHERE_CLI" continue comment add --node {{saved.nodeId}} 补上，或用 "$MEMSPHERE_CLI" continue update --node {{saved.nodeId}} 重新判断。
+{{/if}}
 {{/ifEq}}
 {{#if saved.commentIds.length}}
 本次保存的意见：{{#each saved.commentIds}}{{#unless @first}}、{{/unless}}{{this}}{{/each}}
