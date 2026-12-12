@@ -113,7 +113,9 @@ export function emitReviewNodeResult(operation: string, raw: unknown, options: N
       receipt = { ...base, operation, savedNodeId: result.savedNodeId, savedCommentIds: result.savedCommentIds, guidance: options.guidance, nextAction }; break;
     case "comment-add": case "comment-update": case "comment-delete":
       receipt = { ...base, operation, commentId: result.commentId, savedCommentIds: result.savedCommentIds,
-        ...(operation === "comment-delete" && options.reviewer ? { savedNodeId: result.savedNodeId, keptRuleResult: result.keptRuleResult, reasonMissing: result.reasonMissing } : {}), nextAction }; break;
+        // A deletion names its node only to explain what it left behind.
+        ...(operation === "comment-delete" && options.reviewer && (result.keptRuleResult || result.reasonMissing)
+          ? { savedNodeId: result.savedNodeId, keptRuleResult: result.keptRuleResult, reasonMissing: result.reasonMissing } : {}), nextAction }; break;
     case "submit": receipt = { ...base, operation, vote: result.vote, summary: result.summary }; break;
     case "list": receipt = { ...base, tree: result.tree, vote: result.vote, summary: result.summary, nextAction }; break;
     case "show": receipt = { ...base, guidance: options.guidance, node: result.node, nodes: result.nodes, comments: result.comments,

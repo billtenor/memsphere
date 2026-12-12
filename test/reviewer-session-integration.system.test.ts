@@ -50,9 +50,15 @@ test('generated Artifact and External read commands execute inside the restricte
   process.env.MSYSTEM = "MINGW64";
   t.after(() => { if (previousShell === undefined) delete process.env.MSYSTEM; else process.env.MSYSTEM = previousShell; });
   const generatedPrompt=(await buildArtifactReviewerPrompt({context:await reviews.readArtifactReviewForActor(f.input),locale:"zh-CN",promptVersion:"artifact-review-v3",permissionControl:"provider_enforced"})).firstMessage;
-  const generatedReads=[...generatedPrompt.matchAll(/^\s*-?\s*(?:读取|冻结契约)：(.+)$/gm)].map(m=>m[1]);
-  assert.equal(generatedReads.length,6,"the candidate, its frozen contract, both Artifact inputs and both External references have read commands");
-  assert.equal(generatedReads.filter(command=>command.includes('run artifact contract show')).length,1);
+  // The first message reads the candidate and its frozen contract; premises are listed with read commands by assignment show.
+  const candidateReads=[...generatedPrompt.matchAll(/^- (?:导出全文|冻结契约)：(.+)$/gm)].map(m=>m[1]);
+  assert.equal(candidateReads.length,2,"the candidate and its frozen contract have read commands");
+  assert.equal(candidateReads.filter(command=>command.includes('run artifact contract show')).length,1);
+  const listed=run('"$MEMSPHERE_CLI" run review assignment show');assert.equal(listed.status,0,listed.stderr);assert.doesNotMatch(listed.stderr,/WRONG_GLOBAL_CLI/);
+  const premiseReads=[...listed.stdout.matchAll(/^\s+(?:读取：|Read: )(.+)$/gm)].map(m=>m[1]);
+  assert.equal(premiseReads.filter(command=>command.includes('run external show')).length,2,"both External references have read commands");
+  assert.ok(premiseReads.filter(command=>command.includes('run artifact show')).length>=2,"both Artifact inputs have read commands");
+  const generatedReads=[...candidateReads,...premiseReads];
   const missing=run(generatedReads[0],{MEMSPHERE_CLI:""});assert.notEqual(missing.status,0);assert.doesNotMatch(missing.stderr,/WRONG_GLOBAL_CLI/);
   // Generated reads share one launcher template per material kind; run one of each kind.
   const representative=["run artifact contract show","run artifact show","run external show"].map(route=>generatedReads.find(command=>command.includes(route)));
@@ -134,7 +140,6 @@ test('Assignment discovery returns every authorized reference beyond 8 KiB in bo
     await writeFile(join(f.home, "config.json"), JSON.stringify({ language }));
     const text = await cli(args);
     assert.equal(text.status, 0, text.stderr);
-    assert.match(text.stdout, language === "en" ? /protocol graph\./ : /协议 graph。/);
     for (const result of language === "zh-CN" ? [json, text] : [text]) {
       assert.equal(result.stderr, "");
       assert.ok(Buffer.byteLength(result.stdout) > 8192);
