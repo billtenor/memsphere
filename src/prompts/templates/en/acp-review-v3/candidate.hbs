@@ -11,9 +11,11 @@ Revision summary ({{revision.createdAt}}{{#if revision.previous}}, previous {{re
 
 ## Premise Artifacts
 {{#each premises}}
+{{#unless @first}}
+
+{{/unless}}
 {{> acp-review-v3/artifact}}
 Step: {{stepId}}
-
 {{/each}}
 {{/if}}
 {{#if externals.length}}

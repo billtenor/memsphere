@@ -11,9 +11,11 @@
 
 ## 前提产物
 {{#each premises}}
+{{#unless @first}}
+
+{{/unless}}
 {{> acp-review-v3/artifact}}
 步骤：{{stepId}}
-
 {{/each}}
 {{/if}}
 {{#if externals.length}}

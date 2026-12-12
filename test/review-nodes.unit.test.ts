@@ -171,3 +171,14 @@ test("frozen contract reads as text: nested references, sections, Artifact rules
     "产物规则：\n- Keep evidence\n- （建议）Prefer tables"]) assert.ok(text.includes(line), line + "\n" + text);
   assert.doesNotMatch(text.replace(/^```[^\n]*\n[\s\S]*?^```$/gm, ""), /\{"|artifactAsserts|channel/);
 });
+
+test("viewing another node is labelled read-only instead of as the current node", async () => {
+  const { reviewNodePromptModel } = await import("../src/prompts/review-nodes.js");
+  const { renderPrompt } = await import("../src/prompts/renderer.js");
+  const f = await fixture(), view = reviewNodeView(f.value, f.comments) as { node: { isCurrent: boolean } };
+  for (const [current, heading] of [[true, "## 当前规则节点"], [false, "## 查看节点"]] as const) {
+    const text = renderPrompt("acp.review-v3.node", "zh-CN", reviewNodePromptModel({ ...view, node: { ...view.node, isCurrent: current } }));
+    assert.ok(text.includes(heading), text);
+    assert.equal(text.includes(current ? "## 查看节点" : "## 当前规则节点"), false, text);
+  }
+});

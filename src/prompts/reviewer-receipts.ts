@@ -51,7 +51,8 @@ const comment = (item: Comment): ReviewPromptComment => {
   const id = item.commentId ?? item.id, location = item.anchor?.location ?? item.anchor?.target;
   return { ...(id ? { id } : {}), body: item.body, ...(item.severity ? { severity: item.severity } : {}), reason: false, ...(location ? { location } : {}) };
 };
-const text = (value: unknown) => value === undefined ? undefined : typeof value === "string" ? value : JSON.stringify(value, null, 2);
+// Bodies end at their last line; the template supplies the line break before the next fact.
+const text = (value: unknown) => value === undefined ? undefined : typeof value === "string" ? value.replace(/\n+$/, "") : JSON.stringify(value, null, 2);
 const reference = (ref: { kind: string; id: string }) => `${ref.kind}:${ref.id}`;
 const destination = (business: { destination: Destination } | undefined) => business
   ? `${business.destination.storeId}/${business.destination.dataId} (${business.destination.modelRef}, ${business.destination.operation})` : undefined;
@@ -161,7 +162,7 @@ function model(receiptId: string, template: PromptTemplateId, data: Data, action
       ...(data.runId ? { runId: data.runId } : {}), ...(data.id ? { id: data.id } : {}),
       ...(data.contentType ? { contentType: data.contentType } : {}), ...(data.source ? { source: data.source } : {}),
       via: data.viaArtifactIds ?? [], dependencies: (data.dependencies ?? []).map(reference),
-      ...(data.out ? { out: data.out } : {}), ...(data.content !== undefined ? { content: data.content } : {}),
+      ...(data.out ? { out: data.out } : {}), ...(data.content !== undefined ? { content: text(data.content)! } : {}),
       truncated: data.truncated === true,
       ...(business ? { business } : {}),
       ...(data.business?.valuePreview !== undefined ? { businessValue: data.business.valuePreview, businessTruncated: data.business.valueTruncated === true } : {}),
