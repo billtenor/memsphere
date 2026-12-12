@@ -318,7 +318,15 @@ const schemaOverviewSchema = z.object({
   }).strict().optional()
 }).strict();
 
-const reviewNodePromptSchema = z.object({ data: z.string(), open: z.boolean(), hasNode: z.boolean(), rolePrompts: z.array(z.string()), materials: z.string(), permissions: z.array(permissionSchema), unrestricted: z.boolean(), permissionDenied: z.boolean() }).strict();
+const reviewNodePromptSchema = z.object({ data: z.string(), open: z.boolean(), hasNode: z.boolean() }).strict();
+const reviewerSystemPromptSchema = z.object({ rolePrompts: z.array(z.string()), unrestricted: z.boolean() }).strict();
+const reviewerInitialPromptSchema = reviewNodePromptSchema.extend({
+  permissions: z.array(permissionSchema),
+  subject: z.object({ name: z.string(), format: z.string(), readCommand: z.string(), contractCommand: z.string(), revised: z.boolean(), assignmentCommand: z.string() }).strict(),
+  premises: z.array(z.object({ name: z.string(), source: z.string(), readCommand: z.string() }).strict()),
+  memoryRunId: z.string().optional()
+}).strict();
+const reviewerReminderPromptSchema = z.object({ permissionDenied: z.boolean() }).strict();
 
 const definitions = {
   "cli.data.read.metadata": { path: "cli/data-read-metadata.hbs", schema: dataReadPrompt, audience: "shared", purpose: "receipt" },
@@ -328,14 +336,15 @@ const definitions = {
   "cli.notification": { path: "cli/notification.hbs", schema: cliNotificationSchema, audience: "shared", purpose: "remediation" },
   "cli.help": { path: "cli/help.hbs", schema: cliHelpSchema, audience: "shared", purpose: "remediation" },
   "cli.error": { path: "cli/error.hbs", schema: cliErrorPromptSchema, audience: "shared", purpose: "remediation" },
-  "acp.review-v3.initial": { path: "acp-review-v3/initial.hbs", schema: reviewNodePromptSchema, audience: "acp_reviewer", purpose: "instruction" },
+  "acp.review-v3.system": { path: "acp-review-v3/system.hbs", schema: reviewerSystemPromptSchema, audience: "acp_reviewer", purpose: "instruction" },
+  "acp.review-v3.initial": { path: "acp-review-v3/initial.hbs", schema: reviewerInitialPromptSchema, audience: "acp_reviewer", purpose: "instruction" },
   "acp.review-v3.node": { path: "acp-review-v3/node.hbs", schema: reviewNodePromptSchema, audience: "acp_reviewer", purpose: "instruction" },
   "acp.review-v3.summary": { path: "acp-review-v3/summary.hbs", schema: reviewNodePromptSchema, audience: "acp_reviewer", purpose: "instruction" },
   "acp.review-v3.edit-receipt": { path: "acp-review-v3/edit-receipt.hbs", schema: reviewNodePromptSchema, audience: "acp_reviewer", purpose: "instruction" },
   "acp.review-v3.submit-receipt": { path: "acp-review-v3/submit-receipt.hbs", schema: reviewNodePromptSchema, audience: "acp_reviewer", purpose: "instruction" },
   "acp.review-v3.list": { path: "acp-review-v3/list.hbs", schema: reviewNodePromptSchema, audience: "acp_reviewer", purpose: "instruction" },
   "acp.review-v3.results": { path: "acp-review-v3/results.hbs", schema: reviewNodePromptSchema, audience: "acp_reviewer", purpose: "instruction" },
-  "acp.review-v3.reminder": { path: "acp-review-v3/reminder.hbs", schema: reviewNodePromptSchema, audience: "acp_reviewer", purpose: "instruction" },
+  "acp.review-v3.reminder": { path: "acp-review-v3/reminder.hbs", schema: reviewerReminderPromptSchema, audience: "acp_reviewer", purpose: "instruction" },
 
   "run.async-wait": { path: "run/async-wait.hbs", schema: z.object({ taskId: z.string() }).strict(), audience: "runner", purpose: "receipt" },
   "run.graph-selection": { path: "run/graph-selection.hbs", schema: z.object({ runId: z.string(), steps: z.array(z.object({ id: z.string(), description: z.string(), actor: z.string(), artifact: z.string() }).strict()), command: z.string() }).strict(), audience: "runner", purpose: "next_action" },

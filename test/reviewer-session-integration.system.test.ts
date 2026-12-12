@@ -49,9 +49,9 @@ test('generated Artifact and External read commands execute inside the restricte
   const previousShell = process.env.MSYSTEM;
   process.env.MSYSTEM = "MINGW64";
   t.after(() => { if (previousShell === undefined) delete process.env.MSYSTEM; else process.env.MSYSTEM = previousShell; });
-  const generatedPrompt=await buildArtifactReviewerPrompt({context:await reviews.readArtifactReviewForActor(f.input),locale:"zh-CN",promptVersion:"artifact-review-v3",permissionControl:"provider_enforced"});
-  const generatedReads=[...generatedPrompt.matchAll(/"readCommand":\s*("(?:\\.|[^"\\])*")/g)].map(m=>JSON.parse(m[1]) as string);
-  assert.equal(generatedReads.length,5,"the frozen contract, both Artifact inputs and both External references have read commands");
+  const generatedPrompt=(await buildArtifactReviewerPrompt({context:await reviews.readArtifactReviewForActor(f.input),locale:"zh-CN",promptVersion:"artifact-review-v3",permissionControl:"provider_enforced"})).firstMessage;
+  const generatedReads=[...generatedPrompt.matchAll(/^\s*-?\s*(?:读取|冻结契约)：(.+)$/gm)].map(m=>m[1]);
+  assert.equal(generatedReads.length,6,"the candidate, its frozen contract, both Artifact inputs and both External references have read commands");
   assert.equal(generatedReads.filter(command=>command.includes('run artifact contract show')).length,1);
   const missing=run(generatedReads[0],{MEMSPHERE_CLI:""});assert.notEqual(missing.status,0);assert.doesNotMatch(missing.stderr,/WRONG_GLOBAL_CLI/);
   // Generated reads share one launcher template per material kind; run one of each kind.

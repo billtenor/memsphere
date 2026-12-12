@@ -79,8 +79,8 @@ test('legacy submitted Session remains pinned after a new candidate revision',as
 
 test('historical flow capabilities, help and target errors agree with the actual protocol',async t=>{
  const f=await reviewNodeFixture(t,false),{buildArtifactReviewerPrompt}=await import('../src/acp/prompt.js');
- const prompt=await buildArtifactReviewerPrompt({context:await reviews.readArtifactReviewForActor(f.input),promptVersion:'artifact-review-v3',permissionControl:'provider_enforced'});
- assert.match(prompt,/"protocol": "flow"/);assert.doesNotMatch(prompt,/"run external show"/);assert.match(prompt,/fixed Artifact\/External\/confirmation targets are unsupported/);
+ const prompt=(await buildArtifactReviewerPrompt({context:await reviews.readArtifactReviewForActor(f.input),promptVersion:'artifact-review-v3',permissionControl:'provider_enforced'})).firstMessage;
+ assert.doesNotMatch(prompt,/run external show/);assert.match(prompt,/run artifact show --assignment /);
  const runtime=await sharedAgentReviewCliRuntime(fileURLToPath(new URL('../dist/cli.js',import.meta.url)));t.after(()=>runtime.cleanup());
  const env={...process.env,MEMSPHERE_HOME:f.home,MEMSPHERE_CONFIG_PATH:join(f.root,'config.json'),MEMSPHERE_WORKSPACE_ROOT:f.cwd,MEMSPHERE_REVIEW_RUN_ID:f.runId,MEMSPHERE_REVIEW_HANDLE:f.input.reviewId,MEMSPHERE_REVIEW_ASSIGNMENT_ID:f.claimed.assignment.id!,MEMSPHERE_REVIEW_ATTEMPT_ID:f.bound.attemptId};
  const cli=(args:string[])=>crossSpawn.sync(runtime.launcherPath,args,{cwd:f.cwd,env,encoding:'utf8',timeout:20000});

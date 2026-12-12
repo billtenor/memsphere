@@ -4,8 +4,20 @@ import type { CliContinuePrompt, CliErrorPrompt, CliHelpPrompt, CliNotification,
 
 /** `unrestricted`: the Provider approves every operation; `permissionDenied`: the previous turn had a request denied. */
 export type ReviewerPermissionPromptModel = { unrestricted: boolean; permissionDenied: boolean };
-export type ReviewNodePromptModel = { data: string; open: boolean; hasNode: boolean; rolePrompts: string[]; materials: string; permissions: Array<{ id: string; description: string }> } & ReviewerPermissionPromptModel;
-export type ReviewNodePromptId = "acp.review-v3.initial" | "acp.review-v3.node" | "acp.review-v3.summary" | "acp.review-v3.edit-receipt" | "acp.review-v3.submit-receipt" | "acp.review-v3.list" | "acp.review-v3.results" | "acp.review-v3.reminder";
+export type ReviewNodePromptModel = { data: string; open: boolean; hasNode: boolean };
+export type ReviewNodePromptId = "acp.review-v3.node" | "acp.review-v3.summary" | "acp.review-v3.edit-receipt" | "acp.review-v3.submit-receipt" | "acp.review-v3.list" | "acp.review-v3.results";
+/** Session-level Reviewer instructions: the Actor's role prompts and the fixed review boundaries. */
+export type ReviewerSystemPromptModel = { rolePrompts: string[]; unrestricted: boolean };
+/** A material the Reviewer can open: display name, where it comes from, and the exact read command. */
+export type ReviewerMaterialPromptModel = { name: string; source: string; readCommand: string };
+/** First message: task and method, the item under review, its premises, then the current node. */
+export type ReviewerInitialPromptModel = ReviewNodePromptModel & {
+  permissions: Array<{ id: string; description: string }>;
+  subject: { name: string; format: string; readCommand: string; contractCommand: string; revised: boolean; assignmentCommand: string };
+  premises: ReviewerMaterialPromptModel[];
+  /** Run whose frozen Memory snapshot can be read explicitly; absent when the Run has none. */
+  memoryRunId?: string;
+};
 
 export type PromptInputMap = {
   "cli.data.read.metadata": DataReadPrompt;
@@ -15,14 +27,15 @@ export type PromptInputMap = {
   "cli.help": CliHelpPrompt;
   "cli.continue": CliContinuePrompt;
   "cli.notification": CliNotification;
-  "acp.review-v3.initial": ReviewNodePromptModel;
+  "acp.review-v3.system": ReviewerSystemPromptModel;
+  "acp.review-v3.initial": ReviewerInitialPromptModel;
   "acp.review-v3.node": ReviewNodePromptModel;
   "acp.review-v3.summary": ReviewNodePromptModel;
   "acp.review-v3.edit-receipt": ReviewNodePromptModel;
   "acp.review-v3.submit-receipt": ReviewNodePromptModel;
   "acp.review-v3.list": ReviewNodePromptModel;
   "acp.review-v3.results": ReviewNodePromptModel;
-  "acp.review-v3.reminder": ReviewNodePromptModel;
+  "acp.review-v3.reminder": Pick<ReviewerPermissionPromptModel, "permissionDenied">;
 
   "run.async-wait": { taskId: string };
   "run.graph-selection": { runId: string; steps: Array<{ id: string; description: string; actor: string; artifact: string }>; command: string };

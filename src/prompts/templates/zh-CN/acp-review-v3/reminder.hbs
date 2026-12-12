@@ -1,4 +1,2 @@
 {{#if permissionDenied}}上一操作需要人工确认，已被拒绝；请不要重复该操作，继续完成评审。
-{{/if}}通过本次 Attempt 注入的 Session launcher `"$MEMSPHERE_CLI"` 继续审查。角色范围决定规则适用性，系统逐节点引导不限制你的专业判断；规则之后还必须进行开放审查。编辑只保存，report 确认节点，submit 一次提交现有意见和自主投票。不要用普通文本回复代替正式提交。
-
-{{> acp-review-v3/boundary}}
+{{/if}}评审尚未正式提交。用 `"$MEMSPHERE_CLI" continue show` 查看当前进度，继续逐节点 report，完成开放审查后用 `"$MEMSPHERE_CLI" continue submit` 提交投票；普通文本回复不算正式提交。

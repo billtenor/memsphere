@@ -7,14 +7,15 @@ import { reviewNodeFixture } from "./review-nodes.js";
 import * as reviews from "../../src/context_control/review-repository.js";
 import { currentReviewNode } from "../../src/review-nodes.js";
 
-export async function reviewMaterialFixture(t: test.TestContext) {
+/** `externalSources`: Externals registered in this order and declared as candidate dependencies. */
+export async function reviewMaterialFixture(t: test.TestContext, options: { externalSources?: string[] } = {}) {
   const base = await reviewNodeFixture(t, true);
   const service = (await openContextControl(base.root))!;
   const procedure: GraphProcedureMemory = { tag: "!procedure", syntax: graphMemorySyntax, mode: "graph", names: ["materials"], defines: ["Frozen material anchors"], actions: [
     ...["inputA", "inputB", "unrelated"].map(id => ({ tag: "!action" as const, id, description: id, dependencies: [{ tag: "!dependency" as const, from: "START" }], artifact: { name: id, model: { definedBy: "raw.json", definition: "{}" }, payload: { contentType: "text/markdown" } } })),
     { tag: "!action", id: "candidate", description: "Review candidate", asserts: ["Check"], dependencies: [{ tag: "!dependency", from: ["inputA", "inputB"] }], artifact: { name: "Candidate", model: { definedBy: "raw.json", definition: "{}" }, payload: { contentType: "text/markdown" }, review: ["reviewer"] } }
   ] };
-  const result = await service.withGraph(async g => {
+  const prepared = await service.withGraph(async g => {
     const start = await g.start({ name: "Materials", procedure, controlPlane: base.controlPlane, reviewConfiguration: { reviews: { "materials#actions[candidate]": { policy: "artifact_acceptance.unanimous" } }, slots: { "materials::reviewer": { actorIds: ["agent", "human"] } } } });
     const materials: Record<string, string> = {};
     for (const step of start.steps) {
@@ -22,10 +23,15 @@ export async function reviewMaterialFixture(t: test.TestContext) {
       const reported = await g.report(start.run.id, step.id, { text: `# ${step.source!.actionId}\n\nMaterial body.` });
       materials[step.source!.actionId] = reported.artifact!.id;
     }
-    const next = (await g.snapshot(start.run.id)).steps.find(s => s.source?.actionId === "candidate")!;
-    await g.enter(start.run.id, next.id);
-    const reported = await g.report(start.run.id, next.id, { text: "# Candidate\n\nCandidate body." });
-    return { ...reported, materials };
+    return { runId: start.run.id, materials };
+  });
+  const externals: Array<{ id: string }> = [];
+  for (const source of options.externalSources ?? []) externals.push(await service.addExternal(prepared.runId, source, { content: { model: { definedBy: "raw.json", definition: "{}" }, payload: { contentType: "text/plain", content: `${source} body` } } }));
+  const result = await service.withGraph(async g => {
+    const next = (await g.snapshot(prepared.runId)).steps.find(s => s.source?.actionId === "candidate")!;
+    await g.enter(prepared.runId, next.id);
+    const reported = await g.report(prepared.runId, next.id, { text: "# Candidate\n\nCandidate body.", dependencies: externals.map(e => ({ kind: "external" as const, id: e.id })) });
+    return { ...reported, materials: prepared.materials, externals: externals.map(e => e.id) };
   });
   const runId = result.snapshot.run.id, stepId = result.step.id;
   const input = { runsRoot: join(base.root, "runs"), reviewId: reviews.graphReviewHandle(runId, stepId), roundId: result.step.reviewRounds!.at(-1)!.id, actorId: "agent", service };

@@ -1,6 +1,5 @@
 import { reviewerCommand } from "./reviewer-invocation.js";
 import { explorationReviewIdentity, isModelReviewHandle } from "../context_control/exploration-review.js";
-import { reviewerCapabilities } from "./reviewer-commands.js";
 import { reviewNodeView } from "../review-nodes.js";
 import { reviewNodePromptModel } from "../prompts/review-nodes.js";
 import type { ArtifactReviewAgentContext } from "../run/store.js";
@@ -13,13 +12,20 @@ import {
   summarizeAgentReviewSchema
 } from "./review-contract.js";
 
+/**
+ * What a Reviewer Agent is told at launch. `systemPrompt` (v3 only) holds the Actor's role
+ * prompt and the fixed review boundaries; it is delivered exactly once, as the ACP session
+ * system prompt when the Agent supports it and otherwise ahead of `firstMessage`.
+ */
+export type ArtifactReviewerPrompt = { systemPrompt?: string; firstMessage: string };
+
 export async function buildArtifactReviewerPrompt(input: {
   context: ArtifactReviewAgentContext;
   promptVersion: string;
   locale?: PromptLocale;
   /** How the Provider governs operations outside the default directory. */
   permissionControl: ReviewerPermissionControl;
-}): Promise<string> {
+}): Promise<ArtifactReviewerPrompt> {
   const unrestricted = input.permissionControl === "unrestricted";
   if (!["artifact-review-v1", "artifact-review-v2", "artifact-review-v3"].includes(input.promptVersion)) {
     throw new Error(`agent_prompt_version_unsupported: ${input.promptVersion}`);
@@ -45,36 +51,49 @@ export async function buildArtifactReviewerPrompt(input: {
     };
   });
   if (assignment.nodeTree) {
-    const capabilities = reviewerCapabilities(isModelReviewHandle(review.id) ? "graph" : "flow");
-    const materials = {
-      allowedOperations: capabilities.commands,
-      capabilities,
-      artifact: { ...contract.artifact, schema: capabilities.protocol === "graph"
-        ? { readCommand: reviewerCommand("run artifact contract show --assignment ") + assignment.id }
-        : summarizeAgentReviewSchema(step?.schema) },
-      inputs: submission.contextArtifacts.map(a => ({ stepId: a.stepId, artifactId: a.artifactId, name: a.artifact.name, readCommand: capabilities.protocol === "graph" && a.artifactId ? reviewerCommand(`run artifact show --run ${run.id} --artifact ${a.artifactId} --out ${a.artifactId}.txt`) : reviewerCommand(`run artifact show --step ${JSON.stringify(a.stepId)} --out context-${submission.contextArtifacts.indexOf(a)}.txt`) })),
-      externals: submission.contextExternals?.map(e => ({ ...e, readCommand: reviewerCommand(`run external show --run ${run.id} --external ${e.externalId} --out ${e.externalId}.txt`) })),
-      memorySource: run.memorySource,
-      memoryReads: {
-        project: reviewerCommand("memory list --output json"),
-        frozen: (run.memorySnapshot || run.frozenMemoryRunId) ? reviewerCommand(`memory list --run ${run.id} --output json`) : undefined
+    const graph = isModelReviewHandle(review.id);
+    const assignmentOption = `--assignment ${assignment.id}`;
+    // Premises: the accepted upstream Artifacts and every External the candidate depends on,
+    // exactly the material set frozen for this Submission. Externals are listed oldest first so a
+    // later premise on the same matter reads as the one that wins.
+    const premises = [
+      ...submission.contextArtifacts.map((material, index) => ({
+        name: material.artifact.name,
+        source: `Step ${material.stepId}`,
+        readCommand: graph && material.artifactId
+          ? reviewerCommand(`run artifact show --run ${run.id} --artifact ${material.artifactId} --out ${material.artifactId}.txt`)
+          : reviewerCommand(`run artifact show --step ${JSON.stringify(material.stepId)} --out context-${index}.txt`)
+      })),
+      ...[...(submission.contextExternals ?? [])]
+        .sort((left, right) => left.capturedAt.localeCompare(right.capturedAt))
+        .map((external) => ({
+          name: external.source,
+          source: `External ${external.externalId}, ${external.capturedAt}`,
+          readCommand: reviewerCommand(`run external show --run ${run.id} --external ${external.externalId} --out ${external.externalId}.txt`)
+        }))
+    ];
+    const firstMessage = renderPrompt("acp.review-v3.initial", locale, {
+      ...reviewNodePromptModel(reviewNodeView(assignment, assignment.draft.comments, { status: assignment.status })),
+      permissions,
+      subject: {
+        name: contract.artifact.name,
+        format: formatArtifactFormat(contract.artifact.format),
+        readCommand: reviewerCommand(`run artifact show ${assignmentOption}`),
+        contractCommand: reviewerCommand(`run artifact contract show ${assignmentOption}`),
+        revised: Boolean(submission.revisionSummary),
+        assignmentCommand: reviewerCommand(`run review assignment show ${assignmentOption}`)
       },
-      commands: {
-        assignment: reviewerCommand("run review assignment show --assignment ") + assignment.id,
-        artifact: reviewerCommand("run artifact show --assignment ") + assignment.id,
-        contract: reviewerCommand("run artifact contract show --assignment ") + assignment.id
-      }
-    };
-    return renderPrompt("acp.review-v3.initial", locale, reviewNodePromptModel(
-      reviewNodeView(assignment, assignment.draft.comments, { status: assignment.status }),
-      rolePrompts, JSON.stringify(materials, null, 2), permissions, { unrestricted }
-    ));
+      premises,
+      ...((run.memorySnapshot || run.frozenMemoryRunId) ? { memoryRunId: run.id } : {})
+    });
+    const systemPrompt = renderPrompt("acp.review-v3.system", locale, { rolePrompts, unrestricted });
+    return { systemPrompt, firstMessage };
   }
   if (!step) throw new Error("Review node state is unavailable");
   const promptId = input.promptVersion === "artifact-review-v1"
     ? "acp.artifact-review.initial"
     : "acp.artifact-review.initial-v2";
-  return renderPrompt(promptId, locale, {
+  return { firstMessage: renderPrompt(promptId, locale, {
     unrestricted,
     rolePrompts,
     contract: {
@@ -98,7 +117,7 @@ export async function buildArtifactReviewerPrompt(input: {
       artifactName: item.artifact.name
     })),
     permissions
-  });
+  }) };
 }
 
 export function buildArtifactReviewerReminder(
@@ -108,10 +127,7 @@ export function buildArtifactReviewerReminder(
 ): string {
   const permissionDenied = access.permissionDenied ?? false;
   if (promptVersion === "artifact-review-v3") {
-    return renderPrompt("acp.review-v3.reminder", locale, reviewNodePromptModel({}, [], "", [], {
-      unrestricted: access.permissionControl === "unrestricted",
-      permissionDenied
-    }));
+    return renderPrompt("acp.review-v3.reminder", locale, { permissionDenied });
   }
   return renderPrompt(
     promptVersion === "artifact-review-v1"

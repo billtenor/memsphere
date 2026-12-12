@@ -1,10 +1,11 @@
 import { renderPrompt } from "./renderer.js";
+import type { ReviewNodePromptModel, ReviewNodePromptId } from "./models.js";
 import type { PromptLocale } from "./locale.js";
-import type { ReviewNodePromptModel, ReviewNodePromptId, ReviewerPermissionPromptModel } from "./models.js";
 
-export function reviewNodePromptModel(value: unknown, rolePrompts: string[] = [], materials = "", permissions: ReviewNodePromptModel["permissions"] = [], access: Partial<ReviewerPermissionPromptModel> = {}): ReviewNodePromptModel {
+/** Node view fields shared by the first message and the node/summary renderings. */
+export function reviewNodePromptModel(value: unknown): ReviewNodePromptModel {
   const view = value as { node?: { kind?: string }; operation?: string };
-  return { data: JSON.stringify(value, null, 2), open: view.node?.kind === "open_review", hasNode: Boolean(view.node), rolePrompts, materials, permissions, unrestricted: access.unrestricted ?? false, permissionDenied: access.permissionDenied ?? false };
+  return { data: JSON.stringify(value, null, 2), open: view.node?.kind === "open_review", hasNode: Boolean(view.node) };
 }
 export function renderReviewNodeOutput(operation: string, value: unknown, locale: PromptLocale) {
   const view = value as { node?: unknown };

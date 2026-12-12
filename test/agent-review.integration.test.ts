@@ -311,9 +311,12 @@ test("Agent Review try-run explicitly writes launch evidence without starting or
     assert.equal(launch.provider, "traex");
     assert.deepEqual((launch.args as string[]).slice(0, 4), ["--sandbox", "workspace-write", "--ask-for-approval", "never"]);
     assert.match(prompt, /# Memsphere progressive Artifact review/);
-    assert.match(prompt, /Check the candidate independently/);
+    // The Actor's role prompt is session-level launch material, not part of the first message.
+    assert.match(String(launch.systemPrompt), /^Check the candidate independently\./);
+    assert.match(String(launch.systemPrompt), /This task is review-only/);
+    assert.doesNotMatch(prompt, /Check the candidate independently|This task is review-only/);
     assert.match(prompt, /within your role/);
-    assert.match(prompt, /do not replace evidence/);
+    assert.match(prompt, /count as evidence/);
     assert.match(prompt, /"rulePath": "asserts\[0\]"/);
     assert.match(prompt, /"text": "Keep the review evidence traceable\."/);
     assert.doesNotMatch(prompt, /"text": "The candidate must be concrete\."/);
@@ -450,6 +453,56 @@ flow:
 function normalizeNewlines(value: string): string {
   return value.replace(/\r\n/g, "\n");
 }
+
+/** Runs one unsubmitted Session (initial turn + reminder) against the fake Agent and returns what crossed the wire. */
+async function deliverSystemPrompt(t: test.TestContext, input: { declaresSystemPrompt: boolean; providerRequest?: boolean }) {
+  const root = await mkdtemp(join(tmpdir(), "memsphere-system-prompt-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const transcript = join(root, "transcript.jsonl");
+  const prompts: Array<{ kind: string; text: string }> = [];
+  const diagnostics: Array<{ kind: string; message: string }> = [];
+  const launch = fakeClientLaunch("record-only", { startupTimeoutMs: 10_000, idleTimeoutMs: 10_000, maxRuntimeMs: null });
+  launch.env = launcherEnv({ FAKE_ACP_TRANSCRIPT: transcript, ...(input.declaresSystemPrompt ? { FAKE_ACP_SYSTEM_PROMPT: "1" } : {}) });
+  if (input.providerRequest) {
+    // Provider-built session/new requests (claude) keep their own fields alongside the system prompt.
+    launch.runtime = { permissionControl: "provider_enforced", session: { newSessionRequest: cwd => ({ cwd, mcpServers: [], _meta: { provider: "kept" } }) } };
+  }
+  await assert.rejects(runAgentReviewAcpSession({
+    launch,
+    systemPrompt: "SYSTEM: role and boundaries",
+    prompt: "FIRST: review the candidate",
+    reminder: "REMINDER: submit",
+    workspaceRoot: tmpdir(),
+    isSubmitted: async () => false,
+    onSession: async () => undefined,
+    onPrompt: (kind, text) => { prompts.push({ kind, text }); },
+    onDiagnostic: (kind, message) => { diagnostics.push({ kind, message }); }
+  }), /agent_submission_missing/);
+  const wire = (await readFile(transcript, "utf8")).trim().split("\n").map(line => JSON.parse(line) as { method: string; params: Record<string, any> });
+  const sessionNew = wire.filter(message => message.method === "session/new");
+  const turns = wire.filter(message => message.method === "session/prompt").map(message => (message.params.prompt as Array<{ text: string }>).map(block => block.text).join(""));
+  return { sessionNew, turns, prompts, diagnostics };
+}
+
+for (const providerRequest of [false, true]) test(`ACP Client delivers the system prompt once through session/new when the Agent declares support${providerRequest ? " (Provider-built request)" : ""}`, async t => {
+  const { sessionNew, turns, prompts, diagnostics } = await deliverSystemPrompt(t, { declaresSystemPrompt: true, providerRequest });
+  assert.equal(sessionNew.length, 1);
+  assert.deepEqual(sessionNew[0].params.systemPrompt, { mode: "append", content: [{ type: "text", text: "SYSTEM: role and boundaries" }] });
+  if (providerRequest) assert.deepEqual(sessionNew[0].params._meta, { provider: "kept" });
+  assert.deepEqual(turns, ["FIRST: review the candidate", "REMINDER: submit"]);
+  assert.deepEqual(prompts.map(prompt => prompt.kind), ["system", "initial", "reminder"]);
+  assert.equal(prompts[0].text, "SYSTEM: role and boundaries");
+  assert.deepEqual(diagnostics.filter(d => d.kind === "system_prompt").map(d => d.message), ["Delivered as the ACP session system prompt"]);
+});
+
+test("ACP Client places the system prompt ahead of the first message once when the Agent does not declare support", async t => {
+  const { sessionNew, turns, prompts, diagnostics } = await deliverSystemPrompt(t, { declaresSystemPrompt: false });
+  assert.equal(sessionNew.length, 1);
+  assert.equal("systemPrompt" in sessionNew[0].params, false);
+  assert.deepEqual(turns, ["SYSTEM: role and boundaries\n\nFIRST: review the candidate", "REMINDER: submit"]);
+  assert.deepEqual(prompts.map(prompt => prompt.kind), ["initial", "reminder"]);
+  assert.match(diagnostics.find(d => d.kind === "system_prompt")!.message, /ahead of the first message/);
+});
 
 test("ACP Client preserves Provider stderr when a Session request fails", async () => {
   await assert.rejects(runAgentReviewAcpSession({
