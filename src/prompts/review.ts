@@ -159,6 +159,14 @@ export function buildArtifactReviewNextActionPromptModel(
   runId: string
 ): ReviewNextActionPromptModel {
   if (review.status === "passed" || review.status === "cancelled") return { kind: "none" };
+  // A Runner bound as reviewer decides through its self-check; its node judgments may start before Agents finish.
+  if (round.runnerSelfCheck?.status === "running") {
+    if (round.assignments.some((assignment) => assignment.status === "failed")) return { kind: "none" };
+    if (round.runnerSelfCheck.reviewProgress?.phase !== "final_review" || artifactReviewAgentsSubmitted(round)) {
+      return { kind: "runner_self_check", runId, reviewId: review.id, roundId: round.id };
+    }
+    return { kind: "wait", reviewId: review.id };
+  }
   if (review.status === "awaiting_runner_vote") {
     return {
       kind: "runner_vote",

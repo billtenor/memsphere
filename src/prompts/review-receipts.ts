@@ -5,7 +5,7 @@ const actor = z.object({
   assignmentId: z.string(),
   actorId: z.string(),
   name: z.string(),
-  kind: z.enum(["agent", "human"]),
+  kind: z.enum(["agent", "human", "runner"]),
   binding: z.enum(["advisory", "decision"]),
   status: z.string(),
   vote: z.string().optional(),
@@ -44,7 +44,14 @@ export const reviewReceipts = {
   "run review wait": roundSummary,
   "run review vote": roundSummary.extend({ vote: z.string() }),
   "run review retry": roundSummary.extend({ assignmentId: z.string().optional() }),
-  "run review submit-for-human": roundSummary.extend({ assignmentId: z.string(), vote: z.string() })
+  "run review submit-for-human": roundSummary.extend({ assignmentId: z.string(), vote: z.string() }),
+  /** Graph Runner self-check submission: its vote is the round's Runner decision vote. */
+  "run review submit": roundSummary.extend({
+    vote: z.string(),
+    summary: z.string().optional(),
+    progress: z.object({ phase: z.string(), processed: z.number().int().nonnegative(), total: z.number().int().nonnegative() }).strict(),
+    decisionVote: z.literal("included")
+  })
 };
 
 export const registeredWait = roundSummary.omit({ outcome: true }).extend({

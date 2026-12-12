@@ -208,11 +208,13 @@
 {"id":"cli-run-review-comment-update-1","value":{"status":"running","progress":{"phase":"reviewing","processed":1,"total":1},"operation":"comment-update","commentId":"comment-1"},"omitted":["operation"]}
 {"id":"cli-run-review-comment-delete-1","value":{"status":"running","progress":{"phase":"reviewing","processed":1,"total":1},"operation":"comment-delete","commentId":"comment-1"},"omitted":["operation"]}
 {"id":"cli-run-review-submit-1","value":{"status":"running","progress":{"phase":"reviewing","processed":1,"total":1},"vote":"approve"}}
+{"id":"cli-run-review-submit-2","value":{"runId":"run-1","stepId":"step-1","reviewId":"reviewId-1","roundId":"round-1","candidateId":"candidateId-1","scope":"decision","status":"passed","roundStatus":"passed","assignmentCount":0,"commentCount":0,"vote":"approve","progress":{"phase":"submitted","processed":1,"total":1},"decisionVote":"included","outcome":"passed"}}
 {"id":"cli-run-review-agent-worker-1","like":"cli-daemon-serve-1"}
 {"id":"cli-run-review-start-1","value":{"runId":"run-1","reviewId":"reviewId-1","status":"running"}}
 {"id":"cli-run-review-create-1","value":{"reviewId":"reviewId-1","artifactId":"artifact-1","status":"running","runId":"run-1","commentIds":[],"details":{"kind":"command","launcher":"memsphere","args":["run","review","show","--review","reviewId-1","--run","run-1"]}}}
 {"id":"cli-run-review-list-1","value":{"runId":"run-1","items":[{"reviewId":"reviewId-1","artifactId":"artifact-1","status":"running","commentCount":1,"details":{"kind":"command","launcher":"memsphere","args":["run","status","--run","run-1"]}}]}}
 {"id":"cli-run-review-list-2","options":{"progressive":true},"value":{"runId":"run-1","items":[{"reviewId":"reviewId-1","roundId":"round-1","artifactId":"artifact-1","stepId":"step-1","createdAt":"createdAt-1","status":"running"}]}}
+{"id":"cli-run-review-list-3","value":{"runId":"run-1","stepId":"step-1","reviewId":"graph-review-run-1__step-1","roundId":"round-1","artifactId":"artifact-1","status":"running","progress":{"phase":"reviewing","processed":0,"total":1},"tree":{"nodeId":"node-1","name":"Example","reported":false,"requiresReport":true,"complete":false,"hasContent":true,"isCurrent":true,"commentIds":[],"assertCount":1,"suggestCount":0,"children":[]}}}
 {"id":"cli-run-review-show-1","value":{"reviewId":"reviewId-1","artifactId":"artifact-1","status":"running","comments":[],"runId":"run-1"}}
 {"id":"cli-run-review-show-2","value":{"status":"running","progress":{"phase":"reviewing","processed":1,"total":1}}}
 {"id":"cli-run-review-show-3","options":{"all":true},"value":{"status":"running","progress":{"phase":"reviewing","processed":1,"total":1},"nodes":[{"nodeId":"node-1","name":"Example","reported":true,"requiresReport":true,"complete":true,"hasContent":true,"isCurrent":true,"commentIds":[]}]},"expected":{"status":"running","progress":{"phase":"reviewing","processed":1,"total":1},"nodes":[{"nodeId":"node-1","name":"Example","reported":true,"requiresReport":true,"complete":true,"hasContent":true,"isCurrent":true}]}}
@@ -304,6 +306,7 @@
 {"id":"runner-continue-review-start-1","like":"cli-run-review-start-1"}
 {"id":"runner-continue-review-list-1","like":"cli-run-review-list-1"}
 {"id":"runner-continue-review-list-2","like":"cli-run-review-list-2"}
+{"id":"runner-continue-review-list-3","like":"cli-run-review-list-3"}
 {"id":"runner-continue-review-show-1","value":{"reviewId":"reviewId-1","artifactId":"artifact-1","status":"running","comments":[],"runId":"run-1"}}
 {"id":"runner-continue-review-show-2","like":"cli-run-review-show-2"}
 {"id":"runner-continue-review-show-3","like":"cli-run-review-show-3"}
@@ -314,6 +317,7 @@
 {"id":"runner-continue-review-comment-update-1","like":"cli-run-review-comment-update-1"}
 {"id":"runner-continue-review-comment-delete-1","like":"cli-run-review-comment-delete-1"}
 {"id":"runner-continue-review-submit-1","like":"cli-run-review-submit-1"}
+{"id":"runner-continue-review-submit-2","like":"cli-run-review-submit-2"}
 {"id":"runner-continue-review-create-1","like":"cli-run-review-create-1"}
 {"id":"runner-continue-report-1","like":"cli-run-report-1"}
 {"id":"runner-continue-report-2","like":"cli-run-report-2"}

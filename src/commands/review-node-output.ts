@@ -34,6 +34,7 @@ const nodeResult = z.object({
   runId: opt, stepId: opt, reviewId: opt, roundId: opt, artifactId: opt, status: opt,
   operation: opt, savedNodeId: opt, commentId: opt, savedCommentIds: ids.optional(),
   progress: z.object({ phase: str, processed: count, total: count }).strict().optional(),
+  guidance: opt,
   node: node.optional(), nodes: z.array(node).optional(), tree: tree.optional(), comments: z.array(reviewComment).optional(),
   vote: z.union([str, z.object({ value: str, summary: opt }).strict()]).optional(),
   summary: opt, reviewer: opt, createdAt: opt,
@@ -49,6 +50,14 @@ const nodeSummary = nodeResult.pick({
 const nodePage = z.object({ runId: str, items: z.array(nodeSummary), nextCursor: opt }).strict();
 
 type ReceiptOptions = { locale?: PromptLocale; reviewer?: boolean; project?: string };
+type NodeReceiptOptions = ReceiptOptions & {
+  warnings?: ReviewView["warnings"];
+  boundReviewId?: string;
+  /** Graph Runner self-check whose round still waits for Agent opinions: final review waits instead of submitting. */
+  agentsPending?: boolean;
+  /** Localized Runner self-check guidance, shown when the self-check opens its first node. */
+  guidance?: string;
+};
 type ReviewView = z.input<typeof nodeResult>;
 
 function publicReviewView(raw: unknown): ReviewView {
@@ -64,10 +73,7 @@ function publicReviewView(raw: unknown): ReviewView {
   };
 }
 
-export function emitReviewNodeResult(operation: string, raw: unknown, options: ReceiptOptions & {
-  warnings?: ReviewView["warnings"];
-  boundReviewId?: string;
-}) {
+export function emitReviewNodeResult(operation: string, raw: unknown, options: NodeReceiptOptions) {
   const result = publicReviewView(raw);
   const launcher = options.reviewer ? "reviewer" : "memsphere";
   const scope = options.reviewer ? ["continue"] : [
@@ -83,6 +89,9 @@ export function emitReviewNodeResult(operation: string, raw: unknown, options: R
       ...(options.project ? ["--project", options.project] : []), "run", "review", "wait", "--review", result.reviewId!
     ]) };
   } else if (result.progress?.phase === "reviewing") result.nextAction = operation === "show" ? action(["report", "--artifact-file", "<node-result>"]) : action(["show"]);
+  else if (result.progress?.phase === "final_review" && options.agentsPending) result.nextAction = { kind: "wait", resume: cliCommand([
+    ...(options.project ? ["--project", options.project] : []), "run", "review", "wait", "--review", result.reviewId!
+  ]) };
   else if (result.progress?.phase === "final_review") result.nextAction = action(["submit", "--artifact-file", "<vote>"]);
   const command = operation.replace("comment-", "comment ");
   const changed = ["start", "report", "update", "comment-add", "comment-update", "comment-delete", "submit"].includes(operation);
@@ -101,7 +110,7 @@ export function emitReviewNodeResult(operation: string, raw: unknown, options: R
       receipt = { ...base, operation, commentId: result.commentId, savedCommentIds: result.savedCommentIds, nextAction }; break;
     case "submit": receipt = { ...base, operation, vote: result.vote, summary: result.summary }; break;
     case "list": receipt = { ...base, tree: result.tree, vote: result.vote, summary: result.summary, nextAction }; break;
-    case "show": receipt = { ...base, node: result.node, nodes: result.nodes, comments: result.comments,
+    case "show": receipt = { ...base, guidance: options.guidance, node: result.node, nodes: result.nodes, comments: result.comments,
       vote: result.vote, summary: result.summary, nextAction: result.comments ? undefined : nextAction }; break;
     default: throw new Error("Unknown review node operation");
   }

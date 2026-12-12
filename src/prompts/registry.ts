@@ -147,6 +147,12 @@ const reviewNextActionSchema = z.discriminatedUnion("kind", [
     roundId: z.string()
   }).strict(),
   z.object({
+    kind: z.literal("runner_self_check"),
+    runId: z.string(),
+    reviewId: z.string(),
+    roundId: z.string()
+  }).strict(),
+  z.object({
     kind: z.literal("revision"),
     runId: z.string()
   }).strict(),
@@ -464,6 +470,12 @@ const definitions = {
     audience: "runner",
     purpose: "next_action",
     schema: reviewNextActionSchema
+  },
+  "run.runner-self-check-guidance": {
+    path: "run/runner-self-check-guidance.hbs",
+    audience: "runner",
+    purpose: "receipt",
+    schema: z.object({}).strict()
   },
   "run.review-configuration-required": {
     path: "run/review-configuration-required.hbs",

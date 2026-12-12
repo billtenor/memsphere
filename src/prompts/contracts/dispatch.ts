@@ -93,7 +93,7 @@ function allowed(scope: OutputScope, entry: ReceiptCase, value: Record<string, u
     if (is(2)) return !options.all;
     if (is(restricted ? 4 : 5)) return !allNodes && (value.progress as { phase?: string } | undefined)?.phase !== "reviewing";
   }
-  if (key === "run review list" && !scope.role.startsWith("reviewer")) return is(options.progressive ? 2 : 1);
+  if ((key === "run review list" || key === "continue review list") && !scope.role.startsWith("reviewer")) return is(value.tree !== undefined ? 3 : options.progressive ? 2 : 1);
   if (!explicit) return true;
   if (key === "model read") return is(options.part === "all" ? 3 : options.part === "registration" ? 2 : 1);
   if (key === "model validate") return is(options.checkData ? 2 : 1);

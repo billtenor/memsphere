@@ -315,6 +315,8 @@ const runActor = {
   permissions: list(text)
 };
 export const publicRunStartActorsItem: z.ZodTypeAny = object(runActor);
+/** Graph preflight also lists the Runner as a Review binding candidate; flow binding output keeps Actor kinds. */
+export const publicRunStartCandidatesItem: z.ZodTypeAny = object({ ...runActor, kind: oneOf("human", "agent", "runner") });
 export const bindingActor = object({ ...runActor, name: runActor.name.optional() });
 
 export const publicReviewsValue: z.ZodTypeAny = object({
@@ -771,7 +773,7 @@ export const publicRunReviewShowAssignmentsItem: z.ZodTypeAny = object({
   assignmentId: text,
   actorId: text,
   name: text,
-  kind: oneOf("agent", "human"),
+  kind: oneOf("agent", "human", "runner"),
   binding: oneOf("advisory", "decision"),
   status: text,
   vote: text.optional(),
