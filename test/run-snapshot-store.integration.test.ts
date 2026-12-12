@@ -117,6 +117,18 @@ test("an interruption before the Run record leaves nothing visible, and the same
   assert.equal(((await target.stores.step.get({}, `${done.runId}/${steps[0].id}`))!.value as Step).status, "pending", "the claimed state is published, not the source's later state");
 });
 
+test("a retry after an interruption publishes from the stored claim even when the source Run can no longer be read", async t => {
+  const s = await graphSource(t);
+  await assert.rejects(createSnapshot(base(s, { beforePublish: async () => { throw Object.assign(new Error("crash"), { code: "INVALID_ARGUMENT" }); } })), /crash/);
+  const source = await openStoreSet(s.home, "context_control-local");
+  assert.equal(await source.stores.run.delete({}, s.runId), true);
+  assert.equal(await source.stores.run.get({}, s.runId), undefined, "the source Run is gone");
+  const done = await createSnapshot(base(s));
+  assert.equal(done.reused, false);
+  const run = (await (await openTarget(s)).stores.run.get({}, done.runId))!.value as Run;
+  assert.equal(run.origin?.snapshot?.sourceRunId, s.runId, "the claimed plan was published without reading the source");
+});
+
 test("the target cannot be the source storage, and unknown Projects or StoreSets are named", async t => {
   const s = await graphSource(t);
   await assert.rejects(createSnapshot(base(s, { to: {} })), (e: { code?: string }) => e.code === "SNAPSHOT_STORE_SET_INVALID", "the default target is the same active StoreSet as the source");

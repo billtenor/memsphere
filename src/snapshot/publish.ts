@@ -3,6 +3,7 @@ import { failure } from "../context_control/errors.js";
 import { ENTITIES, type Entity } from "../context_control/model-assets.js";
 import { textContent, type External, type Run } from "../context_control/types.js";
 import type { ValueStore } from "../data/api/value-store.js";
+import { publishImportedRun, recordDigest, type PublishErrors } from "../context_control/import-publish.js";
 import type { RunRecords } from "./replay.js";
 import type { SnapshotCut, SnapshotMode } from "./select.js";
 
@@ -67,24 +68,15 @@ type Stores = Record<Entity, ValueStore>;
 const key = (entity: Entity, runId: string, id: string) => entity === "run" ? id : `${runId}/${id}`;
 const errorCode = (error: unknown) => (error as { code?: string }).code;
 
-/** create, treating "already exists with identical value" as done; anything else is a conflict. */
-async function ensure(stores: Stores, entity: Entity, runId: string, value: { id: string }) {
-  const k = key(entity, runId, value.id);
-  let failed: unknown;
-  try { await stores[entity].create({}, k, value); return; }
-  catch (error) { failed = error; }
-  // Whatever the error said, the key is read back: an identical value means the write happened.
-  const existing = await stores[entity].get({}, k).catch(() => undefined);
-  if (existing && orderedJson(existing.value) === orderedJson(value)) return;
-  if (!["ALREADY_EXISTS", "EEXIST"].includes(errorCode(failed) ?? "")) throw unknownOutcome(failed, `writing ${entity} ${value.id}`);
-  if (!existing || orderedJson(existing.value) !== orderedJson(value)) throw failure("SNAPSHOT_REQUEST_CONFLICT", `Target already holds a different ${entity} ${value.id}`);
-}
-
 function unknownOutcome(error: unknown, stage: string) {
   const code = errorCode(error);
   if (code && ["REVISION_CONFLICT", "INVALID_ARGUMENT", "STORE_INCOMPATIBLE", "PERMISSION_DENIED", "EACCES"].includes(code)) return error;
   return Object.assign(failure("SNAPSHOT_RESULT_UNKNOWN", `Write result unknown while ${stage}; retry with the same --request-id`), { cause: error });
 }
+const publishErrors: PublishErrors = {
+  conflict: message => failure("SNAPSHOT_REQUEST_CONFLICT", message),
+  unknown: (operation, cause) => unknownOutcome(cause, operation) as Error
+};
 
 export type PublishResult = { runId: string; reused: boolean; claim: Claim };
 
@@ -126,26 +118,18 @@ export async function publishSnapshot(stores: Stores, runId: string, request: Sn
   }
 
   const { records } = claim;
+  // The claim is the only child record written outside the plan; the shared publication contract reads every
+  // planned key (and the claim) back before the Run record is written.
+  const stored = (await stores.external.get({}, key("external", runId, claimId)))?.value;
+  let outcome: "created" | "existing";
   try {
-    for (const external of records.externals) await ensure(stores, "external", runId, external);
-    for (const step of records.steps) await ensure(stores, "step", runId, step);
-    for (const artifact of records.artifacts) await ensure(stores, "artifact", runId, artifact);
-    for (const review of records.reviews) await ensure(stores, "review", runId, review);
-    // The Run is published only over records the target returns exactly as claimed.
-    for (const entity of ENTITIES) if (entity !== "run") for (const value of records[`${entity}s` as "steps"] as Array<{ id: string }>) {
-      const stored = (await stores[entity].get({}, key(entity, runId, value.id)))?.value;
-      if (orderedJson(stored) !== orderedJson(value)) throw failure("SNAPSHOT_REQUEST_CONFLICT", `Target returned a different ${entity} ${value.id} than the claim holds`);
-    }
+    outcome = await publishImportedRun(stores, records, { errors: publishErrors, beforePublish,
+      extra: stored === undefined ? [] : [{ entity: "external", id: claimId, digest: recordDigest(stored) }] });
   } catch (error) {
     const raced = await published(); if (raced) return raced;
     throw error;
   }
-  await beforePublish();
-  try { await stores.run.create({}, key("run", runId, runId), records.run); }
-  catch (error) {
-    const raced = await published(); if (raced) return raced;
-    throw unknownOutcome(error, "publishing the Run record");
-  }
+  if (outcome === "existing") return (await published())!;
   return { runId, reused: false, claim };
 }
 

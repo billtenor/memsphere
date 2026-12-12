@@ -1155,6 +1155,11 @@
       "migrate procedure-flow-graph",
       "cli-migrate-procedure-flow-graph-1"
     ],
+    "cli-migrate-run-flow-graph-1": [
+      "native",
+      "migrate run-flow-graph",
+      "cli-migrate-run-flow-graph-1"
+    ],
     "cli-migrate-syntax-1": [
       "native",
       "migrate syntax",
@@ -3055,6 +3060,14 @@
       "issues": "[{code:string,detail?:string,path:string}]",
       "noticeCount": "int",
       "notices": "[{code:string,message:string,paths:[string]}]",
+      "nextAction?": "Action"
+    },
+    "cli-migrate-run-flow-graph-1": {
+      "mode": "\"check\"|\"write\"",
+      "target": "{project:string,storeSet:string}",
+      "runCount": "int",
+      "summary": "{blocked:int,converted:int,failed:int,ready?:int}",
+      "runs": "[{archived?:true,graphPublished?:\"unknown\"|boolean,issues:[{code:string,detail?:string,path?:string}],nextAction?:Action,notices:[{code:string,message:string,paths:[string]}],reused?:true,runId:string,stage?:\"check\"|\"publish\",status:\"blocked\"|\"converted\"|\"failed\"|\"ready\",targetRunId?:string}]",
       "nextAction?": "Action"
     },
     "cli-migrate-syntax-1": {
