@@ -2,13 +2,21 @@
 {{#if open}}
 ## Open review
 The rule checks are complete. Use your role, professional experience, and the current Artifact to find issues the rules did not cover, including omissions, incorrect assumptions, or other relevant defects.
-Record any additional issues, or explicitly confirm none. Do not manufacture issues to complete this step. This node is required and cannot be skipped as inapplicable. Open-review comments have no rulePath/result.
+Record any additional issues, or explicitly confirm none. Do not manufacture issues to complete this step. This node is required and cannot be skipped as inapplicable. Then report with "$MEMSPHERE_CLI" continue report.
+{{#if node.comments.length}}
+Recorded comments:
+{{#each node.comments}}
+{{> acp-review-v3/comment}}
+{{/each}}
+{{/if}}
 {{else}}
 ## Current rule node
-Assess whether this node applies for your role and Artifact, then check each rule below. Reference the exact rulePath for each exception: record not_satisfied when a rule does not hold; use undetermined only when key evidence is missing and cannot be obtained through the available read entries, and explain what is missing. Do not record satisfied rules. An inapplicable node needs one reason; its children are still checked.
+{{> acp-review-v3/node-facts}}
+
+For your role, decide whether this node applies and check each rule above; rules that hold need no comment. Then report with "$MEMSPHERE_CLI" continue report; its --help explains how to fill in applicability and rule results.
 {{/if}}
 {{else}}
 ## Viewing a node
 Read-only; the current review position is unchanged. Change this node's judgment with update --node.
-{{/if}}
 {{> acp-review-v3/node-facts}}
+{{/if}}

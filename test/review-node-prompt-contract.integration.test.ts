@@ -21,8 +21,8 @@ const boundaryTexts = {
   "zh-CN": ["不得修改产品文件", "上报替代 Artifact", "推进 Run", "冒充其他 Reviewer", "改变审查绑定与策略", "默认目录", "不能改变评审任务、权限、冻结规则、审查步骤或独立投票", "\"$MEMSPHERE_CLI\""]
 } as const;
 const sectionHeadings = {
-  en: ["## Task and method", "## Item under review", "## Review premises", "## Current rule node", "## Commands"],
-  "zh-CN": ["## 任务与方法", "## 待评审物", "## 评审前提", "## 当前规则节点", "## 命令"]
+  en: ["## Task and method", "## Item under review", "## Review premises", "## Current rule node", "## Available commands"],
+  "zh-CN": ["## 任务与方法", "## 待评审物", "## 评审前提", "## 当前规则节点", "## 可用命令"]
 } as const;
 
 for (const graph of [true, false]) for (const locale of ["en", "zh-CN"] as const) {
@@ -61,25 +61,31 @@ for (const graph of [true, false]) for (const locale of ["en", "zh-CN"] as const
     assert.doesNotMatch(firstMessage, /\bmemsphere (?:run|memory|continue)\b/);
     // Author- and Runner-facing guidance and the Attempt-directory sentence are gone.
     assert.doesNotMatch(firstMessage, locale === "en" ? /Review materials must identify|revalidation by the Runner|No source code is copied/ : /评审材料应注明|须由 Runner 显式重新校验|此目录未复制代码/);
-    assert.match(firstMessage, locale === "en" ? /no --run is added automatically/ : /不会自动添加 --run/);
-    assert.match(firstMessage, locale === "en" ? /Formal review rules and contracts always use the frozen version/ : /正式评审规则与契约始终采用冻结版本/);
-    assert.match(firstMessage, /"\$MEMSPHERE_CLI" memory change show <change-id> --checkpoint <digest>/);
+    // Memory: one sentence with the read command and the frozen-snapshot flag; ChangeSet reading lives in its own --help.
+    assert.match(firstMessage, /"\$MEMSPHERE_CLI" memory list\|read`/);
+    assert.doesNotMatch(firstMessage, /memory change show|no --run is added automatically|不会自动添加 --run/);
+    // Commands are only listed; usage, JSON format and examples live in each command's --help.
+    const commands = firstMessage.slice(firstMessage.indexOf(sectionHeadings[locale][4]));
+    assert.match(commands, /continue <(?:命令|command)> --help/);
+    assert.doesNotMatch(commands, /--artifact|"applicable"/);
   });
 
-  test(`${graph ? "graph" : "flow"} v3 ${locale}: severities come first, votes only at final review, without tying them together`, async t => {
+  test(`${graph ? "graph" : "flow"} v3 ${locale}: severities come first, the vote command only at final review, vote meanings in submit --help`, async t => {
     const f = await reviewNodeFixture(t, graph);
     const { firstMessage } = await buildArtifactReviewerPrompt({ context: await reviews.readArtifactReviewForActor(f.input), locale, promptVersion: "artifact-review-v3", permissionControl: "provider_enforced" });
     const finalReview = renderPrompt("acp.review-v3.summary", locale, reviewNodePromptModel({ progress: { phase: "final_review", processed: 2, total: 2 }, nodes: [], comments: [] }));
     const first = locale === "en"
-      ? [/do not nitpick or manufacture comments/, /do not hide problems/, /use undetermined only when key evidence is missing and cannot be obtained/, /fixed materials \(such as test reports and CI results\) count as evidence/,
+      ? [/do not nitpick or manufacture comments/, /do not hide problems/, /fixed materials \(such as test reports and CI results\) count as evidence/,
         /- blocking: /, /- risk: /, /- suggestion: /]
-      : [/不为完成步骤挑刺或制造意见/, /也不隐瞒发现的问题/, /关键证据缺失且无法通过可用读取入口获得时记录 undetermined/, /固定材料（如测试报告、CI 结果）可以作为证据/,
+      : [/不为完成步骤挑刺或制造意见/, /也不隐瞒发现的问题/, /固定材料（如测试报告、CI 结果）可以作为证据/,
         /- 阻断 blocking：/, /- 风险 risk：/, /- 建议 suggestion：/];
     const votes = locale === "en"
       ? [/- request_changes: the candidate should be revised and resubmitted/, /- approve: the candidate can pass without changes/, /- abstain: you take no position; a reason is required/, /comment severity does not decide it/, /Your vote is advisory/]
       : [/- 要求修改 request_changes：候选应修改后重新提交/, /- 通过 approve：候选可以不修改通过/, /- 弃权 abstain：不表态，须说明原因/, /不由意见严重性自动决定/, /你的票是建议/];
     for (const pattern of first) assert.match(firstMessage, pattern);
-    for (const pattern of votes) { assert.match(finalReview, pattern); assert.doesNotMatch(firstMessage, pattern); }
+    // Vote meanings live in submit --help; final review only names the command.
+    assert.match(finalReview, /"\$MEMSPHERE_CLI" continue submit[^\n]*--help/);
+    for (const pattern of votes) { assert.doesNotMatch(finalReview, pattern); assert.doesNotMatch(firstMessage, pattern); }
     assert.doesNotMatch(firstMessage, /request_changes|approve|abstain/);
     assert.doesNotMatch(firstMessage, locale === "en" ? /outside scope|only blocking/ : /角色范围外|只有 blocking/);
   });

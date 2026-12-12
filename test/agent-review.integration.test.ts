@@ -321,7 +321,7 @@ test("Agent Review try-run explicitly writes launch evidence without starting or
     assert.doesNotMatch(prompt, /The candidate must be concrete\./);
     assert.match(prompt, /MEMSPHERE_CLI/);
     assert.match(prompt, /run artifact show/);
-    assert.match(prompt, /"\$MEMSPHERE_CLI" continue report --artifact/);
+    assert.match(prompt, /"\$MEMSPHERE_CLI" continue report/);
     assert.doesNotMatch(prompt, /MEMSPHERE_REVIEW_ENDPOINT|MEMSPHERE_REVIEW_CAPABILITY|bridge\.sock/);
     assert.doesNotMatch(JSON.stringify(launch), /MEMSPHERE_REVIEW_ENDPOINT|MEMSPHERE_REVIEW_CAPABILITY|bridge\.sock/);
     await assert.rejects(

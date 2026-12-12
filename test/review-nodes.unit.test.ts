@@ -149,7 +149,7 @@ for (const locale of ["zh-CN", "en"] as const) test(`${locale} node, tree and fi
   const summary = renderReviewNodeOutput("show", reviewNodeView(f.value, f.comments), locale);
   const comment = f.comments[0]!.commentId!;
   assert.match(summary, new RegExp(`${comment} \\[(?:阻断|blocking)\\] \`actions\\[0\\]\\.asserts\\[1\\]\` (?:不满足|not satisfied)[：:] ?Scope is missing`));
-  assert.match(summary, /request_changes/);
+  assert.match(summary, /continue submit[^\n]*--help/);
   for (const text of [node, list, summary]) assert.doesNotMatch(text, /"nodeId"|requiresReport|hasContent|isCurrent|commentIds/);
 });
 

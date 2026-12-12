@@ -1,11 +1,7 @@
-## 命令
-"$MEMSPHERE_CLI" continue report --artifact '{"applicable":true,"comments":[]}'
-确认当前节点并推进。省略 comments 保留已保存的意见，显式数组完整替换；[] 表示全部满足，或开放审查没有新增问题。
-"$MEMSPHERE_CLI" continue comment add --artifact '{"body":"Issue","severity":"risk"}'
-规则异常另带 rulePath/result；没有当前节点时加 --node N。
-"$MEMSPHERE_CLI" continue comment update --comment C --artifact '{"body":"Updated issue"}'
-"$MEMSPHERE_CLI" continue comment delete --comment C
-"$MEMSPHERE_CLI" continue update --node N --artifact '{"applicable":true,"comments":[]}'
-"$MEMSPHERE_CLI" continue list
-"$MEMSPHERE_CLI" continue show [--node N | --all]
-内容命令可用 --artifact-file F 代替 --artifact。编辑只保存不推进，只有 report 和 submit 推进。
+## 可用命令
+- "$MEMSPHERE_CLI" continue report
+- "$MEMSPHERE_CLI" continue comment add|update|delete
+- "$MEMSPHERE_CLI" continue update --node N
+- "$MEMSPHERE_CLI" continue list
+- "$MEMSPHERE_CLI" continue show
+参数、JSON 格式和示例用 "$MEMSPHERE_CLI" continue <命令> --help 查看。

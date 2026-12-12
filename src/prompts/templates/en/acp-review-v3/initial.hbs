@@ -36,4 +36,4 @@ This review has no premise materials.
 {{> acp-review-v3/summary}}
 {{/if}}
 
-Memory reads use the current Project by default; no --run is added automatically: `"$MEMSPHERE_CLI" memory list|read`. {{#if memoryRunId}}Add `--run {{memoryRunId}}` explicitly for this Run's frozen snapshot. {{/if}}Formal review rules and contracts always use the frozen version. When materials reference a ChangeSet, read it with `"$MEMSPHERE_CLI" memory change show <change-id> --checkpoint <digest>`; see --help for options.
+To look up project Memory (concepts, rules and so on), use `"$MEMSPHERE_CLI" memory list|read`{{#if memoryRunId}}; add `--run {{memoryRunId}}` for the version frozen when this Run started{{/if}}.

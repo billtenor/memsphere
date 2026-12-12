@@ -1,4 +1,4 @@
-import { registerResultAction, bindCliOutputs, setReviewerOutputProtocol, cliLocale } from "./output.js";
+import { registerResultAction, bindCliOutputs, setReviewerOutputProtocol, cliLocale, cliHelpNote } from "./output.js";
 import { artifactReviewRoundControlPlane } from "../artifact-review.js";
 import { reviewReceipt } from "./review-output.js";
 import { tryReviewerResource } from "../acp/reviewer-resources.js";
@@ -167,17 +167,17 @@ export function registerReviewNodeCommands(run: Command) {
   const review = run.commands.find(c => c.name() === "review")!;
   const target = (c: Command) => c.option("--run <id>").option("--review <id>");
   const write = (c: Command) => target(c).option("--assignment <id>").option("--artifact <value>", "JSON artifact string").option("--artifact-file <path>", "JSON artifact file").addOption(new Option("--output <format>").choices(["text", "json"]).default("text"));
-  registerResultAction(write(review.command("report").description("Report the current review node and advance.")), o => reviewNodeCommand("report", o));
-  registerResultAction(write(review.command("update").description("Replace a node without advancing.")).requiredOption("--node <id>"), o => reviewNodeCommand("update", o));
+  registerResultAction(write(review.command("report").description("Report the current review node and advance.").addHelpText("after", () => cliHelpNote("review-report"))), o => reviewNodeCommand("report", o));
+  registerResultAction(write(review.command("update").description("Replace a node without advancing.").addHelpText("after", () => cliHelpNote("review-update"))).requiredOption("--node <id>"), o => reviewNodeCommand("update", o));
   const comment = review.commands.find(c => c.name() === "comment")!;
   for (const option of comment.options) if (["assignment", "severity"].includes(option.attributeName())) option.mandatory = false;
-  registerResultAction(write(comment.command("add").description("Add a Comment to the current or selected node.")).option("--node <id>"), (o, c) => reviewNodeCommand("comment-add", explicitOptions(c, o)));
-  registerResultAction(write(comment.command("update").description("Edit Comment body/severity without advancing.")).requiredOption("--comment <id>"), (o, c) => reviewNodeCommand("comment-update", explicitOptions(c, o)));
-  registerResultAction(target(comment.command("delete").description("Delete a Comment without changing progress or judgment.")).option("--assignment <id>").requiredOption("--comment <id>").addOption(new Option("--output <format>").choices(["text", "json"]).default("text")), (o, c) => reviewNodeCommand("comment-delete", explicitOptions(c, o)));
+  registerResultAction(write(comment.command("add").description("Add a Comment to the current or selected node.").addHelpText("after", () => cliHelpNote("review-comment-add"))).option("--node <id>"), (o, c) => reviewNodeCommand("comment-add", explicitOptions(c, o)));
+  registerResultAction(write(comment.command("update").description("Edit Comment body/severity without advancing.").addHelpText("after", () => cliHelpNote("review-comment-update"))).requiredOption("--comment <id>"), (o, c) => reviewNodeCommand("comment-update", explicitOptions(c, o)));
+  registerResultAction(target(comment.command("delete").description("Delete a Comment without changing progress or judgment.").addHelpText("after", () => cliHelpNote("review-comment-delete"))).option("--assignment <id>").requiredOption("--comment <id>").addOption(new Option("--output <format>").choices(["text", "json"]).default("text")), (o, c) => reviewNodeCommand("comment-delete", explicitOptions(c, o)));
   const submit = review.commands.find(c => c.name() === "submit")!;
   for (const option of submit.options) if (["vote", "assignment"].includes(option.attributeName())) option.mandatory = false;
   target(submit);
-  submit.option("--artifact <value>").option("--artifact-file <path>");
+  submit.option("--artifact <value>").option("--artifact-file <path>").addHelpText("after", () => cliHelpNote("review-submit"));
   // Existing human/free-exploration routes keep their original handlers and targets.
   for (const op of ["list", "show"]) {
     const command = review.commands.find(c => c.name() === op)!;
@@ -232,6 +232,11 @@ export function registerReviewNodeCommands(run: Command) {
     });
   }
 }
+// Usage notes shared by the native review commands and their Continue routes.
+const reviewNodeHelpTopics: Record<string, Parameters<typeof cliHelpNote>[0]> = {
+  report: "review-report", update: "review-update", "comment add": "review-comment-add",
+  "comment update": "review-comment-update", "comment delete": "review-comment-delete", submit: "review-submit",
+};
 /** Continue reuses native option definitions and handlers, without Runner CommandState. */
 export function createReviewerContinueRouter(nativeRun: Command): Command {
   const review = nativeRun.commands.find(c => c.name() === "review")!, router = new Command("continue");
@@ -241,6 +246,8 @@ export function createReviewerContinueRouter(nativeRun: Command): Command {
     for (const o of native.options.filter(o => ["node", "comment", "artifact", "artifactFile", "all", "output"].includes(o.attributeName()))) {
       const copy = new Option(o.flags, o.description); copy.mandatory = o.mandatory; if (o.defaultValue !== undefined) copy.default(o.defaultValue); if (o.argChoices) copy.choices(o.argChoices); route.addOption(copy);
     }
+    const topic = reviewNodeHelpTopics[path.join(" ")];
+    if (topic) route.addHelpText("after", () => cliHelpNote(topic));
     registerResultAction(route, o => reviewNodeCommand(path.join("-"), o));
   }
   bindCliOutputs(router);
