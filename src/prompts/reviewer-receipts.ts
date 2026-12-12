@@ -53,7 +53,6 @@ const comment = (item: Comment): ReviewPromptComment => {
 };
 // Bodies end at their last line; the template supplies the line break before the next fact.
 const text = (value: unknown) => value === undefined ? undefined : typeof value === "string" ? value.replace(/\n+$/, "") : JSON.stringify(value, null, 2);
-const reference = (ref: { kind: string; id: string }) => `${ref.kind}:${ref.id}`;
 const destination = (business: { destination: Destination } | undefined) => business
   ? `${business.destination.storeId}/${business.destination.dataId} (${business.destination.modelRef}, ${business.destination.operation})` : undefined;
 
@@ -62,7 +61,7 @@ function artifact(item: Artifact, id?: string): ReviewerArtifactPromptModel {
   return {
     ...(id ? { id } : {}), name: item.name, ...(item.format ? { format: item.format.name } : {}),
     ...(item.contentType ? { contentType: item.contentType } : {}), ...(item.fileName ? { fileName: item.fileName } : {}),
-    ...(content !== undefined ? { content } : {}), dependencies: (item.dependencies ?? []).map(reference),
+    ...(content !== undefined ? { content } : {}),
     ...(business ? { business } : {}), ...(value !== undefined ? { businessValue: value } : {})
   };
 }
@@ -124,17 +123,19 @@ function contract(data: Data): ReviewerContractPromptModel {
     artifactRules, ...(data.artifact.schema !== undefined ? { schema: JSON.stringify(data.artifact.schema, null, 2) } : {})
   };
 }
+const frozenMemoryRun = (command: string | undefined) => {
+  const runId = command ? /--run (\S+)/.exec(command)?.[1] : undefined;
+  return runId ? { memoryRunId: runId } : {};
+};
 function model(receiptId: string, template: PromptTemplateId, data: Data, action?: ReviewPromptAction): PromptInputMap[PromptTemplateId] {
   if (template === "acp.review-v3.assignment") return {
-    protocol: data.protocol, status: data.status, binding: data.binding, slots: data.slots, permissions: data.permissions,
-    ...(data.artifactId ? { candidateId: data.artifactId } : {}),
     materials: (data.references ?? []).map((ref: Data) => ({
       kind: ref.kind, id: ref.id, ...(ref.confirmation ? { confirmation: ref.confirmation } : {}),
       ...(ref.source ? { source: ref.source } : {}), via: ref.viaArtifactIds ?? [],
-      ...(ref.artifactId ? { artifactId: ref.artifactId } : {}), ...(ref.roundId ? { roundId: ref.roundId } : {}),
-      ...(ref.stepId ? { stepId: ref.stepId } : {}), ...(ref.readCommand ? { readCommand: ref.readCommand } : {})
+      ...(ref.artifactId ? { artifactId: ref.artifactId } : {}), ...(ref.readCommand ? { readCommand: ref.readCommand } : {})
     })),
-    memory: { project: data.memoryReads.project, ...(data.memoryReads.frozen ? { frozen: data.memoryReads.frozen } : {}) },
+    // The frozen-read command carries the Run ID; the text names it once like the first message does.
+    ...frozenMemoryRun(data.memoryReads.frozen),
     ...(data.reviewProgress ? { progress: data.reviewProgress } : {}),
     comments: (data.comments ?? []).map(comment),
     ...(data.vote ? { vote: data.vote } : {}), ...(data.summary ? { summary: data.summary } : {})
@@ -142,18 +143,9 @@ function model(receiptId: string, template: PromptTemplateId, data: Data, action
   if (template === "acp.review-v3.contract") return contract(data);
   if (template === "acp.review-v3.candidate") return {
     candidate: artifact(data.artifact, data.artifactId),
-    premises: data.contextArtifacts.map((item: Data) => ({ ...artifact(item.artifact, item.artifactId), stepId: item.stepId })),
-    externals: data.contextExternals.map((item: Data) => ({ id: item.externalId, source: item.source, via: item.viaArtifactIds })),
-    confirmations: data.confirmations.map((item: Data) => ({
-      id: item.id, artifactId: item.artifactId, status: item.status, ...(item.roundId ? { roundId: item.roundId } : {}),
-      ...(item.actorId ? { actor: item.actorId } : {}), ...(item.kind ? { kind: item.kind } : {}),
-      ...(item.vote ? { vote: { value: item.vote.value, ...(item.vote.summary ? { summary: item.vote.summary } : {}) } } : {}),
-      comments: item.comments.map(comment)
-    })),
-    ...(data.revisionSummary ? { revision: {
-      body: data.revisionSummary.body, digest: data.revisionSummary.digest, createdAt: data.revisionSummary.createdAt,
-      ...(data.revisionSummary.previousSubmissionId ? { previous: data.revisionSummary.previousSubmissionId } : {})
-    } } : {})
+    // Premises are listed with their read commands by run review assignment show; only the count is repeated here.
+    premiseCount: data.contextArtifacts.length + data.contextExternals.length + data.confirmations.length,
+    ...(data.revisionSummary ? { revision: { body: data.revisionSummary.body } } : {})
   };
   if (template === "acp.review-v3.material") {
     const business = destination(data.business);
@@ -161,7 +153,7 @@ function model(receiptId: string, template: PromptTemplateId, data: Data, action
       kind: receiptId.startsWith("reviewer-run-external-") ? "external" : "artifact",
       ...(data.runId ? { runId: data.runId } : {}), ...(data.id ? { id: data.id } : {}),
       ...(data.contentType ? { contentType: data.contentType } : {}), ...(data.source ? { source: data.source } : {}),
-      via: data.viaArtifactIds ?? [], dependencies: (data.dependencies ?? []).map(reference),
+      via: data.viaArtifactIds ?? [],
       ...(data.out ? { out: data.out } : {}), ...(data.content !== undefined ? { content: text(data.content)! } : {}),
       truncated: data.truncated === true,
       ...(business ? { business } : {}),

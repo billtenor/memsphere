@@ -1,7 +1,4 @@
 {{name}}{{#if id}} ({{id}}){{/if}}{{#if format}}, format {{format}}{{/if}}{{#if contentType}}, {{contentType}}{{/if}}{{#if fileName}}, file {{fileName}}{{/if}}
-{{#if dependencies.length}}
-Depends on: {{#each dependencies}}{{#unless @first}}, {{/unless}}{{this}}{{/each}}
-{{/if}}
 {{#if business}}
 Business write: {{business}}
 {{/if}}

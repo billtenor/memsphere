@@ -342,25 +342,19 @@ const reviewNodePromptSchema = z.object({
 }).strict();
 const reviewerArtifactPrompt = z.object({
   id: z.string().optional(), name: z.string(), format: z.string().optional(), contentType: z.string().optional(), fileName: z.string().optional(),
-  content: z.string().optional(), dependencies: z.array(z.string()), business: z.string().optional(), businessValue: z.string().optional()
+  content: z.string().optional(), business: z.string().optional(), businessValue: z.string().optional()
 }).strict();
 const reviewerAssignmentPromptSchema = z.object({
-  protocol: z.string(), status: z.string(), binding: z.string(), slots: z.array(z.string()), permissions: z.array(z.string()), candidateId: z.string().optional(),
   materials: z.array(z.object({
     kind: z.string(), id: z.string(), confirmation: z.string().optional(), source: z.string().optional(), via: z.array(z.string()),
-    artifactId: z.string().optional(), roundId: z.string().optional(), stepId: z.string().optional(), readCommand: z.string().optional()
+    artifactId: z.string().optional(), readCommand: z.string().optional()
   }).strict()),
-  memory: z.object({ project: z.string(), frozen: z.string().optional() }).strict(), progress: reviewPromptProgress.optional(),
+  memoryRunId: z.string().optional(), progress: reviewPromptProgress.optional(),
   comments: z.array(reviewPromptComment), vote: z.string().optional(), summary: z.string().optional()
 }).strict();
 const reviewerCandidatePromptSchema = z.object({
-  candidate: reviewerArtifactPrompt, premises: z.array(reviewerArtifactPrompt.extend({ stepId: z.string() }).strict()),
-  externals: z.array(z.object({ id: z.string(), source: z.string(), via: z.array(z.string()) }).strict()),
-  confirmations: z.array(z.object({
-    id: z.string(), artifactId: z.string(), status: z.string(), roundId: z.string().optional(), actor: z.string().optional(), kind: z.string().optional(),
-    vote: reviewPromptVote.optional(), comments: z.array(reviewPromptComment)
-  }).strict()),
-  revision: z.object({ body: z.string(), digest: z.string(), createdAt: z.string(), previous: z.string().optional() }).strict().optional()
+  candidate: reviewerArtifactPrompt, premiseCount: z.number().int().nonnegative(),
+  revision: z.object({ body: z.string() }).strict().optional()
 }).strict();
 const reviewerRuleLine = z.object({ indent: z.string().regex(/^( {2})*$/), kind: z.enum(["rule", "suggest", "reference", "section", "define"]), text: z.string() }).strict();
 const reviewerContractPromptSchema = z.object({
@@ -372,7 +366,7 @@ const reviewerContractPromptSchema = z.object({
 }).strict();
 const reviewerMaterialPromptSchema = z.object({
   kind: z.enum(["artifact", "external"]), runId: z.string().optional(), id: z.string().optional(), contentType: z.string().optional(),
-  source: z.string().optional(), via: z.array(z.string()), dependencies: z.array(z.string()), out: z.string().optional(), content: z.string().optional(),
+  source: z.string().optional(), via: z.array(z.string()), out: z.string().optional(), content: z.string().optional(),
   truncated: z.boolean(), business: z.string().optional(), businessValue: z.string().optional(), businessTruncated: z.boolean().optional(),
   action: reviewPromptAction.optional()
 }).strict();

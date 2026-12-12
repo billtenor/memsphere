@@ -7,9 +7,6 @@
 {{#if via.length}}
 被 {{#each via}}{{#unless @first}}、{{/unless}}{{this}}{{/each}} 引用
 {{/if}}
-{{#if dependencies.length}}
-依赖：{{#each dependencies}}{{#unless @first}}、{{/unless}}{{this}}{{/each}}
-{{/if}}
 {{#if business}}
 业务写入：{{business}}
 {{/if}}

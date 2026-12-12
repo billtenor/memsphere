@@ -7,9 +7,6 @@ Source: {{source}}
 {{#if via.length}}
 Cited by {{#each via}}{{#unless @first}}, {{/unless}}{{this}}{{/each}}
 {{/if}}
-{{#if dependencies.length}}
-Depends on: {{#each dependencies}}{{#unless @first}}, {{/unless}}{{this}}{{/each}}
-{{/if}}
 {{#if business}}
 Business write: {{business}}
 {{/if}}

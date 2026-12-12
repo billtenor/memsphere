@@ -54,7 +54,18 @@ function assertLabeledFacts(text: string, value: Record<string, unknown>, id: st
 const worded = new Set(["phase", "status", "kind", "severity", "result", "protocol", "binding", "confirmation", "storage", "type", "final",
   "operation", "options", "truncated", "valueTruncated", "reported", "applicable", "requiresReport", "complete", "hasContent", "isCurrent",
   "commentIds", "reasonCommentId", "assertCount", "suggestCount", "path", "submissionId", "sourceHash", "context", "targetRef", "createdAt", "updatedAt", "details"]);
+/**
+ * Facts a Reviewer receipt leaves out of its text on purpose; --output json keeps them. Assignment show drops binding
+ * internals (slots, permission IDs, steps, rounds) and names the frozen Memory Run once; the candidate read points to
+ * assignment show for premises instead of inlining them and keeps only the revision text; raw dependency references are never repeated.
+ */
+const hiddenInReviewerText: Record<string, string[]> = {
+  "reviewer-run-review-assignment-show": ["slots", "permissions", "stepId", "roundId", "memoryReads"],
+  "reviewer-run-artifact-show": ["dependencies", "contextArtifacts", "contextExternals", "confirmations", "digest", "previousSubmissionId"],
+  "reviewer-run-external-show": ["dependencies"]
+};
 function assertReadableFacts(text: string, value: unknown, id: string, key = ""): void {
+  if (hiddenInReviewerText[id.replace(/-\d+$/, "")]?.includes(key)) return;
   if (worded.has(key) && key !== "createdAt") return;
   if (key === "createdAt" && !id.includes("artifact-show")) return;
   const command = cliCommandSchema.safeParse(value);

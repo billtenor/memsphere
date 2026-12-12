@@ -1,20 +1,18 @@
-Your review assignment: {{> acp-review-v3/word value=status}}, {{> acp-review-v3/word value=binding}}{{#if slots.length}}, review slot {{#each slots}}{{#unless @first}}, {{/unless}}{{this}}{{/each}}{{/if}}, protocol {{protocol}}.
-Permissions: {{#each permissions}}{{#unless @first}}, {{/unless}}{{this}}{{/each}}
 {{#if progress}}
 {{> acp-review-v3/progress}}
+
 {{/if}}
 {{#if materials.length}}
-
-Materials readable in this round{{#if candidateId}} (candidate {{candidateId}}){{/if}}:
+Readable materials:
 {{#each materials}}
-- {{> acp-review-v3/word value=kind}} {{id}}{{#if confirmation}}: {{> acp-review-v3/word value=confirmation}}{{/if}}{{#if source}}, source: {{source}}{{/if}}{{#if via.length}}, cited by {{#each via}}{{#unless @first}}, {{/unless}}{{this}}{{/each}}{{/if}}{{#if artifactId}}, reviews {{artifactId}}{{/if}}{{#if roundId}}, round {{roundId}}{{/if}}{{#if stepId}}, step {{stepId}}{{/if}}
+- {{> acp-review-v3/word value=kind}} {{id}}{{#if confirmation}}: {{> acp-review-v3/word value=confirmation}}{{/if}}{{#if source}}, source: {{source}}{{/if}}{{#if via.length}}, cited by {{#each via}}{{#unless @first}}, {{/unless}}{{this}}{{/each}}{{/if}}{{#if artifactId}}, reviews {{artifactId}}{{/if}}
 {{#if readCommand}}
   Read: {{readCommand}}
 {{/if}}
 {{/each}}
-{{/if}}
 
-Memory: current Project with {{memory.project}}{{#if memory.frozen}}; this Run's frozen version with {{memory.frozen}}{{/if}}
+{{/if}}
+To look up project Memory (concepts, rules and so on), use `"$MEMSPHERE_CLI" memory list|read`{{#if memoryRunId}}; add `--run {{memoryRunId}}` for the version frozen when this Run started{{/if}}.
 {{#if comments.length}}
 
 Your comments:

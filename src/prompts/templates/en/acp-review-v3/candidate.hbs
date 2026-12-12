@@ -4,34 +4,10 @@
 {{/with}}
 {{#if revision}}
 
-Revision summary ({{revision.createdAt}}{{#if revision.previous}}, previous {{revision.previous}}{{/if}}, digest {{revision.digest}}):
+This is a revised version. Revision summary:
 {{revision.body}}
 {{/if}}
-{{#if premises.length}}
+{{#if premiseCount}}
 
-## Premise Artifacts
-{{#each premises}}
-{{#unless @first}}
-
-{{/unless}}
-{{> acp-review-v3/artifact}}
-Step: {{stepId}}
-{{/each}}
-{{/if}}
-{{#if externals.length}}
-
-## Externals
-{{#each externals}}
-- {{id}}: {{source}}{{#if via.length}} (cited by {{#each via}}{{#unless @first}}, {{/unless}}{{this}}{{/each}}){{/if}}
-{{/each}}
-{{/if}}
-{{#if confirmations.length}}
-
-## Review records of the premises
-{{#each confirmations}}
-- {{id}}: reviews {{artifactId}}, {{> acp-review-v3/word value=status}}{{#if actor}}, reviewer {{actor}}{{/if}}{{#if kind}} ({{kind}}){{/if}}{{#if roundId}}, round {{roundId}}{{/if}}{{#if vote}}, vote {{> acp-review-v3/word value=vote.value}}{{#if vote.summary}}: {{vote.summary}}{{/if}}{{/if}}
-{{#each comments}}
-  {{> acp-review-v3/comment}}
-{{/each}}
-{{/each}}
+{{premiseCount}} premise materials; list them with read commands using "$MEMSPHERE_CLI" run review assignment show.
 {{/if}}

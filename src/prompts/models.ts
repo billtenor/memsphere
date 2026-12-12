@@ -28,25 +28,22 @@ export type ReviewNodePromptModel = {
 export type ReviewNodePromptId = "acp.review-v3.node" | "acp.review-v3.summary" | "acp.review-v3.edit-receipt" | "acp.review-v3.submit-receipt" | "acp.review-v3.list" | "acp.review-v3.results";
 export type ReviewerArtifactPromptModel = {
   id?: string; name: string; format?: string; contentType?: string; fileName?: string; content?: string;
-  dependencies: string[]; business?: string; businessValue?: string;
+  business?: string; businessValue?: string;
 };
 /** run review assignment show: the reviewer's own binding, the fixed materials and how to read each. */
 export type ReviewerAssignmentPromptModel = {
-  protocol: string; status: string; binding: string; slots: string[]; permissions: string[]; candidateId?: string;
-  materials: Array<{ kind: string; id: string; confirmation?: string; source?: string; via: string[]; artifactId?: string; roundId?: string; stepId?: string; readCommand?: string }>;
-  memory: { project: string; frozen?: string }; progress?: { phase: string; processed: number; total: number };
+  materials: Array<{ kind: string; id: string; confirmation?: string; source?: string; via: string[]; artifactId?: string; readCommand?: string }>;
+  memoryRunId?: string; progress?: { phase: string; processed: number; total: number };
   comments: ReviewPromptComment[]; vote?: string; summary?: string;
 };
 /** run artifact show without a selector: the candidate with its fixed premises and confirmations. */
 export type ReviewerCandidatePromptModel = {
-  candidate: ReviewerArtifactPromptModel; premises: Array<ReviewerArtifactPromptModel & { stepId: string }>;
-  externals: Array<{ id: string; source: string; via: string[] }>;
-  confirmations: Array<{ id: string; artifactId: string; status: string; roundId?: string; actor?: string; kind?: string; vote?: { value: string; summary?: string }; comments: ReviewPromptComment[] }>;
-  revision?: { body: string; digest: string; createdAt: string; previous?: string };
+  candidate: ReviewerArtifactPromptModel; premiseCount: number;
+  revision?: { body: string };
 };
 /** One selected Artifact or External: preview, binary location or export receipt. */
 export type ReviewerFixedMaterialPromptModel = {
-  kind: "artifact" | "external"; runId?: string; id?: string; contentType?: string; source?: string; via: string[]; dependencies: string[];
+  kind: "artifact" | "external"; runId?: string; id?: string; contentType?: string; source?: string; via: string[];
   out?: string; content?: string; truncated: boolean; business?: string; businessValue?: string; businessTruncated?: boolean;
   action?: ReviewPromptAction;
 };

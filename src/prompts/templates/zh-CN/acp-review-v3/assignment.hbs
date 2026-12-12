@@ -1,20 +1,18 @@
-本人评审分派：{{> acp-review-v3/word value=status}}，{{> acp-review-v3/word value=binding}}{{#if slots.length}}，评审视角 {{#each slots}}{{#unless @first}}、{{/unless}}{{this}}{{/each}}{{/if}}，协议 {{protocol}}。
-权限：{{#each permissions}}{{#unless @first}}、{{/unless}}{{this}}{{/each}}
 {{#if progress}}
 {{> acp-review-v3/progress}}
+
 {{/if}}
 {{#if materials.length}}
-
-本轮可读的材料{{#if candidateId}}（候选 {{candidateId}}）{{/if}}：
+可读的材料：
 {{#each materials}}
-- {{> acp-review-v3/word value=kind}} {{id}}{{#if confirmation}}：{{> acp-review-v3/word value=confirmation}}{{/if}}{{#if source}}，来源：{{source}}{{/if}}{{#if via.length}}，被 {{#each via}}{{#unless @first}}、{{/unless}}{{this}}{{/each}} 引用{{/if}}{{#if artifactId}}，评审对象 {{artifactId}}{{/if}}{{#if roundId}}，轮次 {{roundId}}{{/if}}{{#if stepId}}，步骤 {{stepId}}{{/if}}
+- {{> acp-review-v3/word value=kind}} {{id}}{{#if confirmation}}：{{> acp-review-v3/word value=confirmation}}{{/if}}{{#if source}}，来源：{{source}}{{/if}}{{#if via.length}}，被 {{#each via}}{{#unless @first}}、{{/unless}}{{this}}{{/each}} 引用{{/if}}{{#if artifactId}}，评审对象 {{artifactId}}{{/if}}
 {{#if readCommand}}
   读取：{{readCommand}}
 {{/if}}
 {{/each}}
-{{/if}}
 
-Memory：当前 Project 用 {{memory.project}}{{#if memory.frozen}}；本 Run 冻结版本用 {{memory.frozen}}{{/if}}
+{{/if}}
+需要查阅项目 Memory（概念、规则等）时用 `"$MEMSPHERE_CLI" memory list|read`{{#if memoryRunId}}；查看本 Run 启动时冻结的版本加 `--run {{memoryRunId}}`{{/if}}。
 {{#if comments.length}}
 
 本人意见：
