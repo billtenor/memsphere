@@ -14,25 +14,24 @@ Comment severity (the comment's severity field):
 
 ## Item under review
 Read the item under review first: {{subject.name}} ({{subject.format}})
-- Read: {{subject.readCommand}}
+- Export the full content: {{subject.readCommand}}
 - Frozen contract: {{subject.contractCommand}}
 {{#if subject.revised}}
-- This is a revision; its revision summary is in: {{subject.assignmentCommand}}
+- This is a revision; its revision summary is in the output of {{subject.revisionCommand}}.
 {{/if}}
 
 ## Review premises
-{{#if premises.length}}
-These materials are premises of this review and are not re-discussed; when several premises address the same matter, the later one wins. If you believe a premise is wrong you may say so, but not as a change request on the current candidate.
-{{#each premises}}
-- {{name}} (source: {{source}})
-  Read: {{readCommand}}
-{{/each}}
+{{#if premises.present}}
+The accepted upstream Artifacts and Externals the candidate directly depends on are premises of this review and are not re-discussed; when several premises address the same matter, the later one wins; materials further upstream are outside this review. If you believe a premise is wrong you may say so, but not as a change request on the current candidate.
+Run {{premises.command}} to list the premises and the read command for each; read them as needed.
 {{else}}
 This review has no premise materials.
 {{/if}}
 
 {{#if hasNode}}
 {{> acp-review-v3/node}}
+
+{{> acp-review-v3/commands}}
 {{else}}
 {{> acp-review-v3/summary}}
 {{/if}}

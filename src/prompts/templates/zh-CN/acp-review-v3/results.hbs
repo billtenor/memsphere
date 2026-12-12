@@ -1,2 +1,13 @@
-全部当前审查结果（只读；预存内容不代表已报告）：
-{{data}}
+{{> acp-review-v3/progress}}
+
+全部节点的当前结果（只读；预存内容不代表已报告）：
+{{#each nodes}}
+{{> acp-review-v3/node-line}}
+{{/each}}
+{{#if vote}}
+投票：{{> acp-review-v3/word value=vote.value}}{{#if vote.summary}}，{{vote.summary}}{{/if}}
+{{/if}}
+{{#if summary}}
+结论：{{summary}}
+{{/if}}
+{{> acp-review-v3/action}}

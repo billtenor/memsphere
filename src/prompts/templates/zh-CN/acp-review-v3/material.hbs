@@ -1,0 +1,31 @@
+{{#if id}}
+{{> acp-review-v3/word value=kind}} {{id}}{{#if contentType}}，{{contentType}}{{/if}}{{#if runId}}，Run {{runId}}{{/if}}
+{{/if}}
+{{#if source}}
+来源：{{source}}
+{{/if}}
+{{#if via.length}}
+被 {{#each via}}{{#unless @first}}、{{/unless}}{{this}}{{/each}} 引用
+{{/if}}
+{{#if dependencies.length}}
+依赖：{{#each dependencies}}{{#unless @first}}、{{/unless}}{{this}}{{/each}}
+{{/if}}
+{{#if business}}
+业务写入：{{business}}
+{{/if}}
+{{#if businessValue}}
+写入值预览{{#if businessTruncated}}（已截断）{{/if}}：
+{{businessValue}}
+{{/if}}
+{{#if out}}
+全文已导出到 {{out}}
+{{/if}}
+{{#unlessNil content}}
+{{#if truncated}}
+正文预览（已截断，完整内容请导出）：
+{{else}}
+正文：
+{{/if}}
+{{content}}
+{{/unlessNil}}
+{{> acp-review-v3/action}}

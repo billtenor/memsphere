@@ -1,3 +1,14 @@
-Frozen review tree and progress (read only):
-{{data}}
-Use show --node N for details or show --all for all current results.
+{{> acp-review-v3/progress}}
+
+Review tree (read-only):
+{{#each tree}}
+{{#ifEq depth 0}}{{else ifEq depth 1}}  {{else ifEq depth 2}}    {{else}}      {{/ifEq}}- Node {{id}} {{name}}: {{#if needsReport}}{{> acp-review-v3/state value=state}}{{#if incomplete}}, content missing{{/if}}{{else}}group{{/if}}{{#if ruleCount}}, {{ruleCount}} rules{{/if}}{{#if comments.length}}, {{comments.length}} comments{{/if}}{{#if current}} (current){{/if}}
+{{/each}}
+Use show --node N for one node and show --all for all current results.
+{{#if vote}}
+Vote: {{> acp-review-v3/word value=vote.value}}{{#if vote.summary}}, {{vote.summary}}{{/if}}
+{{/if}}
+{{#if summary}}
+Conclusion: {{summary}}
+{{/if}}
+{{> acp-review-v3/action}}

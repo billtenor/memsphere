@@ -1,5 +1,5 @@
 import { reviewerCommand } from "./reviewer-invocation.js";
-import { explorationReviewIdentity, isModelReviewHandle } from "../context_control/exploration-review.js";
+import { explorationReviewIdentity } from "../context_control/exploration-review.js";
 import { reviewNodeView } from "../review-nodes.js";
 import { reviewNodePromptModel } from "../prompts/review-nodes.js";
 import type { ArtifactReviewAgentContext } from "../run/store.js";
@@ -51,39 +51,23 @@ export async function buildArtifactReviewerPrompt(input: {
     };
   });
   if (assignment.nodeTree) {
-    const graph = isModelReviewHandle(review.id);
     const assignmentOption = `--assignment ${assignment.id}`;
-    // Premises: the accepted upstream Artifacts and every External the candidate depends on,
-    // exactly the material set frozen for this Submission. Externals are listed oldest first so a
-    // later premise on the same matter reads as the one that wins.
-    const premises = [
-      ...submission.contextArtifacts.map((material, index) => ({
-        name: material.artifact.name,
-        source: `Step ${material.stepId}`,
-        readCommand: graph && material.artifactId
-          ? reviewerCommand(`run artifact show --run ${run.id} --artifact ${material.artifactId} --out ${material.artifactId}.txt`)
-          : reviewerCommand(`run artifact show --step ${JSON.stringify(material.stepId)} --out context-${index}.txt`)
-      })),
-      ...[...(submission.contextExternals ?? [])]
-        .sort((left, right) => left.capturedAt.localeCompare(right.capturedAt))
-        .map((external) => ({
-          name: external.source,
-          source: `External ${external.externalId}, ${external.capturedAt}`,
-          readCommand: reviewerCommand(`run external show --run ${run.id} --external ${external.externalId} --out ${external.externalId}.txt`)
-        }))
-    ];
+    // Premises are the accepted Artifacts the candidate depends on directly and the Externals they and the
+    // candidate cite. The message names one command that lists them; the Reviewer decides what to read.
+    const present = submission.contextArtifacts.length > 0 || (submission.contextExternals?.length ?? 0) > 0;
+    const extension = contract.artifact.format?.name === "markdown" ? "md" : "txt";
     const firstMessage = renderPrompt("acp.review-v3.initial", locale, {
       ...reviewNodePromptModel(reviewNodeView(assignment, assignment.draft.comments, { status: assignment.status })),
       permissions,
       subject: {
         name: contract.artifact.name,
         format: formatArtifactFormat(contract.artifact.format),
-        readCommand: reviewerCommand(`run artifact show ${assignmentOption}`),
+        readCommand: reviewerCommand(`run artifact show ${assignmentOption} --out candidate.${extension}`),
         contractCommand: reviewerCommand(`run artifact contract show ${assignmentOption}`),
         revised: Boolean(submission.revisionSummary),
-        assignmentCommand: reviewerCommand(`run review assignment show ${assignmentOption}`)
+        revisionCommand: reviewerCommand(`run artifact show ${assignmentOption}`)
       },
-      premises,
+      premises: { present, command: reviewerCommand(`run review assignment show ${assignmentOption}`) },
       ...((run.memorySnapshot || run.frozenMemoryRunId) ? { memoryRunId: run.id } : {})
     });
     const systemPrompt = renderPrompt("acp.review-v3.system", locale, { rolePrompts, unrestricted });

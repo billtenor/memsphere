@@ -134,7 +134,7 @@ test('Assignment discovery returns every authorized reference beyond 8 KiB in bo
     await writeFile(join(f.home, "config.json"), JSON.stringify({ language }));
     const text = await cli(args);
     assert.equal(text.status, 0, text.stderr);
-    assert.match(text.stdout, language === "en" ? /^protocol: graph$/m : /^protocol：graph$/m);
+    assert.match(text.stdout, language === "en" ? /protocol graph\./ : /协议 graph。/);
     for (const result of language === "zh-CN" ? [json, text] : [text]) {
       assert.equal(result.stderr, "");
       assert.ok(Buffer.byteLength(result.stdout) > 8192);

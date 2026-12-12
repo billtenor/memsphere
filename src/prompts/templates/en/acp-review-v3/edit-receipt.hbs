@@ -1,3 +1,20 @@
-Changes saved. Cursor and reported progress are unchanged. Future nodes still require report; completed nodes do not need another report.
-{{data}}
-Only report/submit advance. Deleting an exception Comment preserves its judgment. Restore deleted inapplicability reasons before final submission.
+{{#ifEq saved.operation "report"}}
+Reported node {{saved.nodeId}}.
+{{else ifEq saved.operation "update"}}
+Updated the assessment of node {{saved.nodeId}}; the review position is unchanged.
+{{else ifEq saved.operation "comment-add"}}
+Added comment {{saved.commentId}}; the review position is unchanged.
+{{else ifEq saved.operation "comment-update"}}
+Updated comment {{saved.commentId}}; the review position is unchanged.
+{{else}}
+Deleted comment {{saved.commentId}}; the review position is unchanged. Deleting an exception comment keeps that rule's result; after deleting the only not-applicable reason, add one before submission.
+{{/ifEq}}
+{{#if saved.commentIds.length}}
+Comments saved: {{#each saved.commentIds}}{{#unless @first}}, {{/unless}}{{this}}{{/each}}
+{{/if}}
+{{> acp-review-v3/progress}}
+{{#if guidance}}
+
+{{guidance}}
+{{/if}}
+{{> acp-review-v3/action}}

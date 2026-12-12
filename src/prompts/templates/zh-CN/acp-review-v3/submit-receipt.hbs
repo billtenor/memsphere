@@ -1,2 +1,9 @@
-本人结果已正式提交。可以用 show 查看保存结果，无需再次投票。
-{{data}}
+评审已正式提交，无需再次投票。
+投票：{{> acp-review-v3/word value=vote.value}}
+{{#if vote.summary}}
+结论：{{vote.summary}}
+{{/if}}
+{{#if summary}}
+结论：{{summary}}
+{{/if}}
+{{> acp-review-v3/progress}}

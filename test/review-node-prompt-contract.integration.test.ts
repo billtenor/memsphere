@@ -56,6 +56,8 @@ for (const graph of [true, false]) for (const locale of ["en", "zh-CN"] as const
     const candidateRead = `"$MEMSPHERE_CLI" run artifact show --assignment ${context.assignment.id}`;
     assert.ok(firstMessage.indexOf(candidateRead) >= 0 && firstMessage.indexOf(candidateRead) < firstMessage.indexOf("continue report"));
     assert.doesNotMatch(firstMessage, /run review (?:report|submit) --assignment|allowedOperations|"capabilities"/);
+    // The current node is readable text: internal view fields and raw JSON never reach the message.
+    assert.doesNotMatch(firstMessage, /"nodeId"|requiresReport|hasContent|isCurrent|commentIds/);
     assert.doesNotMatch(firstMessage, /\bmemsphere (?:run|memory|continue)\b/);
     // Author- and Runner-facing guidance and the Attempt-directory sentence are gone.
     assert.doesNotMatch(firstMessage, locale === "en" ? /Review materials must identify|revalidation by the Runner|No source code is copied/ : /评审材料应注明|须由 Runner 显式重新校验|此目录未复制代码/);
@@ -67,7 +69,7 @@ for (const graph of [true, false]) for (const locale of ["en", "zh-CN"] as const
   test(`${graph ? "graph" : "flow"} v3 ${locale}: severities come first, votes only at final review, without tying them together`, async t => {
     const f = await reviewNodeFixture(t, graph);
     const { firstMessage } = await buildArtifactReviewerPrompt({ context: await reviews.readArtifactReviewForActor(f.input), locale, promptVersion: "artifact-review-v3", permissionControl: "provider_enforced" });
-    const finalReview = renderPrompt("acp.review-v3.summary", locale, reviewNodePromptModel({ progress: { phase: "final_review" }, nodes: [], comments: [] }));
+    const finalReview = renderPrompt("acp.review-v3.summary", locale, reviewNodePromptModel({ progress: { phase: "final_review", processed: 2, total: 2 }, nodes: [], comments: [] }));
     const first = locale === "en"
       ? [/do not nitpick or manufacture comments/, /do not hide problems/, /use undetermined only when key evidence is missing and cannot be obtained/, /fixed materials \(such as test reports and CI results\) count as evidence/,
         /- blocking: /, /- risk: /, /- suggestion: /]
@@ -83,32 +85,23 @@ for (const graph of [true, false]) for (const locale of ["en", "zh-CN"] as const
   });
 }
 
-for (const locale of ["en", "zh-CN"] as const) test(`graph v3 ${locale}: premises list every accepted input and External with source and read command, oldest External first`, async t => {
+for (const locale of ["en", "zh-CN"] as const) test(`graph v3 ${locale}: premises are described once and listed by one command, without per-item details`, async t => {
   const f = await reviewMaterialFixture(t, { externalSources: ["earlier decision", "later decision"] });
   const context = await reviews.readArtifactReviewForActor(f.input);
-  const submission = context.review.submissions.find(s => s.id === context.round.submissionId)!;
-  // Frozen capture times decide the order; reverse them to show the list follows time, not registration.
-  const [earlier, later] = f.result.externals;
-  for (const external of submission.contextExternals!) external.capturedAt = external.externalId === earlier ? "2026-01-02T00:00:00.000Z" : "2026-01-01T00:00:00.000Z";
   const { firstMessage } = await buildArtifactReviewerPrompt({ context, locale, promptVersion: "artifact-review-v3", permissionControl: "provider_enforced" });
   const subject = firstMessage.slice(firstMessage.indexOf(sectionHeadings[locale][1]), firstMessage.indexOf(sectionHeadings[locale][2]));
   const premises = firstMessage.slice(firstMessage.indexOf(sectionHeadings[locale][2]), firstMessage.indexOf(sectionHeadings[locale][3]));
   assert.match(subject, /Candidate/);
-  for (const id of [f.result.materials.inputA, f.result.materials.inputB, earlier, later]) assert.equal(subject.includes(id), false, id);
-  for (const name of ["inputA", "inputB"]) {
-    const line = premises.split("\n").findIndex(text => new RegExp(`^- ${name} ?[(（]`).test(text));
-    assert.ok(line >= 0, name);
-    assert.ok(premises.split("\n")[line + 1].includes(`run artifact show --run ${f.runId} --artifact ${f.result.materials[name]}`));
-  }
-  for (const [source, id] of [["earlier decision", earlier], ["later decision", later]]) {
-    assert.ok(premises.includes(`- ${source} (`) || premises.includes(`- ${source}（`), source);
-    assert.ok(premises.includes(`External ${id}`));
-    assert.ok(premises.includes(`run external show --run ${f.runId} --external ${id}`));
-  }
-  assert.ok(premises.indexOf("later decision") < premises.indexOf("earlier decision"));
-  assert.equal(firstMessage.includes(f.result.materials.unrelated), false);
+  assert.ok(subject.includes(`"$MEMSPHERE_CLI" run artifact show --assignment ${context.assignment.id} --out candidate.`));
+  // The Reviewer decides what to read: no premise name, ID, source or per-item read command is inlined.
+  for (const id of [f.result.materials.inputA, f.result.materials.inputB, ...f.result.externals]) assert.equal(firstMessage.includes(id), false, id);
+  for (const text of ["inputA", "inputB", "earlier decision", "later decision"]) assert.equal(premises.includes(text), false, text);
+  assert.ok(premises.includes(`"$MEMSPHERE_CLI" run review assignment show --assignment ${context.assignment.id}`));
+  assert.doesNotMatch(premises, /run (?:artifact|external) show/);
+  assert.match(premises, locale === "en" ? /materials further upstream are outside this review/ : /更上游的材料不在本次范围内/);
   assert.match(premises, locale === "en" ? /the later one wins/ : /以较晚者为准/);
   assert.match(premises, locale === "en" ? /not as a change request on the current candidate/ : /不作为要求修改当前候选的意见/);
+  assert.equal(firstMessage.includes(f.result.materials.unrelated), false);
 });
 
 for (const graph of [true, false]) test(`${graph ? "graph" : "flow"} formal rules remain frozen after current Project Statement changes`, async t => {

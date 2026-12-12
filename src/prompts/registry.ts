@@ -318,12 +318,69 @@ const schemaOverviewSchema = z.object({
   }).strict().optional()
 }).strict();
 
-const reviewNodePromptSchema = z.object({ data: z.string(), open: z.boolean(), hasNode: z.boolean() }).strict();
+const reviewPromptAction = z.object({ kind: z.enum(["command", "choose", "wait", "human_confirmation"]), commands: z.array(z.string()) }).strict();
+const reviewPromptResult = z.enum(["not_satisfied", "undetermined"]);
+const reviewPromptComment = z.object({
+  id: z.string().optional(), body: z.string(), severity: z.string().optional(), rulePath: z.string().optional(),
+  result: reviewPromptResult.optional(), reason: z.boolean(), location: z.string().optional()
+}).strict();
+const reviewPromptRule = z.object({ rulePath: z.string(), text: z.string(), result: reviewPromptResult.optional() }).strict();
+const reviewPromptProgress = z.object({ phase: z.string(), processed: z.number().int().nonnegative(), total: z.number().int().nonnegative() }).strict();
+const reviewPromptVote = z.object({ value: z.string(), summary: z.string().optional() }).strict();
+const reviewPromptNode = z.object({
+  id: z.string(), name: z.string(), path: z.string().optional(), depth: z.number().int().nonnegative(), open: z.boolean(),
+  current: z.boolean(), needsReport: z.boolean(), state: z.enum(["pending", "draft", "reported", "not_applicable"]),
+  incomplete: z.boolean(), source: z.string().optional(), defines: z.array(z.string()), asserts: z.array(reviewPromptRule),
+  suggests: z.array(reviewPromptRule), ruleCount: z.number().int().nonnegative(), comments: z.array(reviewPromptComment)
+}).strict();
+const reviewNodePromptSchema = z.object({
+  open: z.boolean(), hasNode: z.boolean(), progress: reviewPromptProgress.optional(), node: reviewPromptNode.optional(),
+  nodes: z.array(reviewPromptNode), tree: z.array(reviewPromptNode), comments: z.array(reviewPromptComment),
+  guidance: z.string().optional(), vote: reviewPromptVote.optional(), summary: z.string().optional(),
+  saved: z.object({ operation: z.string(), nodeId: z.string().optional(), commentId: z.string().optional(), commentIds: z.array(z.string()) }).strict().optional(),
+  action: reviewPromptAction.optional()
+}).strict();
+const reviewerArtifactPrompt = z.object({
+  id: z.string().optional(), name: z.string(), format: z.string().optional(), contentType: z.string().optional(), fileName: z.string().optional(),
+  content: z.string().optional(), dependencies: z.array(z.string()), business: z.string().optional(), businessValue: z.string().optional()
+}).strict();
+const reviewerAssignmentPromptSchema = z.object({
+  protocol: z.string(), status: z.string(), binding: z.string(), slots: z.array(z.string()), permissions: z.array(z.string()), candidateId: z.string().optional(),
+  materials: z.array(z.object({
+    kind: z.string(), id: z.string(), confirmation: z.string().optional(), source: z.string().optional(), via: z.array(z.string()),
+    artifactId: z.string().optional(), roundId: z.string().optional(), stepId: z.string().optional(), readCommand: z.string().optional()
+  }).strict()),
+  memory: z.object({ project: z.string(), frozen: z.string().optional() }).strict(), progress: reviewPromptProgress.optional(),
+  comments: z.array(reviewPromptComment), vote: z.string().optional(), summary: z.string().optional()
+}).strict();
+const reviewerCandidatePromptSchema = z.object({
+  candidate: reviewerArtifactPrompt, premises: z.array(reviewerArtifactPrompt.extend({ stepId: z.string() }).strict()),
+  externals: z.array(z.object({ id: z.string(), source: z.string(), via: z.array(z.string()) }).strict()),
+  confirmations: z.array(z.object({
+    id: z.string(), artifactId: z.string(), status: z.string(), roundId: z.string().optional(), actor: z.string().optional(), kind: z.string().optional(),
+    vote: reviewPromptVote.optional(), comments: z.array(reviewPromptComment)
+  }).strict()),
+  revision: z.object({ body: z.string(), digest: z.string(), createdAt: z.string(), previous: z.string().optional() }).strict().optional()
+}).strict();
+const reviewerRuleLine = z.object({ indent: z.string().regex(/^( {2})*$/), kind: z.enum(["rule", "suggest", "reference", "section", "define"]), text: z.string() }).strict();
+const reviewerContractPromptSchema = z.object({
+  procedure: z.string().optional(), procedureRules: z.array(reviewerRuleLine), instruction: z.string(),
+  asserts: z.array(reviewerRuleLine), suggests: z.array(reviewerRuleLine), notes: z.array(z.string()),
+  model: z.object({ definedBy: z.string(), reference: z.string().optional(), definition: z.string().optional() }).strict().optional(),
+  artifact: z.object({ name: z.string(), type: z.string().optional(), format: z.string().optional(), final: z.boolean(), review: z.string().optional(), target: z.string().optional() }).strict(),
+  artifactRules: z.array(reviewerRuleLine), schema: z.string().optional()
+}).strict();
+const reviewerMaterialPromptSchema = z.object({
+  kind: z.enum(["artifact", "external"]), runId: z.string().optional(), id: z.string().optional(), contentType: z.string().optional(),
+  source: z.string().optional(), via: z.array(z.string()), dependencies: z.array(z.string()), out: z.string().optional(), content: z.string().optional(),
+  truncated: z.boolean(), business: z.string().optional(), businessValue: z.string().optional(), businessTruncated: z.boolean().optional(),
+  action: reviewPromptAction.optional()
+}).strict();
 const reviewerSystemPromptSchema = z.object({ rolePrompts: z.array(z.string()), unrestricted: z.boolean() }).strict();
 const reviewerInitialPromptSchema = reviewNodePromptSchema.extend({
   permissions: z.array(permissionSchema),
-  subject: z.object({ name: z.string(), format: z.string(), readCommand: z.string(), contractCommand: z.string(), revised: z.boolean(), assignmentCommand: z.string() }).strict(),
-  premises: z.array(z.object({ name: z.string(), source: z.string(), readCommand: z.string() }).strict()),
+  subject: z.object({ name: z.string(), format: z.string(), readCommand: z.string(), contractCommand: z.string(), revised: z.boolean(), revisionCommand: z.string() }).strict(),
+  premises: z.object({ present: z.boolean(), command: z.string() }).strict(),
   memoryRunId: z.string().optional()
 }).strict();
 const reviewerReminderPromptSchema = z.object({ permissionDenied: z.boolean() }).strict();
@@ -344,6 +401,10 @@ const definitions = {
   "acp.review-v3.submit-receipt": { path: "acp-review-v3/submit-receipt.hbs", schema: reviewNodePromptSchema, audience: "acp_reviewer", purpose: "instruction" },
   "acp.review-v3.list": { path: "acp-review-v3/list.hbs", schema: reviewNodePromptSchema, audience: "acp_reviewer", purpose: "instruction" },
   "acp.review-v3.results": { path: "acp-review-v3/results.hbs", schema: reviewNodePromptSchema, audience: "acp_reviewer", purpose: "instruction" },
+  "acp.review-v3.assignment": { path: "acp-review-v3/assignment.hbs", schema: reviewerAssignmentPromptSchema, audience: "acp_reviewer", purpose: "receipt" },
+  "acp.review-v3.candidate": { path: "acp-review-v3/candidate.hbs", schema: reviewerCandidatePromptSchema, audience: "acp_reviewer", purpose: "receipt" },
+  "acp.review-v3.material": { path: "acp-review-v3/material.hbs", schema: reviewerMaterialPromptSchema, audience: "acp_reviewer", purpose: "receipt" },
+  "acp.review-v3.contract": { path: "acp-review-v3/contract.hbs", schema: reviewerContractPromptSchema, audience: "acp_reviewer", purpose: "receipt" },
   "acp.review-v3.vote-guidance": { path: "acp-review-v3/vote-guidance.hbs", schema: z.object({}).strict(), audience: "acp_reviewer", purpose: "instruction" },
   "acp.review-v3.reminder": { path: "acp-review-v3/reminder.hbs", schema: reviewerReminderPromptSchema, audience: "acp_reviewer", purpose: "instruction" },
 

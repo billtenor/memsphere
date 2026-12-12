@@ -1,0 +1,35 @@
+## 候选
+{{#with candidate}}
+{{> acp-review-v3/artifact}}
+{{/with}}
+{{#if revision}}
+
+修订说明（{{revision.createdAt}}{{#if revision.previous}}，上一版 {{revision.previous}}{{/if}}，摘要 {{revision.digest}}）：
+{{revision.body}}
+{{/if}}
+{{#if premises.length}}
+
+## 前提产物
+{{#each premises}}
+{{> acp-review-v3/artifact}}
+步骤：{{stepId}}
+
+{{/each}}
+{{/if}}
+{{#if externals.length}}
+
+## 依据材料
+{{#each externals}}
+- {{id}}：{{source}}{{#if via.length}}（被 {{#each via}}{{#unless @first}}、{{/unless}}{{this}}{{/each}} 引用）{{/if}}
+{{/each}}
+{{/if}}
+{{#if confirmations.length}}
+
+## 前提的评审记录
+{{#each confirmations}}
+- {{id}}：评审对象 {{artifactId}}，{{> acp-review-v3/word value=status}}{{#if actor}}，评审人 {{actor}}{{/if}}{{#if kind}}（{{kind}}）{{/if}}{{#if roundId}}，轮次 {{roundId}}{{/if}}{{#if vote}}，投票 {{> acp-review-v3/word value=vote.value}}{{#if vote.summary}}：{{vote.summary}}{{/if}}{{/if}}
+{{#each comments}}
+  {{> acp-review-v3/comment}}
+{{/each}}
+{{/each}}
+{{/if}}

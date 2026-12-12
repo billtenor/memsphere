@@ -1,0 +1,15 @@
+{{name}}{{#if id}}（{{id}}）{{/if}}{{#if format}}，格式 {{format}}{{/if}}{{#if contentType}}，{{contentType}}{{/if}}{{#if fileName}}，文件 {{fileName}}{{/if}}
+{{#if dependencies.length}}
+依赖：{{#each dependencies}}{{#unless @first}}、{{/unless}}{{this}}{{/each}}
+{{/if}}
+{{#if business}}
+业务写入：{{business}}
+{{/if}}
+{{#if businessValue}}
+写入值：
+{{businessValue}}
+{{/if}}
+{{#unlessNil content}}
+正文：
+{{content}}
+{{/unlessNil}}

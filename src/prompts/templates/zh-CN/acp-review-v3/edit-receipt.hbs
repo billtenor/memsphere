@@ -1,3 +1,20 @@
-修改已保存，审查位置与报告进度保持不变。未来节点仍须在轮到时 report；已报告节点不必重报。
-{{data}}
-继续检查当前节点，只有 report 和 submit 推进流程。删除异常 Comment 保留判断；删除唯一不适用原因需在最终提交前补齐。
+{{#ifEq saved.operation "report"}}
+已报告节点 {{saved.nodeId}}。
+{{else ifEq saved.operation "update"}}
+已更新节点 {{saved.nodeId}} 的判断，审查位置不变。
+{{else ifEq saved.operation "comment-add"}}
+已添加意见 {{saved.commentId}}，审查位置不变。
+{{else ifEq saved.operation "comment-update"}}
+已修改意见 {{saved.commentId}}，审查位置不变。
+{{else}}
+已删除意见 {{saved.commentId}}，审查位置不变。删除异常意见会保留该规则的判断；删除唯一的不适用原因后，需在提交前补齐。
+{{/ifEq}}
+{{#if saved.commentIds.length}}
+本次保存的意见：{{#each saved.commentIds}}{{#unless @first}}、{{/unless}}{{this}}{{/each}}
+{{/if}}
+{{> acp-review-v3/progress}}
+{{#if guidance}}
+
+{{guidance}}
+{{/if}}
+{{> acp-review-v3/action}}

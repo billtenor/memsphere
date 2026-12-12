@@ -8,6 +8,7 @@ import { createReviewerContinueRouter } from "../src/commands/review-nodes.js";
 import { cliCommandSchema } from "../src/prompts/cli-output.js";
 import { withActionScope } from "../src/prompts/contracts/actions.js";
 import { cliProtocol, commandCases, selectReceipt, type CliRole, type ReceiptContext } from "../src/prompts/contracts/dispatch.js";
+import { hasReviewerReceiptText } from "../src/prompts/reviewer-receipts.js";
 
 type Example = { expected?: Record<string, unknown>; omitted?: string[]; value: Record<string, unknown>; options?: Record<string, unknown>; context?: ReceiptContext };
 type Row = { id: string } & (Example | { like: string });
@@ -42,6 +43,30 @@ function assertLabeledFacts(text: string, value: Record<string, unknown>, id: st
     if (item === "") assert.equal(display, '""', id + "." + key);
     else assertFacts(display, item, id + "." + key);
   }
+}
+
+/**
+ * Reviewer scenarios with their own template state facts in reading order instead of field listings. Every
+ * public identifier, text, command and count must still appear; enumerated states and flags are worded, and
+ * internal positions (tree root, source kind, anchor hashes, timestamps of comments) are not repeated. graph
+ * contract details are JSON strings decoded into the model line and Artifact rules, so they are not echoed raw.
+ */
+const worded = new Set(["phase", "status", "kind", "severity", "result", "protocol", "binding", "confirmation", "storage", "type", "final",
+  "operation", "options", "truncated", "valueTruncated", "reported", "applicable", "requiresReport", "complete", "hasContent", "isCurrent",
+  "commentIds", "reasonCommentId", "assertCount", "suggestCount", "path", "submissionId", "sourceHash", "context", "targetRef", "createdAt", "updatedAt", "details"]);
+function assertReadableFacts(text: string, value: unknown, id: string, key = ""): void {
+  if (worded.has(key) && key !== "createdAt") return;
+  if (key === "createdAt" && !id.includes("artifact-show")) return;
+  const command = cliCommandSchema.safeParse(value);
+  if (command.success) { assert.ok(text.includes(formatCliCommand(command.data)), id + " missing command"); return; }
+  if (key === "vote" && typeof value === "string") return;
+  if (Array.isArray(value)) { for (const item of value) assertReadableFacts(text, item, id, key); return; }
+  if (value && typeof value === "object") {
+    for (const [name, item] of Object.entries(value)) assertReadableFacts(text, item, id, key === "vote" && name === "value" ? "result" : name);
+    return;
+  }
+  if (typeof value === "boolean") return;
+  assert.ok(text.includes(String(value)), id + " missing " + key + "=" + String(value));
 }
 
 test("two equal field values and an empty string retain independent labels", () => {
@@ -109,7 +134,14 @@ test("reviewed examples select exactly their authorized case and preserve every 
       if (cliProtocol(nativeRoute) !== "result" || nativeRoute === "data read" || example.options?.out === "-") return;
       assert.deepEqual(JSON.parse(renderCliResult(route, z.record(z.unknown()), selected.data, { format: "json" })), expected, row.id);
       for (const locale of ["en", "zh-CN"] as const) {
-        const text = renderCliResult(route, z.record(z.unknown()), selected.data, { format: "text", locale });
+        const text = renderCliResult(route, z.record(z.unknown()), selected.data, { format: "text", locale, receiptId: row.id });
+        if (hasReviewerReceiptText(row.id)) {
+          assertReadableFacts(text, expected, row.id);
+          // Command examples may carry JSON arguments and fenced blocks hold model definitions; everything else is prose.
+          const prose = text.replace(/^```[^\n]*\n[\s\S]*?^```$/gm, "").split("\n").filter(line => !line.includes('"$MEMSPHERE_CLI"')).join("\n");
+          assert.doesNotMatch(prose, /\{"|\["|requiresReport|hasContent|isCurrent/, row.id);
+          continue;
+        }
         assert.ok(text.includes(route), row.id);
         assertLabeledFacts(text, expected, row.id);
         assertFacts(text, expected, row.id);

@@ -77,7 +77,7 @@ test("different Statement sources preserve root rule paths and parent-before-chi
 });
 for (const locale of ["zh-CN", "en"] as const) test(`open-review ${locale} prompt asks for independent additional issues without inventing findings`, async () => {
   const f = await fixture(false), text = renderReviewNodeOutput("show", reviewNodeView(f.value, f.comments), locale);
-  assert.match(text, locale === "en" ? /professional experience/ : /专业经验/); assert.match(text, locale === "en" ? /Do not manufacture/ : /不要求为了完成/); assert.match(text, /report/);
+  assert.match(text, locale === "en" ? /professional experience/ : /专业经验/); assert.match(text, locale === "en" ? /Do not manufacture/ : /不要求为了完成/); assert.doesNotMatch(text, /"nodeId"|\{"/);
 });
 
 
@@ -135,4 +135,39 @@ for (const stage of ["node", "overview", "all"] as const) test(`${stage} renders
   const serialized = JSON.stringify(view);
   for (const c of f.comments) assert.ok(serialized.includes(c.commentId!));
   assert.equal(f.comments.length, 2);
+});
+
+for (const locale of ["zh-CN", "en"] as const) test(`${locale} node, tree and final review read as text with rules, recorded results and comments`, async () => {
+  const f = await fixture();
+  const node = renderReviewNodeOutput("show", reviewNodeView(f.value, f.comments), locale);
+  assert.match(node, /`actions\[0\]\.asserts\[0\]`[：:] ?Check a/); assert.match(node, /`actions\[0\]\.asserts\[1\]`[：:] ?Check b/);
+  assert.match(node, /procedures\/p/);
+  edit(f, { operation: "report", expectedNodeId: "2", artifact: { applicable: true, comments: [{ rulePath: "actions[0].asserts[1]", result: "not_satisfied", body: "Scope is missing", severity: "blocking" }] } });
+  const list = renderReviewNodeOutput("list", reviewNodeView(f.value, f.comments, { list: true }), locale);
+  assert.match(list, /Review/); assert.match(list, /\n {2}- [^\n]*A[^\n]*2/); assert.match(list, /Open review/);
+  report(f);
+  const summary = renderReviewNodeOutput("show", reviewNodeView(f.value, f.comments), locale);
+  const comment = f.comments[0]!.commentId!;
+  assert.match(summary, new RegExp(`${comment} \\[(?:阻断|blocking)\\] \`actions\\[0\\]\\.asserts\\[1\\]\` (?:不满足|not satisfied)[：:] ?Scope is missing`));
+  assert.match(summary, /request_changes/);
+  for (const text of [node, list, summary]) assert.doesNotMatch(text, /"nodeId"|requiresReport|hasContent|isCurrent|commentIds/);
+});
+
+test("frozen contract reads as text: nested references, sections, Artifact rules and model from details", async () => {
+  const { reviewerReceiptPrompt } = await import("../src/prompts/reviewer-receipts.js");
+  const { renderPrompt } = await import("../src/prompts/renderer.js");
+  const artifactAsserts = await resolveRuleParts("asserts", ["Keep evidence"], async () => { throw new Error("unexpected lookup"); });
+  const artifactSuggests = await resolveRuleParts("suggests", ["Prefer tables"], async () => { throw new Error("unexpected lookup"); });
+  const data = {
+    procedure: { name: "p", asserts: [{ reference: "statements/base", asserts: ["Base rule"], sections: [{ name: "Scope", defines: ["Only code"], suggests: ["Small diff"] }] }] },
+    action: { instruction: "Write plan", asserts: ["Use real code"], suggests: ["Be brief"],
+      details: [JSON.stringify({ definedBy: "json-schema/draft-07.json", definition: "{\"type\":\"object\"}" }), JSON.stringify({ artifactAsserts, artifactSuggests }), "min: 1"] },
+    artifact: { name: "Plan", format: { name: "markdown", options: {} }, final: true }
+  };
+  const scene = reviewerReceiptPrompt("reviewer-run-artifact-contract-show-1", data)!;
+  const text = renderPrompt(scene.template, "zh-CN", scene.input as never);
+  for (const line of ["流程：p", "流程规则：", "- 引用 statements/base：", "  - Base rule", "  - Scope：", "    - 说明：Only code", "    - （建议）Small diff",
+    "必须满足的规则：\n- Use real code", "建议遵循的规则：\n- Be brief", "补充说明：\n- min: 1", "最终产物", "产物模型：json-schema/draft-07.json\n```\n{\"type\":\"object\"}\n```",
+    "产物规则：\n- Keep evidence\n- （建议）Prefer tables"]) assert.ok(text.includes(line), line + "\n" + text);
+  assert.doesNotMatch(text.replace(/^```[^\n]*\n[\s\S]*?^```$/gm, ""), /\{"|artifactAsserts|channel/);
 });

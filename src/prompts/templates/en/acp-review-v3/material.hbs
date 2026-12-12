@@ -1,0 +1,31 @@
+{{#if id}}
+{{> acp-review-v3/word value=kind}} {{id}}{{#if contentType}}, {{contentType}}{{/if}}{{#if runId}}, Run {{runId}}{{/if}}
+{{/if}}
+{{#if source}}
+Source: {{source}}
+{{/if}}
+{{#if via.length}}
+Cited by {{#each via}}{{#unless @first}}, {{/unless}}{{this}}{{/each}}
+{{/if}}
+{{#if dependencies.length}}
+Depends on: {{#each dependencies}}{{#unless @first}}, {{/unless}}{{this}}{{/each}}
+{{/if}}
+{{#if business}}
+Business write: {{business}}
+{{/if}}
+{{#if businessValue}}
+Written value preview{{#if businessTruncated}} (truncated){{/if}}:
+{{businessValue}}
+{{/if}}
+{{#if out}}
+Full content exported to {{out}}
+{{/if}}
+{{#unlessNil content}}
+{{#if truncated}}
+Content preview (truncated; export for the full content):
+{{else}}
+Content:
+{{/if}}
+{{content}}
+{{/unlessNil}}
+{{> acp-review-v3/action}}

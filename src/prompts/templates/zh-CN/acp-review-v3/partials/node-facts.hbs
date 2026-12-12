@@ -1,0 +1,30 @@
+节点 {{node.id}}：{{node.name}}
+{{#if node.path}}
+所属：{{node.path}}
+{{/if}}
+{{#if node.source}}
+来源：{{node.source}}
+{{/if}}
+{{#each node.defines}}
+{{this}}
+{{/each}}
+{{#if node.asserts.length}}
+必须满足的规则：
+{{#each node.asserts}}
+- `{{rulePath}}`：{{text}}{{#if result}}（已记录：{{> acp-review-v3/word value=result}}）{{/if}}
+{{/each}}
+{{/if}}
+{{#if node.suggests.length}}
+建议遵循的规则：
+{{#each node.suggests}}
+- `{{rulePath}}`：{{text}}{{#if result}}（已记录：{{> acp-review-v3/word value=result}}）{{/if}}
+{{/each}}
+{{/if}}
+{{#if node.comments.length}}
+已记录的意见：
+{{#each node.comments}}
+{{> acp-review-v3/comment}}
+{{/each}}
+{{/if}}
+{{#ifEq node.state "pending"}}{{else}}状态：{{> acp-review-v3/state value=node.state}}{{#if node.incomplete}}，需补充内容{{/if}}
+{{/ifEq}}

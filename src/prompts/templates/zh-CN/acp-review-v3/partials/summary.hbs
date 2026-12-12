@@ -1,4 +1,13 @@
 ## 最终复核
-所有必审节点包括开放审查都已报告。复核概览并按需用 show --node 或 show --all 查看，编辑判断与意见不会回退进度。缺少不适用原因等待补内容必须修复。
-{{data}}
+所有必审节点包括开放审查都已报告。复核下面的结果，需要时用 show --node N 或 show --all 查看细节；修改判断和意见不会回退进度。标为“需补充内容”的节点必须先补齐。
+{{#each nodes}}
+{{> acp-review-v3/node-line}}
+{{/each}}
+{{#if comments.length}}
+其他意见：
+{{#each comments}}
+{{> acp-review-v3/comment}}
+{{/each}}
+{{/if}}
+
 {{> acp-review-v3/vote}}

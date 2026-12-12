@@ -317,9 +317,8 @@ test("Agent Review try-run explicitly writes launch evidence without starting or
     assert.doesNotMatch(prompt, /Check the candidate independently|This task is review-only/);
     assert.match(prompt, /within your role/);
     assert.match(prompt, /count as evidence/);
-    assert.match(prompt, /"rulePath": "asserts\[0\]"/);
-    assert.match(prompt, /"text": "Keep the review evidence traceable\."/);
-    assert.doesNotMatch(prompt, /"text": "The candidate must be concrete\."/);
+    assert.match(prompt, /- `asserts\[0\]`: Keep the review evidence traceable\./);
+    assert.doesNotMatch(prompt, /The candidate must be concrete\./);
     assert.match(prompt, /MEMSPHERE_CLI/);
     assert.match(prompt, /run artifact show/);
     assert.match(prompt, /"\$MEMSPHERE_CLI" continue report --artifact/);

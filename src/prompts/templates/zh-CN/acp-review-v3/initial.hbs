@@ -14,25 +14,24 @@
 
 ## 待评审物
 开始前先读取待评审物：{{subject.name}}（{{subject.format}}）
-- 读取：{{subject.readCommand}}
+- 导出全文：{{subject.readCommand}}
 - 冻结契约：{{subject.contractCommand}}
 {{#if subject.revised}}
-- 这是修订版本，修订说明见：{{subject.assignmentCommand}}
+- 这是修订版本，修订说明在 {{subject.revisionCommand}} 的输出中。
 {{/if}}
 
 ## 评审前提
-{{#if premises.length}}
-以下材料是本次评审的前提，不再重新讨论；同一事项先后有多个前提时，以较晚者为准。认为前提有误可以说明，但不作为要求修改当前候选的意见。
-{{#each premises}}
-- {{name}}（来源：{{source}}）
-  读取：{{readCommand}}
-{{/each}}
+{{#if premises.present}}
+候选直接依赖的上游产物和依据材料已经接纳，是本次评审的前提，不再重新讨论；同一事项先后有多个前提时，以较晚者为准；更上游的材料不在本次范围内。认为前提有误可以说明，但不作为要求修改当前候选的意见。
+用 {{premises.command}} 查看前提清单和每份的读取命令，按需阅读。
 {{else}}
 本次没有前提材料。
 {{/if}}
 
 {{#if hasNode}}
 {{> acp-review-v3/node}}
+
+{{> acp-review-v3/commands}}
 {{else}}
 {{> acp-review-v3/summary}}
 {{/if}}

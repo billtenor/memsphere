@@ -1,2 +1,13 @@
-All current results (read only; prefilled content is not reported progress):
-{{data}}
+{{> acp-review-v3/progress}}
+
+Current results of all nodes (read-only; saved content is not a report):
+{{#each nodes}}
+{{> acp-review-v3/node-line}}
+{{/each}}
+{{#if vote}}
+Vote: {{> acp-review-v3/word value=vote.value}}{{#if vote.summary}}, {{vote.summary}}{{/if}}
+{{/if}}
+{{#if summary}}
+Conclusion: {{summary}}
+{{/if}}
+{{> acp-review-v3/action}}

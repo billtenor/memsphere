@@ -1,4 +1,13 @@
 ## Final review
-All required nodes, including open review, have been reported. Recheck the overview and use show --node or show --all as needed. Edits do not rewind progress. Repair incomplete reasons before submission.
-{{data}}
+All required nodes, including open review, have been reported. Recheck the results below and use show --node N or show --all for details; edits do not rewind progress. Nodes marked "content missing" must be completed first.
+{{#each nodes}}
+{{> acp-review-v3/node-line}}
+{{/each}}
+{{#if comments.length}}
+Other comments:
+{{#each comments}}
+{{> acp-review-v3/comment}}
+{{/each}}
+{{/if}}
+
 {{> acp-review-v3/vote}}
