@@ -50,6 +50,9 @@ test("Runner and Reviewer Continue use the native choices and keep distinct rout
   assert.deepEqual(choices(reviewer).sort(), ["comment add", "comment delete", "comment update", "list", "report", "show", "submit", "update"]);
   // Native show/list/comment are shared with free exploration; the Reviewer router describes them as review-node commands.
   for (const command of reviewer.commands) assert.doesNotMatch(command.description(), /free exploration|light feedback|Agent Assignment/i, command.name());
+  // The shared native show/list describe both uses, so a Runner self-check or Reviewer reading them is not told they are exploration-only.
+  const nativeReview = nativeRun.commands.find(command => command.name() === "review")!;
+  for (const name of ["show", "list"]) assert.match(nativeReview.commands.find(command => command.name() === name)!.description(), /node-by-node review/, name);
   for (const key of choices(runner)) {
     assert.equal(requestedCliOutput(program, ["continue", ...key.split(" "), "--output=json"]), "json", key);
   }

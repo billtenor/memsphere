@@ -2,7 +2,7 @@
 
 审查树（只读）：
 {{#each tree}}
-{{#ifEq depth 0}}{{else ifEq depth 1}}  {{else ifEq depth 2}}    {{else}}      {{/ifEq}}- 节点 {{id}} {{name}}：{{#if needsReport}}{{> acp-review-v3/state value=state}}{{#if incomplete}}，需补充内容{{/if}}{{else}}分组{{/if}}{{#if ruleCount}}，{{ruleCount}} 条规则{{/if}}{{#if comments.length}}，{{comments.length}} 条意见{{/if}}{{#if current}}（当前）{{/if}}
+{{#ifEq depth 0}}{{else ifEq depth 1}}  {{else ifEq depth 2}}    {{else}}      {{/ifEq}}- 节点 {{id}} {{name}}：{{#if needsReport}}{{> acp-review-v3/state value=state}}{{#if incomplete}}，需补充内容{{/if}}{{else}}分组{{/if}}{{#if ruleCount}}，{{ruleCount}} 条规则{{/if}}{{#if commentCount}}，{{commentCount}} 条意见{{/if}}{{#if current}}（当前）{{/if}}
 {{/each}}
 用 "$MEMSPHERE_CLI" continue show --node N 查看单个节点，"$MEMSPHERE_CLI" continue show --all 查看全部当前结果。
 {{#if vote}}

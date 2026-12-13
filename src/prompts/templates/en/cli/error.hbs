@@ -22,6 +22,9 @@ Use a cursor returned by this command with the same filters.
 {{#ifEq code "INTERNAL_ERROR"}}
 The command could not complete.
 {{/ifEq}}
+{{#ifEq code "STEP_NOT_RUNNING"}}
+The current Step cannot accept a report: enter a Step that has not started with run step enter; while a candidate awaits review, use the continue review commands, such as continue review show.
+{{/ifEq}}
 {{#ifEq code "SESSION_CONTEXT_CONFLICT"}}
 Explicitly enter the intended Run or Step before continuing.
 {{/ifEq}}

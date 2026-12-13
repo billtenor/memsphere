@@ -15,7 +15,7 @@ export type ReviewPromptRule = { rulePath: string; text: string; result?: "not_s
 export type ReviewNodePromptNode = {
   id: string; name: string; path?: string; depth: number; open: boolean; current: boolean; needsReport: boolean;
   state: "pending" | "draft" | "reported" | "not_applicable"; incomplete: boolean; source?: string;
-  defines: string[]; asserts: ReviewPromptRule[]; suggests: ReviewPromptRule[]; ruleCount: number; comments: ReviewPromptComment[];
+  defines: string[]; asserts: ReviewPromptRule[]; suggests: ReviewPromptRule[]; ruleCount: number; commentCount: number; comments: ReviewPromptComment[];
 };
 /** A review node view in reading order. Internal flags become node state; raw view JSON never reaches the text. */
 export type ReviewNodePromptModel = {

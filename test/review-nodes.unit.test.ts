@@ -216,3 +216,16 @@ for (const locale of ["zh-CN", "en"] as const) test(`${locale} show --all leaves
   view.nodes[0]!.complete = false;
   assert.match(renderReviewNodeOutput("show", view, locale), /需补充内容”的节点必须先补齐|"content missing" must be completed/);
 });
+
+test("en review tree counts use singular for one rule or comment and plural otherwise", async () => {
+  const one = await resolveRuleParts("asserts", ["Check a"], async () => { throw new Error("unexpected lookup"); });
+  const two = await resolveRuleParts("asserts", ["Check a", "Check b"], async () => { throw new Error("unexpected lookup"); });
+  const f = { value: createReviewNodes([
+    { name: "One", source: { kind: "step", path: "actions[0]", memoryRef: "procedures/p" }, asserts: one },
+    { name: "Two", source: { kind: "step", path: "actions[1]", memoryRef: "procedures/p" }, asserts: two }
+  ], "Open review"), comments: [] as NodeComment[] };
+  edit(f, { operation: "report", expectedNodeId: "2", artifact: { applicable: true, comments: [{ rulePath: "actions[0].asserts[0]", result: "not_satisfied", body: "Missing", severity: "risk" }] } });
+  const list = renderReviewNodeOutput("list", reviewNodeView(f.value, f.comments, { list: true }), "en");
+  assert.match(list, /- Node 2 One: [^\n]*, 1 rule, 1 comment\b/);
+  assert.match(list, /- Node 3 Two: [^\n]*, 2 rules\b/);
+});

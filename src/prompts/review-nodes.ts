@@ -47,6 +47,8 @@ function promptNode(node: NodeView, pool: readonly Comment[], depth = 0): Review
     ...(node.source?.memoryRef ? { source: node.source.memoryRef } : {}),
     defines: node.defines ?? [], asserts: rules(node.asserts), suggests: rules(node.suggests),
     ruleCount: (node.asserts?.length ?? node.assertCount ?? 0) + (node.suggests?.length ?? node.suggestCount ?? 0),
+    // A tree projection lists comment IDs without bodies, so the count comes from the IDs.
+    commentCount: Math.max(ids.length, comments.length),
     comments: comments.map(comment => promptComment(comment, node))
   };
 }

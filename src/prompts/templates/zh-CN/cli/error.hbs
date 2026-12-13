@@ -22,6 +22,9 @@ Run 记录来自当前生效的 StoreSet；如果刚切换过方案，请检查�
 {{#ifEq code "INTERNAL_ERROR"}}
 命令未能完成。
 {{/ifEq}}
+{{#ifEq code "STEP_NOT_RUNNING"}}
+当前步骤不在可上报的状态：尚未进入的步骤先用 run step enter 进入；已有候选在等待评审时，评审操作用 continue review 下的命令，例如 continue review show。
+{{/ifEq}}
 {{#ifEq code "SESSION_CONTEXT_CONFLICT"}}
 请显式进入目标 Run 或 Step 后继续。
 {{/ifEq}}
