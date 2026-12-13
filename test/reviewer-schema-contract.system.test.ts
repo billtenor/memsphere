@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { cliShell, formatCliLauncher } from '../src/prompts/cli-command.js';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +12,8 @@ import { serializeMemoryYaml } from '../src/memory/serializer.js';
 import type { GraphAction, GraphProcedureMemory } from '../src/memory/ast.js';
 import * as reviews from '../src/context_control/review-repository.js';
 import { buildArtifactReviewerPrompt } from '../src/acp/prompt.js';
+
+const CLI = formatCliLauncher('reviewer', cliShell());
 
 // The actual assembled CLI runs with a persisted restricted Assignment. The
 // Schema contract is the boundary under test; native launcher/process coverage
@@ -65,6 +68,6 @@ test('restricted Schema contract rejects an unrelated Step before exposing its d
 test('graph Reviewer prompt directs Schema reading to the fixed contract', async t => {
   const f = await schemaReview(t);
   const { firstMessage: prompt } = await buildArtifactReviewerPrompt({ context: await reviews.readArtifactReviewForActor(f.input), locale: 'zh-CN', promptVersion: 'artifact-review-v3', permissionControl: 'provider_enforced' });
-  assert.match(prompt, /冻结契约："\$MEMSPHERE_CLI" run artifact contract show --assignment /);
+  assert.ok(prompt.includes(`冻结契约：${CLI} run artifact contract show --assignment `));
   assert.doesNotMatch(prompt, /CURRENT_PROJECT|unrelated frozen/);
 });
