@@ -8,6 +8,9 @@ export function invalidCliOptions(code: "use_artifact" | "mutually_exclusive" | 
   return Object.assign(new Error(`${code.replaceAll("_", " ")}: ${path.join(", ")}`), { code: "INVALID_ARGUMENT", issues: [{ code, path }] });
 }
 
+/** A review node edit the reviewer can correct; its code is public so the reviewer learns what to change. */
+const reviewNodeInputError = /^(review_open_comment_has_no_rule|review_rule_result_invalid|review_rule_result_conflict|review_reason_already_exists|review_report_current_node_conflict|review_open_node_must_be_completed|review_comment_not_found)$/;
+
 export function errorCode(error: unknown): string {
   if (error instanceof CommanderError) return "INVALID_ARGUMENT";
   if (error && typeof error === "object" && "code" in error && typeof error.code === "string") {
@@ -18,6 +21,7 @@ export function errorCode(error: unknown): string {
   }
   if (error instanceof Error && /review_attempt_not_current|review_assignment_not_bound|review_attempt_binding_required|cli_workspace_mismatch|Session environment is missing/.test(error.message)) return "REVIEW_SESSION_INVALID";
   if (error instanceof Error && /review_session_identity_conflict|review_assignment_conflict/.test(error.message)) return "REVIEW_IDENTITY_CONFLICT";
+  if (error instanceof Error && reviewNodeInputError.test(error.message)) return "INVALID_ARGUMENT";
   if (error instanceof SyntaxError) return "INVALID_INPUT";
   if (error instanceof TypeError || error instanceof RangeError) return "INVALID_ARGUMENT";
   const names: Record<string, string> = {
@@ -121,6 +125,7 @@ export function publicCommandError(error: unknown, project?: string): PublicCliE
   }
   if (code === "INVALID_ARGUMENT") {
     if (details.protocol === "flow" || details.protocol === "graph") return { code, details: { protocol: details.protocol } };
+    if (error instanceof Error && reviewNodeInputError.test(error.message)) return { code, details: { diagnostics: [{ code: error.message, path: [] }] } };
     const issues = Array.isArray(source.issues) ? source.issues : Array.isArray(source.details) ? source.details : [];
     if (issues.length) return { code, details: { diagnostics: diagnostics(issues) } };
   }

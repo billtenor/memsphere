@@ -63,3 +63,11 @@ test("invalid option combinations expose only their issue code and flag names", 
   const leaked = Object.assign(new Error("private-body"), { code: "INVALID_ARGUMENT", issues: [{ code: "exactly_one_required", path: ["--artifact", "private body\nvalue"] }] });
   assert.deepEqual(publicCommandError(leaked), { code: "INVALID_ARGUMENT", details: { diagnostics: [{ code: "exactly_one_required", path: ["--artifact"] }] } });
 });
+
+test("a review node edit the reviewer can correct reports its reason instead of an internal error", () => {
+  for (const reason of ["review_reason_already_exists", "review_rule_result_conflict", "review_comment_not_found"]) {
+    assert.deepEqual(publicCommandError(new Error(reason)), { code: "INVALID_ARGUMENT", details: { diagnostics: [{ code: reason, path: [] }] } });
+  }
+  // Damaged stored state is not something the reviewer can fix, so it stays internal.
+  assert.equal(publicCommandError(new Error("review_node_state_missing")).code, "INTERNAL_ERROR");
+});
