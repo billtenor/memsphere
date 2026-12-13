@@ -114,9 +114,9 @@ sections:
       - 前端原型须建立独立 Module，通过公开的 View Framework 契约组合验证，不为演示框架能力改造 Memory、Run 或 Settings。
   - !statement
     names:
-      - 面向 Agent 的文本
+      - Prompt 维护规范
     defines:
-      - 规范 Agent 收到的 system prompt、首条消息、命令回执、命令帮助与错误提示的内容分工和取舍。
+      - 规范 Prompt 的内容分工和取舍。Prompt 指 Agent 收到的 system prompt、首条消息、命令回执、命令帮助与错误提示。
     asserts:
       - 每项信息只放在需要它的一层：system prompt 放会话内不变的角色与边界，首条消息放当前任务、判断方法和第一步，回执放本步结果与下一步，命令帮助放参数、输入格式和示例，业务规则由 Memory 与冻结契约提供；同一内容不在多层重复。
       - Prompt 只写影响判断的内容，用法交给命令帮助；帮助须足以单独构造合法输入，并与命令所在语境一致。需要大段 Prompt 才能说清的操作，先补帮助、回执或错误提示；Agent 可修正的错误须给出原因和恢复入口。
