@@ -1,0 +1,4 @@
+- Node {{id}} {{name}}: {{#if needsReport}}{{> acp-review-v3/state value=state}}{{#if incomplete}}, content missing{{/if}}{{else}}group{{/if}}{{#if current}} (current){{/if}}
+{{#each comments}}
+  {{> acp-review-v3/comment}}
+{{/each}}

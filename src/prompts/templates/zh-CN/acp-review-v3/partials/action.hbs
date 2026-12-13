@@ -1,0 +1,11 @@
+{{#if action}}
+
+{{#ifEq action.kind "wait"}}
+等待当前操作完成后继续：
+{{else}}
+下一步：
+{{/ifEq}}
+{{#each action.commands}}
+{{this}}
+{{/each}}
+{{/if}}

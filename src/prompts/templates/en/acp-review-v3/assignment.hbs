@@ -1,0 +1,28 @@
+{{#if progress}}
+{{> acp-review-v3/progress}}
+
+{{/if}}
+{{#if materials.length}}
+Readable materials:
+{{#each materials}}
+- {{> acp-review-v3/word value=kind}} {{id}}{{#if confirmation}}: {{> acp-review-v3/word value=confirmation}}{{/if}}{{#if source}}, source: {{source}}{{/if}}{{#if via.length}}, cited by {{#each via}}{{#unless @first}}, {{/unless}}{{this}}{{/each}}{{/if}}{{#if artifactId}}, reviews {{artifactId}}{{/if}}
+{{#if readCommand}}
+  Read: {{readCommand}}
+{{/if}}
+{{/each}}
+
+{{/if}}
+To look up project Memory (concepts, rules and so on), use `"$MEMSPHERE_CLI" memory list|read`{{#if memoryRunId}}; add `--run {{memoryRunId}}` for the version frozen when this Run started{{/if}}.
+{{#if comments.length}}
+
+Your comments:
+{{#each comments}}
+{{> acp-review-v3/comment}}
+{{/each}}
+{{/if}}
+{{#if vote}}
+Vote: {{> acp-review-v3/word value=vote}}
+{{/if}}
+{{#if summary}}
+Conclusion: {{summary}}
+{{/if}}

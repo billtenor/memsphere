@@ -1,3 +1,26 @@
-Changes saved. Cursor and reported progress are unchanged. Future nodes still require report; completed nodes do not need another report.
-{{data}}
-Only report/submit advance. Deleting an exception Comment preserves its judgment. Restore deleted inapplicability reasons before final submission.
+{{#ifEq saved.operation "report"}}
+Reported node {{saved.nodeId}}.
+{{else ifEq saved.operation "update"}}
+Updated the assessment of node {{saved.nodeId}}; the review position is unchanged.
+{{else ifEq saved.operation "comment-add"}}
+Added comment {{saved.commentId}}; the review position is unchanged.
+{{else ifEq saved.operation "comment-update"}}
+Updated comment {{saved.commentId}}; the review position is unchanged.
+{{else}}
+Deleted comment {{saved.commentId}}; the review position is unchanged.
+{{#if saved.keptRule}}
+`{{saved.keptRule.rulePath}}` on node {{saved.nodeId}} is still recorded as {{> acp-review-v3/word value=saved.keptRule.result}}; to change it, use "$MEMSPHERE_CLI" continue update --node {{saved.nodeId}}.
+{{/if}}
+{{#if saved.reasonMissing}}
+Node {{saved.nodeId}} is still not applicable but has no reason; before submitting, add one with "$MEMSPHERE_CLI" continue comment add --node {{saved.nodeId}}, or reassess it with "$MEMSPHERE_CLI" continue update --node {{saved.nodeId}}.
+{{/if}}
+{{/ifEq}}
+{{#if saved.commentIds.length}}
+Comments saved: {{#each saved.commentIds}}{{#unless @first}}, {{/unless}}{{this}}{{/each}}
+{{/if}}
+{{> acp-review-v3/progress}}
+{{#if guidance}}
+
+{{guidance}}
+{{/if}}
+{{> acp-review-v3/action}}

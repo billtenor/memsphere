@@ -108,3 +108,11 @@ test("self-check prompts and error guidance exist in both languages", () => {
     }
   }
 });
+
+test("a report on a Step that is not running points to step enter and to the continue review commands", () => {
+  for (const locale of ["zh-CN", "en"] as const) {
+    const rendered = renderPrompt("cli.error", locale, { code: "STEP_NOT_RUNNING", facts: [] });
+    assert.match(rendered, /run step enter/);
+    assert.match(rendered, /continue review show/);
+  }
+});

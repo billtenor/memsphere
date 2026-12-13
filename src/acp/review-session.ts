@@ -240,9 +240,15 @@ export async function mutateBoundReviewNode(mutation: Omit<Extract<NodeMutation,
       : mutation;
   const commentIds = (state: ReviewNodeState) => [...state.ruleResults.flatMap(r => r.commentIds), ...(state.reasonCommentId ? [state.reasonCommentId] : []), ...(state.commentIds ?? [])];
   const targetNodeId = fixed.operation === "report" ? fixed.expectedNodeId : fixed.operation === "update" ? fixed.nodeId : fixed.operation === "comment-add" ? fixed.nodeId : context.assignment.nodeStates?.find(s => commentIds(s).includes(fixed.commentId))?.nodeId;
+  // A deletion keeps the rule result it explained and can leave a not-applicable node without its reason.
+  const before = fixed.operation === "comment-delete" ? context.assignment.nodeStates?.find(s => s.nodeId === targetNodeId) : undefined;
+  const keptRule = before?.ruleResults.find(r => r.commentIds.includes((fixed as { commentId: string }).commentId));
   const saved = await mutateArtifactReviewNodes({ ...binding, mutation: fixed });
   const { savedCommentIds } = saved;
+  const after = keptRule && saved.assignment.nodeStates?.find(s => s.nodeId === targetNodeId)?.ruleResults.find(r => r.rulePath === keptRule.rulePath);
   return { operation: mutation.operation, savedNodeId: targetNodeId, savedCommentIds,
+    ...(after && !after.commentIds.length ? { keptRuleResult: { rulePath: after.rulePath, result: after.result } } : {}),
+    ...(before?.applicable === false && before.reasonCommentId === (fixed as { commentId: string }).commentId ? { reasonMissing: true } : {}),
     commentId: "commentId" in fixed ? fixed.commentId : fixed.operation === "comment-add" ? savedCommentIds[0] : undefined,
     status: saved.assignment.status, ...reviewNodeView(saved.assignment, saved.assignment.draft.comments, { status: saved.assignment.status }) };
 }

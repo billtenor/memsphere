@@ -19,7 +19,11 @@ const app = acp
     if (mode === "slow-start") await delay(1_500);
     return {
       protocolVersion: mode === "protocol-mismatch" ? params.protocolVersion + 1 : acp.PROTOCOL_VERSION,
-      agentCapabilities: { loadSession: false },
+      agentCapabilities: {
+        loadSession: false,
+        // Same advertisement shape as claude-agent-acp: declaring the capability accepts append.
+        ...(process.env.FAKE_ACP_SYSTEM_PROMPT ? { sessionCapabilities: { systemPrompt: { mode: { override: {} } } } } : {})
+      },
       agentInfo: { name: "memsphere-fake-reviewer", version: "1.0.0" }
     };
   })
@@ -104,10 +108,23 @@ const app = acp
   })
   .onNotification(acp.methods.agent.session.cancel, () => undefined);
 
-app.connect(acp.ndJsonStream(
+const inbound = acp.ndJsonStream(
   Writable.toWeb(process.stdout),
   Readable.toWeb(process.stdin)
-));
+);
+// FAKE_ACP_TRANSCRIPT records the raw session/new and session/prompt requests as received on the
+// wire, before SDK parsing, so tests observe exactly what the Client sent.
+app.connect(process.env.FAKE_ACP_TRANSCRIPT ? {
+  writable: inbound.writable,
+  readable: inbound.readable.pipeThrough(new TransformStream({
+    async transform(message, controller) {
+      if (message.method === "session/new" || message.method === "session/prompt") {
+        await appendFile(process.env.FAKE_ACP_TRANSCRIPT, JSON.stringify({ method: message.method, params: message.params }) + "\n");
+      }
+      controller.enqueue(message);
+    }
+  }))
+} : inbound);
 
 async function completeReview(vote, client, sessionId, graphAlreadyRead = false) {
   if (mode === 'rewind-gated' && process.env.REVIEW_TEST_SETUP_API) {

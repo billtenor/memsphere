@@ -1,0 +1,54 @@
+## Frozen contract: {{artifact.name}}
+{{#if procedure}}
+Procedure: {{procedure}}
+{{/if}}
+{{#if procedureRules.length}}
+Procedure rules:
+{{#each procedureRules}}
+{{> acp-review-v3/rule-line}}
+{{/each}}
+{{/if}}
+Step requirement: {{instruction}}
+{{#if asserts.length}}
+Rules that must be met:
+{{#each asserts}}
+{{> acp-review-v3/rule-line}}
+{{/each}}
+{{/if}}
+{{#if suggests.length}}
+Suggested rules:
+{{#each suggests}}
+{{> acp-review-v3/rule-line}}
+{{/each}}
+{{/if}}
+{{#if notes.length}}
+Additional notes:
+{{#each notes}}
+- {{this}}
+{{/each}}
+{{/if}}
+
+Artifact: {{artifact.name}}{{#if artifact.type}}, type {{artifact.type}}{{/if}}{{#if artifact.format}}, format {{artifact.format}}{{/if}}, {{#if artifact.final}}final artifact{{else}}not final{{/if}}{{#if artifact.review}}, review policy {{artifact.review}}{{/if}}
+{{#if artifact.target}}
+Business write target: {{artifact.target}}
+{{/if}}
+{{#if model}}
+Artifact model: {{model.definedBy}}{{#if model.reference}}, reference {{model.reference}}{{/if}}
+{{#if model.definition}}
+```
+{{model.definition}}
+```
+{{/if}}
+{{/if}}
+{{#if artifactRules.length}}
+Artifact rules:
+{{#each artifactRules}}
+{{> acp-review-v3/rule-line}}
+{{/each}}
+{{/if}}
+{{#if schema}}
+Artifact Schema:
+```json
+{{schema}}
+```
+{{/if}}

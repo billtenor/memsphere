@@ -241,3 +241,21 @@ test("exploration receipts identify tagged artifacts, dependent artifacts and th
   const next = await f.call("run", "start", "--name", "Another receipt");
   assert.equal((await f.call("run", "abandon", "--run", next.runId, "--reason", "Fixture complete")).status, "abandoned");
 });
+
+test("free exploration argument errors name the options that cannot be used together or here", { timeout: 30000 }, async t => {
+  const f = await fixture(t), run = await f.call("run", "start", "--name", "参数错误");
+  const rejected = async (args: string[]) => {
+    let failure: { stderr?: string } | undefined;
+    await assert.rejects(f.invoke(...args, "--output", "json"), (error: { stderr?: string }) => { failure = error; return true; });
+    return JSON.parse(failure!.stderr!).error;
+  };
+  assert.deepEqual(await rejected(["run", "report", "--run", run.runId, "--name", "A", "--artifact", "A", "--revision-summary", "修订"]),
+    { code: "INVALID_ARGUMENT", details: { diagnostics: [{ code: "not_allowed", path: ["--revision-summary"] }] } });
+  const file = join(f.cwd, "material.md");
+  await writeFile(file, "# 原文\n");
+  assert.deepEqual(await rejected(["run", "external", "add", "--run", run.runId, "--source", "原文", "--file", file]),
+    { code: "INVALID_ARGUMENT", details: { diagnostics: [{ code: "mutually_exclusive", path: ["--file", "--source"] }] } });
+  // Nothing was saved by either rejected command.
+  const snapshot = await f.call("run", "status", "--run", run.runId);
+  assert.doesNotMatch(JSON.stringify(snapshot), /external-|artifact-/);
+});

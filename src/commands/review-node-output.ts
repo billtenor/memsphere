@@ -33,6 +33,7 @@ const tree: z.ZodType<Tree> = z.lazy(() => node.extend({ children: z.array(tree)
 const nodeResult = z.object({
   runId: opt, stepId: opt, reviewId: opt, roundId: opt, artifactId: opt, status: opt,
   operation: opt, savedNodeId: opt, commentId: opt, savedCommentIds: ids.optional(),
+  keptRuleResult: z.object({ rulePath: str, result: z.enum(["not_satisfied", "undetermined"]) }).strict().optional(), reasonMissing: z.boolean().optional(),
   progress: z.object({ phase: str, processed: count, total: count }).strict().optional(),
   guidance: opt,
   node: node.optional(), nodes: z.array(node).optional(), tree: tree.optional(), comments: z.array(reviewComment).optional(),
@@ -66,6 +67,7 @@ function publicReviewView(raw: unknown): ReviewView {
     runId: value.runId, stepId: value.stepId, reviewId: value.reviewId, roundId: value.roundId,
     artifactId: value.artifactId, status: value.status, operation: value.operation,
     savedNodeId: value.savedNodeId, commentId: value.commentId, savedCommentIds: value.savedCommentIds,
+    keptRuleResult: value.keptRuleResult, reasonMissing: value.reasonMissing,
     progress: value.progress, node: value.node, nodes: value.nodes, tree: value.tree, comments: value.comments,
     vote: typeof value.vote === "object" ? { value: value.vote.value, summary: value.vote.summary } : value.vote,
     summary: value.summary, reviewer: value.reviewer, materials: value.materials, configuration: value.configuration,
@@ -88,7 +90,10 @@ export function emitReviewNodeResult(operation: string, raw: unknown, options: N
     result.nextAction = { kind: "wait", resume: cliCommand([
       ...(options.project ? ["--project", options.project] : []), "run", "review", "wait", "--review", result.reviewId!
     ]) };
-  } else if (result.progress?.phase === "reviewing") result.nextAction = operation === "show" ? action(["report", "--artifact-file", "<node-result>"]) : action(["show"]);
+  } else if (result.progress?.phase === "reviewing") {
+    // Only the current node can be reported; after viewing another node or all results, return to it first.
+    result.nextAction = operation === "show" && result.node?.isCurrent ? action(["report", "--artifact-file", "<node-result>"]) : action(["show"]);
+  }
   else if (result.progress?.phase === "final_review" && options.agentsPending) result.nextAction = { kind: "wait", resume: cliCommand([
     ...(options.project ? ["--project", options.project] : []), "run", "review", "wait", "--review", result.reviewId!
   ]) };
@@ -105,9 +110,12 @@ export function emitReviewNodeResult(operation: string, raw: unknown, options: N
   switch (operation) {
     case "start": receipt = { ...base, warnings: result.warnings, nextAction }; break;
     case "report": case "update":
-      receipt = { ...base, operation, savedNodeId: result.savedNodeId, savedCommentIds: result.savedCommentIds, nextAction }; break;
+      receipt = { ...base, operation, savedNodeId: result.savedNodeId, savedCommentIds: result.savedCommentIds, guidance: options.guidance, nextAction }; break;
     case "comment-add": case "comment-update": case "comment-delete":
-      receipt = { ...base, operation, commentId: result.commentId, savedCommentIds: result.savedCommentIds, nextAction }; break;
+      receipt = { ...base, operation, commentId: result.commentId, savedCommentIds: result.savedCommentIds,
+        // A deletion names its node only to explain what it left behind.
+        ...(operation === "comment-delete" && options.reviewer && (result.keptRuleResult || result.reasonMissing)
+          ? { savedNodeId: result.savedNodeId, keptRuleResult: result.keptRuleResult, reasonMissing: result.reasonMissing } : {}), nextAction }; break;
     case "submit": receipt = { ...base, operation, vote: result.vote, summary: result.summary }; break;
     case "list": receipt = { ...base, tree: result.tree, vote: result.vote, summary: result.summary, nextAction }; break;
     case "show": receipt = { ...base, guidance: options.guidance, node: result.node, nodes: result.nodes, comments: result.comments,

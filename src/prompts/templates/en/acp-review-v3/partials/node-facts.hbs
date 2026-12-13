@@ -1,0 +1,30 @@
+Node {{node.id}}: {{node.name}}
+{{#if node.path}}
+Under: {{node.path}}
+{{/if}}
+{{#if node.source}}
+Source: {{node.source}}
+{{/if}}
+{{#each node.defines}}
+Description: {{this}}
+{{/each}}
+{{#if node.asserts.length}}
+Rules that must hold:
+{{#each node.asserts}}
+- `{{rulePath}}`: {{text}}{{#if result}} (recorded: {{> acp-review-v3/word value=result}}){{/if}}
+{{/each}}
+{{/if}}
+{{#if node.suggests.length}}
+Recommended rules:
+{{#each node.suggests}}
+- `{{rulePath}}`: {{text}}{{#if result}} (recorded: {{> acp-review-v3/word value=result}}){{/if}}
+{{/each}}
+{{/if}}
+{{#if node.comments.length}}
+Recorded comments:
+{{#each node.comments}}
+{{> acp-review-v3/comment}}
+{{/each}}
+{{/if}}
+{{#ifEq node.state "pending"}}{{else}}State: {{> acp-review-v3/state value=node.state}}{{#if node.incomplete}}, content missing{{/if}}
+{{/ifEq}}

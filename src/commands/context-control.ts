@@ -31,24 +31,27 @@ import { reviewNodeProgress } from "../review-nodes.js";
 export type Options = { search?: string; archived?: boolean; candidates?: boolean; checkpoint?: string; position?: string; count?: string; force?: boolean; authorization?: string; sessionStateId?: string; add?: string[]; remove?: string[]; run?: string; name?: string; target?: string; artifact?: string | string[]; artifactFile?: string; file?: string; content?: string; contentType?: string; revisedFrom?: string; tag?: string[]; dependsOn?: string[]; external?: string; review?: string; reviewer?: string; comment?: string[]; commentFile?: string; source?: string; reason?: string; reasonFile?: string; root?: string; for?: string; out?: string; output?: "text" | "json"; change?: string; reviewConfig?: string; step?: string; assignment?: string; writeOptions?: string; revisionSummary?: string; revisionSummaryFile?: string; actor?: string;
   schemaName?: string; asserts?: string[]; suggests?: string[]; clearAsserts?: boolean; clearSuggests?: boolean; clearReviewer?: boolean; progressive?: boolean; node?: string; all?: boolean; commentId?: string; sessionRow?: CommandStateRow; limit?: string; cursor?: string };
 export type ContextCommandScope = { config: MemsphereConfig; service: ContextControl };
-const requireOption = (value: string | undefined, name: string) => { if (!value?.trim()) throw failure("INVALID_ARGUMENT", `${name} is required`); return value; };
+const requireOption = (value: string | undefined, name: string) => { if (!value?.trim()) throw invalidCliOptions("required", name); return value; };
+/** Names of the given options, so an argument error can say which ones conflict. */
+const given = (options: Record<string, unknown>) => Object.entries(options).filter(([, value]) => value !== undefined && value !== false && !(Array.isArray(value) && !value.length)).map(([name]) => name);
 function strictObject(value: unknown, allowed: string[]): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw failure("INVALID_ARGUMENT", "Expected an object");
   for (const key of Object.keys(value)) if (!allowed.includes(key)) throw failure("INVALID_ARGUMENT", `Unknown/system field: ${key}`);
   return value as Record<string, unknown>;
 }
 async function reportInput(o: Options): Promise<ReportInput> {
-  if (o.target !== undefined) throw failure("INVALID_ARGUMENT", "Free exploration report accepts complete content directly; --target is not supported");
-  if ([o.file, o.artifact, o.artifactFile].filter(x => x !== undefined).length !== 1) throw failure("INVALID_ARGUMENT", "Choose exactly one of --artifact, --artifact-file, --file");
-  if (o.writeOptions || o.revisionSummary || o.revisionSummaryFile) throw failure("INVALID_ARGUMENT", "Legacy report options cannot be used with free exploration");
+  if (o.target !== undefined) throw invalidCliOptions("not_allowed", "--target");
+  if ([o.file, o.artifact, o.artifactFile].filter(x => x !== undefined).length !== 1) throw invalidCliOptions("exactly_one_required", "--artifact", "--artifact-file", "--file");
+  const procedureOnly = given({ "--write-options": o.writeOptions, "--revision-summary": o.revisionSummary, "--revision-summary-file": o.revisionSummaryFile });
+  if (procedureOnly.length) throw invalidCliOptions("not_allowed", ...procedureOnly);
   const input = o.file ? strictObject(JSON.parse(await readFile(o.file, "utf8")), ["name", "content", "contentRef", "dependencies", "tags", "revisedFrom", "revisedSummary"]) as ReportInput : { content: textContent(typeof o.artifact === "string" ? o.artifact : await readFile(o.artifactFile!, "utf8"), o.contentType) };
-  if (o.file && o.contentType !== undefined) throw failure("INVALID_ARGUMENT", "Structured content already specifies contentType");
+  if (o.file && o.contentType !== undefined) throw invalidCliOptions("mutually_exclusive", "--file", "--content-type");
   for (const [key, value] of Object.entries({ name: o.name, revisedFrom: o.revisedFrom, tags: o.tag?.length ? o.tag : undefined })) {
     if (value === undefined) continue;
     if (Object.hasOwn(input, key)) throw failure("INVALID_ARGUMENT", `Duplicate field: ${key}`);
     Object.assign(input, { [key]: value });
   }
-  if (o.dependsOn?.length && input.dependencies !== undefined) throw failure("INVALID_ARGUMENT", "Cannot combine dependencies with --depends-on");
+  if (o.dependsOn?.length && input.dependencies !== undefined) throw invalidCliOptions("mutually_exclusive", "dependencies", "--depends-on");
   return { ...input, ...(o.target ? { target: o.target } : {}), ...(o.dependsOn?.length ? { dependsOn: o.dependsOn } : {}) };
 }
 
@@ -67,7 +70,8 @@ export async function explorationStepConfiguration(service: ContextControl, conf
 }
 
 export async function configureExplorationStep(service: ContextControl, config: MemsphereConfig, runId: string, stepId: string, options: Options) {
-  if ((options.asserts && options.clearAsserts) || (options.suggests && options.clearSuggests) || (options.reviewer !== undefined && options.clearReviewer)) throw failure("INVALID_ARGUMENT", "Choose setting or clearing each field");
+  const conflicting = [[options.asserts, options.clearAsserts, "--asserts", "--clear-asserts"], [options.suggests, options.clearSuggests, "--suggests", "--clear-suggests"], [options.reviewer, options.clearReviewer, "--reviewer", "--clear-reviewer"]] as const;
+  for (const [value, clear, setName, clearName] of conflicting) if (value !== undefined && clear) throw invalidCliOptions("mutually_exclusive", setName, clearName);
   if (options.reviewer !== undefined && !explorationReviewerOptions(config).some(r => r.value === options.reviewer)) {
     throw failure("INVALID_REVIEWER", explorationReviewerConfigError(config, options.reviewer) ?? "Select an available reviewer from run step show");
   }
@@ -84,7 +88,8 @@ const schemaOperations = new Set(["schema-enter", "schema-show", "schema-report"
 
 async function inputText(options: Options, required = false) {
   const count = Number(options.artifact !== undefined) + Number(options.artifactFile !== undefined);
-  if (count > 1 || required && count !== 1) throw failure("INVALID_ARGUMENT", "Choose --artifact or --artifact-file");
+  if (count > 1) throw invalidCliOptions("mutually_exclusive", "--artifact", "--artifact-file");
+  if (required && count !== 1) throw invalidCliOptions("exactly_one_required", "--artifact", "--artifact-file");
   return options.artifactFile !== undefined ? readFile(options.artifactFile, "utf8") : options.artifact as string | undefined;
 }
 
@@ -127,7 +132,7 @@ export async function tryContextCommand(operation: string, options: object, scop
   const resourceResult = ["artifact-show", "external-show", "review-show", "review-list"].includes(operation) && await tryReviewerResource(operation, o);
   if (resourceResult) return resourceResult;
   const newFlags = [o.target, o.for, o.out, o.root, o.revisedFrom, operation === "schema-export" ? undefined : o.file].some(v => v !== undefined) || !!o.dependsOn?.length || !!o.tag?.length || operation === "artifact-show" && o.artifact !== undefined;
-  if (!o.run) { if (newFlags) throw failure("INVALID_ARGUMENT", "Free exploration options require --run"); return false; }
+  if (!o.run) { if (newFlags) throw invalidCliOptions("required", "--run"); return false; }
   const config = scope?.config ?? await readConfig();
   const service = scope?.service ?? await openContextControl(config.scopeRoot);
   const run = service && await service.findRun(o.run);
@@ -142,7 +147,8 @@ export async function tryContextCommand(operation: string, options: object, scop
     return false;
   }
   const stepTarget = schemaOperations.has(operation) || ["step-show", "step-configure", "report"].includes(operation);
-  if (o.step && !stepTarget || o.assignment || o.actor) throw failure("INVALID_ARGUMENT", "Unsupported identity or Step option");
+  const unsupported = given({ "--step": stepTarget ? undefined : o.step, "--assignment": o.assignment, "--actor": o.actor });
+  if (unsupported.length) throw invalidCliOptions("not_allowed", ...unsupported);
   const s = service!;
   const runId = run.id;
   const project = config.project!.name;
@@ -185,7 +191,8 @@ export async function tryContextCommand(operation: string, options: object, scop
     await assertSessionTarget(config.project!.name, runId);
     return emitExplorationStep("run step configure", await configureExplorationStep(s, config, runId, requireOption(o.step, "--step"), o), display);
   } else if (operation === "report" && o.step) {
-    if ([o.name, o.revisedFrom, o.file, o.contentType, o.target, o.writeOptions, o.revisionSummary, o.revisionSummaryFile, o.tag].some(v => v !== undefined)) throw failure("INVALID_ARGUMENT", "Schema submission accepts complete content and --depends-on");
+    const notForSchema = given({ "--name": o.name, "--revised-from": o.revisedFrom, "--file": o.file, "--content-type": o.contentType, "--target": o.target, "--write-options": o.writeOptions, "--revision-summary": o.revisionSummary, "--revision-summary-file": o.revisionSummaryFile, "--tag": o.tag });
+    if (notForSchema.length) throw invalidCliOptions("not_allowed", ...notForSchema);
     const previous = o.sessionRow ?? await currentCommandState();
     const { step, artifact } = await s.submitExplorationSchema(runId, o.step, { text: await inputText(o), dependsOn: o.dependsOn });
     const warnings = [];
@@ -263,7 +270,7 @@ export async function tryContextCommand(operation: string, options: object, scop
   } else if (operation === "artifact-show" || operation === "external-show") {
     const ref = operation === "artifact-show" ? { kind: "artifact" as const, id: requireOption(typeof o.artifact === "string" ? o.artifact : undefined, "--artifact") } : { kind: "external" as const, id: requireOption(o.external, "--external") };
     const body = ref.kind === "artifact" ? await s.readArtifact(runId, ref.id) : await s.readExternal(runId, ref.id);
-    if (o.for !== undefined) throw failure("INVALID_ARGUMENT", "--for is not supported");
+    if (o.for !== undefined) throw invalidCliOptions("not_allowed", "--for");
     const text = /^(text\/|application\/(?:json|yaml|x-yaml|xml|javascript))/.test(body.contentType);
     const preview = text ? previewText(Buffer.from(body.bytes).toString("utf8"), 200) : undefined;
     if (o.out !== undefined) await writeFile(requireOption(o.out, "--out"), body.bytes, { flag: "wx" });
@@ -287,7 +294,9 @@ export async function tryContextCommand(operation: string, options: object, scop
   }
   else if (operation === "external-add") {
     if (o.change !== undefined || o.checkpoint !== undefined) {
-      if (!o.change || !o.checkpoint || [o.file, o.source, o.content, o.contentType].some(v => v !== undefined)) throw failure("INVALID_ARGUMENT", "Use --change C --checkpoint D or source/content/file");
+      if (!o.change || !o.checkpoint) throw invalidCliOptions("required", !o.change ? "--change" : "--checkpoint");
+      const withChange = given({ "--file": o.file, "--source": o.source, "--content": o.content, "--content-type": o.contentType });
+      if (withChange.length) throw invalidCliOptions("mutually_exclusive", "--change", ...withChange);
       const { captureMemoryChange } = await import("./memory-change-show.js");
       const captured = await captureMemoryChange(o.change, o.checkpoint);
       const external = await s.addExternal(runId, `memsphere:changeset:${o.change}@${o.checkpoint}`, { content: textContent(JSON.stringify(captured), "application/json") });
@@ -295,16 +304,17 @@ export async function tryContextCommand(operation: string, options: object, scop
         runId, externalId: external.id, source: external.source, checkpointDigest: o.checkpoint
       }), { ...display, saved: { id: external.id, inspect: invoke("external", "show", "--external", external.id) } });
     }
-    if (o.file && (o.source !== undefined || o.content !== undefined || o.contentType !== undefined)) throw failure("INVALID_ARGUMENT", "Use file or source/content");
+    const withFile = given({ "--source": o.source, "--content": o.content, "--content-type": o.contentType });
+    if (o.file && withFile.length) throw invalidCliOptions("mutually_exclusive", "--file", ...withFile);
     const input = o.file ? strictObject(JSON.parse(await readFile(o.file, "utf8")), ["source", "content", "contentRef"]) : { source: o.source, content: textContent(requireOption(o.content, "--content"), o.contentType) };
     const external = await s.addExternal(runId, requireOption(input.source as string, "--source"), input as Body);
     return commandFacts(() => explorationReceipt.parse({
       runId, externalId: external.id, source: previewText(external.source, 256).text
     }), { ...display, saved: { id: external.id, inspect: invoke("external", "show", "--external", external.id) } });
   } else if (operation === "review-create") {
-    if (o.commentFile && o.comment?.length) throw failure("INVALID_ARGUMENT", "Use --comment or --comment-file");
+    if (o.commentFile && o.comment?.length) throw invalidCliOptions("mutually_exclusive", "--comment", "--comment-file");
     const comments = o.commentFile ? [await readFile(o.commentFile, "utf8")] : o.comment ?? [];
-    if (o.reviewer !== "human" && o.reviewer !== "agent") throw failure("INVALID_ARGUMENT", "Light feedback requires --reviewer human or agent");
+    if (o.reviewer !== "human" && o.reviewer !== "agent") throw invalidCliOptions("invalid_value", "--reviewer");
     const review = await s.review(runId, requireOption(typeof o.artifact === "string" ? o.artifact : undefined, "--artifact"), o.reviewer, comments);
     const details = invoke("review", "show", "--review", review.id);
     const { comments: savedComments, ...receipt } = publicLightReview(review);
@@ -370,7 +380,7 @@ export async function tryContextCommand(operation: string, options: object, scop
         const result = await explorationReviewView(repository, runId, row.value, { nodeId: o.node, all: o.all });
         return emitReviewNodeResult("show", result, display);
       } else {
-        if (o.node || o.all) throw failure("INVALID_ARGUMENT", "Node selection requires a progressive Review");
+        if (o.node || o.all) throw invalidCliOptions("not_allowed", ...given({ "--node": o.node, "--all": o.all }));
         const light = (await s.inspect(runId)).reviews.find(r => !r.exploration && r.id === review);
         if (!light) throw failure("NOT_FOUND", "Review not found");
         return commandFacts(() => lightReviewDetail.parse({ runId, ...publicLightReview(light) }), display);
@@ -388,7 +398,7 @@ export async function tryContextCommand(operation: string, options: object, scop
       runId, name: previewText(finished.name, 160).text, status: finished.status, warningCount: warnings.length
     }), { ...display, saved: { id: runId, inspect: invoke("show") } });
   } else if (operation === "abandon") {
-    if (o.reason !== undefined && o.reasonFile) throw failure("INVALID_ARGUMENT", "Use reason or reason-file");
+    if (o.reason !== undefined && o.reasonFile) throw invalidCliOptions("mutually_exclusive", "--reason", "--reason-file");
     const abandoned = await s.abandon(runId, o.reasonFile ? await readFile(o.reasonFile, "utf8") : o.reason);
     const warnings = await closeRunCommandStates(project, runId, config.homeRoot);
     return commandFacts(() => runProgressSchema.parse({
@@ -408,7 +418,7 @@ export async function contextOnlyCommand(operation: string, options: object, sco
 }
 export async function startExploration(options: object) {
   const o = options as Options;
-  if (o.change || o.reviewConfig) throw failure("INVALID_ARGUMENT", "Free exploration does not use change/review-config");
+  if (o.change || o.reviewConfig) throw invalidCliOptions("not_allowed", ...given({ "--change": o.change, "--review-config": o.reviewConfig }));
   const config = await readConfig(); await openCommandStates(true);
   const s = (await openContextControl(config.scopeRoot, true))!;
   const run = await s.start(requireOption(o.name, "--name"), config.language, (options as { classification?: RunClassification }).classification);
@@ -461,9 +471,9 @@ export function registerExplorationCommands(run: import("commander").Command) {
   registerResultAction(scoped(review.command("start").description("Start a progressive Review of a submitted free exploration Artifact.").requiredOption("--artifact <id>")), o => contextOnlyCommand("review-start", o));
   registerResultAction(scoped(review.command("create").description("Record light feedback on a free exploration Artifact; no formal gate.").requiredOption("--artifact <id>").requiredOption("--reviewer <source>", "human or agent")
     .option("--comment <text>", "Comment, repeatable", repeated).option("--comment-file <path>")), o => contextOnlyCommand("review-create", o));
-  registerResultAction(scoped(review.command("list").description("List light feedback or progressive Review history for an Artifact.").requiredOption("--artifact <id>").option("--progressive"))
+  registerResultAction(scoped(review.command("list").description("List an Artifact's Review history, or the node tree and progress of a node-by-node review.").requiredOption("--artifact <id>").option("--progressive"))
     .option("--limit <n>").option("--cursor <token>"), o => contextOnlyCommand("review-list", o));
-  registerResultAction(scoped(review.command("show").description("Show one free exploration Review.").requiredOption("--review <id>")), o => contextOnlyCommand("review-show", o));
+  registerResultAction(scoped(review.command("show").description("Show a Review, or in a node-by-node review the current node, one node (--node) or all saved results (--all).").requiredOption("--review <id>")), o => contextOnlyCommand("review-show", o));
   registerResultAction(scoped(run.command("finish").description("Finish a graph Procedure, or finish free exploration after Human confirmation.").option("--artifact <id>", "Final Artifact, repeatable", repeated)
     .option("--authorization <text>", "State the Human's explicit confirmation for free exploration")), o => contextOnlyCommand("finish", o));
 }

@@ -1,0 +1,54 @@
+## 冻结契约：{{artifact.name}}
+{{#if procedure}}
+流程：{{procedure}}
+{{/if}}
+{{#if procedureRules.length}}
+流程规则：
+{{#each procedureRules}}
+{{> acp-review-v3/rule-line}}
+{{/each}}
+{{/if}}
+步骤要求：{{instruction}}
+{{#if asserts.length}}
+必须满足的规则：
+{{#each asserts}}
+{{> acp-review-v3/rule-line}}
+{{/each}}
+{{/if}}
+{{#if suggests.length}}
+建议遵循的规则：
+{{#each suggests}}
+{{> acp-review-v3/rule-line}}
+{{/each}}
+{{/if}}
+{{#if notes.length}}
+补充说明：
+{{#each notes}}
+- {{this}}
+{{/each}}
+{{/if}}
+
+产物：{{artifact.name}}{{#if artifact.type}}，类型 {{artifact.type}}{{/if}}{{#if artifact.format}}，格式 {{artifact.format}}{{/if}}，{{#if artifact.final}}最终产物{{else}}非最终产物{{/if}}{{#if artifact.review}}，评审策略 {{artifact.review}}{{/if}}
+{{#if artifact.target}}
+业务写入目标：{{artifact.target}}
+{{/if}}
+{{#if model}}
+产物模型：{{model.definedBy}}{{#if model.reference}}，引用 {{model.reference}}{{/if}}
+{{#if model.definition}}
+```
+{{model.definition}}
+```
+{{/if}}
+{{/if}}
+{{#if artifactRules.length}}
+产物规则：
+{{#each artifactRules}}
+{{> acp-review-v3/rule-line}}
+{{/each}}
+{{/if}}
+{{#if schema}}
+产物 Schema：
+```json
+{{schema}}
+```
+{{/if}}

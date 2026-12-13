@@ -181,9 +181,8 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
       signal: sessionSignal,
       assertLaunchValid: () => assertArtifactReviewAgentAttemptRunning(common),
       onBeforeStop: providerPid => recordArtifactReviewAgentProcesses({ ...common, workerPid: process.pid, providerPid }),
-      prompt: `${prompt}\n\n${claimed.run.language === "en"
-        ? "Use the current directory for this Attempt. Read or download Artifacts only when needed and keep local material and temporary files here. No source code is copied into this directory."
-        : "当前目录是本次 Attempt 的独立工作目录。按需读取或下载 Artifact，本地材料和临时文件自行在当前目录组织。此目录未复制代码。"}`,
+      prompt: prompt.firstMessage,
+      systemPrompt: prompt.systemPrompt,
       reminder: ({ permissionDenied }) => buildArtifactReviewerReminder(locale, promptVersion, { permissionControl, permissionDenied }),
       workspaceRoot,
       isSubmitted,
