@@ -17,6 +17,7 @@ import { type AgentReviewProviderLaunch, getAgentReviewProvider, type AgentRevie
 import { runAgentReviewAcpSession } from "../src/acp/client.js";
 import { runArtifactReviewAgentWorker } from "../src/acp/review-worker.js";
 import { agentActivityRawPath } from "../src/acp/activity.js";
+import { cliShell, formatCliLauncher } from "../src/prompts/cli-command.js";
 
 const testDirectory = fileURLToPath(new URL("./", import.meta.url));
 const fakeCli = join(testDirectory, "fixtures", "fake-review-cli.mjs");
@@ -321,7 +322,7 @@ test("Agent Review try-run explicitly writes launch evidence without starting or
     assert.doesNotMatch(prompt, /The candidate must be concrete\./);
     assert.match(prompt, /MEMSPHERE_CLI/);
     assert.match(prompt, /run artifact show/);
-    assert.match(prompt, /"\$MEMSPHERE_CLI" continue report/);
+    assert.ok(prompt.includes(`${formatCliLauncher("reviewer", cliShell())} continue report`));
     assert.doesNotMatch(prompt, /MEMSPHERE_REVIEW_ENDPOINT|MEMSPHERE_REVIEW_CAPABILITY|bridge\.sock/);
     assert.doesNotMatch(JSON.stringify(launch), /MEMSPHERE_REVIEW_ENDPOINT|MEMSPHERE_REVIEW_CAPABILITY|bridge\.sock/);
     await assert.rejects(

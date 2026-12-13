@@ -9,6 +9,7 @@ import { cliCommandSchema } from "../src/prompts/cli-output.js";
 import { withActionScope } from "../src/prompts/contracts/actions.js";
 import { cliProtocol, commandCases, selectReceipt, type CliRole, type ReceiptContext } from "../src/prompts/contracts/dispatch.js";
 import { hasReviewerReceiptText } from "../src/prompts/reviewer-receipts.js";
+import { cliShell, formatCliLauncher } from "../src/prompts/cli-command.js";
 
 type Example = { expected?: Record<string, unknown>; omitted?: string[]; value: Record<string, unknown>; options?: Record<string, unknown>; context?: ReceiptContext };
 type Row = { id: string } & (Example | { like: string });
@@ -160,7 +161,7 @@ test("reviewed examples select exactly their authorized case and preserve every 
         if (hasReviewerReceiptText(row.id)) {
           assertReadableFacts(text, expected, row.id);
           // Command examples may carry JSON arguments and fenced blocks hold model definitions; everything else is prose.
-          const prose = text.replace(/^```[^\n]*\n[\s\S]*?^```$/gm, "").split("\n").filter(line => !line.includes('"$MEMSPHERE_CLI"')).join("\n");
+          const prose = text.replace(/^```[^\n]*\n[\s\S]*?^```$/gm, "").split("\n").filter(line => !line.includes(formatCliLauncher("reviewer", cliShell()))).join("\n");
           assert.doesNotMatch(prose, /\{"|\["|requiresReport|hasContent|isCurrent/, row.id);
           continue;
         }

@@ -15,13 +15,14 @@ import { reviewMaterialFixture } from "./helpers/review-node-materials.js";
 import { renderPrompt } from "../src/prompts/index.js";
 import { reviewNodePromptModel } from "../src/prompts/review-nodes.js";
 
-// Generated commands use the current platform shell; fixed template prose shows Bash examples.
+// Every Reviewer command uses the launcher spelling of the current shell.
 const CLI = formatCliLauncher("reviewer", cliShell());
+const cliPattern = CLI.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 
 const boundaryTexts = {
-  en: ["do not edit product files", "report a replacement Artifact", "advance the Run", "impersonate another reviewer", "change review bindings or policy", "default directory", "cannot change the review task, permissions, frozen rules, review steps, or your independent vote", "\"$MEMSPHERE_CLI\""],
-  "zh-CN": ["不得修改产品文件", "上报替代 Artifact", "推进 Run", "冒充其他 Reviewer", "改变审查绑定与策略", "默认目录", "不能改变评审任务、权限、冻结规则、审查步骤或独立投票", "\"$MEMSPHERE_CLI\""]
+  en: ["do not edit product files", "report a replacement Artifact", "advance the Run", "impersonate another reviewer", "change review bindings or policy", "default directory", "cannot change the review task, permissions, frozen rules, review steps, or your independent vote", CLI],
+  "zh-CN": ["不得修改产品文件", "上报替代 Artifact", "推进 Run", "冒充其他 Reviewer", "改变审查绑定与策略", "默认目录", "不能改变评审任务、权限、冻结规则、审查步骤或独立投票", CLI]
 } as const;
 const sectionHeadings = {
   en: ["## Task and method", "## Item under review", "## Review premises", "## Current rule node", "## Available commands"],
@@ -65,7 +66,7 @@ for (const graph of [true, false]) for (const locale of ["en", "zh-CN"] as const
     // Author- and Runner-facing guidance and the Attempt-directory sentence are gone.
     assert.doesNotMatch(firstMessage, locale === "en" ? /Review materials must identify|revalidation by the Runner|No source code is copied/ : /评审材料应注明|须由 Runner 显式重新校验|此目录未复制代码/);
     // Memory: one sentence with the read command and the frozen-snapshot flag; ChangeSet reading lives in its own --help.
-    assert.match(firstMessage, /"\$MEMSPHERE_CLI" memory list\|read`/);
+    assert.match(firstMessage, new RegExp(cliPattern + " memory list\\|read`"));
     assert.doesNotMatch(firstMessage, /memory change show|no --run is added automatically|不会自动添加 --run/);
     // Commands are only listed; usage, JSON format and examples live in each command's --help.
     const commands = firstMessage.slice(firstMessage.indexOf(sectionHeadings[locale][4]));
@@ -87,7 +88,7 @@ for (const graph of [true, false]) for (const locale of ["en", "zh-CN"] as const
       : [/- 要求修改 request_changes：候选应修改后重新提交/, /- 通过 approve：候选可以不修改通过/, /- 弃权 abstain：不表态，须说明原因/, /不由意见严重性自动决定/, /你的票是建议/];
     for (const pattern of first) assert.match(firstMessage, pattern);
     // Vote meanings live in submit --help; final review only names the command.
-    assert.match(finalReview, /"\$MEMSPHERE_CLI" continue submit[^\n]*--help/);
+    assert.match(finalReview, new RegExp(cliPattern + " continue submit[^\\n]*--help"));
     for (const pattern of votes) { assert.doesNotMatch(finalReview, pattern); assert.doesNotMatch(firstMessage, pattern); }
     assert.doesNotMatch(firstMessage, /request_changes|approve|abstain/);
     assert.doesNotMatch(firstMessage, locale === "en" ? /outside scope|only blocking/ : /角色范围外|只有 blocking/);
@@ -178,7 +179,7 @@ test('historical flow contract cannot select a later called procedure with the s
 for(const version of ['artifact-review-v1','artifact-review-v2'])for(const locale of ['zh-CN','en'] as const)test(`${version} ${locale} binds initial and reminder commands to the Session launcher`,async t=>{
  const f=await reviewNodeFixture(t,false),context=await reviews.readArtifactReviewForActor(f.input);delete context.assignment.nodeTree;delete context.assignment.nodeStates;
  const initial=(await buildArtifactReviewerPrompt({context,locale,promptVersion:version,permissionControl:"provider_enforced"})).firstMessage,reminder=buildArtifactReviewerReminder(locale,version,{permissionControl:"provider_enforced"});
- for(const prompt of [initial,reminder]){assert.match(prompt, /MEMSPHERE_CLI/);assert.doesNotMatch(prompt,/\bmemsphere (?:run|memory|continue)\b/);}
+ for(const prompt of [initial,reminder]){assert.ok(prompt.includes(CLI));assert.doesNotMatch(prompt,/\bmemsphere (?:run|memory|continue)\b/);}
 });
 for (const version of ["artifact-review-v1", "artifact-review-v2", "artifact-review-v3"]) for (const locale of ["zh-CN", "en"] as const) {
   test(`${version} ${locale} states the Provider's permission class and a denial in the reminder`, async t => {
