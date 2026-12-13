@@ -114,6 +114,56 @@ sections:
       - 前端原型须建立独立 Module，通过公开的 View Framework 契约组合验证，不为演示框架能力改造 Memory、Run 或 Settings。
   - !statement
     names:
+      - Prompt 维护规范
+    defines:
+      - Prompt 指 Agent 执行任务时从系统获得的全部文字，包括 system prompt、首条消息、命令回执、命令帮助与错误提示。本节从目的、分层、判断与操作、表达、准确性和验证六个方面规范其内容。
+    sections:
+      - !statement
+        names:
+          - 目的
+        defines:
+          - 规定 Prompt 中哪些内容值得写。
+        asserts:
+          - Prompt 中的每项内容都必须帮助 Agent 做出判断或完成操作；Agent 既不能据以判断、也不能据以操作的内容不写，包括系统内部标识、系统已经保证的事项和与当前状态无关的提醒。
+      - !statement
+        names:
+          - 分层
+        defines:
+          - 规定每项信息放在哪里、何时出现。
+        asserts:
+          - 按信息保持不变的范围选择位置：整个会话不变的角色与权限边界放 system prompt；本次任务不变的目标、判断方法和待处理对象放首条消息；随每次操作变化的结果、进度和下一步放命令回执；按需查阅的参数、输入格式和示例放命令帮助；业务规则留在 Memory 与冻结契约中，由 Agent 读取。
+          - 每项信息只在一处出现，并在 Agent 需要它时出现，不提前给出。
+      - !statement
+        names:
+          - 判断与操作
+        defines:
+          - 规定判断依据与操作方法的分工。
+        asserts:
+          - Prompt 写判断依据，即职责、标准和需要检查的内容；操作方法由命令自己说明：帮助足以让 Agent 构造合法输入，回执给出下一步，错误指出原因和恢复方式。某个操作需要在 Prompt 中大段解释时，应补全命令的自我说明，而不是加长 Prompt。
+      - !statement
+        names:
+          - 表达
+        defines:
+          - 规定 Prompt 的呈现方式。
+        asserts:
+          - 先呈现 Agent 要判断的对象，再说明要做的动作；使用业务术语和可读文本，不暴露内部字段名或数据结构，同类内容采用同一种写法。
+          - 篇幅不随材料数量增长：数量可变的材料只给列表或读取入口，不逐份内联。
+      - !statement
+        names:
+          - 准确性
+        defines:
+          - 规定 Prompt 在实际语境中必须成立。
+        asserts:
+          - 每句话在 Agent 实际所处的语境中都必须成立：回执给出的下一步作用于 Agent 刚看到的对象；被多个角色或多个入口共用的文本，只写对全部使用者都成立的内容。
+      - !statement
+        names:
+          - 验证
+        defines:
+          - 规定 Prompt 变更如何评审和测试。
+        asserts:
+          - 以真实入口渲染出的各分支场景输出评审 Prompt，渲染者先按本节自查，再交 Human 评审；测试锁定结构约束，如内容所在的层、段落顺序和禁止出现的字段，不锁定措辞。
+  - !statement
+    names:
       - 契约变更
     defines:
       - 规范用户或 Agent 可见行为与语法契约的变更边界。

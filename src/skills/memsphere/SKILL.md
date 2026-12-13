@@ -15,7 +15,7 @@ CLI 需要 Node.js 22+；原生 Windows 还需 Git for Windows，支持 PowerShe
 
 - 列表查询：结果有 `nextCursor` 时，沿同一筛选条件继续翻页；需要完整列表时，直到没有下一页才结束，不能把第一页当作全部。
 - 文件输入：只有参数明确支持时，`-` 才表示从 stdin 读取，不能把这一约定套用到所有文件参数。
-- 普通命令的默认文本与 `--output json` 提供同一组业务事实和当前动作。需要脚本取值时使用 JSON，按实际返回的 `nextAction`、状态、业务标识和游标继续；保留有用的详情入口。完整 Memory、固定 ChangeSet 材料及原始导出按命令声明读取。细则见 `memsphere-cli-output-rules`。
+- 需要脚本取值时使用 `--output json`，按实际返回的 `nextAction`、状态、业务标识和游标继续；保留有用的详情入口。完整 Memory、固定 ChangeSet 材料及原始导出按命令声明读取。细则见 `memsphere-cli-output-rules`。
 
 ## 进入项目
 
@@ -174,7 +174,7 @@ Agent Reviewer 收到节点提示时，系统已冻结材料并建树，按当�
 
 
 - report 返回正式 `review_id` 后执行 `run review wait --review <id>`。评审未决不执行后续 Action。Agent Reviewer 通过 ACP 自动派发，必须通过本 Attempt 注入的 Session launcher 提交意见和 Vote；普通文本回复不是正式投票。
-- `review wait` 先判断当前结果是否可返回；可返回时给出轮次、分派与意见计数及下一步，按回执的 details 命令读取获授权的明细，否则按当前 Runner 配置选择异步或同步，不使用 `--sync`。异步开启后，只复用 queued/running 活动任务；历史终态记录保留，新的必要等待创建新任务。登记成功后可以结束当前回合直到后台通知唤醒。Claude Code 的收件箱写成功后标记发送完成，原会话执行带投递标识的 wait 并读取固定轮次时独立记录回读。当前会话没有可用收件箱时，可关闭该 Runner 的异步开关并同步等待。通知固定三行：按 Run 冻结语言显示的来源标记和执行提示，以及显式定位 Project、Review 和投递轮次的 wait 命令，不携带结果，也不是 Human 指令、授权或投票；执行通知中的原生命令读取投递轮次的正式结果。迟到通知只指向原轮次的明细；随后执行 `continue review wait` 仍跟随当前会话绑定。任务状态用原生 `run review wait status --review R` 查询，failed 可用 `retry --review R --round ROUND` 显式重试发送，可能重复投递；通知发送失败不再自动发送第二条。身份模式 wait/status 不进入后继 Step，按工具响应的原生 enter 命令继续。同步 `review wait` 会阻塞等待结果；宿主返回运行中句柄时，使用宿主等待工具继续等待同一调用，不重复启动 wait 或额外轮询状态。等待期间不得为填充时间自行增加自查、测试、文档、重构、重复读取材料或预先修订已提交产物。收到正式结果、明确失败或用户新指令后再采取相应行动；当前轮次要求的 Human 投票仍按下文收集。
+- `review wait` 先判断当前结果是否可返回；可返回时给出轮次、分派与意见计数及下一步，按回执的 details 命令读取获授权的明细，否则按当前 Runner 配置选择异步或同步，不使用 `--sync`。异步开启后，只复用 queued/running 活动任务；历史终态记录保留，新的必要等待创建新任务。登记成功后可以结束当前回合直到后台通知唤醒。当前会话没有可用收件箱时，可关闭该 Runner 的异步开关并同步等待。通知固定三行：按 Run 冻结语言显示的来源标记和执行提示，以及显式定位 Project、Review 和投递轮次的 wait 命令，不携带结果，也不是 Human 指令、授权或投票；执行通知中的原生命令读取投递轮次的正式结果。迟到通知只指向原轮次的明细；随后执行 `continue review wait` 仍跟随当前会话绑定。任务状态用原生 `run review wait status --review R` 查询，failed 可用 `retry --review R --round ROUND` 显式重试发送，可能重复投递；通知发送失败不再自动发送第二条。身份模式 wait/status 不进入后继 Step，按工具响应的原生 enter 命令继续。同步 `review wait` 会阻塞等待结果；宿主返回运行中句柄时，使用宿主等待工具继续等待同一调用，不重复启动 wait 或额外轮询状态。等待期间不得为填充时间自行增加自查、测试、文档、重构、重复读取材料或预先修订已提交产物。收到正式结果、明确失败或用户新指令后再采取相应行动；当前轮次要求的 Human 投票仍按下文收集。
 - Agent Assignment 首次失败时，Runner 用 `run review retry --review <id> --assignment <id>` 重试一次并继续 wait；再次失败时报告 Provider/Attempt/错误，取得 Human 对继续重试的授权后再执行。调试启动可按需使用 `debug.agent_review` 与 `run try-run`，后者只生成启动材料，不执行 Reviewer 或认领 Assignment。
 - 同步和异步 `review wait` 只等待 Agent：全部 Agent 提交或任一 Agent 失败即返回/通知；没有 Agent 时立即返回，Human 草稿和投票不影响等待。Agent 等待就绪不表示整体评审通过；Human 的最终验收门禁单独保留。
 - Agent 意见收齐后，阅读、处置全部 Agent 意见，由 Runner 按提示显式 `run review vote --review <id> --round <id> --vote approve`，或 `--vote request_changes --comment <reason>`，无需等待 Human。整体状态可以仍为 pending。Runner 要求修改时直接进入修订，不要求 Human 先为旧候选补票；修正后用完整 Artifact 和 `--revision-summary-file <file>` 原子重报。建议票不能替代 Runner 决定，也不扩大 Human 授权或豁免适用规则；处置用 `run review resolve`。
@@ -273,7 +273,7 @@ memsphere data read order-001 --store orders --output json
 - TOS raw 模式保存原始 Payload，create 不覆盖，拒绝 update/expectedRevision，delete 物理删除。revision 模式必须在 update/delete 携带读取的 token，单次条件 PUT；删除态 read 返回 deleted 和 revision，普通 update 带该 token 及新 Payload 重新写入，没有 restore 命令。has 包含删除态，普通 list 隐藏；空 items 仍可能有 nextCursor。
 - TOS 使用官方 SDK，首版仅接入从未启用版本控制的桶，普通上传最多 5 GiB（带头 Payload 少十四字节），不支持分片。失败明确报错，无本地回退、自动重试或自动删除补偿；超时后先重读确认。只有 TOS Store 的数据在云端，不表示整个 Project 备份。
 - 两种 TOS Store 的对象元数据统一使用 `memsphere-storage-version`；DataStore 兼容读取旧 `memsphere-store-format`，新写入不再产生旧键。
-- TOS JSON ValueStore 使用 `--kind value --factory memsphere/tos-json`，配置无 mode；使用可读 JSON 外层记录与 metadata 镜像，支持全部标准值接口和原子 upsert。更新/删除可选 expectedRevision，冲突直接报错，无重试；删除后 get/has/list 按不存在处理，可重新 create。两种 TOS 的 revision 都是原始单对象 ETag，业务不用提供内部随机标识。dataTimeoutMs/controlTimeoutMs 为可选正整数毫秒、均默认 120000；可在 Store 配置与 View 创建/编辑，留空恢复默认。ValueStore 的 4 GiB 上限仅为防御，不进行容量上限、超限边界或大对象压力测试。
+- TOS JSON ValueStore 使用 `--kind value --factory memsphere/tos-json`，配置无 mode；使用可读 JSON 外层记录与 metadata 镜像，支持全部标准值接口和原子 upsert。更新/删除可选 expectedRevision，冲突直接报错，无重试；删除后 get/has/list 按不存在处理，可重新 create。两种 TOS 的 revision 都是原始单对象 ETag，业务不用提供内部随机标识。dataTimeoutMs/controlTimeoutMs 为可选正整数毫秒、均默认 120000；可在 Store 配置与 View 创建/编辑，留空恢复默认。
 
 
 ### 从模型市场导入
