@@ -61,6 +61,20 @@ The Runner is bound as a reviewer in this round, so its decision vote is submitt
 {{#ifEq code "REVIEW_NOT_READY"}}
 The review round is not ready: wait with run review wait until every Agent reviewer has submitted before voting; a Runner self-check can record its review node judgments meanwhile.
 {{/ifEq}}
+{{#ifEq code "FLOW_MEMORY_RETIRED"}}
+{{#ifEq variant "app"}}
+This Procedure comes from an installed App and uses the retired flow mode, so it is unavailable in this version and cannot be converted inside the Project. Next: the App must publish a graph version, or keep using memsphere 0.1.5 for it.
+{{else}}
+This Procedure uses the retired flow mode (flow is last supported by memsphere 0.1.5) and must be migrated. Next: convert the file at path with memsphere migrate procedure-flow-graph <path> --out <new file>, then replace the original with the result through memory edit and publish it.
+{{/ifEq}}
+{{/ifEq}}
+{{#ifEq code "FLOW_RUN_RETIRED"}}
+{{#ifEq variant "running"}}
+This is a flow Run, which this version can no longer continue. Next: finish or abandon it with memsphere 0.1.5 first.
+{{else}}
+This is a finished flow Run, which this version can no longer read or continue. Next: migrate it to a graph Run with memsphere migrate run-flow-graph.
+{{/ifEq}}
+{{/ifEq}}
 {{#each facts}}
 {{label}}: {{value}}
 {{/each}}

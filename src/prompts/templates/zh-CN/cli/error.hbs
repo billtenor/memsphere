@@ -61,6 +61,20 @@ Run 记录来自当前生效的 StoreSet；如果刚切换过方案，请检查�
 {{#ifEq code "REVIEW_NOT_READY"}}
 评审轮次尚未就绪：请先用 run review wait 等待 Agent 评审人意见全部提交再投票；Runner 自检的评审节点判断可以先记录。
 {{/ifEq}}
+{{#ifEq code "FLOW_MEMORY_RETIRED"}}
+{{#ifEq variant "app"}}
+该 Procedure 由已安装的 App 提供，使用已下线的 flow 写法，当前版本无法使用，也不能在 Project 中转换。下一步：由该 App 发布 graph 版本，或继续用 memsphere 0.1.5 运行它。
+{{else}}
+该 Procedure 使用已下线的 flow 写法（最后支持 flow 的版本是 memsphere 0.1.5），需要迁移。下一步：用 memsphere migrate procedure-flow-graph <path> --out <新文件> 转换 path 所示文件，再用 memory edit 以转换结果替换原文件并发布。
+{{/ifEq}}
+{{/ifEq}}
+{{#ifEq code "FLOW_RUN_RETIRED"}}
+{{#ifEq variant "running"}}
+这是一个 flow Run，当前版本已不能继续执行。下一步：先用 memsphere 0.1.5 结束或放弃它。
+{{else}}
+这是一个已结束的 flow Run，当前版本已不能读取或继续操作。下一步：用 memsphere migrate run-flow-graph 把它迁移为 graph Run。
+{{/ifEq}}
+{{/ifEq}}
 {{#each facts}}
 {{label}}：{{value}}
 {{/each}}

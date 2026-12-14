@@ -394,6 +394,9 @@ export type PublicCliError = {
     modelRef?: string;
     path?: string;
     protocol?: "graph" | "flow";
+    reference?: string;
+    app?: string;
+    state?: "running" | "finished" | "archived";
     storeIds?: string[];
     diagnostics?: { code: string; path?: string[]; field?: string }[];
     correctable?: boolean;
@@ -402,6 +405,13 @@ export type PublicCliError = {
   };
   nextAction?: CliAction;
 };
+
+/** Retired flow errors give exactly one next step, chosen by where the Memory comes from or the Run's state. */
+function errorVariant(result: PublicCliError): string | undefined {
+  if (result.code === "FLOW_MEMORY_RETIRED") return result.details?.app ? "app" : "project";
+  if (result.code === "FLOW_RUN_RETIRED") return result.details?.state === "running" ? "running" : "finished";
+  return undefined;
+}
 
 export function renderCliError(result: PublicCliError, format: CliFormat, locale: PromptLocale): string {
   if (!acceptsPublicError(result) && result.nextAction) result = { code: result.code, details: result.details };
@@ -413,7 +423,7 @@ export function renderCliError(result: PublicCliError, format: CliFormat, locale
     .filter(([, value]) => value !== undefined)
     .map(([label, value]) => ({ label, value: inline(value) }));
   const input: z.input<typeof cliErrorPromptSchema> = {
-    code: result.code, facts,
+    code: result.code, facts, variant: errorVariant(result),
     action: result.nextAction ? presentAction(result.nextAction).commands[0] : undefined
   };
   try {

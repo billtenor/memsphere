@@ -30,6 +30,8 @@ export const cliResultPromptSchema = z.object({
 export const cliErrorPromptSchema = z.object({
   code: z.string(),
   facts: z.array(z.object({ label: z.string(), value: z.string() }).strict()),
+  /** Selects one remediation text of a code whose next step depends on its details. */
+  variant: z.string().optional(),
   action: z.string().optional()
 }).strict();
 
