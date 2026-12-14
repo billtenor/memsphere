@@ -7,14 +7,14 @@
       "id": "memsphere/context_control/run.json",
       "name": "运行",
       "source": "run.json",
-      "baselineSha256": "7d0612cb7ece147e5475fba998cabd5fb35f6f58a315db4c8ac4014e247990a3"
+      "baselineSha256": "cdcf23d320468ae8bfd327b7314493c67d5393bb9d900d1cd168ea0c42ec5026"
     },
     {
       "entity": "step",
       "id": "memsphere/context_control/step.json",
       "name": "步骤",
       "source": "step.json",
-      "baselineSha256": "57c3c3d8a71d582349a1d04f128cb29cbc005e55774ef2ec32eade7c24d853ce"
+      "baselineSha256": "b3822616c73a901ba2766247d2ea1ccd2512b7b443aa5954cd27093ca1175834"
     },
     {
       "entity": "artifact",
@@ -35,7 +35,7 @@
       "id": "memsphere/context_control/review.json",
       "name": "评审",
       "source": "review.json",
-      "baselineSha256": "042116ac4e983ac00772fd0a432f51040a5cbf69ea410bc3640758dd762745a0"
+      "baselineSha256": "00da1c181fde26db0a5b76323dc6595891f1fd35b1ad5eecb7f2e2d26d8ed75d"
     }
   ]
 }
