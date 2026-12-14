@@ -1615,7 +1615,15 @@ async function handleRequest(
           sendJson(response, 403, { code: "request_origin_rejected", error: rejection });
           return;
         }
-        const body = await readJsonBody<{ slot?: unknown; actorIds?: unknown; skip?: unknown }>(request);
+        const body = await readJsonBody<{ slot?: unknown; actorIds?: unknown; skip?: unknown; participant?: unknown; contextContinuity?: unknown }>(request);
+        if (body.participant !== undefined || body.contextContinuity !== undefined) {
+          // A participant's context continuity for later rounds; graph Runs only.
+          if (!contextLocation || !isGraphRun(contextLocation.run)) throw new Error("Context continuity applies to graph Runs only");
+          if (typeof body.participant !== "string" || typeof body.contextContinuity !== "string") throw new Error("participant and contextContinuity are required");
+          const participant = body.participant, mode = body.contextContinuity;
+          const snapshot = await contextLocation.service.withGraph(g => g.updateContinuity(runId, participant, mode as never));
+          sendJson(response, 200, { bindings: snapshot }); return;
+        }
         const slot = typeof body.slot === "string" ? body.slot : "";
         const actorIds = Array.isArray(body.actorIds) && body.actorIds.every((actor) => typeof actor === "string")
           ? body.actorIds as string[]
@@ -2777,6 +2785,7 @@ function publicArtifactReviewAttempt(attempt: ArtifactReviewAgentAttempt | undef
     sequence: attempt.sequence,
     status: attempt.status,
     provider: attempt.provider,
+    waitingForSession: attempt.waitingForSession,
     failure: attempt.failure ? {
       stage: attempt.failure.stage,
       code: attempt.failure.code,

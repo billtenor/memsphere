@@ -1056,8 +1056,20 @@ ${modelRegistrationSetupEnabled ? `<button class="btn" data-action="initialize-m
     const runtime = !runner && actor.kind === "agent" ? `<div><h4>${escapeHtml(this.t("settings.agentRuntime", "Agent 运行"))}</h4><div class="settings-grid settings-compact-grid">
       ${selectField(`actor.${id}.provider`, this.t("settings.providers", "ACP 提供方"), actor.agent?.provider ?? "traex", this.providerEntries().map(entry => [entry.id, `${entry.id} · ${entry.definition.name} · ${this.providerStatus(entry.id)}`]))}
       ${inputField(`actor.${id}.model`, this.t("settings.model", "模型"), actor.agent?.model ?? "")}
+      ${this.continuityField(id, actor)}
     </div></div>` : "";
     return `<details class="settings-participant" data-participant="${escapeAttr(id)}"${open ? " open" : ""}><summary class="settings-participant-summary"><div><strong>${escapeHtml(runner ? this.t("runner", "执行者") : actor.name?.trim() ? actor.name : id)}</strong> ${pill(runner ? "runner" : actor.kind)}<div class="settings-participant-summary-meta">${escapeHtml(this.t("settings.permissionCount", `${count} 项权限`, { count }))}</div></div></summary><div class="settings-participant-body"><div class="settings-participant-actions"><button class="btn danger" data-remove-participant="${escapeAttr(id)}"${runner ? " disabled" : ""}>${escapeHtml(this.t("common.delete", "删除"))}</button></div>${basic}<h4>${escapeHtml(this.t("settings.permissions", "权限"))}</h4><div class="settings-permissions">${permissions}</div>${runtime}</div></details>`;
+  }
+
+  /** Default context continuity of an Agent participant's reviews; Traex cannot resume a session, so it stays round. */
+  continuityField(id: string, actor: JsonObject): string {
+    const label = this.t("settings.contextContinuity", "评审上下文连续性");
+    if ((actor.agent?.provider ?? "traex") === "traex") return `<div class="settings-field"><div class="settings-label">${escapeHtml(label)}</div><p class="settings-help">${escapeHtml(this.t("settings.contextContinuityUnsupported", "暂不支持"))}</p></div>`;
+    return selectField(`actor.${id}.context_continuity`, label, actor.agent?.context_continuity ?? "round", [
+      ["round", this.t("settings.contextContinuity.round", "每轮新会话")],
+      ["review", this.t("settings.contextContinuity.review", "同一评审延续")],
+      ["run", this.t("settings.contextContinuity.run", "整个 Run 延续")]
+    ]);
   }
 
   providersHtml(scope: ScopeState): string {
@@ -1417,8 +1429,10 @@ ${modelRegistrationSetupEnabled ? `<button class="btn" data-action="initialize-m
       else { delete actor.agent; delete actor.system_prompt; }
     } else if (key === "name") setOptional(actor, "name", value);
     else if (key === "system_prompt") setOptional(actor, "system_prompt", value);
-    else if (key === "provider") { actor.agent ??= {}; actor.agent.provider = value; }
+    else if (key === "provider") { actor.agent ??= {}; actor.agent.provider = value; if (value === "traex") delete actor.agent.context_continuity; }
     else if (key === "model") { actor.agent ??= {}; setOptional(actor.agent, "model", value); }
+    // round is the default: it is not written, so the Project file stays as it was.
+    else if (key === "context_continuity") { actor.agent ??= {}; setOptional(actor.agent, "context_continuity", value === "round" ? "" : value); }
   }
 
   updatePermission(input: HTMLInputElement): void {
