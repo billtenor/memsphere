@@ -97,7 +97,7 @@ async function openContextControlSnapshot(root: string, legacyUpgrade: boolean):
     return { bytes: await readAll(context, content), contentType: "application/json" };
   };
   await assertModelOperationStamp(root, stamp);
-  const service = new ContextControl(stores, contentReader, { ...systemContextRuntime, reviewSessions: reviewSessionRuntime(root) }, graphBusinessStores(root), async () => (await readConfigAt(projectPaths(root).configPath)).controlPlane);
+  const service = new ContextControl(stores, contentReader, { ...systemContextRuntime, reviewSessions: reviewSessionRuntime(root, projectPaths(root).runsRoot) }, graphBusinessStores(root), async () => (await readConfigAt(projectPaths(root).configPath)).controlPlane);
   openedGroups.set(service, JSON.stringify(ENTITIES.map(entity => openedStores.get(storeId(entity))!.generation)));
   return service;
 }

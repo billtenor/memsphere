@@ -3,6 +3,8 @@ import { mkdir, readFile, readdir, rm, stat, unlink } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { withNativeFileLock } from "../file-lock.js";
+import { graphReviewId } from "../context_control/graph-review.js";
+import { AgentActivityRecorder } from "./activity.js";
 import { atomicWriteJson } from "../persistence.js";
 import { captureProcessIdentity, tracksProcessIdentity, type ProcessIdentity } from "../context_control/review-process.js";
 import { reviewSessionEnded, type ReviewSessionEntry } from "../context_control/review-continuity.js";
@@ -214,18 +216,21 @@ export class ReviewSessionRegistry {
     return pending;
   }
 
-  /** Clean-up entry for one Run: every key is settled; an ended Run's registry is removed once everything is clean. */
-  async sweep(runId: string, readState: () => Promise<ReviewSessionSweepState>): Promise<RegisteredSession[]> {
+  /**
+   * Clean-up entry for one Run: every key is settled; an ended Run's registry is removed once everything is clean.
+   * Returns, with their keys, the sessions whose directory could not be removed.
+   */
+  async sweep(runId: string, readState: () => Promise<ReviewSessionSweepState>): Promise<Array<{ key: ReviewSessionKey; session: RegisteredSession }>> {
     const directory = this.runDirectory(runId);
     let names: string[];
     try { names = await readdir(directory); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
     const state = await readState();
-    const pending: RegisteredSession[] = [];
+    const pending: Array<{ key: ReviewSessionKey; session: RegisteredSession }> = [];
     for (const name of names.filter(name => name.endsWith(".json"))) {
       const record = await readRecord(join(directory, name)).catch(() => undefined);
       if (!record || record.key.runId !== runId) continue;
-      pending.push(...await this.settle(record.key, state));
+      for (const session of await this.settle(record.key, state)) pending.push({ key: record.key, session });
     }
     if (!state.runRunning && !(await readdir(directory).catch(() => [] as string[])).some(name => name.endsWith(".json"))) {
       await rm(directory, { recursive: true, force: true }).catch(() => undefined);
@@ -255,8 +260,27 @@ async function readRecord(file: string): Promise<SessionKeyRecord | undefined> {
   }
 }
 
+/**
+ * Records a retained session directory in the Activity of the last review the session served, as the worker does
+ * when its own release fails. A session that never served a review has no Activity to record in.
+ */
+export async function recordSweepCleanupFailure(runsRoot: string, key: ReviewSessionKey, session: RegisteredSession): Promise<void> {
+  const entry = session.entries.at(-1);
+  if (!entry) return;
+  const activity = new AgentActivityRecorder({
+    runsRoot, runId: key.runId, reviewId: `graph-review-${key.runId}__${entry.stepId}`, roundId: entry.roundId,
+    assignmentId: graphReviewId(entry.roundId, key.actorId), attemptId: entry.attemptId, workspaceRoot: session.directory
+  });
+  activity.recordLifecycle("cleanup_failed", `Review session directory retained: ${session.directory}; ${session.cleanup?.error ?? "unknown"}`);
+  await activity.close();
+}
+
 /** The local session capability injected into a Project's ContextRuntime. */
-export function reviewSessionRuntime(scopeRoot: string): ReviewSessionRuntime {
+export function reviewSessionRuntime(scopeRoot: string, runsRoot: string): ReviewSessionRuntime {
   const registry = new ReviewSessionRegistry(scopeRoot);
-  return { sweep: async (runId, state) => { await registry.sweep(runId, state); } };
+  return {
+    sweep: async (runId, state) => {
+      for (const { key, session } of await registry.sweep(runId, state)) await recordSweepCleanupFailure(runsRoot, key, session).catch(() => undefined);
+    }
+  };
 }

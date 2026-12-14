@@ -3,7 +3,9 @@ import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { REVIEW_SESSION_DIRECTORY_PREFIX, ReviewSessionRegistry, reviewSessionKey } from "../src/acp/review-session-registry.js";
+import { REVIEW_SESSION_DIRECTORY_PREFIX, ReviewSessionRegistry, reviewSessionKey, reviewSessionRuntime } from "../src/acp/review-session-registry.js";
+import { readAgentActivitySnapshot } from "../src/acp/activity.js";
+import { graphReviewId } from "../src/context_control/graph-review.js";
 import { endOverlappingSessions, enterReviewSession, leaveReviewSession, recordSessionEntry, type ContinuityAttempt, type SessionEntryInput } from "../src/acp/review-session-entry.js";
 import type { ReviewSessionSweepState } from "../src/context_control/runtime.js";
 
@@ -130,4 +132,25 @@ test("the registry ignores Runs without local sessions", async t => {
   assert.equal(read, false);
   assert.deepEqual(await f.registry.endSession(reviewSessionKey({ runId: "run-none", actorId: "a", stepId: "s" }, "run"), "mode_changed"), []);
   assert.deepEqual(await readdir(f.root), []);
+});
+
+test("a directory the clean-up entry cannot remove is recorded as cleanup_failed in the last review's Activity", async t => {
+  const f = await fixture(t);
+  const first = await f.enter("a1");
+  await recordSessionEntry(f.registry, first, "acp-1", { stepId: "s1", roundId: "r1", attemptId: "a1" });
+  await leaveReviewSession(f.registry, first.key, "a1", f.readState);
+  const retained = join(f.root, "not-a-session-directory");
+  await mkdir(retained);
+  await f.registry.update(first.key, record => { record.sessions[0].directory = retained; });
+  f.setState({ runRunning: false, openStepIds: [] });
+  const runsRoot = join(f.root, "runs");
+  await reviewSessionRuntime(f.root, runsRoot).sweep("run-1", f.readState);
+
+  assert.equal((await f.registry.read(first.key))!.sessions[0].cleanup?.state, "pending");
+  assert.ok(await exists(retained));
+  const snapshot = await readAgentActivitySnapshot({
+    runsRoot, runId: "run-1", reviewId: "graph-review-run-1__s1", roundId: "r1", assignmentId: graphReviewId("r1", "agent"), attemptId: "a1"
+  });
+  assert.ok(JSON.stringify(snapshot.events).includes("cleanup_failed"));
+  assert.ok(JSON.stringify(snapshot.events).includes(`Review session directory retained: ${retained}`));
 });
