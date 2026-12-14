@@ -513,7 +513,7 @@ Managed 系统记忆升级使用专用 ChangeSet 校验并发布。Embedded 在�
 
 ### 依赖图流程
 
-`memsphere-20261027-stable` 增加 `mode: graph`，用 `actions`、`!dependency` 和可选 JSONata `when` 定义固定生产图，支持循环与自动 `collect`。旧 `flow` 和自由探索保留各自语义。
+`memsphere-20261027-stable` 增加 `mode: graph`，用 `actions`、`!dependency` 和可选 JSONata `when` 定义固定生产图，支持循环与自动 `collect`。当前版本不再支持 flow：省略 mode 的 Procedure 与 flow Run 标为需迁移，相关操作报错并给出迁移步骤；仍需运行 flow 时使用 memsphere 0.1.5。
 
 ```bash
 memsphere run start --file graph.yaml --name "业务分析"
@@ -541,7 +541,7 @@ Linux 上可以为 Claude Code Runner 开启异步等待。登记任务和发送
 
 Step 在依赖满足时提前创建，enter 幂等，Continue 固定同一 Step 至完成。正式评审还支持 `continue review resolve` 处置意见和 `continue review submit-for-human` 记录已明确授权的 Human 票，参数与权限沿用对应原生命令。入口 Action 负责准备业务材料，启动不接收结构化业务 input。graph 使用模型 Store；已有 Project 按提示显式 `project models initialize` 升级。完整语法、model/payload 契约与示例见 [graph 流程](docs/procedure-graph-syntax.md)。
 
-新建流程默认推荐显式使用 `mode: graph`，敏捷需求开发流程已采用 graph；省略 mode 仍按 flow 解析。CLI 支持回溯上游步骤并保留历史产物和依赖：
+流程必须显式使用 `mode: graph`，敏捷需求开发流程已采用 graph。CLI 支持回溯上游步骤并保留历史产物和依赖：
 
 ```bash
 memsphere run step rewind --run R --step S --dry-run --output json

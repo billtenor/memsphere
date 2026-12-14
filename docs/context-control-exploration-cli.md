@@ -2,7 +2,7 @@
 
 先在 Home 的 Runner Agent 设置中启用身份。Continue 从当前 Codex/Traex 会话自动定位状态，不接受独立 contextId；无身份时使用原生命令。run enter 或 run step enter 显式切换上下文。
 
-没有预定义 Procedure 时，使用 `memsphere run start --name "任务名称" --output json`，回执返回 Run ID；身份开启时按会话建立 Continue 上下文，flow、ChangeSet 和 ACP 保持原入口。
+没有预定义 Procedure 时，使用 `memsphere run start --name "任务名称" --output json`，回执返回 Run ID；身份开启时按会话建立 Continue 上下文，ChangeSet 和 ACP 保持原入口。
 
 ```bash
 memsphere continue --help

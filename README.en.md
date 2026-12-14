@@ -507,7 +507,7 @@ Managed System Memory changes are validated and published through a dedicated Ch
 
 ### Dependency graph procedures
 
-`memsphere-20261027-stable` adds `mode: graph`, with `actions`, `!dependency`, optional JSONata `when`, cycles and automatic `collect`. Existing flow and free exploration retain their execution semantics.
+`memsphere-20261027-stable` adds `mode: graph`, with `actions`, `!dependency`, optional JSONata `when`, cycles and automatic `collect`. This version no longer supports flow: Procedures without mode and flow Runs are marked as needing migration, and operations on them fail with the migration steps; use memsphere 0.1.5 to keep running flow.
 
 ```bash
 memsphere run start --file graph.yaml --name "Business analysis"
@@ -535,7 +535,7 @@ Manage the Home background process with `memsphere daemon start/status/stop/rest
 
 Dependencies create pending Step instances before production. Enter is idempotent; Continue stays bound to one Step until completion. Formal reviews also support `continue review resolve` and `continue review submit-for-human`, with the native commands’ explicit authorization, options and permission checks. An entry Action prepares business materials; startup accepts no structured business input. Graph runs use model Stores; existing Projects explicitly upgrade with `project models initialize` when prompted. See the [graph syntax and examples](docs/procedure-graph-syntax.md) for model/payload contracts.
 
-Explicit `mode: graph` is recommended for new procedures and is used by the agile development procedure. Omitting mode still parses as flow. The CLI can rewind an upstream Step while retaining historical artifacts and dependencies:
+Procedures must declare `mode: graph`; the agile development procedure uses graph. The CLI can rewind an upstream Step while retaining historical artifacts and dependencies:
 
 ```bash
 memsphere run step rewind --run R --step S --dry-run --output json

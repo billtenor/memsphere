@@ -1,8 +1,8 @@
 # 流程记忆依赖图语法设计
 
-本文整理以 Action 和依赖关系定义 Procedure 的图编排语法。Procedure 通过 `mode` 区分原有的 `flow` 模式和新的 `graph` 模式，两种模式并行保留。新流程默认建议显式使用 `mode: graph`；省略 mode 的解析默认仍为 flow。下文除模式说明外，均描述 `graph` 模式：Action 描述生产工作、产物和评审要求；依赖关系决定何时执行；聚合 Action 收集具体产物的引用。
+本文整理以 Action 和依赖关系定义 Procedure 的图编排语法。Procedure 必须显式声明 `mode: graph`；当前版本不再支持 flow 模式，省略 mode 或使用 `flow` 字段的 Procedure 视为需迁移。Action 描述生产工作、产物和评审要求；依赖关系决定何时执行；聚合 Action 收集具体产物的引用。
 
-Graph Procedure 可使用 `memsphere-20261027-stable`。需要业务 Store 时请显式指定 `memsphere-20261118-stable`。旧 `memsphere-20260721-stable` 按原 flow 语义保留。完整示例可通过 `run start --file` 执行。
+Graph Procedure 可使用 `memsphere-20261027-stable`。需要业务 Store 时请显式指定 `memsphere-20261118-stable`。`memsphere-20260719-stable`、`memsphere-20260721-stable` 下的 Procedure 都是 flow，当前版本不再支持。完整示例可通过 `run start --file` 执行。
 
 2026-10-27 共同探索调整：不提供启动时结构化业务参数或 Run 级 `input`。入口 Action 收集或读取业务材料并形成 Artifact，后续通过依赖传递。运行时和 CLI 的整合方案见 `changes/archive/completed/20261026-procedure-graph/implementation-plan.md`；以下说明 graph 的语法和执行语义。
 
@@ -12,7 +12,7 @@ Graph Procedure 可使用 `memsphere-20261027-stable`。需要业务 Store 时�
 
 | 对象 | 含义 |
 | --- | --- |
-| Procedure | 流程定义；flow 模式使用过程控制，graph 模式使用允许有环的生产定义图 |
+| Procedure | 流程定义；使用允许有环的生产定义图 |
 | Action | 图中的生产定义；多次执行仍然是同一个定义 |
 | Dependency | 某个 Action 的一条入边或一组共同等待的入边 |
 | Run | 图的一次运行，保存调度与执行状态 |
@@ -25,34 +25,26 @@ Action 的生产定义图可以有环；具体 Artifact 的依赖图仍然是 DA
 
 ## Procedure
 
-根节点使用 `!procedure`。`mode: graph` 时通过 `actions` 声明 Action，数组顺序只用于阅读和展示，不决定执行顺序；`mode: flow` 时继续使用原来的 `flow` 过程结构。
+根节点使用 `!procedure`，通过 `actions` 声明 Action，数组顺序只用于阅读和展示，不决定执行顺序。
 
 | 字段 | 要求 | 含义 |
 | --- | --- | --- |
 | `syntax` | 正式语法发布时确定 | 新版语法标识；本文示例省略 |
-| `mode` | 可选，默认 `flow` | 编排方式，只允许 `flow` 或 `graph` |
+| `mode` | 必填 | 编排方式，只允许 `graph` |
 | `name` / `names` | 二选一 | 沿用流程记忆的规范名称与别名规则 |
 | `defines` | 必填 | 非空自然语言说明数组，描述流程用途 |
 | `goals` | 可选 | 非空字符串数组，描述目标 |
 | `asserts` | 可选 | 整个运行必须遵守的约束 |
-| `actions` | graph 模式必填 | 非空新版 `!action` 数组；flow 模式不允许 |
-| `flow` | flow 模式沿用原有要求 | 原有过程控制结构；graph 模式不允许 |
+| `actions` | 必填 | 非空 `!action` 数组 |
 
-### 编排模式与默认规则
+### 编排模式
 
-| mode | 编排结构 | Action 与产物契约 |
-| --- | --- | --- |
-| `flow` | 使用 `flow`、`!if`、`!while` 等原有过程控制语法 | 沿用对应 syntax 版本的旧 Action 与产物定义 |
-| `graph` | 使用 `actions` 与 `dependencies`，通过条件和回边表达分支、循环 | 使用本文的 description、model、payload 与 collect 等定义 |
-
-- 省略 `mode` 等价于 `mode: flow`，旧记忆无需为了选择模式而批量修改。
-- 图编排必须显式声明 `mode: graph`；不能根据出现了 `actions` 就自动切换模式。
-- 同一份 Procedure 不允许同时声明 `flow` 和 `actions`，也不能在一个模式中混入另一个模式的节点语法；字段冲突应报错，不静默忽略。
+- Procedure 必须显式声明 `mode: graph`；不能根据出现了 `actions` 就自动切换模式。
+- 省略 `mode`、声明 `mode: flow` 或使用 `flow` 字段的 Procedure 是需迁移的 flow Procedure，当前版本不再解析；读取或启动时报 `FLOW_MEMORY_RETIRED` 并给出迁移步骤。
 - `mode` 只属于 Procedure 根节点，不加到 Concept、Statement、Schema 或嵌套 Action 上。
-- `syntax` 表达语法版本，`mode` 表达编排方式。支持新语法的同一个 syntax 版本可以同时支持 flow 和 graph；增加 mode 不代表旧解析器或旧 syntax 版本已经认识新字段。
-- Run 按创建时保存的记忆快照解析有效 mode；快照没有 mode 时按 flow 处理。后续修改来源记忆的 mode，不改变已有 Run 的执行方式。
+- `syntax` 表达语法版本，`mode` 表达编排方式。
 
-在 graph 模式中，不使用 `flow`、`!if`、`!while`、`then`、`elseif`、`else` 和 `do` 编排。`!call` 不在 graph 模式本版范围内；flow 模式的既有能力继续保留。
+graph 不使用 `!if`、`!while`、`!call`、`then`、`elseif`、`else` 和 `do` 编排；分支与循环通过依赖条件和回边表达。
 
 ## Action
 
@@ -479,8 +471,8 @@ START → prepare → check
 
 | 关键字或标签 | 允许位置 | 值结构与含义 |
 | --- | --- | --- |
-| `mode` | `!procedure` 根节点 | `flow` 或 `graph`；省略默认 flow，仅显式 graph 使用图编排 |
-| `actions` | `mode: graph` 的 `!procedure` | 新版 `!action` 数组，与 flow 互斥；不移除 flow 模式 |
+| `mode` | `!procedure` 根节点 | 必填，只允许 `graph` |
+| `actions` | `!procedure` | 非空 `!action` 数组 |
 | `id` | `!action` | 唯一非空字符串，供依赖与聚合引用 |
 | `description` | `!action` | 非空工作说明，替代 action 字段 |
 | `dependencies` | `!action` | 非空 `!dependency` 数组，声明触发规则 |
@@ -495,13 +487,13 @@ START → prepare → check
 | `contentType` | artifact.payload | MIME 类型字符串 |
 | `asserts` / `suggests` | 新增允许在 artifact 中 | 沿用规则数组结构；此处约束产物，Action 层约束过程 |
 
-除 mode 外，上表的新增或调整均作用于 graph 模式，flow 模式保留对应 syntax 版本的既有规则。`!procedure`、`!action`、`actor`、`review`、流程名称、目标和规则引用沿用既有概念。graph 模式的 `artifact` 调整为普通 mapping；旧的 `!artifact` 标签不作为 graph 模式要求。`START` 与求值上下文中的 `artifacts` 是约定的值或数据名称，不是新的 YAML 标签。
+`!procedure`、`!action`、`actor`、`review`、流程名称、目标和规则引用沿用既有概念。`artifact` 是普通 mapping，不使用 `!artifact` 标签。`START` 与求值上下文中的 `artifacts` 是约定的值或数据名称，不是新的 YAML 标签。
 
 本版不采用 `triggers`、独立 `edges`、`inputs`、`select`、`aggregate` 包装层、`defer`、`forEach` 或 `wait` 字段。条件使用 JSONata，不能混入先前讨论过的 JavaScript 风格 `==`、`&&`、`||`。
 
 ## 实现边界
 
-graph 使用独立模型 Store 执行；省略 mode 的旧流程继续按 flow 执行，不强制迁移。新 syntax 为 memsphere-20261027-stable，显式迁移仅更新版本标识。Run.frames 的 type: graph 保存调度、汇合与恢复记录，Step 保存固定输入、状态和正式采用的产物；旧 flow 实现与存储继续保留。
+graph 使用独立模型 Store 执行。syntax 为 memsphere-20261027-stable（业务 Store 需 memsphere-20261118-stable）；`migrate syntax` 只更新 Procedure 以外 Memory 的版本标识，旧 syntax 下的 Procedure 列为需迁移。Run.frames 的 type: graph 保存调度、汇合与恢复记录，Step 保存固定输入、状态和正式采用的产物。
 
 Artifact 模型定义及实际内容不可混淆；普通 Action 对应的产物要求可以映射到 Step 的 artifactSpec，review 对应 reviewSlots。图语法中的 dependencies 表达执行触发和材料来源，运行时 Artifact.dependencies 保存实际使用的具体材料 ID，两者不直接复制字段值。
 
