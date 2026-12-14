@@ -65,9 +65,9 @@ export function createContextGraph(ui: ViewUi, request: (path: string, init?: Re
   definitionInfo.append(definitionBody);
   let definitionKey = "";
   // Agent participants' context continuity for this Run; a change applies from the next round.
-  const participantsInfo = element("details", "cc-procedure-definition cc-participants");
-  participantsInfo.append(element("summary", "cc-procedure-summary", label("评审参与者上下文", "Reviewer context continuity")));
-  const participantsBody = element("div", "cc-procedure-definition-body");
+  const participantsInfo = element("details", "cc-participants");
+  participantsInfo.append(element("summary", "cc-participants-summary", label("评审参与者上下文", "Reviewer context continuity")));
+  const participantsBody = element("div", "cc-participants-body");
   participantsInfo.append(participantsBody);
   let participantsKey = "";
   const continuityLabels: Record<string, string> = { round: label("每轮新会话", "New session each round"), review: label("同一评审延续", "Continue within a review"), run: label("整个 Run 延续", "Continue across the Run") };
