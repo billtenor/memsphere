@@ -306,6 +306,17 @@ test("validate suggests syntax migration only for outdated Memory YAML", async (
       "!schema\nnames: [legacy]\nelement_types: [string]\n"
     );
 
+    const retired = await runCli(nested, ["validate"]);
+    assert.equal(retired.code, 1);
+    assert.match(retired.stdout, /START_SYNTAX_RETIRED/);
+    assert.doesNotMatch(retired.stdout, /MIGRATION_REQUIRED/);
+    assert.doesNotMatch(retired.stdout, /memsphere migrate syntax/);
+
+    await writeFile(
+      join(memoryRoot, "schemas", "legacy.yaml"),
+      "!schema\nsyntax: memsphere-20260719-stable\nnames: [legacy]\nunknown_key: true\n"
+    );
+
     const legacy = await runCli(nested, ["validate"]);
     assert.equal(legacy.code, 1);
     assert.match(legacy.stdout, /MIGRATION_REQUIRED/);

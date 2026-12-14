@@ -193,8 +193,8 @@ test("Memory builtin compares a real ChangeSet with the existing Memory renderer
       }, {
         reference: "procedures/delivery",
         operation: "update",
-        baseMemory: { id: "procedures/delivery", kind: "procedures", path: "procedures/delivery.yaml", entity: { names: ["delivery", "Procedure delivery"], mode: "graph", actions: [{ id: "deliver", description: "Deliver the result", actor: "agent", artifact: { name: "Old artifact", payload: { contentType: "text/markdown" }, review: ["Product"] } }] } },
-        memory: { id: "procedures/delivery", kind: "procedures", path: "procedures/delivery.yaml", entity: { names: ["delivery", "Procedure delivery"], mode: "graph", actions: [{ id: "deliver", description: "Deliver the result", actor: "human", artifact: { name: "New artifact", payload: { contentType: "text/markdown" }, review: ["Product"] } }] } }
+        baseMemory: { id: "procedures/delivery", kind: "procedures", path: "procedures/delivery.yaml", entity: { tag: "!procedure", syntax: "memsphere-20261027-stable", names: ["delivery", "Procedure delivery"], mode: "graph", defines: ["Deliver"], actions: [{ tag: "!action", id: "deliver", description: "Deliver the result", actor: "agent", dependencies: [{ tag: "!dependency", from: "START" }], artifact: { name: "Old artifact", model: { definedBy: "raw.json", definition: "{}" }, payload: { contentType: "text/markdown" }, review: ["Product"] } }] } },
+        memory: { id: "procedures/delivery", kind: "procedures", path: "procedures/delivery.yaml", entity: { tag: "!procedure", syntax: "memsphere-20261027-stable", names: ["delivery", "Procedure delivery"], mode: "graph", defines: ["Deliver"], actions: [{ tag: "!action", id: "deliver", description: "Deliver the result", actor: "human", dependencies: [{ tag: "!dependency", from: "START" }], artifact: { name: "New artifact", model: { definedBy: "raw.json", definition: "{}" }, payload: { contentType: "text/markdown" }, review: ["Product"] } }] } }
       }, {
         reference: "statements/created",
         operation: "create",

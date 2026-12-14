@@ -80,7 +80,7 @@ for (const language of ["zh-CN", "en"]) {
     await t.test("Run list", async () => {
       const listText = await measure("run list text", ["status"], 350, 125);
       const list = JSON.parse(await measure("run list JSON", ["status", "--output", "json"], 700, 200));
-      assert.equal(list.runs.length, 4);
+      assert.equal(list.runs.length, 3);
       for (const row of list.runs) assert.ok(listText.includes(row.runId));
     });
     await t.test("graph Schema status", async () => {

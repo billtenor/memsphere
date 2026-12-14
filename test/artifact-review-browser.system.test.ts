@@ -594,7 +594,7 @@ test("Artifact Review locates an anchored historical comment in its artifact", a
   }
 });
 
-test("material selection displays the earlier artifact review and preserves the current draft", async () => {
+test("material selection shows a preceding artifact read-only and preserves the current draft", async () => {
   const fixture = await createReviewFixture({
     procedureName: "material-review-switch",
     secondArtifact: true,
@@ -617,10 +617,7 @@ test("material selection displays the earlier artifact review and preserves the 
       await (await openReviewComposer(modal)).fill("Keep second artifact draft");
       await chooser.selectOption("context:0");
       await panel.getByText("focused candidate", { exact: true }).waitFor();
-      await panel.getByText("前序产物评审记录 · 只读", { exact: true }).waitFor();
-      await panel.getByRole("button",{name:"评审详情",exact:true}).first().click();
-      await panel.getByText("First artifact accepted", { exact: true }).waitFor();
-      assert.match(await panel.locator(".artifact-review-progress-summary").innerText(), /1\/1.*评审已完成/);
+      // A graph Review does not link a preceding material to that material's own Review record.
       assert.equal(await panel.getByRole("button", { name: "提交评审", exact: true }).count(), 0);
       assert.equal(await panel.getByText("second candidate", { exact: true }).count(), 0);
       await chooser.selectOption("candidate");
@@ -676,17 +673,18 @@ test("completed Artifact Review isolates dialog scrolling without mutating Host 
     await withReviewBrowser(fixture.config, { width: 1440, height: 900 }, async (page, origin) => {
       await page.goto(`${origin}/tasks/${fixture.runId}`, { waitUntil: "domcontentloaded" });
       await page.getByText("已完成", { exact: true }).first().waitFor();
-      await page.locator("details.task-result > summary").first().click();
+      // A graph Run detail opens its Review from the Run's review entry rather than an expanded flow result card.
+      const reviewButton = page.getByRole("button", { name: /^产物评审/ }).first();
+      await reviewButton.waitFor();
       await page.evaluate(() => document.fonts.ready);
       await waitForAnimationFrames(page, 2);
-      await page.evaluate(() => {
-        const content = document.querySelector<HTMLElement>("#memsphere-view-root");
-        const button = document.querySelector<HTMLElement>(".task-result [data-artifact-review-id]");
+      await reviewButton.evaluate((button) => {
+        const content = document.querySelector<HTMLElement>("#memsphere-view-root")!;
         const workspace = document.querySelector<HTMLElement>(".run-workspace");
         if (workspace) workspace.style.paddingTop = "1400px";
-        button?.scrollIntoView({ block: "center" });
+        if (content.contains(button)) button.scrollIntoView({ block: "center" });
+        else content.scrollTop = 600;
       });
-      const reviewButton = page.locator(".task-result").getByRole("button", { name: "产物评审", exact: true });
       // Status polling may replace the button while scrolling; a trial click
       // retries locator resolution without opening the dialog before measurement.
       await reviewButton.click({ trial: true });
@@ -812,6 +810,7 @@ test("Artifact Review without a Human Assignment keeps the public workspace visi
     runsRoot,
     archiveRoot: join(dir, "archives"),
     view: { host: "127.0.0.1", port: 0 },
+    project: { name: "test-project", mounted: [] },
     debug: { agentReview: true, root: join(dir, "debug") },
     controlPlane
   };
@@ -820,13 +819,13 @@ test("Artifact Review without a Human Assignment keeps the public workspace visi
   await once(server, "listening");
   const address = server.address();
   assert(address && typeof address === "object");
-  const runsResponse = await fetch(`http://127.0.0.1:${address.port}/api/runs`);
-  const runsSource = await runsResponse.text();
-  assert.equal(runsResponse.status, 200, runsSource);
-  const runsPayload = JSON.parse(runsSource) as { runs: Array<{ id: string }> };
-  assert.deepEqual(runsPayload.runs.map(run => run.id), [started.id]);
   const browser = await browserScope();
   try {
+    const runsResponse = await fetch(`http://127.0.0.1:${address.port}/api/runs`);
+    const runsSource = await runsResponse.text();
+    assert.equal(runsResponse.status, 200, runsSource);
+    const runsPayload = JSON.parse(runsSource) as { runs: Array<{ id: string }> };
+    assert.deepEqual(runsPayload.runs.map(run => run.id), [started.id]);
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     await page.goto(`http://127.0.0.1:${address.port}`);
     await page.getByRole("button", { name: "运行", exact: true }).click();
@@ -958,6 +957,7 @@ test("Agent Activity expands in the participant row without disrupting Human rev
     runsRoot,
     archiveRoot: join(scopeRoot, "archives"),
     view: { host: "127.0.0.1", port: 0 },
+    project: { name: "test-project", mounted: [] },
     controlPlane
   };
   const server = createViewServer(config);
@@ -1310,6 +1310,7 @@ async function createReviewFixture(input: {
       runsRoot,
       archiveRoot: join(dir, "archives"),
       view: { host: "127.0.0.1", port: 0 },
+      project: { name: "test-project", mounted: [] },
       controlPlane
     }
   };

@@ -77,7 +77,10 @@ export async function legacyProject(t: TestContext, options: { projectRoot?: str
         const base = path[0] === manifest.runsRoot ? runsRoot : root;
         const target = join(base, ...(path[0] === manifest.runsRoot ? path.slice(1) : path));
         await mkdir(dirname(target), { recursive: true });
-        const text = (await readFile(source, "utf8")).replace(/\{\{(root|memoryRoot|runsRoot|archiveRoot)\}\}/g, (_, key: string) => tokens[key]);
+        // Inside JSON a path is a string literal: Windows separators must be escaped there.
+        const json = entry.name.endsWith(".json");
+        const text = (await readFile(source, "utf8")).replace(/\{\{(root|memoryRoot|runsRoot|archiveRoot)\}\}/g,
+          (_, key: string) => json ? JSON.stringify(tokens[key]).slice(1, -1) : tokens[key]);
         await writeFile(target, text);
       }
     };
