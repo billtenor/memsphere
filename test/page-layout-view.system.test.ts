@@ -24,7 +24,7 @@ async function withLayoutProject(run: (fixture: { home: string; root: string; ch
     await managedProjectFixture("layout");
     const root = join(home, "projects", "layout");
     const memoryRoot = join(root, "memory");
-    await writeFile(join(memoryRoot, "procedures", "layout-procedure.yaml"), `!procedure\nsyntax: ${currentMemorySyntax}\nnames: [layout-procedure, Layout Procedure]\ndefines: [A user-owned layout example.]\nflow:\n  - !action\n    action: Inspect a result.\n    actor: human\n    asserts: [Keep the result readable.]\n    artifact: !artifact\n      name: Result\n      format: markdown\n`);
+    await writeFile(join(memoryRoot, "procedures", "layout-procedure.yaml"), `!procedure\nsyntax: ${currentMemorySyntax}\nmode: graph\nnames: [layout-procedure, Layout Procedure]\ndefines: [A user-owned layout example.]\nactions:\n  - !action\n    id: inspect\n    description: Inspect a result.\n    actor: human\n    asserts: [Keep the result readable.]\n    dependencies:\n      - !dependency\n        from: START\n    artifact:\n      name: Result\n      model: { definedBy: json-schema/draft-07.json, definition: '{"type":"string"}' }\n      payload: { contentType: text/markdown }\n`);
     for (const [kind, name, tag, body] of [
       ["concepts", "layout-concept", "concept", "defines: [A concept with a long reference " + "path-".repeat(60) + ".]"],
       ["statements", "layout-statement", "statement", "defines: [Layout statement.]\nasserts: [Keep details readable.]\nsections:\n  - !statement\n    names: [Nested section]\n    asserts: [A nested rule.]"],
@@ -35,6 +35,7 @@ async function withLayoutProject(run: (fixture: { home: string; root: string; ch
     const projectConfig = JSON.parse(await readFile(join(root, "config.json"), "utf8"));
     projectConfig.store.published_revision = (await runGit(["rev-parse", "HEAD"], { cwd: memoryRoot })).stdout.trim();
     await writeFile(join(root, "config.json"), JSON.stringify(projectConfig));
+    // A retired flow Run record: listed as needing migration; its detail is refused.
     const runDir = join(root, "runs", "run-layout");
     await mkdir(join(runDir, "artifacts"), { recursive: true });
     await writeFile(join(runDir, "artifacts", "report.md"), "# Result\n\nCompleted result with a long reference: " + "long-reference-".repeat(60));
@@ -81,7 +82,8 @@ test("official Memory, ChangeSet and Run pages use fluid symmetric gutters acros
     await writeFile(join(themeRoot, "gutter.json"), JSON.stringify({light:{"layout.pagePadding":"40px"},dark:{"layout.pagePadding":"48px"}}));
     const browser = await browserScope();
     try {
-      const runPath = "tasks/run-layout?status=done";
+      // The Run list page without a selected Run; graph Run details render a full-bleed canvas instead.
+      const runPath = "tasks?status=done";
       const procedurePath = "memories/procedures/layout-procedure";
       const points = [
         ...[...references.map(ref => `memories/${ref}`), runPath].map(path => ({ path, width: 1280, locale: "en", mode: "light" })),
@@ -102,7 +104,7 @@ test("official Memory, ChangeSet and Run pages use fluid symmetric gutters acros
           page.on("response", response => { if (response.status() >= 400) void response.text().then(body => failures.push(`${response.status()} ${response.url()} ${body.slice(0, 600)}`)).catch(() => undefined); });
           try {
           await page.goto(`${active.origin}/projects/layout/${path}`);
-          try { await page.locator("[data-mem-content-canvas]").waitFor(); }
+          try { await page.locator(path.startsWith("tasks") ? "[data-mem-page-layout]" : "[data-mem-content-canvas]").waitFor(); }
           catch (cause) { throw new Error(`Content canvas missing: ${locale}/${mode} ${path} at ${width}px\n${(await page.locator("body").innerText()).slice(0, 2000)}\n${failures.slice(-8).join("\n")}`, { cause }); }
           assert.equal(await page.locator(".memory-error, .run-error").count(), 0);
           const box = await geometry(page);

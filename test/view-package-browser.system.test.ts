@@ -8,7 +8,6 @@ import test from "node:test";
 import type { MemsphereConfig } from "../src/config.js";
 import { readProjectConfig } from "../src/config.js";
 import { createViewServer } from "../src/commands/view.js";
-import { currentMemorySyntax } from "../src/memory/syntax.js";
 
 test("trusted local Package replaces Memory and Run through formal composition and appears in Settings", async () => {
   const temporary = await mkdtemp(join(tmpdir(), "memsphere-view-package-browser-"));
@@ -259,104 +258,6 @@ test("Settings completes the local Package installation and Project enablement f
   } finally {
     if (active) await stop(active.server);
     await browser.close();
-  }
-});
-
-test("real Run Artifact uses a custom renderer and restores the official body when disabled", async () => {
-  const temporary = await mkdtemp(join(tmpdir(), "memsphere-view-run-artifact-"));
-  const home = join(temporary, "home");
-  const projectRoot = join(home, "projects", "demo");
-  const packageRoot = join(temporary, "artifact-package");
-  const runId = "run-custom-artifact";
-  const runRoot = join(projectRoot, "runs", runId);
-  await mkdir(join(projectRoot, "memory"), { recursive: true });
-  await mkdir(join(projectRoot, "archives"), { recursive: true });
-  await mkdir(runRoot, { recursive: true });
-  await mkdir(packageRoot, { recursive: true });
-  await writeFile(join(packageRoot, "module.json"), JSON.stringify({
-    schemaVersion: 1,
-    id: "org.example.run-artifact-only",
-    version: "1.0.0",
-    view: {
-      entry: "./index.js",
-      sdk: "^1.0.0",
-      contributions: [{ id: "artifact", cell: "org.memsphere.run.artifact.renderer@1:artifact", priority: 100 }]
-    }
-  }));
-  await writeFile(join(packageRoot, "index.js"), `
-    import { portableSlots } from "@memsphere/view-sdk";
-    export default { apiVersion: 1, inject: ["slots"], apply(context) {
-      context.slots.register(portableSlots.runArtifactRenderer, { id: "artifact", key: "artifact", priority: 999, value: {
-        render(input) { const node = document.createElement("pre"); node.dataset.customArtifact = "true"; node.textContent = input.content; return node; }
-      }});
-    }};
-  `);
-  await writeFile(join(runRoot, `${runId}.json`), JSON.stringify({
-    contractVersion: 2,
-    memorySyntax: currentMemorySyntax,
-    id: runId,
-    name: "Artifact renderer fixture",
-    status: "done",
-    procedureName: "Artifact renderer fixture",
-    memoryRoot: join(projectRoot, "memory"),
-    createdAt: new Date(0).toISOString(),
-    updatedAt: new Date(0).toISOString(),
-    stack: [],
-    events: [{
-      at: new Date(0).toISOString(),
-      frame: "procedure",
-      stepId: "flow[1]",
-      artifact: {
-        name: "result",
-        type: "string",
-        format: { name: "markdown", options: {} },
-        storage: "inline",
-        value: "actual artifact body"
-      }
-    }]
-  }));
-  await writeFile(join(home, "config.json"), JSON.stringify({
-    view: { host: "127.0.0.1", port: 0 },
-    view_packages: { installed: [{ path: packageRoot }] },
-    view_composition: { packages: [{ id: "org.example.run-artifact-only", version: "1.0.0", enabled: true }] }
-  }));
-  await writeFile(join(projectRoot, "config.json"), JSON.stringify({ store: { type: "managed", branch: "master", published_revision: "test" } }));
-  await writeFile(join(projectRoot, "project.json"), JSON.stringify({ format_version: 1, name: "demo", created_at: new Date(0).toISOString() }));
-  await writeFile(join(home, "registry.json"), JSON.stringify({ format_version: 1, projects: { demo: { root: projectRoot } }, workspaces: {} }));
-  const browser = await browserScope();
-  const page = await browser.newPage();
-  const launch = async () => {
-    const server = createViewServer(await readProjectConfig("demo", home));
-    await new Promise<void>((resolveListen, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolveListen); });
-    return { server, origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
-  };
-  let active: Awaited<ReturnType<typeof launch>> | undefined;
-  try {
-    active = await launch();
-    await page.goto(`${active.origin}/projects/demo/tasks/${runId}`);
-    await page.locator("details.task-result > summary").first().click();
-    await page.locator("[data-custom-artifact=true]").waitFor({ state: "attached" });
-    assert.equal(await page.locator("[data-custom-artifact=true]").count(), 1, JSON.stringify({
-      body: await page.locator("body").innerText(),
-      diagnostics: await page.evaluate(() => (window as any).__memsphereViewDiagnostics?.())
-    }));
-    assert.equal(await page.locator("[data-custom-artifact=true]").textContent(), "actual artifact body");
-    await new Promise<void>(resolveClose => active!.server.close(() => resolveClose())); active = undefined;
-
-    await writeFile(join(home, "config.json"), JSON.stringify({
-      view: { host: "127.0.0.1", port: 0 },
-      view_packages: { installed: [{ path: packageRoot }] },
-      view_composition: { packages: [{ id: "org.example.run-artifact-only", version: "1.0.0", enabled: false }] }
-    }));
-    active = await launch();
-    await page.goto(`${active.origin}/projects/demo/tasks/${runId}`);
-    await page.locator("details.task-result > summary").first().click();
-    await page.locator(".artifact-review-artifact-content").waitFor();
-    assert.equal(await page.locator("[data-custom-artifact]").count(), 0);
-    await page.getByText("actual artifact body", { exact: true }).waitFor();
-  } finally {
-    await browser.close();
-    if (active) await new Promise<void>(resolveClose => active!.server.close(() => resolveClose()));
   }
 });
 

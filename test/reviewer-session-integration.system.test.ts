@@ -414,7 +414,6 @@ test("the restricted Memory reader selects the declared kind, node and effective
   const sources = [
     ["schemas", "labels", "!schema", "fields: [Label]"],
     ["statements", "policy", "!statement", "asserts: [Scope matters]\nsections:\n  - !statement\n    names: [Review]\n    asserts: [Read the candidate]"],
-    ["procedures", "flow-policy", "!procedure", "flow:\n  - !action\n    action: Read the candidate\n    artifact: !artifact\n      name: Candidate\n      type: string\n      format: markdown"],
     ["procedures", "graph-policy", "!procedure", "mode: graph\ndefines: [Review procedure]\nactions:\n  - !action\n    id: read\n    description: Read the candidate\n    dependencies: [!dependency {from: START}]\n    artifact:\n      name: Candidate\n      model: {definedBy: raw.json, definition: '{}'}\n      payload: {contentType: text/plain}"]
   ];
   for (const [kind, name, tag, body] of sources) {

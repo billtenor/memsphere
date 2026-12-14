@@ -12,7 +12,6 @@ import { parseControlPlaneConfig } from "../src/control-plane.js";
 import { currentMemorySyntax } from "../src/memory/syntax.js";
 import { runGit } from "../src/git.js";
 import { editMemories, validateMemoryChange } from "../src/memory/changeset.js";
-import type { RunState } from "../src/run/state.js";
 
 const runId = "run-responsive-view";
 const legacyRunId = "run-responsive-legacy";
@@ -38,7 +37,7 @@ async function withResponsiveView(
     mkdir(join(reservedRoot, "concepts"), { recursive: true }),
     mkdir(homeRoot, { recursive: true }),
     mkdir(reviewsRoot, { recursive: true }),
-    mkdir(join(runDir, "artifacts"), { recursive: true }),
+    mkdir(runDir, { recursive: true }),
     mkdir(legacyRunDir, { recursive: true })
   ]);
   await writeFile(join(homeRoot, "registry.json"), `${JSON.stringify({
@@ -100,18 +99,24 @@ async function withResponsiveView(
     `syntax: ${currentMemorySyntax}`,
     "names: [ reviewable-procedure, Reviewable procedure ]",
     "defines: [ A procedure fixture for inline task field review. ]",
+    "mode: graph",
     "goals:",
     "  - Verify comments on action fields.",
-    "flow:",
+    "actions:",
     "  - !action",
-    "    action: Inspect an action field.",
+    "    id: inspect",
+    "    description: Inspect an action field.",
+    "    dependencies:",
+    "      - !dependency",
+    "        from: START",
     "    asserts:",
     "      - Action field comments must be available.",
     "      - !ref",
     "        target: statements/shared-rules",
-    "    artifact: !artifact",
+    "    artifact:",
     "      name: Field comment target",
-    "      format: markdown"
+    "      model: { definedBy: json-schema/draft-07.json, definition: '{\"type\":\"string\"}' }",
+    "      payload: { contentType: text/markdown }"
   ].join("\n"));
   await writeFile(join(reservedRoot, "concepts", "reserved-tip.yaml"), [
     "!concept",
@@ -170,13 +175,8 @@ async function withResponsiveView(
     "    target: statements/shared-rules-alias"
   ].join("\n"));
 
-  const artifactPath = join(runDir, "artifacts", "001-wide-table.md");
-  await writeFile(artifactPath, [
-    "| Column | Value |",
-    "| --- | --- |",
-    `| Wide content | ${"x".repeat(240)} |`
-  ].join("\n"));
-  const run: RunState = {
+  // Retired flow Run records: the View lists them as needing migration and refuses their detail.
+  await writeFile(join(runDir, `${runId}.json`), `${JSON.stringify({
     contractVersion: 2,
     memorySyntax: currentMemorySyntax,
     id: runId,
@@ -187,64 +187,8 @@ async function withResponsiveView(
     createdAt: "2026-07-19T00:00:00.000Z",
     updatedAt: "2026-07-19T00:00:00.000Z",
     stack: [],
-    asserts: ["The task-level procedure contract remains reviewable."],
-    assertTree: {
-      channel: "asserts",
-      entries: [{
-        kind: "rule",
-        text: "The local rule before the reference applies.",
-        ruleId: "procedures/responsive-browser-fixture#asserts[0]"
-      }, {
-        kind: "reference",
-        target: "statements/shared-rules",
-        entries: [{
-          kind: "rule",
-          text: "The shared assertion applies.",
-          ruleId: "statements/shared-rules#asserts[0]"
-        }],
-        sections: [{
-          name: "Evidence",
-          defines: ["Evidence-specific context."],
-          entries: [{
-            kind: "rule",
-            text: "Cite supporting evidence.",
-            ruleId: "statements/shared-rules#sections[0].asserts[0]"
-          }],
-          sections: []
-        }]
-      }, {
-        kind: "rule",
-        text: "The local rule after the reference applies.",
-        ruleId: "procedures/responsive-browser-fixture#asserts[2]"
-      }],
-      sections: []
-    },
-    plan: Array.from({ length: 24 }, (_, index) => ({
-      id: `flow[${index + 1}]`,
-      kind: (index === 1 ? "call" : "action") as "action" | "call",
-      instruction: `A deliberately long instruction ${index + 1} verifies that the flow header can shrink inside its column.`,
-      target: index === 1 ? "reviewable-procedure" : undefined,
-      asserts: index === 0 ? ["The task action contract remains reviewable."] : undefined,
-      artifact: index === 0 ? "wide table" : `result ${index + 1}`,
-      type: "string",
-      format: { name: "markdown", options: {} },
-      final: index === 0
-    })),
-    events: [{
-      at: "2026-07-19T00:00:00.000Z",
-      frame: "procedure",
-      stepId: "flow[1]",
-      artifact: {
-        name: "wide table",
-        type: "string",
-        format: { name: "markdown", options: {} },
-        final: true,
-        storage: "file",
-        path: `${runId}/artifacts/001-wide-table.md`
-      }
-    }]
-  };
-  await writeFile(join(runDir, `${runId}.json`), `${JSON.stringify(run)}\n`);
+    events: []
+  })}\n`);
   await writeFile(join(legacyRunDir, `${legacyRunId}.json`), `${JSON.stringify({
     contractVersion: 2,
     memorySyntax: currentMemorySyntax,
@@ -333,17 +277,6 @@ async function candidateProcedureChange(
   }
 }
 
-async function openTaskPage(browser: TestBrowser, url: string, width: number): Promise<Page> {
-  const page = await browser.newPage({ viewport: { width, height: 900 } });
-  page.setDefaultTimeout(5_000);
-  await page.goto(`${url}/projects/responsive/tasks/${runId}`, { waitUntil: "domcontentloaded", timeout: 15_000 });
-  // Initial Module loading competes with other browser suites on CI runners.
-  await page.locator(".run-title").waitFor({ timeout: 15_000 });
-  await page.getByRole("button", { name: "展开全部", exact: true }).click();
-  await page.locator(".markdown-table-scroll").first().waitFor();
-  return page;
-}
-
 async function assertPageDoesNotOverflow(page: Page): Promise<void> {
   const layout = await page.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,
@@ -359,49 +292,6 @@ async function assertPageDoesNotOverflow(page: Page): Promise<void> {
   }));
   assert.equal(layout.scrollWidth <= layout.viewportWidth, true, JSON.stringify(layout));
 }
-
-test("View reflows task content and keeps horizontal scrolling local on compact screens", async () => {
-  await withResponsiveView(async (browser, url) => {
-    const widePage = await openTaskPage(browser, url, 1600);
-    try {
-      await assertPageDoesNotOverflow(widePage);
-    } finally {
-      await widePage.close();
-    }
-
-    const compactPage = await openTaskPage(browser, url, 1366);
-    try {
-      await assertPageDoesNotOverflow(compactPage);
-      assert(await compactPage.locator("#memsphere-view-root").evaluate(element => element.scrollHeight > element.clientHeight));
-    } finally {
-      await compactPage.close();
-    }
-
-    const narrowPage = await openTaskPage(browser, url, 1024);
-    try {
-      assert.equal(await narrowPage.locator(".run-title").textContent(), runName);
-      assert.equal(await narrowPage.locator(".mem-view-list-item-heading strong").first().textContent(), runName);
-      await narrowPage.locator(".run-meta .mem-view-badge", { hasText: "流程: Responsive browser fixture" }).waitFor();
-      await assertPageDoesNotOverflow(narrowPage);
-      assert.ok(await narrowPage.locator(".run-step").first().boundingBox());
-      const scrollState = await narrowPage.locator(".markdown-table-scroll").first().evaluate(element => {
-        if (!(element instanceof HTMLElement)) throw new Error("markdown table wrapper is missing");
-        if (element.scrollWidth > element.clientWidth) element.scrollLeft = 240;
-        return {
-          clientWidth: element.clientWidth,
-          scrollLeft: element.scrollLeft,
-          scrollWidth: element.scrollWidth,
-          overflowX: getComputedStyle(element).overflowX
-        };
-      });
-      assert.match(scrollState.overflowX, /auto|scroll/);
-      if (scrollState.scrollWidth > scrollState.clientWidth) assert(scrollState.scrollLeft > 0);
-      await assertPageDoesNotOverflow(narrowPage);
-    } finally {
-      await narrowPage.close();
-    }
-  });
-});
 
 test("Shell panel widths support pointer drag, reload persistence, keyboard adjustment, and reset", async () => {
   await withResponsiveView(async (browser, url) => {
@@ -496,119 +386,6 @@ test("builtin Memory, ChangeSet, and Settings stay within desktop and mobile vie
   }, { includeBrokenMemory: false });
 });
 
-test("Run effective rule references and sections collapse and survive rerenders", async () => {
-  await withResponsiveView(async (browser, url) => {
-    const page = await openTaskPage(browser, url, 1366);
-    try {
-      const reference = page.locator(".run-procedure-asserts .effective-reference").first();
-      const referenceHeading = reference.locator(":scope > .section-header");
-      const referenceBody = reference.locator(":scope > .section-body");
-      await referenceHeading.waitFor();
-      const readRuleLayout = () => page.evaluate(() => {
-        const items = [...document.querySelectorAll<HTMLElement>(
-          ".run-procedure-asserts > .effective-rule-tree > .mem-content-disclosure-body > .effective-rule-list > li"
-        )];
-        const firstRule = items[0];
-        const referenceItem = items[1];
-        const referenceHeadingElement = referenceItem?.querySelector<HTMLElement>(
-          ":scope > .effective-reference > .section-header"
-        );
-        const nestedRule = referenceItem?.querySelector<HTMLElement>(
-          ":scope > .effective-reference > .section-body > .effective-rule-list > li"
-        );
-        if (!firstRule || !referenceItem || !referenceHeadingElement || !nestedRule) return null;
-        const referenceStyle = getComputedStyle(referenceItem);
-        return {
-          tagNames: items.map(item => item.tagName),
-          texts: items.map(item => item.innerText),
-          display: referenceStyle.display,
-          listStyleType: referenceStyle.listStyleType,
-          firstRuleX: firstRule.getBoundingClientRect().x,
-          referenceItemX: referenceItem.getBoundingClientRect().x,
-          referenceContentX: referenceItem.getBoundingClientRect().x + parseFloat(referenceStyle.paddingLeft),
-          referenceHeadingX: referenceHeadingElement.getBoundingClientRect().x,
-          nestedRuleX: nestedRule.getBoundingClientRect().x
-        };
-      });
-      const ruleLayout = await readRuleLayout();
-      assert(ruleLayout);
-      assert.deepEqual(ruleLayout.tagNames, ["LI", "LI", "LI"]);
-      assert.match(ruleLayout.texts[0] ?? "", /local rule before/);
-      assert.match(ruleLayout.texts[1] ?? "", /statements\/shared-rules/);
-      assert.match(ruleLayout.texts[2] ?? "", /local rule after/);
-      assert.equal(ruleLayout.display, "list-item");
-      assert.equal(ruleLayout.listStyleType, "disc");
-      assert.equal(Math.abs(ruleLayout.firstRuleX - ruleLayout.referenceItemX) < 1, true);
-      assert.equal(Math.abs(ruleLayout.referenceContentX - ruleLayout.referenceHeadingX) <= 1, true);
-      assert.equal(await referenceHeading.getAttribute("aria-expanded"), "true");
-      assert.equal(ruleLayout.nestedRuleX > ruleLayout.referenceHeadingX, true);
-
-      await referenceHeading.click({ position: { x: 8, y: 8 } });
-      assert.equal(await referenceHeading.getAttribute("aria-expanded"), "false");
-      assert.equal(await referenceBody.isHidden(), true);
-
-      const beforeRefresh = await page.locator(".run-detail-content").elementHandle();
-      assert.equal(await page.locator("details.run-collapsible:not([open])").count(), 0);
-      const refreshCompleted = page.waitForResponse(response => (
-        new URL(response.url()).pathname === `/api/projects/responsive/runs/${runId}` && response.ok()
-      ));
-      await page.getByRole("button", { name: "刷新", exact: true }).click();
-      await refreshCompleted;
-      await page.waitForFunction(() => document.querySelector('.view-shell-action[aria-busy="true"]') === null);
-      const rerenderedReference = page.locator(".run-procedure-asserts .effective-reference").first();
-      const rerenderedHeading = rerenderedReference.locator(":scope > .section-header");
-      await page.waitForFunction(old => !old?.isConnected, beforeRefresh);
-      await page.getByRole("button", { name: "收起全部", exact: true }).waitFor();
-      assert.equal(await page.locator("details.run-collapsible:not([open])").count(), 0, "refresh preserves every expanded native Run disclosure");
-      await rerenderedHeading.waitFor();
-      assert.equal(await rerenderedHeading.getAttribute("aria-expanded"), "false");
-      assert.equal(await rerenderedReference.locator(":scope > .section-body").isHidden(), true);
-      const rerenderedRuleLayout = await readRuleLayout();
-      assert(rerenderedRuleLayout);
-      assert.deepEqual(rerenderedRuleLayout.tagNames, ["LI", "LI", "LI"]);
-      assert.equal(rerenderedRuleLayout.display, "list-item");
-      assert.equal(rerenderedRuleLayout.listStyleType, "disc");
-
-      await rerenderedHeading.press("Enter");
-      assert.equal(await rerenderedHeading.getAttribute("aria-expanded"), "true");
-      const effectiveSection = rerenderedReference.locator(".effective-section").first();
-      assert.deepEqual(
-        await effectiveSection.locator(":scope > .section-body .block-title").allTextContents(),
-        ["定义", "规则"]
-      );
-      const groupedText = await effectiveSection.locator(":scope > .section-body .text-list").allTextContents();
-      assert.equal(groupedText.length, 2);
-      assert.match(groupedText[0] ?? "", /Evidence-specific context\./);
-      assert.doesNotMatch(groupedText[0] ?? "", /Cite supporting evidence\./);
-      assert.equal(groupedText[1], "Cite supporting evidence.");
-      const sectionHeading = effectiveSection.locator(":scope > .section-header");
-      await sectionHeading.press(" ");
-      assert.equal(await sectionHeading.getAttribute("aria-expanded"), "false");
-      assert.equal(await effectiveSection.locator(":scope > .section-body").isHidden(), true);
-
-    } finally {
-      await page.unrouteAll({ behavior: "ignoreErrors" });
-      await page.close();
-    }
-  });
-});
-
-test("Run titles fall back to the Procedure name for historical Runs", async () => {
-  await withResponsiveView(async (browser, url) => {
-    const page = await browser.newPage({ viewport: { width: 1024, height: 900 } });
-    page.setDefaultTimeout(5_000);
-    try {
-      await page.goto(`${url}/projects/responsive/tasks/${legacyRunId}`);
-      await page.locator(".run-title").waitFor();
-      assert.equal(await page.locator(".run-title").textContent(), "Legacy procedure fallback");
-      await page.locator(".run-meta .mem-view-badge", { hasText: "流程: Legacy procedure fallback" }).waitFor();
-      await assertPageDoesNotOverflow(page);
-    } finally {
-      await page.close();
-    }
-  });
-});
-
 test("Run status list refreshes only when the user asks", async () => {
   await withResponsiveView(async (browser, url) => {
     const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
@@ -692,35 +469,10 @@ test("Run status switching does not load a detail until the user selects one", a
       assert.equal(detailRequests, 0);
       assert.match(await page.locator(".run-workspace").innerText(), /选择一个 Run/);
       await page.locator(".mem-view-list-item").first().click();
-      await page.locator(".run-title").waitFor();
+      await page.locator(".run-error", { hasText: "需迁移" }).waitFor();
       assert.equal(detailRequests, 1);
     } finally {
       await page.unrouteAll({ behavior: "ignoreErrors" });
-      await page.close();
-    }
-  });
-});
-
-test("Run detail refresh is manual", async () => {
-  await withResponsiveView(async (browser, url) => {
-    const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
-    let detailRequests = 0;
-    await page.route("**/api/projects/responsive/runs/*", async (route) => {
-      detailRequests += 1;
-      await route.continue();
-    });
-    try {
-      await page.goto(`${url}/projects/responsive/tasks/${runId}`);
-      await page.locator(".run-title", { hasText: runName }).waitFor();
-      const initialRequests = detailRequests;
-      // Bounded negative observation after the loaded state; explicit refresh is verified below.
-      await page.waitForTimeout(4_250);
-      assert.equal(detailRequests, initialRequests);
-      const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === `/api/projects/responsive/runs/${runId}`);
-      await page.getByRole("button", { name: "刷新", exact: true }).click();
-      await refreshed;
-      assert.equal(detailRequests, initialRequests + 1);
-    } finally {
       await page.close();
     }
   });
@@ -734,11 +486,13 @@ test("missing Run detail is reported as not found", async () => {
   });
 });
 
-test("archiving the selected Run returns to the current status list", async () => {
+test("archiving the selected finished flow Run returns to the current status list", async () => {
   await withResponsiveView(async (browser, url) => {
-    const page = await openTaskPage(browser, url, 1024);
+    const page = await browser.newPage({ viewport: { width: 1024, height: 900 } });
+    page.setDefaultTimeout(10_000);
     try {
-      assert.equal(await page.locator(".run-title").textContent(), runName);
+      await page.goto(`${url}/projects/responsive/tasks/${runId}?status=done`);
+      await page.locator(".run-error", { hasText: "需迁移" }).waitFor();
       const archived = page.waitForResponse((response) =>
         response.request().method() === "POST"
         && new URL(response.url()).pathname === `/api/projects/responsive/archive/runs/${runId}`
@@ -948,8 +702,8 @@ test("published Procedure Action references do not expose ChangeSet comment cont
     try {
       await page.goto(`${url}/projects/responsive/memories/procedures/reviewable-procedure`);
       await page.locator(".memory-title", { hasText: "Reviewable procedure" }).waitFor();
-      await page.getByRole("button", { name: "展开全部", exact: true }).click();
-      const reference = page.locator(".rule-reference", { hasText: "statements/shared-rules" });
+      await page.locator(".pg-node[data-action-id=inspect]").click();
+      const reference = page.locator(".rule-reference", { hasText: "statements/shared-rules" }).first();
       await reference.waitFor();
       assert.equal(await page.locator(".memory-inline-plus").count(), 0);
     } finally {
@@ -1040,8 +794,8 @@ test("ChangeSet valid references remain expandable beside a missing reference in
     });
     const response = await fetch(`${url}/api/projects/responsive/changes/${changeId}`);
     assert.equal(response.status, 200, await response.clone().text());
-    const payload = await response.json() as { targetMemories: Array<{ memory: { entity: { flow: Array<{ effectiveRules: { asserts: unknown[] } }> } } }> };
-    assert.deepEqual(payload.targetMemories[0]?.memory.entity.flow[0]?.effectiveRules.asserts, [
+    const payload = await response.json() as { targetMemories: Array<{ memory: { entity: { actions: Array<{ effectiveRules: { asserts: unknown[] } }> } } }> };
+    assert.deepEqual(payload.targetMemories[0]?.memory.entity.actions[0]?.effectiveRules.asserts, [
       "Action field comments must be available.",
       { reference: "statements/shared-rules", asserts: ["The shared assertion applies."], sections: [{ name: "Evidence", defines: ["Evidence-specific context."], asserts: ["Cite supporting evidence."] }] }
     ]);
@@ -1071,12 +825,12 @@ test("ChangeSet compares each version's Statement rules and opens the candidate 
     for (let request = 0; request < 3; request += 1) {
       const response = await fetch(`${url}/api/projects/responsive/changes/${changeId}`);
       assert.equal(response.status, 200, await response.clone().text());
-      type ProjectedProcedure = { entity: { flow: Array<{ effectiveRules: { asserts: unknown[] } }> } };
+      type ProjectedProcedure = { entity: { actions: Array<{ effectiveRules: { asserts: unknown[] } }> } };
       const payload = await response.json() as { targetMemories: Array<{ reference: string; memory: ProjectedProcedure; baseMemory: ProjectedProcedure }> };
       const procedure = payload.targetMemories.find(memory => memory.reference === "procedures/reviewable-procedure")!;
       const section = { name: "Evidence", defines: ["Evidence-specific context."], asserts: ["Cite supporting evidence."] };
-      assert.deepEqual(procedure.baseMemory.entity.flow[0]?.effectiveRules.asserts, ["Action field comments must be available.", { reference: "statements/shared-rules", asserts: ["The shared assertion applies."], sections: [section] }]);
-      assert.deepEqual(procedure.memory.entity.flow[0]?.effectiveRules.asserts, ["Action field comments must be available.", { reference: "statements/shared-rules", asserts: ["Candidate assertion.", "Candidate extra assertion."], sections: [section] }]);
+      assert.deepEqual(procedure.baseMemory.entity.actions[0]?.effectiveRules.asserts, ["Action field comments must be available.", { reference: "statements/shared-rules", asserts: ["The shared assertion applies."], sections: [section] }]);
+      assert.deepEqual(procedure.memory.entity.actions[0]?.effectiveRules.asserts, ["Action field comments must be available.", { reference: "statements/shared-rules", asserts: ["Candidate assertion.", "Candidate extra assertion."], sections: [section] }]);
     }
     const page = await browser.newPage();
     try {
@@ -1194,28 +948,6 @@ test("multiple Human identities require and persist a Project-local ChangeSet se
   });
 });
 
-test("Run pages do not expose the retired Task Review entry or inline comments", async () => {
-  await withResponsiveView(async (browser, url) => {
-    const page = await browser.newPage({ viewport: { width: 1366, height: 900 } });
-    page.setDefaultTimeout(5_000);
-    try {
-      await page.goto(url);
-      const runsLoaded = page.waitForResponse(
-        (response) => new URL(response.url()).pathname === "/api/projects/responsive/runs" && response.ok()
-      );
-      await page.getByRole("button", { name: "运行", exact: true }).click();
-      await runsLoaded;
-      await page.getByRole("button", { name: "已完成", exact: true }).click();
-      await page.locator(".mem-view-list-item").first().click();
-      assert.equal(await page.getByRole("button", { name: /^(Review|产物评审)$/ }).count(), 0);
-      assert.equal(await page.locator('[data-anchor^="task:"] .memory-inline-plus:visible').count(), 0);
-      assert.equal(await page.locator(".run-review-dialog").count(), 0);
-    } finally {
-      await page.close();
-    }
-  });
-});
-
 test("View deep links restore Memory, Run, and browser history", async () => {
   await withResponsiveView(async (browser, url) => {
     const page = await browser.newPage({ viewport: { width: 1366, height: 900 } });
@@ -1237,7 +969,7 @@ test("View deep links restore Memory, Run, and browser history", async () => {
       await runsLoaded;
       assert.equal(new URL(page.url()).pathname, "/projects/responsive/tasks");
       const selectedDetailLoaded = page.waitForResponse(
-        (response) => new URL(response.url()).pathname === `/api/projects/responsive/runs/${runId}` && response.ok()
+        (response) => new URL(response.url()).pathname === `/api/projects/responsive/runs/${runId}`
       );
       await page.getByRole("button", { name: "已完成", exact: true }).click();
       await page.locator(".mem-view-list-item").first().click();
@@ -1252,13 +984,13 @@ test("View deep links restore Memory, Run, and browser history", async () => {
       await page.locator(".run-workspace").getByText("选择一个 Run 查看详情。", { exact: true }).waitFor();
       assert.equal(await page.locator(".mem-view-list-item.active").count(), 0);
       const forwardDetailLoaded = page.waitForResponse(
-        (response) => new URL(response.url()).pathname === `/api/projects/responsive/runs/${runId}` && response.ok()
+        (response) => new URL(response.url()).pathname === `/api/projects/responsive/runs/${runId}`
       );
       await page.evaluate(() => history.forward());
       await page.waitForURL(url + `/projects/responsive/tasks/${runId}?status=done`);
       await forwardDetailLoaded;
       await page.waitForLoadState("networkidle");
-      await page.locator(".run-title", { hasText: runName }).waitFor();
+      await page.locator(".run-error", { hasText: "需迁移" }).waitFor();
       assert.equal(new URL(page.url()).pathname, `/projects/responsive/tasks/${runId}`);
       assert.equal(new URL(page.url()).searchParams.get("status"), "done");
 
@@ -1298,11 +1030,11 @@ test("View deep links restore Memory, Run, and browser history", async () => {
         dispatchEvent(new PopStateEvent("popstate"));
       }, `/projects/responsive/tasks/${legacyRunId}`);
       releaseStaleRunDetail();
-      assert.equal((await staleRunDetailResponse).status(), 200);
-      assert.equal((await latestRunDetailResponse).status(), 200);
-      await page.locator(".run-title", { hasText: "Legacy procedure fallback" }).waitFor();
+      // Both are retired flow Runs: each detail request is refused with FLOW_RUN_RETIRED.
+      assert.equal((await staleRunDetailResponse).status(), 409);
+      assert.equal((await latestRunDetailResponse).status(), 409);
+      await page.locator(".run-error", { hasText: "需迁移" }).waitFor();
       assert.equal(new URL(page.url()).pathname, `/projects/responsive/tasks/${legacyRunId}`);
-      assert.equal(await page.locator(".run-title").textContent(), "Legacy procedure fallback");
 
       const missing = await browser.newPage();
       await missing.goto(`${url}/projects/responsive/memories/concepts/${encodeURIComponent("Missing memory")}`);
@@ -1315,20 +1047,5 @@ test("View deep links restore Memory, Run, and browser history", async () => {
     } finally {
       await page.close();
     }
-  });
-});
-
-test("Flow defers artifact content until its output disclosure is opened", async()=>{
-  await withResponsiveView(async(browser,url)=>{
-    const base=`${url}/api/projects/responsive`;
-    const overview=await (await fetch(`${base}/runs/${runId}?representation=overview`)).json();
-    const artifact=overview.run.events[0].artifact;
-    assert.equal(artifact.content,undefined);assert.equal(artifact.renderedContent,undefined);assert.equal(artifact.value,undefined);assert.ok(artifact.lazyUrl);
-    const page=await browser.newPage();const contentRequests:string[]=[];
-    page.on("request",request=>{if(new URL(request.url()).pathname.endsWith("/events/0/artifact"))contentRequests.push(request.url());});
-    await page.goto(`${url}/projects/responsive/tasks/${runId}?status=done`);
-    const card=page.locator("details.task-result").first();await card.waitFor();assert.equal(contentRequests.length,0);
-    await card.locator(":scope > summary").click();await card.locator("table").waitFor();assert.equal(contentRequests.length,1);
-    await card.locator(":scope > summary").click();await card.locator(":scope > summary").click();assert.equal(contentRequests.length,1);
   });
 });
