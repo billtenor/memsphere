@@ -29,6 +29,13 @@ export function formatCliLauncher(launcher: CliCommand["launcher"], shell: CliSh
   return '"$MEMSPHERE_CLI"';
 }
 
+/** Reference to an environment variable as a command argument in the given shell. */
+export function formatEnvReference(name: string, shell: CliShell): string {
+  if (shell === "powershell") return "$env:" + name;
+  if (shell === "cmd") return '"%' + name + '%"';
+  return '"$' + name + '"';
+}
+
 function quoteArgument(value: string, shell: CliShell): string {
   if (/^[\w./:@=+-]+$/.test(value)) return value;
   if (shell === "powershell") return "'" + value.replaceAll("'", "''") + "'";

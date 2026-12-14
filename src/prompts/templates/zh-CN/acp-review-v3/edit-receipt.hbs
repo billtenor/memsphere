@@ -9,10 +9,10 @@
 {{else}}
 已删除意见 {{saved.commentId}}，审查位置不变。
 {{#if saved.keptRule}}
-节点 {{saved.nodeId}} 的 `{{saved.keptRule.rulePath}}` 仍记为{{> acp-review-v3/word value=saved.keptRule.result}}；要改判用 "$MEMSPHERE_CLI" continue update --node {{saved.nodeId}}。
+节点 {{saved.nodeId}} 的 `{{saved.keptRule.rulePath}}` 仍记为{{> acp-review-v3/word value=saved.keptRule.result}}；要改判用 {{cli}} continue update --node {{saved.nodeId}}。
 {{/if}}
 {{#if saved.reasonMissing}}
-节点 {{saved.nodeId}} 仍为不适用，但已没有原因；提交前用 "$MEMSPHERE_CLI" continue comment add --node {{saved.nodeId}} 补上，或用 "$MEMSPHERE_CLI" continue update --node {{saved.nodeId}} 重新判断。
+节点 {{saved.nodeId}} 仍为不适用，但已没有原因；提交前用 {{cli}} continue comment add --node {{saved.nodeId}} 补上，或用 {{cli}} continue update --node {{saved.nodeId}} 重新判断。
 {{/if}}
 {{/ifEq}}
 {{#if saved.commentIds.length}}

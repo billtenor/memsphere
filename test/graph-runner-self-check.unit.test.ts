@@ -101,7 +101,10 @@ test("self-check prompts and error guidance exist in both languages", () => {
     assert.doesNotMatch(next, /run review vote/);
     const guidance = renderPrompt("run.runner-self-check-guidance", locale, {});
     assert.match(guidance, /run review vote/);
-    assert.match(guidance, locale === "en" ? /sub-agent/ : /子 Agent/);
+    // Delegation is strongly advised and the reason (Runner context) is stated, not left optional.
+    assert.match(guidance, locale === "en" ? /strongly advised to hand the node-by-node checks to a sub-agent/ : /强烈建议把逐节点检查交给宿主提供的子 Agent/);
+    assert.match(guidance, locale === "en" ? /Runner's context/ : /Runner 的上下文/);
+    assert.doesNotMatch(guidance, locale === "en" ? /\bmay\b|many review nodes/ : /可自行决定|较多/);
     for (const code of ["RUNNER_VOTE_IN_SELF_CHECK", "REVIEW_NOT_READY"]) {
       const rendered = renderPrompt("cli.error", locale, { code, facts: [] });
       assert.ok(rendered.split("\n").filter(Boolean).length > 1, `${locale} ${code}`);

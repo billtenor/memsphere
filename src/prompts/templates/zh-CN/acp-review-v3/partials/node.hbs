@@ -2,7 +2,7 @@
 {{#if open}}
 ## 开放审查
 以上规则检查已经完成。请结合角色职责、专业经验和当前产物，独立检查是否还有规则未覆盖的问题，例如遗漏的要求、错误假设或其他值得指出的缺陷。
-可以记录多个额外问题，也可以确认没有发现额外问题；不要求为了完成步骤而提出问题。此节点必须完成，不能按不适用跳过。完成后用 "$MEMSPHERE_CLI" continue report 报告。
+可以记录多个额外问题，也可以确认没有发现额外问题；不要求为了完成步骤而提出问题。此节点必须完成，不能按不适用跳过。完成后用 {{cli}} continue report 报告。
 {{#if node.comments.length}}
 已记录的意见：
 {{#each node.comments}}
@@ -13,10 +13,10 @@
 ## 当前规则节点
 {{> acp-review-v3/node-facts}}
 
-结合角色判断本节点是否适用，并逐条检查上面的规则，满足的规则不用记。完成后用 "$MEMSPHERE_CLI" continue report 报告，适用性和规则结果的填法见它的 --help。
+结合角色判断本节点是否适用，并逐条检查上面的规则，满足的规则不用记。完成后用 {{cli}} continue report 报告，适用性和规则结果的填法见它的 --help。
 {{/if}}
 {{else}}
 ## 查看节点
-只读查看，当前审查位置不变；修改这个节点的判断用 "$MEMSPHERE_CLI" continue update --node {{node.id}}。
+只读查看，当前审查位置不变；修改这个节点的判断用 {{cli}} continue update --node {{node.id}}。
 {{> acp-review-v3/node-facts}}
 {{/if}}

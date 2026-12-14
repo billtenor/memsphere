@@ -77,7 +77,7 @@ for (const language of ["zh-CN", "en"] as const) test(`CLI Runner self-check dec
   assert.deepEqual(shown.nextAction.args.slice(-4), target);
   const native = await f.call("run", "review", "show", ...target);
   assert.ok(native.node, JSON.stringify(native));
-  // Opening the self-check explains it in the Run language, including the optional context-inheriting sub-agent.
+  // Opening the self-check explains it in the Run language, including the strongly advised context-inheriting sub-agent.
   const subAgent = language === "en" ? /sub-agent/ : /子 Agent/;
   assert.match(shown.guidance, subAgent);
   assert.match((await f.run(["run", "review", "show", ...target])).stdout, subAgent);

@@ -9,10 +9,10 @@ Updated comment {{saved.commentId}}; the review position is unchanged.
 {{else}}
 Deleted comment {{saved.commentId}}; the review position is unchanged.
 {{#if saved.keptRule}}
-`{{saved.keptRule.rulePath}}` on node {{saved.nodeId}} is still recorded as {{> acp-review-v3/word value=saved.keptRule.result}}; to change it, use "$MEMSPHERE_CLI" continue update --node {{saved.nodeId}}.
+`{{saved.keptRule.rulePath}}` on node {{saved.nodeId}} is still recorded as {{> acp-review-v3/word value=saved.keptRule.result}}; to change it, use {{cli}} continue update --node {{saved.nodeId}}.
 {{/if}}
 {{#if saved.reasonMissing}}
-Node {{saved.nodeId}} is still not applicable but has no reason; before submitting, add one with "$MEMSPHERE_CLI" continue comment add --node {{saved.nodeId}}, or reassess it with "$MEMSPHERE_CLI" continue update --node {{saved.nodeId}}.
+Node {{saved.nodeId}} is still not applicable but has no reason; before submitting, add one with {{cli}} continue comment add --node {{saved.nodeId}}, or reassess it with {{cli}} continue update --node {{saved.nodeId}}.
 {{/if}}
 {{/ifEq}}
 {{#if saved.commentIds.length}}

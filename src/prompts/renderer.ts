@@ -5,6 +5,7 @@ import Handlebars from "handlebars";
 import { promptLocales, type PromptLocale } from "./locale.js";
 import type { PromptInputMap, PromptTemplateId } from "./models.js";
 import { listPromptTemplateIds, promptDefinition } from "./registry.js";
+import { cliShell, formatCliLauncher, formatEnvReference } from "./cli-command.js";
 
 type RenderStage = "input" | "asset" | "compile" | "render";
 
@@ -134,6 +135,10 @@ export function createPromptRenderer(assets: PromptAssets) {
     ) {
       return left === right ? options.fn(this) : options.inverse(this);
     });
+    // Reviewer commands are copied into the Agent's own shell, so the launcher and
+    // injected variables follow that shell instead of a fixed Bash spelling.
+    engine.registerHelper("cli", () => formatCliLauncher("reviewer", cliShell()));
+    engine.registerHelper("env", (name: string) => formatEnvReference(name, cliShell()));
     for (const partial of assets.partials(locale)) engine.registerPartial(partial.name, partial.source.replaceAll("\r\n", "\n"));
     engines.set(locale, engine);
     return engine;

@@ -2,7 +2,7 @@
 {{#if open}}
 ## Open review
 The rule checks are complete. Use your role, professional experience, and the current Artifact to find issues the rules did not cover, including omissions, incorrect assumptions, or other relevant defects.
-Record any additional issues, or explicitly confirm none. Do not manufacture issues to complete this step. This node is required and cannot be skipped as inapplicable. Then report with "$MEMSPHERE_CLI" continue report.
+Record any additional issues, or explicitly confirm none. Do not manufacture issues to complete this step. This node is required and cannot be skipped as inapplicable. Then report with {{cli}} continue report.
 {{#if node.comments.length}}
 Recorded comments:
 {{#each node.comments}}
@@ -13,10 +13,10 @@ Recorded comments:
 ## Current rule node
 {{> acp-review-v3/node-facts}}
 
-For your role, decide whether this node applies and check each rule above; rules that hold need no comment. Then report with "$MEMSPHERE_CLI" continue report; its --help explains how to fill in applicability and rule results.
+For your role, decide whether this node applies and check each rule above; rules that hold need no comment. Then report with {{cli}} continue report; its --help explains how to fill in applicability and rule results.
 {{/if}}
 {{else}}
 ## Viewing a node
-Read-only; the current review position is unchanged. Change this node's judgment with "$MEMSPHERE_CLI" continue update --node {{node.id}}.
+Read-only; the current review position is unchanged. Change this node's judgment with {{cli}} continue update --node {{node.id}}.
 {{> acp-review-v3/node-facts}}
 {{/if}}
