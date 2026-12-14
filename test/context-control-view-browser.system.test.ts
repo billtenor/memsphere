@@ -11,7 +11,7 @@ import { openCommandStates } from "../src/home/command-state-store.js";
 import { createViewServer } from "../src/commands/view.js";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { startRun, reportRun } from "../src/run/store.js";
+import { legacyProject } from "./helpers/legacy-flow-runs.js";
 import { currentReviewNode } from "../src/review-nodes.js";
 import { withCurrentMemorySyntax } from "./helpers/memory.js";
 import { openNewContextControl } from "./helpers/context-control.js";
@@ -20,22 +20,9 @@ test("Run list shares the Home query, omits unknown counts, and refreshes select
   const f = await businessFixture(t, {}), service = (await openNewContextControl(f.root)), run = await service.start("list and detail");
   const first = (await service.report(run.id, { name: "first result", content: textContent("first body") })).artifact;
   const config = await readProjectConfig("test-project", f.home);
-  await mkdir(join(config.memoryRoot, "procedures"), { recursive: true });
-  await writeFile(join(config.memoryRoot, "procedures/counts.yaml"), withCurrentMemorySyntax(`!procedure
-name: counts
-flow:
-  - !action
-    action: first
-    artifact: !artifact
-      name: first
-  - !action
-    action: second
-    artifact: !artifact
-      name: second
-`));
-  const legacyOptions = { memoryRoot: config.memoryRoot, runsRoot: config.runsRoot, procedureName: "counts" };
-  const zero = await startRun({ ...legacyOptions, name: "known zero" }), one = await startRun({ ...legacyOptions, name: "known one" });
-  await reportRun({ runsRoot: config.runsRoot, runId: one.id, artifact: { kind: "inline", value: "complete" } });
+  // A running flow Run is listed only as a row needing migration; the retired flow runtime recorded it on disk.
+  const legacy = await legacyProject(t, { projectRoot: f.root, roots: { memoryRoot: join(f.directory, "flow-memory"), runsRoot: config.runsRoot, archiveRoot: config.archiveRoot } });
+  const [flowRun] = await legacy.restore("paths-running");
   const server = createViewServer(config);
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`, browser = await browserScope();
@@ -48,8 +35,9 @@ flow:
     catch (error) { t.diagnostic((await page.locator("body").innerText()).slice(0, 5000)); throw error; }
     assert.equal(summaries, 1);
     assert.doesNotMatch(await row.innerText(), /·\s*0/);
-    assert.match(await page.locator(`[data-item-id="${zero.id}"]`).innerText(), /·\s*0/);
-    assert.match(await page.locator(`[data-item-id="${one.id}"]`).innerText(), /·\s*1/);
+    const flowRow = await page.locator(`[data-item-id="${flowRun.id}"]`).innerText();
+    assert.match(flowRow, /需迁移/);
+    assert.doesNotMatch(flowRow, /·\s*\d/);
     await row.click();
     await page.getByRole("button", { name: /first result/ }).waitFor();
     const second = (await service.report(run.id, { name: "new result", content: textContent("new body"), dependencies: [{ kind: "artifact", id: first.id }] })).artifact;

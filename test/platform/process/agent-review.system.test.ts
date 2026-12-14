@@ -8,15 +8,16 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { artifactReviewAssignmentId } from "../../../src/artifact-review.js";
 import { readConfig } from "../../../src/config.js";
-import { currentArtifactReview, readRun, reportRun, retryArtifactReviewAgentAssignment, startRun } from "../../../src/run/store.js";
+import * as reviews from "../../../src/context_control/review-repository.js";
+import { openContextControl } from "../../../src/project/context-control.js";
+import { graphMemorySyntax } from "../../../src/memory/syntax.js";
+import type { GraphProcedureMemory } from "../../../src/memory/ast.js";
+import { initializedContextFixture } from "../../helpers/initialized-context.js";
 import { runArtifactReviewAgentWorker } from "../../../src/acp/review-worker.js";
 import { type AgentReviewProvider } from "../../../src/acp/provider.js";
 
 import { agentActivityRawPath, readAgentActivitySnapshot } from "../../../src/acp/activity.js";
-import { withCurrentMemorySyntax } from "../../helpers/memory.js";
 import { createViewServer } from "../../../src/commands/view.js";
-import { reviewConfiguration } from "../../helpers/review.js";
-import { runGit } from "../../../src/git.js";
 
 const testDirectory = fileURLToPath(new URL("../../", import.meta.url));
 const fakeReviewer = join(testDirectory, "fixtures", "fake-acp-reviewer.mjs");
@@ -29,11 +30,9 @@ function launcherEnv(overrides: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   return { ...env, ...overrides };
 }
 
-test("ACP Agent Reviewer completes its bound Assignment through the Session CLI", async () => {
-  await withAgentReviewFixture("approve", async ({ configPath, runsRoot, runId }) => {
-    const before = await readRun(runsRoot, runId);
-    const review = currentArtifactReview(before);
-    assert(review);
+test("ACP Agent Reviewer completes its bound Assignment through the Session CLI", async t => {
+  await withAgentReviewFixture(t, "approve", async ({ configPath, runsRoot, runId, reviewId }) => {
+    const review = await currentReview(runsRoot, reviewId);
     const round = review.rounds[0];
     const assignment = round.assignments[0];
     assert.equal(assignment.actorKind, "agent");
@@ -62,9 +61,7 @@ test("ACP Agent Reviewer completes its bound Assignment through the Session CLI"
     assert.ok(attemptDirectory);
     await assert.rejects(readdir(attemptDirectory), { code: "ENOENT" });
 
-    const after = await readRun(runsRoot, runId);
-    const completed = currentArtifactReview(after);
-    assert(completed);
+    const completed = await currentReview(runsRoot, reviewId);
     const completedAssignment = completed.rounds[0].assignments[0];
     assert.equal(
       completedAssignment.status,
@@ -78,7 +75,7 @@ test("ACP Agent Reviewer completes its bound Assignment through the Session CLI"
     assert.equal(completedAssignment.attempts?.[0]?.protocolVersion, 1);
     assert(completedAssignment.attempts?.[0]?.cliReadyAt);
     assert.equal(completedAssignment.attempts?.[0]?.stopReason, "end_turn");
-    assert.equal(completed.status, "awaiting_runner_vote");
+    assert.equal(completed.rounds[0].status, "awaiting_runner_vote");
     const activityLocation = {
       runsRoot,
       runId,
@@ -123,8 +120,8 @@ test("ACP Agent Reviewer completes its bound Assignment through the Session CLI"
   });
 });
 
-test("Reviewer Attempts use fresh caller-local temporary directories, including retries", async () => {
-  await withAgentReviewFixture("no-submit", async ({ configPath, runsRoot, runId }) => {
+test("Reviewer Attempts use fresh caller-local temporary directories, including retries", async t => {
+  await withAgentReviewFixture(t, "no-submit", async ({ configPath, runsRoot, reviewId }) => {
     const caller = await mkdtemp(join(tmpdir(), "memsphere-caller-"));
     const nestedCaller = join(caller, "nested");
     if (process.platform === "win32") {
@@ -138,10 +135,10 @@ test("Reviewer Attempts use fresh caller-local temporary directories, including 
     const directories: string[] = [];
     try {
       for (let index = 0; index < 2; index++) {
-        const review = currentArtifactReview(await readRun(runsRoot, runId))!;
+        const review = await currentReview(runsRoot, reviewId);
         const round = review.rounds.find(r => r.id === review.currentRoundId)!;
         const assignment = round.assignments[0];
-        if (index) await retryArtifactReviewAgentAssignment({ runsRoot, reviewId: review.id, roundId: round.id, actorId: assignment.actorId });
+        if (index) await reviews.retryArtifactReviewAgentAssignment({ runsRoot, reviewId: review.id, roundId: round.id, actorId: assignment.actorId });
         await runArtifactReviewAgentWorker({
           config: configPath, review: review.id, round: round.id,
           assignment: artifactReviewAssignmentId(assignment), nodeExecutable: process.execPath,
@@ -153,7 +150,7 @@ test("Reviewer Attempts use fresh caller-local temporary directories, including 
             return fakeAgentReviewProvider.buildLaunch(input);
           } })
         });
-        const after = currentArtifactReview(await readRun(runsRoot, runId))!;
+        const after = await currentReview(runsRoot, reviewId);
         assert.equal(after.rounds.at(-1)!.assignments[0].attempts?.at(-1)?.failure?.code, "agent_submission_missing");
         assert.deepEqual(await readdir(join(nestedCaller, "tmp")), []);
       }
@@ -163,118 +160,59 @@ test("Reviewer Attempts use fresh caller-local temporary directories, including 
   });
 });
 
+/** The current Review of the fixture's graph Run, as the Runner reads it. */
+async function currentReview(runsRoot: string, reviewId: string) {
+  return (await reviews.readArtifactReviewForRunner({ runsRoot, reviewId })).review;
+}
+
+/** A graph Run whose second Action waits for one Agent Reviewer, in an initialized Project. */
 async function withAgentReviewFixture(
+  t: test.TestContext,
   mode: "approve" | "no-submit",
-  run: (fixture: { configPath: string; runsRoot: string; runId: string }) => Promise<void>
+  run: (fixture: { configPath: string; runsRoot: string; runId: string; reviewId: string }) => Promise<void>
 ): Promise<void> {
-  const root = await mkdtemp(join(tmpdir(), "memsphere-agent-review-"));
+  const f = await initializedContextFixture(t);
   const previousHome = process.env.MEMSPHERE_HOME;
   try {
-    const home = join(root, "home");
-    const projectRoot = join(home, "projects", "review-fixture");
-    const memoryRoot = join(projectRoot, "memory");
-    const runsRoot = join(projectRoot, "runs");
-    const configPath = join(projectRoot, "config.json");
-    process.env.MEMSPHERE_HOME = home;
-    await mkdir(join(memoryRoot, "procedures"), { recursive: true });
-    await runGit(["init", "-b", "master"], { cwd: projectRoot });
-    await writeFile(join(memoryRoot, "procedures", "agent-review.yaml"), withCurrentMemorySyntax(`!procedure
-name: agent-review-fixture
-asserts:
-  - Keep the review evidence traceable.
-flow:
-  - !action
-    action: Produce prior context.
-    artifact: !artifact
-      name: prior context
-      format: markdown
-  - !action
-    action: Produce a reviewed Artifact.
-    asserts:
-      - The candidate must be concrete.
-    suggests:
-      - Prefer a concise candidate.
-    artifact: !artifact
-      name: reviewed result
-      type: object
-      format: json
-      schema: !schema
-        name: reviewed result contract
-        type: object
-        format: json
-        fields:
-          - !schema
-            name: summary
-            type: string
-      review: [reviewer]
-`));
-    await writeFile(join(projectRoot, "project.json"), `${JSON.stringify({
-      format_version: 1,
-      name: "review-fixture",
-      created_at: new Date().toISOString()
-    }, null, 2)}\n`);
-    await writeFile(join(home, "registry.json"), `${JSON.stringify({
-      format_version: 1,
-      projects: { "review-fixture": { root: projectRoot } },
-      workspaces: {}
-    }, null, 2)}\n`);
-    await writeFile(join(home, "config.json"), `${JSON.stringify({
-      language: "en",
-      acp_providers: { traex: {} }
-    }, null, 2)}\n`);
-    await writeFile(configPath, `${JSON.stringify({
-      store: { type: "embedded", repository_path: projectRoot, memory_path: "memory" },
-      control_plane: {
-        runner: {
-          permissions: ["artifact.read", "artifact.submit", "decision.decide"]
-        },
-        actors: {
-          "reviewer-agent": {
-            kind: "agent",
-            name: "Fake Reviewer",
-            permissions: ["artifact.read", "decision.decide"],
-            system_prompt: "Check the candidate independently.",
-            agent: { provider: "traex" }
-          }
-        }
-      }
-    }, null, 2)}\n`);
-    const config = await readConfig(configPath);
-    const reviewer = config.controlPlane?.actors["reviewer-agent"];
-    if (!reviewer || reviewer.kind !== "agent") throw new Error("missing reviewer fixture");
-    reviewer.agent.command = process.execPath;
-    reviewer.agent.args = [fakeReviewer, mode];
-    reviewer.agent.startupTimeoutMs = 10_000;
-    reviewer.agent.idleTimeoutMs = 10_000;
-    reviewer.agent.maxRuntimeMs = null;
-    const started = await startRun({
-      name: "Test run",
-      memoryRoot: config.memoryRoot,
-      runsRoot: config.runsRoot,
-      language: config.language,
-      procedureName: "agent-review-fixture",
-      controlPlane: config.controlPlane,
-      reviewConfiguration: reviewConfiguration({
-        procedure: "agent-review-fixture",
-        flowIndexes: [2],
-        slots: { reviewer: ["reviewer-agent"] }
-      })
+    process.env.MEMSPHERE_HOME = f.home;
+    const configPath = join(f.root, "config.json");
+    const runsRoot = join(f.root, "runs");
+    const service = (await openContextControl(f.root))!;
+    const model = { definedBy: "raw.json", definition: "{}" };
+    const procedure: GraphProcedureMemory = {
+      tag: "!procedure", syntax: graphMemorySyntax, mode: "graph", names: ["agent-review-fixture"], defines: ["Agent review fixture"],
+      asserts: ["Keep the review evidence traceable."], goals: [],
+      actions: [
+        { tag: "!action", id: "context", description: "Produce prior context.", dependencies: [{ tag: "!dependency", from: "START" }],
+          artifact: { name: "prior context", model, payload: { contentType: "text/markdown" } } },
+        { tag: "!action", id: "reviewed", description: "Produce a reviewed Artifact.", dependencies: [{ tag: "!dependency", from: "context" }],
+          asserts: ["The candidate must be concrete."], suggests: ["Prefer a concise candidate."],
+          artifact: { name: "reviewed result", model, payload: { contentType: "text/markdown" }, review: ["reviewer"] } }
+      ]
+    };
+    const reviewer = {
+      kind: "agent" as const, name: "Fake Reviewer", permissions: ["artifact.read" as const, "decision.decide" as const],
+      systemPrompt: "Check the candidate independently.",
+      agent: { provider: "traex", providerType: "traex" as const, command: process.execPath, args: [fakeReviewer, mode], env: {},
+        startupTimeoutMs: 10_000, idleTimeoutMs: 10_000, maxRuntimeMs: null }
+    };
+    const result = await service.withGraph(async g => {
+      const start = await g.start({
+        name: "Test run", language: "en", procedure,
+        controlPlane: { runner: { permissions: ["artifact.read", "artifact.submit", "decision.decide"] }, actors: { "reviewer-agent": reviewer }, acpProviders: {} },
+        reviewConfiguration: { reviews: { "agent-review-fixture#actions[reviewed]": { policy: "artifact_acceptance.unanimous" } }, slots: { "agent-review-fixture::reviewer": { actorIds: ["reviewer-agent"] } } }
+      });
+      await g.enter(start.run.id, start.steps[0].id);
+      await g.report(start.run.id, start.steps[0].id, { text: "# Prior context\nRelevant background." });
+      const next = (await g.snapshot(start.run.id)).steps.find(step => step.source?.actionId === "reviewed")!;
+      await g.enter(start.run.id, next.id);
+      return g.report(start.run.id, next.id, { text: "# Candidate\n\nSummary: Candidate" });
     });
-    await reportRun({
-      runsRoot: config.runsRoot,
-      runId: started.id,
-      artifact: { kind: "inline", value: "# Prior context\nRelevant background." }
-    });
-    await reportRun({
-      runsRoot: config.runsRoot,
-      runId: started.id,
-      artifact: { kind: "inline", value: JSON.stringify({ summary: "Candidate" }) }
-    });
-    await run({ configPath, runsRoot, runId: started.id });
+    const runId = result.snapshot.run.id;
+    await run({ configPath, runsRoot, runId, reviewId: reviews.graphReviewHandle(runId, result.step.id) });
   } finally {
     if (previousHome === undefined) delete process.env.MEMSPHERE_HOME;
     else process.env.MEMSPHERE_HOME = previousHome;
-    await rm(root, { recursive: true, force: true });
   }
 }
 
@@ -301,14 +239,14 @@ function resolveFakeProvider(provider: string | undefined): AgentReviewProvider 
   return fakeAgentReviewProvider;
 }
 
-test("Attempt directory cleanup failure retains the original Reviewer failure and a queryable cleanup diagnostic",{skip:process.platform==="win32"||process.getuid?.()===0},async()=>{
- await withAgentReviewFixture("no-submit",async({configPath,runsRoot,runId})=>{
-  const run=await readRun(runsRoot,runId),review=currentArtifactReview(run)!;
+test("Attempt directory cleanup failure retains the original Reviewer failure and a queryable cleanup diagnostic",{skip:process.platform==="win32"||process.getuid?.()===0},async t=>{
+ await withAgentReviewFixture(t,"no-submit",async({configPath,runsRoot,runId,reviewId})=>{
+  const review=await currentReview(runsRoot,reviewId);
   const round=review.rounds[0],assignment=round.assignments[0];let directory="";
   try{
    await runArtifactReviewAgentWorker({config:configPath,review:review.id,round:round.id,assignment:artifactReviewAssignmentId(assignment),nodeExecutable:process.execPath,cliEntrypoint:fakeCli,providerResolver:resolveFakeProvider,
     runSession:async input=>{directory=input.workspaceRoot;const blocked=join(directory,"blocked");await mkdir(blocked);await writeFile(join(blocked,"entry"),"held");await chmod(blocked,0o555);throw Error("agent_connection_closed: controlled primary transport failure");}});
-   const failed=currentArtifactReview(await readRun(runsRoot,runId))!.rounds[0].assignments[0];
+   const failed=(await currentReview(runsRoot,reviewId)).rounds[0].assignments[0];
    assert.equal(failed.status,"failed");assert.match(failed.attempts![0].failure!.message,/controlled primary transport failure/);
    assert.ok((await readdir(directory)).includes("blocked"));
    const activity=await readAgentActivitySnapshot({runsRoot,runId,reviewId:review.id,roundId:round.id,assignmentId:artifactReviewAssignmentId(assignment),attemptId:failed.attempts![0].id});
