@@ -152,5 +152,5 @@ test("a directory the clean-up entry cannot remove is recorded as cleanup_failed
     runsRoot, runId: "run-1", reviewId: "graph-review-run-1__s1", roundId: "r1", assignmentId: graphReviewId("r1", "agent"), attemptId: "a1"
   });
   assert.ok(JSON.stringify(snapshot.events).includes("cleanup_failed"));
-  assert.ok(JSON.stringify(snapshot.events).includes(`Review session directory retained: ${retained}`));
+  assert.ok(JSON.stringify(snapshot.events).includes(JSON.stringify(`Review session directory retained: ${retained}`).slice(1, -1)));
 });
