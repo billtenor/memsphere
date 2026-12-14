@@ -1,0 +1,133 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import test, { type TestContext } from "node:test";
+import { REVIEW_SESSION_DIRECTORY_PREFIX, ReviewSessionRegistry, reviewSessionKey } from "../src/acp/review-session-registry.js";
+import { endOverlappingSessions, enterReviewSession, leaveReviewSession, recordSessionEntry, type ContinuityAttempt, type SessionEntryInput } from "../src/acp/review-session-entry.js";
+import type { ReviewSessionSweepState } from "../src/context_control/runtime.js";
+
+async function fixture(t: TestContext) {
+  const root = await mkdtemp(join(tmpdir(), "memsphere-review-sessions-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  let state: ReviewSessionSweepState = { runRunning: true, openStepIds: ["s1", "s2"], attemptEndedAt: {} };
+  const registry = new ReviewSessionRegistry(root);
+  const enter = (attemptId: string, extra: Partial<SessionEntryInput> = {}) => enterReviewSession({
+    registry, mode: "review", runId: "run-1", stepId: "s1", roundId: "r1", actorId: "agent", attemptId, reviewHandle: "graph-review-run-1__s1",
+    provider: "claude", callerDirectory: root, otherAttempts: [], signal: new AbortController().signal,
+    onWait: async () => undefined, readState: async () => state, pollMs: 10, ...extra
+  });
+  return { root, registry, enter, setState: (next: Partial<ReviewSessionSweepState>) => { state = { ...state, ...next }; }, readState: async () => state };
+}
+
+const exists = (path: string) => stat(path).then(() => true, () => false);
+
+test("a review session is created once, queues later entries in order and resumes for them", async t => {
+  const f = await fixture(t);
+  const first = await f.enter("a1");
+  assert.equal(first.resume, undefined);
+  assert.ok(basename(first.session.directory).startsWith(REVIEW_SESSION_DIRECTORY_PREFIX));
+  await recordSessionEntry(f.registry, first, "acp-1", { stepId: "s1", roundId: "r1", attemptId: "a1" });
+
+  const holders: Array<string | undefined> = [];
+  const second = f.enter("a2", { roundId: "r2", onWait: async holder => { holders.push(holder?.roundId); } });
+  const third = f.enter("a3", { roundId: "r3" });
+  await new Promise(resolve => setTimeout(resolve, 50));
+  await leaveReviewSession(f.registry, first.key, "a1", f.readState);
+  const entered2 = await second;
+  assert.equal(entered2.resume, "acp-1");
+  assert.equal(entered2.session.directory, first.session.directory);
+  assert.deepEqual(entered2.entries.map(e => e.roundId), ["r1"]);
+  assert.deepEqual(holders, ["r1", undefined]);
+  await leaveReviewSession(f.registry, first.key, "a2", f.readState);
+  assert.equal((await third).resume, "acp-1");
+  await leaveReviewSession(f.registry, first.key, "a3", f.readState);
+  assert.equal(await exists(first.session.directory), true);
+
+  // The review passes: the session ends and its directory goes; the Run's registry goes when the Run ends.
+  f.setState({ openStepIds: ["s2"] });
+  await f.registry.sweep("run-1", f.readState);
+  assert.equal(await exists(first.session.directory), false);
+  assert.equal(await exists(f.registry.runDirectory("run-1")), true);
+  f.setState({ runRunning: false });
+  await f.registry.sweep("run-1", f.readState);
+  assert.equal(await exists(f.registry.runDirectory("run-1")), false);
+});
+
+test("an entry cancelled while queued leaves the queue without entering", async t => {
+  const f = await fixture(t);
+  const first = await f.enter("a1");
+  const controller = new AbortController();
+  const waiting = f.enter("a2", { signal: controller.signal });
+  await new Promise(resolve => setTimeout(resolve, 30));
+  controller.abort(new Error("cancelled"));
+  await assert.rejects(waiting, (error: Error) => error.name === "AbortError");
+  await leaveReviewSession(f.registry, first.key, "a2", f.readState);
+  assert.deepEqual((await f.registry.read(first.key))!.queue.map(t => t.attemptId), ["a1"]);
+});
+
+test("a clean-up racing a release removes the ended session's directory exactly once", async t => {
+  const f = await fixture(t);
+  const first = await f.enter("a1");
+  f.setState({ openStepIds: [] });
+  // The review ended while the holder still runs: the sweep must keep the directory.
+  await f.registry.sweep("run-1", f.readState);
+  assert.equal(await exists(first.session.directory), true);
+  await Promise.all([leaveReviewSession(f.registry, first.key, "a1", f.readState), f.registry.sweep("run-1", f.readState)]);
+  assert.equal(await exists(first.session.directory), false);
+  assert.equal((await f.registry.read(first.key))!.sessions[0].cleanup?.state, "done");
+});
+
+test("only registered session directories are removed", async t => {
+  const f = await fixture(t);
+  const first = await f.enter("a1");
+  const foreign = join(f.root, "tmp", "keep-me");
+  await mkdir(foreign, { recursive: true });
+  await f.registry.update(first.key, record => { record.sessions[0].directory = foreign; });
+  await leaveReviewSession(f.registry, first.key, "a1", f.readState);
+  await f.registry.endSession(first.key, "mode_changed");
+  assert.equal(await exists(foreign), true);
+  assert.match((await f.registry.read(first.key))!.sessions[0].cleanup?.error ?? "", /refused/);
+});
+
+test("switching run -> round -> run starts a new session; a session missing on this machine fails the resume", async t => {
+  const f = await fixture(t);
+  const key = { mode: "run" as const, stepId: "s1" };
+  const first = await f.enter("a1", key);
+  await recordSessionEntry(f.registry, first, "acp-1", { stepId: "s1", roundId: "r1", attemptId: "a1" });
+  await leaveReviewSession(f.registry, first.key, "a1", f.readState);
+  const earlier: ContinuityAttempt[] = [{ stepId: "s1", roundId: "r1", attemptId: "a1", createdAt: "2026-01-01T00:00:00.000Z", continuity: "run", sessionId: "acp-1" }];
+  // A round-mode Attempt ends the run session.
+  await endOverlappingSessions(f.registry, { runId: "run-1", stepId: "s2", actorId: "agent" }, "round");
+  assert.equal(await exists(first.session.directory), false);
+  // Back to run: the tombstone says acp-1 ended here, so a new session starts.
+  const again = await f.enter("a2", { ...key, roundId: "r2", otherAttempts: earlier });
+  assert.equal(again.resume, undefined);
+  assert.notEqual(again.session.localId, first.session.localId);
+  await leaveReviewSession(f.registry, again.key, "a2", f.readState);
+
+  // Another participant key with no local record of its session: a moved machine or a lost registry.
+  await assert.rejects(f.enter("b2", { ...key, actorId: "other", roundId: "r2", otherAttempts: earlier }), /^Error: agent_session_resume_failed: session acp-1 is not on this machine/);
+  await leaveReviewSession(f.registry, reviewSessionKey({ runId: "run-1", actorId: "other", stepId: "s1" }, "run"), "b2", f.readState);
+  // An earlier Attempt that never got a session (failed before session/new) does not count.
+  const fresh = await f.enter("c2", { ...key, actorId: "third", otherAttempts: [{ ...earlier[0], sessionId: undefined }] });
+  assert.equal(fresh.resume, undefined);
+});
+
+test("a session whose directory disappeared cannot be resumed", async t => {
+  const f = await fixture(t);
+  const first = await f.enter("a1");
+  await recordSessionEntry(f.registry, first, "acp-1", { stepId: "s1", roundId: "r1", attemptId: "a1" });
+  await leaveReviewSession(f.registry, first.key, "a1", f.readState);
+  await rm(first.session.directory, { recursive: true });
+  await assert.rejects(f.enter("a2", { roundId: "r2" }), /agent_session_resume_failed: the session directory no longer exists/);
+});
+
+test("the registry ignores Runs without local sessions", async t => {
+  const f = await fixture(t);
+  let read = false;
+  assert.deepEqual(await f.registry.sweep("run-none", async () => { read = true; return { runRunning: false, openStepIds: [], attemptEndedAt: {} }; }), []);
+  assert.equal(read, false);
+  assert.deepEqual(await f.registry.endSession(reviewSessionKey({ runId: "run-none", actorId: "a", stepId: "s" }, "run"), "mode_changed"), []);
+  assert.deepEqual(await readdir(f.root), []);
+});

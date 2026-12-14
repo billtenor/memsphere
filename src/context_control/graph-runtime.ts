@@ -28,7 +28,7 @@ import { createGraphRound, graphPermissionConfig, graphReviewId, graphScope, pen
 import { deriveOutputs } from "./outputs.js";
 import { assertContextControlRecord } from "./invariants.js";
 import { collectMemberTriggerIds, collectReplayReady, effectiveStep, mergeArrivals, planRewind, requireEffectiveStep, triggerArrivals } from "./graph-rewind.js";
-import { systemContextRuntime, type ContextRuntime } from "./runtime.js";
+import { systemContextRuntime, type ContextRuntime, type ReviewSessionSweepState } from "./runtime.js";
 import { tracksProcessIdentity, type stopRewindWorker } from "./review-process.js";
 import { graphEvidence, supplementalDependencies } from "./graph-evidence.js";
 import { freezeParticipants, participantContinuity, roundContinuity } from "./review-continuity.js";
@@ -671,7 +671,7 @@ export class GraphRuntime {
     if (run.outputOverrides) run.outputOverrides.addedArtifactIds = run.outputOverrides.addedArtifactIds.filter(id => !plan.affectedArtifactIds.includes(id));
     for (const guard of guards) if ((await this.step(run, guard.value.id)).revision !== guard.revision) throw failure("REVISION_CONFLICT", "Step changed while planning rewind");
     await this.saveRun(row, run);
-    try { await this.recoverRewind(runId); await this.materialize(runId); return { ...plan, rewindId: id, replacementStepId: target.id, snapshot: await this.snapshotValue(runId) }; }
+    try { await this.recoverRewind(runId); await this.materialize(runId); await this.sweepReviewSessions(runId); return { ...plan, rewindId: id, replacementStepId: target.id, snapshot: await this.snapshotValue(runId) }; }
     catch (error) { throw Object.assign(error as object, { details: { runId, rewindId: id, replacementStepId: target.id, recoveryCommand: `memsphere run status --run ${runId}`, message: "Rewind saved; recover status instead of repeating rewind" } }); }
   }
   private async cancelSupersededReviews(runId: string) {
@@ -770,6 +770,75 @@ export class GraphRuntime {
     await this.saveRun(row, run); await this.materialize(runId); return true;
   }
   async advance(runId: string, options: { skipBusinessRecovery?: boolean } = {}): Promise<Snapshot> {
+    const snapshot = await this.advanceGraph(runId, options);
+    // Every status, report, vote and rewind passes here, also for an ended Run.
+    await this.sweepReviewSessions(runId);
+    return snapshot;
+  }
+  /** The Run's state for local continuous Reviewer sessions, read after the change that may have ended them. */
+  async reviewSessionState(runId: string): Promise<ReviewSessionSweepState> {
+    const run = (await this.run(runId)).value;
+    const [steps, reviews] = await Promise.all([this.records.list<Step>("step", runId), this.records.list<Review>("review", runId)]);
+    const attemptEndedAt: Record<string, string> = {};
+    for (const review of reviews) for (const attempt of review.attempts ?? []) if (attempt.completion) attemptEndedAt[attempt.id] = attempt.completion.at;
+    return { runRunning: run.status === "running", openStepIds: steps.filter(step => step.status !== "done" && effectiveStep(run, step.id)).map(step => step.id), attemptEndedAt };
+  }
+  /**
+   * What a claimed Agent Attempt needs to pick its context continuity: the round's frozen value, the Run's current
+   * value, whether the participant already had an Attempt in this round, and the participant's other Attempts in the
+   * Run (for the cross-machine guard and the follow-up message).
+   */
+  async reviewContinuityFacts(runId: string, stepId: string, roundId: string, actorId: string, attemptId: string) {
+    const run = (await this.run(runId)).value, step = (await this.step(run, stepId)).value;
+    const round = step.reviewRounds?.find(r => r.id === roundId);
+    if (!round) throw failure("NOT_FOUND", "Review Round not found");
+    const steps = await this.records.list<Step>("step", runId);
+    const roundSteps = new Map(steps.flatMap(s => (s.reviewRounds ?? []).map(r => [r.id, s.id] as const)));
+    const attempts = (await this.records.list<Review>("review", runId))
+      .filter(review => review.reviewer.actorId === actorId && review.roundId && roundSteps.has(review.roundId))
+      .flatMap(review => (review.attempts ?? []).map(attempt => ({ stepId: roundSteps.get(review.roundId!)!, roundId: review.roundId!, attemptId: attempt.id, createdAt: attempt.createdAt,
+        ...(attempt.session?.continuity ? { continuity: attempt.session.continuity } : {}), ...(attempt.session?.id ? { sessionId: attempt.session.id } : {}) })));
+    const own = attempts.filter(attempt => attempt.roundId === roundId);
+    return {
+      runId, stepId, roundId, actorId,
+      frozen: roundContinuity(round, actorId), current: participantContinuity(run, actorId),
+      earlierAttempt: own.findIndex(attempt => attempt.attemptId === attemptId) > 0,
+      otherAttempts: attempts.filter(attempt => attempt.attemptId !== attemptId)
+    };
+  }
+  /**
+   * One participant's earlier round of a Step's review, as the participant may see it again: the round's position,
+   * the participant's own vote, summary and comments with their dispositions, and the round's overall outcome as
+   * names only (who requested changes, the Runner's decision), never other participants' comments.
+   */
+  async ownEarlierRound(runId: string, stepId: string, roundId: string, actorId: string, beforeRoundId: string) {
+    const run = (await this.run(runId)).value, step = (await this.step(run, stepId)).value;
+    const rounds = step.reviewRounds ?? [];
+    const index = rounds.findIndex(r => r.id === roundId), before = rounds.findIndex(r => r.id === beforeRoundId);
+    if (index < 0 || before < 0 || index >= before || !Object.hasOwn(rounds[index].reviewConfig.reviewers, actorId)) throw failure("REVIEW_RESOURCE_DENIED", "Only your own earlier rounds of this review can be read");
+    const round = rounds[index];
+    const projected = projectGraphRound(run, step, round, (await this.records.list<Review>("review", runId)).filter(r => r.roundId === round.id));
+    const own = projected.assignments.find(a => a.actorId === actorId);
+    const dispositions = new Map((round.resolutions ?? []).filter(r => r.reviewId === graphReviewId(round.id, actorId)).map(r => [r.commentId, r]));
+    const versions = [...new Set(rounds.slice(0, before + 1).map(r => r.artifactId))];
+    return {
+      roundId: round.id, sequence: index + 1,
+      current: { sequence: before + 1, version: versions.indexOf(rounds[before].artifactId) + 1 },
+      ...(own?.submitted ? { vote: own.submitted.vote, ...(own.submitted.summary ? { summary: own.submitted.summary } : {}) } : {}),
+      comments: (own?.submitted?.comments ?? []).map(comment => {
+        const id = reviewCommentId(comment), resolution = id ? dispositions.get(id) : undefined;
+        return { ...(id ? { commentId: id } : {}), body: comment.body, ...(comment.severity ? { severity: comment.severity } : {}),
+          ...(resolution ? { disposition: resolution.value, note: resolution.note, ...(resolution.validationSummary ? { validationSummary: resolution.validationSummary } : {}) } : {}) };
+      }),
+      requestChanges: projected.assignments.filter(a => a.submitted?.vote === "request_changes").map(a => a.actorName),
+      ...(projected.votes.find(v => v.subject.kind === "runner") ? { runnerDecision: projected.votes.find(v => v.subject.kind === "runner")!.value } : {})
+    };
+  }
+  /** Best effort: a session that cannot be cleaned now stays pending for the next sweep. */
+  private async sweepReviewSessions(runId: string) {
+    await this.runtime.reviewSessions?.sweep(runId, () => this.reviewSessionState(runId)).catch(() => undefined);
+  }
+  private async advanceGraph(runId: string, options: { skipBusinessRecovery?: boolean }): Promise<Snapshot> {
     let run = (await this.run(runId)).value;
     if (run.status !== "running") return this.snapshotValue(runId);
     this.active(run); await this.recoverRewind(runId); await this.materialize(runId);
@@ -1434,7 +1503,7 @@ export class GraphRuntime {
     if (snapshot.run.status === "done") return snapshot.run; this.active(snapshot.run);
     if (this.frame(snapshot.run).deferredCollects?.length || snapshot.steps.some(s => effectiveStep(snapshot.run, s.id) && (s.status !== "done" || !this.frame(snapshot.run).processedStepIds.includes(s.id))) || this.frame(snapshot.run).pendingSteps.length || this.frame(snapshot.run).joins.some(j => Object.keys(j.arrivals).length)) throw failure("GRAPH_INCOMPLETE", "Graph has unfinished work or a partial join");
     const value = { ...row.value, status: "done" as const, endedAt: this.runtime.now() };
-    await this.records.update("run", runId, row, value); return value;
+    await this.records.update("run", runId, row, value); await this.sweepReviewSessions(runId); return value;
   }
   async abandon(runId: string, reason?: string, source: "cli" | "view" = "cli"): Promise<Run> {
     if (this.writeLock.getStore() !== runId && (await this.run(runId)).value.businessTargets)
@@ -1457,6 +1526,7 @@ export class GraphRuntime {
       await this.records.update("review", runId, current, value);
       if (workerPid && workerPid !== this.runtime.workers.pid) await this.runtime.workers.terminate(workerPid).catch(() => undefined);
     }
+    await this.sweepReviewSessions(runId);
     return (await this.run(runId)).value;
   }
 }

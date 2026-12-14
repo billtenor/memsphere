@@ -1,3 +1,5 @@
+import { systemContextRuntime } from "../context_control/runtime.js";
+import { reviewSessionRuntime } from "../acp/review-session-registry.js";
 import { graphBusinessStores } from "./graph-business-artifact.js";
 import { readConfigAt } from "../config.js";
 import { projectPaths } from "./paths.js";
@@ -95,7 +97,7 @@ async function openContextControlSnapshot(root: string, legacyUpgrade: boolean):
     return { bytes: await readAll(context, content), contentType: "application/json" };
   };
   await assertModelOperationStamp(root, stamp);
-  const service = new ContextControl(stores, contentReader, undefined, graphBusinessStores(root), async () => (await readConfigAt(projectPaths(root).configPath)).controlPlane);
+  const service = new ContextControl(stores, contentReader, { ...systemContextRuntime, reviewSessions: reviewSessionRuntime(root) }, graphBusinessStores(root), async () => (await readConfigAt(projectPaths(root).configPath)).controlPlane);
   openedGroups.set(service, JSON.stringify(ENTITIES.map(entity => openedStores.get(storeId(entity))!.generation)));
   return service;
 }

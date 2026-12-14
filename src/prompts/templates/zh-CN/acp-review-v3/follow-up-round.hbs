@@ -1,0 +1,31 @@
+# 第 {{round.sequence}} 轮评审
+同一评审进入了新的一轮：候选 {{subject.name}}（{{subject.format}}）已修订，现在是第 {{round.version}} 版提交。
+- 导出全文：{{subject.readCommand}}
+- 冻结契约：{{subject.contractCommand}}
+{{#if revision}}
+
+修订说明：
+{{revision}}
+{{/if}}
+
+## 上一轮（第 {{previous.sequence}} 轮）
+你的投票：{{#if previous.vote}}{{> acp-review-v3/word value=previous.vote}}{{else}}未投票{{/if}}
+{{#if previous.summary}}
+你的总结：{{previous.summary}}
+{{/if}}
+整体结论：{{#if previous.requestChanges.length}}要求修改的参与者有 {{#each previous.requestChanges}}{{#unless @first}}、{{/unless}}{{this}}{{/each}}{{else}}没有参与者要求修改{{/if}}{{#if previous.runnerDecision}}；Runner 的决定是{{> acp-review-v3/word value=previous.runnerDecision}}{{/if}}。
+{{#if previous.comments.listed.length}}
+你上一轮的意见及处置：
+{{#each previous.comments.listed}}
+- {{summary}}
+  处置：{{> acp-review-v3/disposition value=disposition}}{{#if note}}。{{note}}{{/if}}{{#if validation}}。验证：{{validation}}{{/if}}
+{{/each}}
+{{else if previous.comments.total}}
+你上一轮共有 {{previous.comments.total}} 条意见，处置情况：{{#each previous.comments.counts}}{{#unless @first}}，{{/unless}}{{> acp-review-v3/disposition value=disposition}} {{count}} 条{{/each}}。逐条内容和处置用 {{previous.comments.readCommand}} 查看。
+{{else}}
+你上一轮没有提出意见。
+{{/if}}
+
+## 本轮要做的事
+审查节点已重新建立，上一轮的判断和意见不会自动带入本轮。请对修订后的候选逐个节点重新审查，完成开放审查后独立投票。
+{{> acp-review-v3/identity}}

@@ -1,0 +1,31 @@
+# Review round {{round.sequence}}
+The same review has entered a new round: the candidate {{subject.name}} ({{subject.format}}) was revised, and this is submission {{round.version}}.
+- Export the full content: {{subject.readCommand}}
+- Frozen contract: {{subject.contractCommand}}
+{{#if revision}}
+
+Revision summary:
+{{revision}}
+{{/if}}
+
+## Previous round (round {{previous.sequence}})
+Your vote: {{#if previous.vote}}{{> acp-review-v3/word value=previous.vote}}{{else}}none{{/if}}
+{{#if previous.summary}}
+Your summary: {{previous.summary}}
+{{/if}}
+Overall outcome: {{#if previous.requestChanges.length}}changes were requested by {{#each previous.requestChanges}}{{#unless @first}}, {{/unless}}{{this}}{{/each}}{{else}}no participant requested changes{{/if}}{{#if previous.runnerDecision}}; the Runner's decision was {{> acp-review-v3/word value=previous.runnerDecision}}{{/if}}.
+{{#if previous.comments.listed.length}}
+Your comments from the previous round and how they were handled:
+{{#each previous.comments.listed}}
+- {{summary}}
+  Disposition: {{> acp-review-v3/disposition value=disposition}}{{#if note}}. {{note}}{{/if}}{{#if validation}}. Validation: {{validation}}{{/if}}
+{{/each}}
+{{else if previous.comments.total}}
+You made {{previous.comments.total}} comments in the previous round; dispositions: {{#each previous.comments.counts}}{{#unless @first}}, {{/unless}}{{> acp-review-v3/disposition value=disposition}} {{count}}{{/each}}. Read each comment and its disposition with {{previous.comments.readCommand}}.
+{{else}}
+You made no comments in the previous round.
+{{/if}}
+
+## What to do in this round
+The review nodes were set up again; judgments and comments from the previous round are not carried into this round. Review the revised candidate node by node, then vote independently after the open review.
+{{> acp-review-v3/identity}}
