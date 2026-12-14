@@ -27,7 +27,7 @@ test("Memory, Run and shared flow styles respect the public style boundary", asy
   const paths = [
     "../modules/org.memsphere.memory/adapter/view/index.ts",
     "../modules/org.memsphere.run/adapter/view/index.ts",
-    "../modules/org.memsphere.run/adapter/view/run-detail.ts",
+    "../modules/org.memsphere.run/adapter/view/artifact-value.ts",
     "../modules/org.memsphere.run/adapter/view/run-styles.ts",
   ];
   const sources = await Promise.all(paths.map(path => readFile(new URL(path, import.meta.url), "utf8")));

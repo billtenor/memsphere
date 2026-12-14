@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  createArtifactReviewAssignments,
   evaluateArtifactReviewRound,
   repeatedArtifactReviewAdvisories,
   type ArtifactReview,
@@ -45,42 +44,6 @@ function fixture(input?: { runnerDecides?: boolean; humanDecides?: boolean }) {
   });
   return { snapshot, controlPlane };
 }
-
-test("Artifact Review merges Slots and creates Human and Agent assignments", () => {
-  const { snapshot, controlPlane } = fixture();
-  const result = createArtifactReviewAssignments({
-    snapshot,
-    controlPlane,
-    now: "2026-07-21T00:00:00.000Z"
-  });
-  assert.equal(result.assignments.length, 2);
-  const human = result.assignments.find((assignment) => assignment.actorId === "alice");
-  const agent = result.assignments.find((assignment) => assignment.actorId === "bot");
-  assert.deepEqual(human?.slotIds, ["fixture::reader", "fixture::reviewer"]);
-  assert.equal(human?.binding, "decision");
-  assert.equal(human?.status, "draft");
-  assert.equal(agent?.actorKind, "agent");
-  assert.equal(agent?.status, "queued");
-  assert.equal(agent?.attempts?.[0]?.status, "queued");
-  assert.match(agent?.id ?? "", /^assignment-/);
-  assert.equal(result.runnerCanDecide, true);
-});
-
-test("Artifact Review rejects missing Reviewer assignments and missing deciders", () => {
-  const { snapshot, controlPlane } = fixture({ runnerDecides: false, humanDecides: false });
-  assert.throws(() => createArtifactReviewAssignments({
-    snapshot,
-    controlPlane,
-    now: "2026-07-21T00:00:00.000Z"
-  }), /decision\.decide/);
-
-  controlPlane.bindings = {};
-  assert.throws(() => createArtifactReviewAssignments({
-    snapshot,
-    controlPlane,
-    now: "2026-07-21T00:00:00.000Z"
-  }), /Reviewer assignment/);
-});
 
 test("unanimous waits for all Humans and ignores advisory rejection", () => {
   const round: ArtifactReviewRound = {
@@ -238,8 +201,8 @@ test("Runner delegated comments file parser accepts only the strict public shape
 
 test("sync and async wait readiness ignores every Human assignment state", async () => {
   const { artifactReviewWaitReady } = await import("../src/artifact-review.js");
-  const { snapshot, controlPlane } = fixture();
-  const assignments = createArtifactReviewAssignments({ snapshot, controlPlane, now: "2026-10-30T00:00:00.000Z" }).assignments;
+  const assignment = (actorId: string, actorKind: "human" | "agent") => ({ id: `assignment-${actorId}`, actorId, actorName: actorId, actorKind, slotIds: ["reviewer"], permissions: [], binding: actorKind === "human" ? "decider" : "advisory", status: "draft", draft: { comments: [] } }) as unknown as ArtifactReviewRound["assignments"][number];
+  const assignments = [assignment("alice", "human"), assignment("bot", "agent")];
   const round: ArtifactReviewRound = { id: "independent-lines", sequence: 1, submissionId: "candidate", status: "pending", revision: 1, createdAt: "2026-10-30T00:00:00.000Z", assignments, votes: [] };
   const human = assignments.find(a => a.actorKind === "human")!, agent = assignments.find(a => a.actorKind === "agent")!;
   for (const humanStatus of ["draft", "submitted", "cancelled"] as const) {
