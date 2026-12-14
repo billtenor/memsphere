@@ -153,6 +153,8 @@ export async function runAgentReviewAcpSession(input: {
     const sessionHooks = runtime.permissionControl === "provider_enforced" ? runtime.session : undefined;
     let reviewSessionId: string | undefined;
     let permissionDenied = false;
+    // Turn output seen so far; a resumed session whose first prompt fails before any is treated as not resumed.
+    let turnUpdates = 0;
     // Mode updates per session, recorded from the framed message stream before
     // the SDK dispatches them: the SDK resolves a response as soon as it is read
     // but hands notifications to asynchronous handlers, so an update sent just
@@ -193,6 +195,7 @@ export async function runAgentReviewAcpSession(input: {
       })
       .onNotification(acp.methods.client.session.update, async ({ params }) => {
         markActivity();
+        if (!sessionMetadataUpdates.has(params.update.sessionUpdate)) turnUpdates += 1;
         await input.onUpdate?.(params.update);
       })
       .onRequest(acp.methods.client.fs.readTextFile, ({ params }) => {
@@ -288,6 +291,7 @@ export async function runAgentReviewAcpSession(input: {
           const turn = (prompt: string, signal: AbortSignal) => context.request(acp.methods.agent.session.prompt, {
             sessionId: session.sessionId, prompt: [{ type: "text", text: prompt }]
           }, { cancellationSignal: signal });
+          const updatesBeforePrompt = turnUpdates;
           let outcome = await promptUntilSubmission(
             turn,
             firstMessage,
@@ -295,7 +299,13 @@ export async function runAgentReviewAcpSession(input: {
             runtimeSignal,
             input.waitForSubmission,
             input.onPrompt
-          );
+          ).catch((error: unknown) => {
+            // Some Providers accept session/resume and only find the session missing on the first prompt. A prompt
+            // that fails before any turn output is a failed resume; the Provider's own message is kept.
+            if (!resumed || runtimeSignal.aborted || turnUpdates !== updatesBeforePrompt || !(error instanceof Error)) throw error;
+            const data = error instanceof acp.RequestError && error.data !== undefined ? ` ${JSON.stringify(error.data)}` : "";
+            throw new Error(`agent_session_resume_failed: the Provider could not continue resumed session ${resumed.sessionId}: ${error.message}${data}`, { cause: error });
+          });
           if (outcome.submitted) return { ...metadata, stopReason: "submitted" };
           let response = outcome.response;
           if (!(await input.isSubmitted())) {
@@ -445,6 +455,9 @@ async function waitForSpawn(process: ChildProcessWithoutNullStreams, signal: Abo
 }
 
 type PromptTurn = (prompt: string, signal: AbortSignal) => Promise<acp.PromptResponse>;
+
+/** Session updates that describe the session rather than a turn's output. */
+const sessionMetadataUpdates = new Set<string>(["available_commands_update", "current_mode_update", "config_option_update", "session_info_update", "usage_update"]);
 
 /** The `session/resume` request: the adapter's own, or derived from its `session/new` request so its options apply again. */
 export function resumeSessionRequest(hooks: AgentReviewProviderRuntime["session"] | undefined, cwd: string, model: string | undefined, sessionId: string): acp.ResumeSessionRequest {

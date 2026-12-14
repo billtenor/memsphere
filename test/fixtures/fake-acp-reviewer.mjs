@@ -12,6 +12,7 @@ import { realpathSync } from "node:fs";
 
 const mode = process.argv[2] || "approve";
 const sessions = new Set();
+const lost = new Set();
 
 const app = acp
   .agent({ name: "memsphere-fake-reviewer" })
@@ -50,6 +51,9 @@ const app = acp
   .onRequest(acp.methods.agent.session.resume, async ({ params }) => {
     const known = await persistedSessions();
     if (process.env.FAKE_ACP_RESUME_FAIL || known[params.sessionId] === undefined) throw acp.RequestError.resourceNotFound(params.sessionId);
+    // FAKE_ACP_RESUME_LOST accepts the resume but fails the first prompt, as codex-acp does when its rollout is gone:
+    // `before-output` fails at once, `after-output` after one message chunk.
+    if (process.env.FAKE_ACP_RESUME_LOST) lost.add(params.sessionId);
     assert.equal(params.cwd, known[params.sessionId]);
     sessions.add(params.sessionId);
     // FAKE_ACP_RESUME_MODE resumes in another mode, so the Client has to set the required mode again.
@@ -62,6 +66,10 @@ const app = acp
   })
   .onRequest(acp.methods.agent.session.prompt, async ({ params, client, signal }) => {
     if (!sessions.has(params.sessionId)) throw new Error(`unknown session: ${params.sessionId}`);
+    if (lost.has(params.sessionId)) {
+      if (process.env.FAKE_ACP_RESUME_LOST === "after-output") await sendProgress(client, params.sessionId, 0);
+      throw new Error(`thread not found: ${params.sessionId}`);
+    }
     if (mode === "exit-zero") process.exit(0);
     if (mode === "exit-error") process.exit(7);
     if (mode === "exit-signal") process.kill(process.pid, "SIGTERM");

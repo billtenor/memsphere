@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { runAgentReviewAcpSession, type AgentReviewContinuity } from "../src/acp/client.js";
 import type { AgentReviewProviderLaunch } from "../src/acp/provider.js";
+import { classifyAgentFailure } from "../src/acp/review-worker.js";
 
 const fakeReviewer = fileURLToPath(new URL("./fixtures/fake-acp-reviewer.mjs", import.meta.url));
 
@@ -75,6 +76,23 @@ test("a resume the Provider rejects fails the Attempt instead of opening a new s
   const entered = await enter(root, { continuity: { mode: "review", resume: { sessionId: "fake-unknown" } }, env: { FAKE_ACP_RESUME: "1" } });
   assert.match(entered.outcome!.message, /^agent_session_resume_failed: the Provider could not resume session fake-unknown/);
   assert.deepEqual(entered.wire.map(message => message.method), ["session/resume"]);
+});
+
+test("a resumed session whose first prompt fails before any output is a failed resume, never a new session", async t => {
+  const root = await mkdtemp(join(tmpdir(), "memsphere-resume-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const first = await enter(root, { continuity: { mode: "review" }, env: { FAKE_ACP_RESUME: "1" } });
+  const lost = await enter(root, { continuity: { mode: "review", resume: { sessionId: first.sessionId! } }, env: { FAKE_ACP_RESUME: "1", FAKE_ACP_RESUME_LOST: "before-output" } });
+  assert.match(lost.outcome!.message, new RegExp(`^agent_session_resume_failed: the Provider could not continue resumed session ${first.sessionId}: `));
+  // The Provider's own error is kept.
+  assert.match(lost.outcome!.message, /thread not found/);
+  assert.equal(classifyAgentFailure(lost.outcome).code, "agent_session_resume_failed");
+  assert.deepEqual(lost.wire.map(message => message.method), ["session/resume", "session/prompt"]);
+
+  // Once the turn has produced output, a failure is an ordinary session failure.
+  const later = await enter(root, { continuity: { mode: "review", resume: { sessionId: first.sessionId! } }, env: { FAKE_ACP_RESUME: "1", FAKE_ACP_RESUME_LOST: "after-output" } });
+  assert.doesNotMatch(later.outcome!.message, /agent_session_resume_failed/);
+  assert.equal(classifyAgentFailure(later.outcome).code, "agent_session_failed");
 });
 
 test("a resumed session gets the Provider's required permission mode again", async t => {
