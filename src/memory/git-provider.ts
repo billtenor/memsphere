@@ -1,6 +1,8 @@
 import type { MemoryEntity } from "./ast.js";
 import { gitOutput, gitReadCommittedFiles } from "../git.js";
 import { isMemoryKind, type MemoryKind } from "./kinds.js";
+import { join } from "node:path";
+import { isRetiredFlowMemoryError, retiredFlowDescriptor, type RetiredFlowMemoryError } from "./retired-flow.js";
 import { parseMemoryEntity } from "./store.js";
 import { assertExpectedTag, parseMemoryYaml } from "./yaml.js";
 import type { MemoryProvider, MemoryProviderQuery, ProviderMemoryDescriptor } from "./provider.js";
@@ -8,7 +10,7 @@ import type { MemoryProvider, MemoryProviderQuery, ProviderMemoryDescriptor } fr
 export class GitRevisionMemoryProvider implements MemoryProvider {
   readonly #root: string;
   readonly #revision: string;
-  readonly #entities = new Map<string, MemoryEntity>();
+  readonly #entities = new Map<string, MemoryEntity | RetiredFlowMemoryError>();
 
   constructor(root: string, revision: string, readonly include?: (path: string) => boolean) {
     this.#root = root;
@@ -30,8 +32,18 @@ export class GitRevisionMemoryProvider implements MemoryProvider {
     const descriptors: ProviderMemoryDescriptor[] = [];
     for (const [index, path] of selected.entries()) {
       const kind = path.split("/")[0] as MemoryKind;
-      const entity = parseMemoryEntity(kind, parseMemoryYaml(`${sources[index].trimEnd()}\n`));
-      assertExpectedTag(entity, kind, path);
+      const raw = parseMemoryYaml(`${sources[index].trimEnd()}\n`);
+      assertExpectedTag(raw, kind, path);
+      let entity: MemoryEntity;
+      try {
+        entity = parseMemoryEntity(kind, raw);
+      } catch (error) {
+        if (!isRetiredFlowMemoryError(error)) throw error;
+        const retired = error.at({ path: join(this.#root, path) });
+        this.#entities.set(path, retired);
+        descriptors.push(retiredFlowDescriptor(path, retired.memory));
+        continue;
+      }
       this.#entities.set(path, entity);
       descriptors.push({ id: path, kind, names: [...entity.names], defines: structuredClone(entity.defines) });
     }
@@ -41,6 +53,7 @@ export class GitRevisionMemoryProvider implements MemoryProvider {
   async read(id: string): Promise<MemoryEntity> {
     const entity = this.#entities.get(id);
     if (!entity) throw new Error("memory provider id was not returned by the current list operation");
+    if (isRetiredFlowMemoryError(entity)) throw entity;
     return entity;
   }
 }

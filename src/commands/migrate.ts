@@ -23,6 +23,8 @@ const migrationResult = z.object({
   affectedFiles: z.number().int().nonnegative(),
   issueCount: z.number().int().nonnegative(),
   issues: z.array(z.object({ code: z.string(), file: z.string(), path: z.string() }).strict()).max(10),
+  retiredFlowCount: z.number().int().nonnegative().optional(),
+  retiredFlowMemories: z.array(z.string()).max(10).optional(),
   backupPath: z.string().optional(),
   nextAction
 }).strict();
@@ -33,6 +35,7 @@ type Manifest = {
   target?: string;
   files: { changed: boolean }[];
   issues: { code: string; file: string; path: string }[];
+  retiredFlowMemories?: string[];
   backupRoot?: string;
 };
 
@@ -56,6 +59,8 @@ function emitMigration(manifest: Manifest, options: { write?: boolean; to?: stri
     affectedFiles: manifest.files.filter(file => file.changed).length,
     issueCount: manifest.issues.length,
     issues,
+    retiredFlowCount: manifest.retiredFlowMemories?.length,
+    retiredFlowMemories: manifest.retiredFlowMemories?.slice(0, 10),
     backupPath: manifest.backupRoot,
     nextAction: manifest.status === "blocked"
       ? cliCommand(["migrate", command, "--check", ...(options.to ? ["--to", options.to] : [])])

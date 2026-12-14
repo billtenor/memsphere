@@ -147,8 +147,8 @@ fields: [summary]
   assert.match(procedure, /name: markdown/);
   assert.match(procedure, /layout: outline/);
   assert.doesNotMatch(schema, /format:/);
-  await assert.rejects(readMemoryFile("procedures", procedurePath), /Unsupported Memory syntax start/);
-  await assert.rejects(readMemoryFile("schemas", schemaPath), /Unsupported Memory syntax start/);
+  await assert.rejects(readMemoryFile("procedures", procedurePath), /without a declared syntax is no longer supported/);
+  await assert.rejects(readMemoryFile("schemas", schemaPath), /without a declared syntax is no longer supported/);
 });
 
 test("Artifact Contract v2 migration leaves v2 source bytes unchanged", async () => {

@@ -46,13 +46,15 @@ export const migrateContracts = {
   ],
   "migrate syntax": [
     receipt("cli-migrate-syntax-1", "成功",
-      { omitZero: ["issueCount"], omitEmpty: ["issues"], rule: "check/write 明示，按发生情况给诊断和备份路径；禁止迁移器内部状态。" }, {
+      { omitZero: ["issueCount", "retiredFlowCount"], omitEmpty: ["issues", "retiredFlowMemories"], counts: { retiredFlowCount: "retiredFlowMemories" }, rule: "check/write 明示，按发生情况给诊断和备份路径；需迁移的 flow Procedure 不改写，只列相对位置，不计入问题；禁止迁移器内部状态。" }, {
       mode: oneOf("check", "write"),
       migration: oneOf("memory-syntax", "artifact-contract-v2", "schema-contract-v2"),
       status: oneOf("ready", "blocked"),
       affectedFiles: integer,
       issueCount: integer,
       issues: list(publicMigrateSyntaxIssuesItem, 10),
+      retiredFlowCount: integer,
+      retiredFlowMemories: list(text, 10),
       target: text.optional(),
       backupPath: text.optional(),
       nextAction: action.optional(),

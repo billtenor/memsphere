@@ -189,7 +189,7 @@ export const publicCliListEntryItem: z.ZodTypeAny = object({
 });
 
 export const publicValidateIssuesItem: z.ZodTypeAny = object({
-  code: oneOf("INVALID_MEMORY", "MIGRATION_REQUIRED", "INVALID_STORE", "SCHEMA_OPTIONAL_INVALID", "REFERENCE_INVALID", "REFERENCE_KIND_MISMATCH", "REFERENCE_NOT_FOUND", "REFERENCE_RULES_MISSING", "REFERENCE_CYCLE"),
+  code: oneOf("INVALID_MEMORY", "MIGRATION_REQUIRED", "INVALID_STORE", "SCHEMA_OPTIONAL_INVALID", "REFERENCE_INVALID", "REFERENCE_KIND_MISMATCH", "REFERENCE_NOT_FOUND", "REFERENCE_RULES_MISSING", "REFERENCE_CYCLE", "FLOW_MEMORY_RETIRED", "START_SYNTAX_RETIRED"),
   path: text.optional(),
   line: integer.optional(),
   column: integer.optional()
@@ -228,7 +228,8 @@ export const publicMemoryListEntryItem2: z.ZodTypeAny = object({
   summary: text.optional(),
   project_name: text.optional(),
   revision: text.optional(),
-  app: publicApp.optional()
+  app: publicApp.optional(),
+  retiredFlow: yes.optional()
 });
 
 export const publicMemoryReadMemory: z.ZodTypeAny = object({
@@ -273,7 +274,8 @@ export const publicMemoryChangeShowValidation: z.ZodTypeAny = object({
   baseRevision: text,
   createdAt: text,
   issueCount: integer,
-  issues: list(publicIssuesItem)
+  issues: list(publicIssuesItem),
+  retiredFlowCount: integer.optional()
 });
 
 export const publicMemoryChangeShowFilesItem2: z.ZodTypeAny = object({

@@ -28,14 +28,24 @@ import { artifactReviewAgentsSubmitted, type ArtifactReview, type ArtifactReview
 import { roundRunnerSelfCheck } from "../context_control/graph-review.js";
 import type { ContextCommandScope, Options } from "./context-control.js";
 import { appProcedureFileSource } from "../app/run.js";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { isRetiredFlowMemoryError } from "../memory/retired-flow.js";
 import { readRun as readLegacyRun } from "../run/store.js";
 import { flattenEffectiveRules } from "../memory/rules.js";
 
+/** A retired flow Procedure file is refused with its own location. */
+function parseProcedureFile(file: string, source: string) {
+  try {
+    return parseMemoryEntity("procedures", parseMemoryYaml(source));
+  } catch (error) {
+    throw isRetiredFlowMemoryError(error) ? error.at({ path: resolve(file) }) : error;
+  }
+}
+
 const needed = (v: string | undefined, key: string) => { if (!v?.trim()) throw failure("INVALID_ARGUMENT", `${key} is required`); return v; };
-export async function startGraphIfApplicable(input: { catalog: MemoryCatalog; projectCatalogs?: Record<string, MemoryCatalog>; memoryRoot: string; procedure?: string; file?: string; root: string; name: string; language: Run["language"]; controlPlane?: ControlPlaneConfig; reviewConfiguration?: RunReviewConfiguration; memorySource?: Run["memorySource"]; classification?: RunClassification }): Promise<Snapshot | undefined> {
-  let p = input.file ? parseMemoryEntity("procedures", parseMemoryYaml(await readFile(input.file, "utf8"))) : await input.catalog.read(input.procedure!, { kind: "procedures" });
-  if (p.tag !== "!procedure" || p.mode !== "graph") return undefined;
+export async function startGraphRun(input: { catalog: MemoryCatalog; projectCatalogs?: Record<string, MemoryCatalog>; memoryRoot: string; procedure?: string; file?: string; root: string; name: string; language: Run["language"]; controlPlane?: ControlPlaneConfig; reviewConfiguration?: RunReviewConfiguration; memorySource?: Run["memorySource"]; classification?: RunClassification }): Promise<Snapshot> {
+  let p = input.file ? parseProcedureFile(input.file, await readFile(input.file, "utf8")) : await input.catalog.read(input.procedure!, { kind: "procedures" });
+  if (p.tag !== "!procedure" || p.mode !== "graph") throw failure("INVALID_STATE", "Only graph Procedures can start");
   const selected = input.file ? undefined : await input.catalog.resolve(input.procedure!, { kind: "procedures" });
   if (selected?.app && !selected.app.enabled) throw failure("APP_DISABLED", `App is disabled: ${selected.app.id}`);
   const fileSource = input.file ? await appProcedureFileSource(join(input.root, "runs"), input.memoryRoot, input.file) : undefined;

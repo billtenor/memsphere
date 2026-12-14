@@ -14,10 +14,11 @@ import { atomicReplaceDirectoryWithCommit, atomicWriteJson } from "../persistenc
 import { archiveChangeDirectory, type ArchiveEntry } from "../archive/store.js";
 import { gitHashObject, gitOutput, gitOutputRaw, runGit } from "../git.js";
 import { memoryKinds, type MemoryKind } from "./kinds.js";
-import { readAllMemoryFiles, readMemoryFile } from "./store.js";
+import { readAllMemoryFiles, readMemoryFile, readMemoryRoot } from "./store.js";
 import { currentMemorySyntax } from "./syntax.js";
 import { serializeMemoryYaml } from "./serializer.js";
-import { validateMemoryRoot, type ValidationIssue } from "../validation.js";
+import { validateMemoryRoot, type MemoryRootValidation, type ValidationIssue } from "../validation.js";
+import { RetiredFlowMemoryError, retiredFlowTargetIssues } from "./retired-flow.js";
 import { resolveProjectContext, type ResolvedProject, type ProjectContext } from "../project/resolver.js";
 import { resolveWorkspaceIdentity, type WorkspaceIdentity } from "../project/workspace.js";
 import { projectConfigSchema } from "../project/model.js";
@@ -46,7 +47,9 @@ const persistedValidationIssueSchema = z.object({
   message: z.string(),
   line: z.number().int().positive().optional(),
   column: z.number().int().positive().optional(),
-  migration: z.string().optional()
+  migration: z.string().optional(),
+  /** Only the codes whose remediation differs from fixing the file; other issues keep their message. */
+  code: z.enum(["FLOW_MEMORY_RETIRED", "START_SYNTAX_RETIRED"]).optional()
 }).strict();
 
 const changeCheckpointSchema = z.object({
@@ -54,7 +57,9 @@ const changeCheckpointSchema = z.object({
   base_revision: z.string().min(1),
   created_at: z.string().datetime(),
   valid: z.boolean(),
-  issues: z.array(persistedValidationIssueSchema)
+  issues: z.array(persistedValidationIssueSchema),
+  /** Retired flow Memory outside this ChangeSet's targets: reported by count only, never an issue. */
+  retired_flow_count: z.number().int().positive().optional()
 }).strict();
 
 const sourceWorktreeSchema = z.object({
@@ -249,6 +254,8 @@ export type MemoryChangeValidationResult = {
   checkpointDigest: string;
   completedChangeIds: string[];
   issues: ValidationIssue[];
+  /** Retired flow Memory left untouched by this ChangeSet; listed by memsphere validate. */
+  retiredFlowCount: number;
   bindings?: z.infer<typeof embeddedBindingsSchema>;
   prDiscovery?: PrDiscovery;
   empty?: boolean;
@@ -943,15 +950,16 @@ export async function createMarketMemoryChange(input: {
     const candidateRoot = marketCandidateRoot(project, change.id);
     const writtenCandidates: string[] = [];
     try {
-      const files = await readAllMemoryFiles(project.memoryRoot);
+      // A retired flow Memory of the same name is replaced, like any existing Memory.
+      const contents = await readMemoryRoot(project.memoryRoot);
+      const files = [...contents.files.map((file) => ({ kind: file.kind, name: file.entity.names[0] })),
+        ...contents.retiredFlowMemories.map((memory) => ({ kind: memory.kind, name: memory.names[0] }))];
       for (const source of input.targets) {
         if (change.targets.some((target) => target.reference === source.reference)) continue;
         const logical = parseLogicalMemoryReference(source.reference);
         if (!logical) throw new Error(`invalid market Memory reference: ${source.reference}`);
         assertSafeCreatePath(source.reference, source.path);
-        const existsByReference = files.some((file) => (
-          file.kind === logical.kind && file.entity.names[0] === logical.name
-        ));
+        const existsByReference = files.some((file) => file.kind === logical.kind && file.name === logical.name);
         const target = await resolveTarget(
           project,
           source.reference,
@@ -1174,9 +1182,10 @@ export async function renameMemory(input: {
   {
     assertManaged(context.primary);
     const workspace = await resolveWorkspaceIdentity();
+    // Resolve first: a refused rename (such as a retired flow Memory) must not leave a new ChangeSet behind.
+    const target = await resolveTarget(context.primary, input.reference, "rename");
     const change = input.changeId ? await readOrdinaryChange(context.primary, input.changeId) : await createChange(context.primary, workspace.key);
     assertDraftOwner(change, context.primary.name, workspace.key);
-    const target = await resolveTarget(context.primary, input.reference, "rename");
     if (change.targets.some((current) => current.path === target.path)) throw new Error(`Memory is already targeted by ChangeSet: ${input.reference}`);
     change.targets.push(target);
     const file = (await readAllMemoryFiles(context.primary.memoryRoot)).find((item) => (
@@ -1543,7 +1552,7 @@ async function persistValidatedCheckpoint(
   change: MemoryChangeSet,
   candidateRoot: string,
   baseRevision: string,
-  issues: ValidationIssue[],
+  issues: EffectiveValidationIssues,
   effectiveMemoryRoot: string,
   issueCandidateRoot = candidateRoot,
   expectedToken: string | null = changeReadTokens.get(change) ?? null,
@@ -1553,7 +1562,8 @@ async function persistValidatedCheckpoint(
   if (!Object.keys(change.app_ownership).length) delete change.app_ownership;
   const validation = {
     base_revision: baseRevision, created_at: new Date().toISOString(), valid: issues.length === 0,
-    issues: issues.map(issue => persistedValidationIssue(issue, effectiveMemoryRoot, issueCandidateRoot))
+    issues: issues.map(issue => persistedValidationIssue(issue, effectiveMemoryRoot, issueCandidateRoot)),
+    ...(issues.retiredFlowCount ? { retired_flow_count: issues.retiredFlowCount } : {})
   };
   let source = change.source_worktree;
   if (!ordinary && change.checkpoint && source) {
@@ -1685,7 +1695,8 @@ function persistedValidationIssue(
     message: issue.message,
     ...(issue.line ? { line: issue.line } : {}),
     ...(issue.column ? { column: issue.column } : {}),
-    ...(issue.migration ? { migration: issue.migration } : {})
+    ...(issue.migration ? { migration: issue.migration } : {}),
+    ...(issue.code === "FLOW_MEMORY_RETIRED" || issue.code === "START_SYNTAX_RETIRED" ? { code: issue.code } : {})
   };
 }
 
@@ -1695,7 +1706,7 @@ function validationResult(
   candidateRoot: string,
   _checkpointRoot: string,
   baseRevision: string,
-  issues: ValidationIssue[],
+  issues: EffectiveValidationIssues,
   completedChangeIds: string[] = []
 ): MemoryChangeValidationResult {
   if (!change.checkpoint) throw new Error(`ChangeSet ${change.id} checkpoint was not persisted`);
@@ -1707,7 +1718,8 @@ function validationResult(
     baseRevision,
     checkpointDigest: change.checkpoint.digest,
     completedChangeIds,
-    issues
+    issues: [...issues],
+    retiredFlowCount: issues.retiredFlowCount
   };
 }
 
@@ -1926,7 +1938,7 @@ function fallbackReference(path: string): string {
 async function validateEmbeddedEffectiveMemory(
   change: MemoryChangeSet,
   candidateRoot: string
-): Promise<ValidationIssue[]> {
+): Promise<EffectiveValidationIssues> {
   const source = change.source_worktree;
   if (!source) throw new Error(`Embedded ChangeSet ${change.id} has no source worktree metadata`);
   const staging = await mkdtemp(join(tmpdir(), "memsphere-embedded-effective-"));
@@ -1934,7 +1946,7 @@ async function validateEmbeddedEffectiveMemory(
     await materializeGitMemoryRoot(source.repository_root, change.base_revision, source.memory_path, staging);
     await applyTargets(staging, candidateRoot, change.targets);
     const validation = await validateMemoryRoot(staging);
-    return validation.issues.map((issue) => mapEffectiveValidationIssue(
+    return effectiveValidationIssues(validation, staging, change.targets, (issue) => mapEffectiveValidationIssue(
       issue,
       staging,
       join(source.root, source.memory_path),
@@ -3116,14 +3128,14 @@ async function validateEffectiveMemoryChange(
   change: MemoryChangeSet,
   candidateRoot: string,
   issueCandidateRoot = candidateRoot
-): Promise<ValidationIssue[]> {
+): Promise<EffectiveValidationIssues> {
   await guardAppMemoryTargets(project, change.targets, change.app_install?.operationId);
   const staging = await mkdtemp(join(tmpdir(), "memsphere-publish-"));
   try {
     await copyWorkingTree(project.memoryRoot, staging);
     await applyTargets(staging, candidateRoot, change.targets);
     const validation = await validateMemoryRoot(staging);
-    return validation.issues.map((issue) => mapEffectiveValidationIssue(
+    return effectiveValidationIssues(validation, staging, change.targets, (issue) => mapEffectiveValidationIssue(
       issue,
       staging,
       project.memoryRoot,
@@ -3133,6 +3145,26 @@ async function validateEffectiveMemoryChange(
   } finally {
     await rm(staging, { recursive: true, force: true });
   }
+}
+
+/** Issues of the effective Memory tree, with the count of retired flow Memory this ChangeSet leaves untouched. */
+type EffectiveValidationIssues = ValidationIssue[] & { retiredFlowCount: number };
+
+/**
+ * A retired flow Memory blocks the ChangeSet only when it is one of its non-deleted targets, i.e. the ChangeSet
+ * creates it or keeps it flow after editing; any other one is counted and left to memsphere validate.
+ */
+function effectiveValidationIssues(
+  validation: MemoryRootValidation,
+  stagingRoot: string,
+  targets: MemoryChangeSet["targets"],
+  map: (issue: ValidationIssue) => ValidationIssue
+): EffectiveValidationIssues {
+  const targetPaths = new Set(targets.filter((target) => target.operation !== "delete").map((target) => target.destination_path ?? target.path));
+  const isTarget = (path?: string) => path !== undefined && targetPaths.has(relative(stagingRoot, path).replaceAll("\\", "/"));
+  const blocking = retiredFlowTargetIssues(validation.retiredFlowMemories, (memory) => isTarget(memory.path));
+  const issues = [...validation.issues, ...blocking].map(map);
+  return Object.assign(issues, { retiredFlowCount: validation.retiredFlowMemories.length - blocking.length });
 }
 
 function mapEffectiveValidationIssue(
@@ -3226,7 +3258,12 @@ async function resolveTarget(
   if (referenceInput !== reference && reference.includes("/")) {
     throw new Error(`invalid Memory reference "${referenceInput}"; explicit references must not contain surrounding whitespace`);
   }
-  const files = await readAllMemoryFiles(project.memoryRoot);
+  // Retired flow Memory can be targeted: edit replaces it with graph content and delete removes it.
+  const contents = await readMemoryRoot(project.memoryRoot);
+  const files = [
+    ...contents.files.map((file) => ({ kind: file.kind, names: file.entity.names, path: file.path, retired: undefined })),
+    ...contents.retiredFlowMemories.map((memory) => ({ kind: memory.kind, names: memory.names, path: memory.path!, retired: memory }))
+  ];
   const logical = parseLogicalMemoryReference(reference);
   if (!logical && reference.includes("/")) {
     throw new Error(`invalid Memory reference "${reference}"; expected <kind>/<lowercase-kebab-case-canonical-name>`);
@@ -3234,10 +3271,10 @@ async function resolveTarget(
   const found = files.filter((file) => {
     if (logical && file.kind !== logical.kind) return false;
     const wanted = logical?.name ?? reference;
-    return logical ? file.entity.names[0] === wanted : file.entity.names.includes(wanted);
+    return logical ? file.names[0] === wanted : file.names.includes(wanted);
   });
   if (logical && found.length === 0 && files.some((file) =>
-    file.kind === logical.kind && file.entity.names.slice(1).includes(logical.name)
+    file.kind === logical.kind && file.names.slice(1).includes(logical.name)
   )) {
     throw new Error(`explicit Memory reference must use the canonical name: ${reference}`);
   }
@@ -3259,10 +3296,12 @@ async function resolveTarget(
   }
   if (createPath !== undefined) throw new Error(`explicit create path requires a new Memory: ${reference}`);
   const file = found[0];
+  // Renaming keeps the content, so the result would still be flow.
+  if (operation === "rename" && file.retired) throw new RetiredFlowMemoryError(file.retired);
   const path = relative(project.memoryRoot, file.path).replaceAll("\\", "/");
   return {
     operation: operation === "edit" ? "update" : operation,
-    reference: `${file.kind}/${file.entity.names[0]}`,
+    reference: `${file.kind}/${file.names[0]}`,
     path,
     base_digest: await gitBlobDigest(project.memoryRoot, path),
     added_revision: revision
@@ -3554,7 +3593,8 @@ function newMemoryTemplate(reference: string): string {
   const parsed = parseLogicalMemoryReference(reference);
   if (!parsed) throw new Error(`new Memory requires a logical reference: ${reference}`);
   const tag = `!${parsed.kind.slice(0, -1)}`;
-  const body = parsed.kind === "statements" ? "asserts: []" : parsed.kind === "procedures" ? "flow: []" : "defines: []";
+  // A new Procedure starts as a graph skeleton; flow Procedures are retired and would be refused on validation.
+  const body = parsed.kind === "statements" ? "asserts: []" : parsed.kind === "procedures" ? "mode: graph\nactions: []" : "defines: []";
   return `${tag}\nsyntax: ${currentMemorySyntax}\nnames:\n  - ${JSON.stringify(parsed.name)}\n${body}\n`;
 }
 

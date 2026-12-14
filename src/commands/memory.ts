@@ -2,7 +2,7 @@ import { readMemorySyntax } from "../memory/syntax.js";
 import { writeCliChunk } from "../cli-transport.js";
 import { z } from "zod";
 import { standaloneCommand, savedResult, cliCommand, cliPageBudget, commandFacts, previewText, renderCommandResult, validateCommandResult } from "./output.js";
-import { nextAction } from "../prompts/cli-output.js";
+import { cliCommandSchema, nextAction } from "../prompts/cli-output.js";
 import { memoryDiagnostic, summarizeMemoryIssues } from "./validate.js";
 import type { MemoryCatalog, MemoryDescriptor } from "../memory/catalog.js";
 import type { RulePart, StatementNode } from "../memory/ast.js";
@@ -46,7 +46,8 @@ const memoryPage = z.object({
   project_name: z.string().optional(), revision: z.string().optional(),
   items: z.array(memoryIdentity.extend({
     summary: z.string().optional(), project_name: z.string().optional(), revision: z.string().optional(),
-    app: z.object({ id: z.string(), version: z.string(), assetKey: z.string(), enabled: z.boolean() }).strict().optional()
+    app: z.object({ id: z.string(), version: z.string(), assetKey: z.string(), enabled: z.boolean() }).strict().optional(),
+    retiredFlow: z.literal(true).optional()
   }).strict()),
   nextCursor: z.string().optional()
 }).strict();
@@ -84,6 +85,8 @@ const changeValidation = z.object({
   completedChangeCount: z.number().int().nonnegative(),
   issueCount: z.number().int().nonnegative(),
   issues: z.array(memoryDiagnostic).max(10),
+  retiredFlowCount: z.number().int().nonnegative(),
+  retiredFlowInspect: cliCommandSchema.optional(),
   empty: z.boolean(),
   previewPath: z.string(),
   previewUrl: z.string().optional(),
@@ -188,7 +191,8 @@ function summarizeMemory(item: MemoryDescriptor) {
   return { ...summarizeMemoryIdentity(item),
     summary: item.defines.length > 0 ? previewText(item.defines[0], 256).text : undefined,
     project_name: item.project_name, revision: item.revision,
-    app: item.app ? { id: item.app.id, version: item.app.version, assetKey: item.app.assetKey, enabled: item.app.enabled } : undefined
+    app: item.app ? { id: item.app.id, version: item.app.version, assetKey: item.app.assetKey, enabled: item.app.enabled } : undefined,
+    retiredFlow: item.retiredFlow
   };
 }
 
@@ -402,6 +406,9 @@ export async function memoryChangeValidateCommand(
     baseRevision: result.baseRevision, checkpointDigest: result.checkpointDigest,
     completedChangeIds: result.completedChangeIds.slice(0, 20), completedChangeCount: result.completedChangeIds.length,
     issueCount: result.issues.length, issues: summarizeMemoryIssues(result.issues, result.memoryRoot, result.candidateRoot),
+    retiredFlowCount: result.retiredFlowCount,
+    // Only the count here; memsphere validate lists the locations.
+    retiredFlowInspect: result.retiredFlowCount ? cliCommand(["validate"]) : undefined,
     empty: result.empty ?? false, previewPath: preview.path, previewUrl: preview.url, nextAction: inspect
   }), { saved: { id: result.changeId, inspect } });
 }

@@ -1168,12 +1168,12 @@
     "cli-migrate-artifact-contract-v2-1": [
       "native",
       "migrate artifact-contract-v2",
-      "cli-migrate-syntax-1"
+      "cli-migrate-artifact-contract-v2-1"
     ],
     "cli-migrate-schema-contract-v2-1": [
       "native",
       "migrate schema-contract-v2",
-      "cli-migrate-syntax-1"
+      "cli-migrate-artifact-contract-v2-1"
     ],
     "cli-archive-list-1": [
       "native",
@@ -2131,7 +2131,9 @@
       "validationScope": "\"memory-root\"|\"project-store\"",
       "changeSetEffect": "\"none\"",
       "issueCount": "int",
-      "issues": "[{code:\"INVALID_MEMORY\"|\"INVALID_STORE\"|\"MIGRATION_REQUIRED\"|\"REFERENCE_CYCLE\"|\"REFERENCE_INVALID\"|\"REFERENCE_KIND_MISMATCH\"|\"REFERENCE_NOT_FOUND\"|\"REFERENCE_RULES_MISSING\"|\"SCHEMA_OPTIONAL_INVALID\",column?:int,line?:int,path?:string}]≤10",
+      "issues": "[{code:\"FLOW_MEMORY_RETIRED\"|\"INVALID_MEMORY\"|\"INVALID_STORE\"|\"MIGRATION_REQUIRED\"|\"REFERENCE_CYCLE\"|\"REFERENCE_INVALID\"|\"REFERENCE_KIND_MISMATCH\"|\"REFERENCE_NOT_FOUND\"|\"REFERENCE_RULES_MISSING\"|\"SCHEMA_OPTIONAL_INVALID\"|\"START_SYNTAX_RETIRED\",column?:int,line?:int,path?:string}]≤10",
+      "retiredFlowCount": "int",
+      "retiredFlowMemories": "[string]≤10",
       "nextAction?": "Action"
     },
     "cli-memory-list-1": {
@@ -2141,10 +2143,10 @@
       "nextCursor?": "string"
     },
     "cli-memory-list-2": {
-      "items": "[{app?:{assetKey:string,enabled:boolean,id:string,version:string},kind:\"concepts\"|\"procedures\"|\"schemas\"|\"statements\",names:[string]≤10,project_name?:string,reference:string,revision?:string,summary?:string}]",
-      "nextCursor?": "string",
       "project_name?": "string",
-      "revision?": "string"
+      "revision?": "string",
+      "items": "[{app?:{assetKey:string,enabled:boolean,id:string,version:string},kind:\"concepts\"|\"procedures\"|\"schemas\"|\"statements\",names:[string]≤10,project_name?:string,reference:string,retiredFlow?:true,revision?:string,summary?:string}]",
+      "nextCursor?": "string"
     },
     "cli-memory-read-1": {
       "syntax": "string",
@@ -2255,7 +2257,7 @@
       "changeId": "string",
       "project": "string",
       "checkpointDigest": "string",
-      "validation": "{baseRevision:string,createdAt:string,issueCount:int,issues:[{code:string,column?:int,line?:int,path?:string}],valid:boolean}"
+      "validation": "{baseRevision:string,createdAt:string,issueCount:int,issues:[{code:string,column?:int,line?:int,path?:string}],retiredFlowCount?:int,valid:boolean}"
     },
     "cli-memory-change-show-3": {
       "changeId": "string",
@@ -2298,7 +2300,9 @@
       "completedChangeIds": "[string]≤20",
       "completedChangeCount": "int",
       "issueCount": "int",
-      "issues": "[{code:\"INVALID_MEMORY\"|\"INVALID_STORE\"|\"MIGRATION_REQUIRED\"|\"REFERENCE_CYCLE\"|\"REFERENCE_INVALID\"|\"REFERENCE_KIND_MISMATCH\"|\"REFERENCE_NOT_FOUND\"|\"REFERENCE_RULES_MISSING\"|\"SCHEMA_OPTIONAL_INVALID\",column?:int,line?:int,path?:string}]≤10",
+      "issues": "[{code:\"FLOW_MEMORY_RETIRED\"|\"INVALID_MEMORY\"|\"INVALID_STORE\"|\"MIGRATION_REQUIRED\"|\"REFERENCE_CYCLE\"|\"REFERENCE_INVALID\"|\"REFERENCE_KIND_MISMATCH\"|\"REFERENCE_NOT_FOUND\"|\"REFERENCE_RULES_MISSING\"|\"SCHEMA_OPTIONAL_INVALID\"|\"START_SYNTAX_RETIRED\",column?:int,line?:int,path?:string}]≤10",
+      "retiredFlowCount": "int",
+      "retiredFlowInspect?": "Command",
       "empty": "boolean",
       "previewPath": "string",
       "previewUrl?": "string",
@@ -3077,6 +3081,8 @@
       "affectedFiles": "int",
       "issueCount": "int",
       "issues": "[{code:string,file:string,path:string}]≤10",
+      "retiredFlowCount": "int",
+      "retiredFlowMemories": "[string]≤10",
       "target?": "string",
       "backupPath?": "string",
       "nextAction?": "Action"
@@ -3386,6 +3392,17 @@
       "savedNodeId?": "string",
       "keptRuleResult?": "{result:\"not_satisfied\"|\"undetermined\",rulePath:string}",
       "reasonMissing?": "boolean"
+    },
+    "cli-migrate-artifact-contract-v2-1": {
+      "mode": "\"check\"|\"write\"",
+      "migration": "\"artifact-contract-v2\"|\"memory-syntax\"|\"schema-contract-v2\"",
+      "status": "\"blocked\"|\"ready\"",
+      "affectedFiles": "int",
+      "issueCount": "int",
+      "issues": "[{code:string,file:string,path:string}]≤10",
+      "target?": "string",
+      "backupPath?": "string",
+      "nextAction?": "Action"
     }
   },
   "outputOverrides": [
@@ -3544,7 +3561,9 @@
       ],
       "fields": {
         "issueCount": "?int",
-        "issues": "?[{code:\"INVALID_MEMORY\"|\"INVALID_STORE\"|\"MIGRATION_REQUIRED\"|\"REFERENCE_CYCLE\"|\"REFERENCE_INVALID\"|\"REFERENCE_KIND_MISMATCH\"|\"REFERENCE_NOT_FOUND\"|\"REFERENCE_RULES_MISSING\"|\"SCHEMA_OPTIONAL_INVALID\",column?:int,line?:int,path?:string}]≤10"
+        "issues": "?[{code:\"FLOW_MEMORY_RETIRED\"|\"INVALID_MEMORY\"|\"INVALID_STORE\"|\"MIGRATION_REQUIRED\"|\"REFERENCE_CYCLE\"|\"REFERENCE_INVALID\"|\"REFERENCE_KIND_MISMATCH\"|\"REFERENCE_NOT_FOUND\"|\"REFERENCE_RULES_MISSING\"|\"SCHEMA_OPTIONAL_INVALID\"|\"START_SYNTAX_RETIRED\",column?:int,line?:int,path?:string}]≤10",
+        "retiredFlowCount": "?int",
+        "retiredFlowMemories": "?[string]≤10"
       }
     },
     {
@@ -3570,7 +3589,8 @@
       "fields": {
         "completedChangeCount": "?int",
         "issueCount": "?int",
-        "issues": "?[{code:\"INVALID_MEMORY\"|\"INVALID_STORE\"|\"MIGRATION_REQUIRED\"|\"REFERENCE_CYCLE\"|\"REFERENCE_INVALID\"|\"REFERENCE_KIND_MISMATCH\"|\"REFERENCE_NOT_FOUND\"|\"REFERENCE_RULES_MISSING\"|\"SCHEMA_OPTIONAL_INVALID\",column?:int,line?:int,path?:string}]≤10"
+        "issues": "?[{code:\"FLOW_MEMORY_RETIRED\"|\"INVALID_MEMORY\"|\"INVALID_STORE\"|\"MIGRATION_REQUIRED\"|\"REFERENCE_CYCLE\"|\"REFERENCE_INVALID\"|\"REFERENCE_KIND_MISMATCH\"|\"REFERENCE_NOT_FOUND\"|\"REFERENCE_RULES_MISSING\"|\"SCHEMA_OPTIONAL_INVALID\"|\"START_SYNTAX_RETIRED\",column?:int,line?:int,path?:string}]≤10",
+        "retiredFlowCount": "?int"
       }
     },
     {
@@ -3739,13 +3759,23 @@
     },
     {
       "cases": [
-        "cli-migrate-syntax-1",
         "cli-migrate-artifact-contract-v2-1",
         "cli-migrate-schema-contract-v2-1"
       ],
       "fields": {
         "issueCount": "?int",
         "issues": "?[{code:string,file:string,path:string}]≤10"
+      }
+    },
+    {
+      "cases": [
+        "cli-migrate-syntax-1"
+      ],
+      "fields": {
+        "issueCount": "?int",
+        "issues": "?[{code:string,file:string,path:string}]≤10",
+        "retiredFlowCount": "?int",
+        "retiredFlowMemories": "?[string]≤10"
       }
     },
     {

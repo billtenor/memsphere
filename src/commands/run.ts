@@ -18,7 +18,7 @@ import { ensureDaemon, ensureClaudeNotificationDaemon, daemonControl } from "../
 import { registerTask, type DaemonTask } from "../daemon/tasks.js";
 import { prepareClaudeReviewRecipient, readClaudeReviewCallback } from "../daemon/claude-review-callback.js";
 import { tryContextCommand, startExploration, contextRunList } from "./context-control.js";
-import { graphCommand, startGraphIfApplicable, printGraphStart, printGraphReviewOutput } from "./procedure-graph.js";
+import { graphCommand, startGraphRun, printGraphStart, printGraphReviewOutput } from "./procedure-graph.js";
 import type { Snapshot as GraphSnapshot } from "../context_control/types.js";
 import { randomUUID } from "node:crypto";
 import { lstat, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
@@ -73,7 +73,6 @@ import {
   reportRun,
   type SchemaWritingSnapshot,
   skipRun,
-  startRun,
   submitArtifactReviewRunnerVote,
   submitArtifactReviewHumanAssignmentForRunner,
   updateRunSlotBinding,
@@ -217,38 +216,11 @@ export async function runStartFacts(procedureName: string | undefined, options: 
     provider?: import("../memory/provider.js").MemoryProvider;
     ownership?: import("../app/ownership.js").AppOwnership;
     memorySource: NonNullable<RunState["memorySource"]>;
-  }): Promise<RunState | GraphSnapshot> => {
-    const graph = await startGraphIfApplicable({ catalog: createMemoryCatalogForConfig(config, source), projectCatalogs: createProjectMemoryCatalogs(config, source), memoryRoot: config.memoryRoot, procedure, file: procedureFile, root: config.scopeRoot, name: runName, language: config.language, controlPlane: config.controlPlane, reviewConfiguration, memorySource: source?.memorySource, classification });
-    if (graph) return graph;
-    // Tags live in the Store-backed Run model; legacy flow Runs have none.
-    if (Object.keys(classification).length) throw failure("INVALID_ARGUMENT", "--tag requires a graph Procedure; migrate this flow Procedure to mode: graph");
-    return startRun({
-    projectRoot: config.project ? config.scopeRoot : undefined,
-    memoryRoot: config.memoryRoot,
-    memorySnapshotRoot: source?.memoryRoot,
-    memoryOwnership: source?.ownership,
-    runsRoot: config.runsRoot,
-    name: runName,
-    language: config.language,
-    procedureName: procedure,
-    procedureFile,
-    controlPlane: config.controlPlane,
-    reviewConfiguration,
-    memoryProjects: config.project?.revision ? {
-      primary: {
-        name: config.project.name,
-        revision: source?.revision ?? config.project.revision
-      },
-      mounted: config.project.mounted.flatMap((project) => project.revision
-        ? [{ name: project.name, revision: project.revision }]
-        : [])
-    } : undefined,
-    memorySource: source?.memorySource,
-    memoryCatalog: createMemoryCatalogForConfig(config, source),
-    projectMemoryCatalogs: createProjectMemoryCatalogs(config, source)
-  });
+  }): Promise<GraphSnapshot> => {
+    // A flow Procedure is refused while it is read (FLOW_MEMORY_RETIRED); every Procedure that starts is graph.
+    return startGraphRun({ catalog: createMemoryCatalogForConfig(config, source), projectCatalogs: createProjectMemoryCatalogs(config, source), memoryRoot: config.memoryRoot, procedure, file: procedureFile, root: config.scopeRoot, name: runName, language: config.language, controlPlane: config.controlPlane, reviewConfiguration, memorySource: source?.memorySource, classification });
   };
-  let run: RunState | GraphSnapshot;
+  let run: GraphSnapshot;
   try {
     if (!changeId) {
       run = await start();
@@ -296,8 +268,7 @@ export async function runStartFacts(procedureName: string | undefined, options: 
       selector: [...(procedureFile ? ["--file", procedureFile] : [procedure!]), ...(changeId ? ["--change", changeId] : [])]
     });
   }
-  if ("run" in run) return printGraphStart(run);
-  else return legacyRunFacts("run start", run, config, options.output);
+  return printGraphStart(run);
 }
 
 export function parseRunReviewConfiguration(value: unknown): RunReviewConfiguration {

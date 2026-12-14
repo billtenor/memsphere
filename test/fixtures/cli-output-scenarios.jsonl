@@ -80,9 +80,9 @@
 {"id":"cli-cli-list-1","value":{"items":[{"id":"item-1","status":"running","apps":[]}]}}
 {"id":"cli-cli-show-1","value":{"id":"item-1","status":"running","apps":["apps-1"],"project":"example"}}
 {"id":"cli-cli-check-1","like":"cli-app-check-1"}
-{"id":"cli-validate-1","value":{"valid":true,"validationScope":"memory-root","changeSetEffect":"none","issueCount":0,"issues":[]},"omitted":["issueCount","issues"]}
+{"id":"cli-validate-1","value":{"valid":true,"validationScope":"memory-root","changeSetEffect":"none","issueCount":0,"issues":[],"retiredFlowCount":1,"retiredFlowMemories":["procedures/old.yaml"]},"omitted":["issueCount","issues","retiredFlowCount"]}
 {"id":"cli-memory-list-1","value":{"memory":{"reference":"concepts/note","kind":"procedures","names":[]},"items":[{"node_ref":"node_ref-1","type":"string","has_children":true}]}}
-{"id":"cli-memory-list-2","value":{"items":[{"reference":"concepts/note","kind":"procedures","names":[]}]}}
+{"id":"cli-memory-list-2","value":{"items":[{"reference":"concepts/note","kind":"procedures","names":[]},{"reference":"procedures/old-flow","kind":"procedures","names":["old-flow"],"retiredFlow":true}]}}
 {"id":"cli-memory-read-1","value":{"syntax":"memsphere-20261027-stable","tag":"!concept","names":["names-1"],"defines":["defines-1"]}}
 {"id":"cli-memory-read-2","value":{"syntax":"memsphere-20261027-stable","tag":"!statement","names":["names-1"],"defines":["defines-1"]}}
 {"id":"cli-memory-read-3","value":{"syntax":"memsphere-20261027-stable","tag":"!schema","names":["names-1"],"defines":["defines-1"]}}
@@ -102,14 +102,14 @@
 {"id":"cli-memory-sync-2","like":"cli-memory-edit-2"}
 {"id":"cli-memory-sync-publish-1","value":{"changeId":"changeId-1","status":"ready"}}
 {"id":"cli-memory-change-show-1","options":{"part":"summary"},"value":{"changeId":"changeId-1","project":"example","checkpointDigest":"checkpointDigest-1","status":"running","baseRevision":"baseRevision-1","files":[{"reference":"concepts/note","path":"notes","operation":"create"}]}}
-{"id":"cli-memory-change-show-2","options":{"part":"validation"},"value":{"changeId":"changeId-1","project":"example","checkpointDigest":"checkpointDigest-1","validation":{"valid":true,"baseRevision":"baseRevision-1","createdAt":"createdAt-1","issueCount":1,"issues":[]}}}
+{"id":"cli-memory-change-show-2","options":{"part":"validation"},"value":{"changeId":"changeId-1","project":"example","checkpointDigest":"checkpointDigest-1","validation":{"valid":true,"baseRevision":"baseRevision-1","createdAt":"createdAt-1","issueCount":1,"issues":[],"retiredFlowCount":2}}}
 {"id":"cli-memory-change-show-3","options":{"part":"memory"},"value":{"changeId":"changeId-1","project":"example","checkpointDigest":"checkpointDigest-1","reference":"concepts/note","side":"side-1","operation":"create","content":"content-1"}}
 {"id":"cli-memory-change-show-4","options":{"part":"diff"},"value":{"changeId":"changeId-1","project":"example","checkpointDigest":"checkpointDigest-1","files":[{"reference":"concepts/note","path":"notes","operation":"create","diff":"diff-1"}]}}
 {"id":"cli-memory-change-resume-1","like":"cli-memory-edit-2"}
 {"id":"cli-memory-change-claim-1","value":{"changeId":"changeId-1","status":"ready","nextAction":{"kind":"command","launcher":"memsphere","args":["run","status","--run","run-1"]},"commentCount":1,"warningCount":1}}
 {"id":"cli-memory-change-finish-1","value":{"changeId":"changeId-1","status":"ready","commentCount":1}}
 {"id":"cli-memory-change-complete-1","like":"cli-memory-sync-publish-1"}
-{"id":"cli-memory-change-validate-1","value":{"valid":true,"changeId":"changeId-1","storeType":"managed","baseRevision":"baseRevision-1","checkpointDigest":"checkpointDigest-1","completedChangeIds":["completedChangeIds-1"],"completedChangeCount":1,"issueCount":0,"issues":[],"empty":true,"previewPath":"previewPath-1"},"omitted":["issueCount","issues","completedChangeCount"]}
+{"id":"cli-memory-change-validate-1","value":{"valid":true,"changeId":"changeId-1","storeType":"managed","baseRevision":"baseRevision-1","checkpointDigest":"checkpointDigest-1","completedChangeIds":["completedChangeIds-1"],"completedChangeCount":1,"issueCount":0,"issues":[],"empty":true,"previewPath":"previewPath-1","retiredFlowCount":2,"retiredFlowInspect":{"kind":"command","launcher":"memsphere","args":["validate"]}},"omitted":["issueCount","issues","completedChangeCount"]}
 {"id":"cli-view-start-1","like":"cli-daemon-start-1"}
 {"id":"cli-view-stop-1","like":"cli-daemon-stop-1"}
 {"id":"cli-view-restart-1","like":"cli-daemon-start-1"}
@@ -225,7 +225,7 @@
 {"id":"cli-continue-1","value":{"project":"example","runId":"run-1","status":"running","available":true,"commands":["commands-1"]}}
 {"id":"cli-migrate-procedure-flow-graph-1","value":{"status":"ready","input":"flow.yaml","out":"graph.yaml","syntax":"memsphere-20261027-stable","issueCount":0,"issues":[],"noticeCount":1,"notices":[{"code":"structural_conversion_only","message":"ready only means the structure converted; review the notices below before using the graph Procedure.","paths":["$"]}]},"omitted":["issues"]}
 {"id":"cli-migrate-run-flow-graph-1","value":{"mode":"write","target":{"project":"archive","storeSet":"context_control-local"},"runCount":3,"summary":{"converted":2,"blocked":0,"failed":1},"runs":[{"runId":"run-1","status":"converted","targetRunId":"run-0a1b2c3d-0000-4000-8000-000000000001","issues":[],"notices":[{"code":"agent_attempts_not_kept","message":"Agent attempts are not kept.","paths":["step_1"]}]},{"runId":"run-3","status":"converted","targetRunId":"run-0a1b2c3d-0000-4000-8000-000000000003","reused":true,"issues":[],"notices":[]},{"runId":"run-2","status":"failed","targetRunId":"run-0a1b2c3d-0000-4000-8000-000000000002","archived":true,"issues":[{"code":"write_failed","detail":"Write result unknown while publishing the Run record"}],"notices":[],"stage":"publish","graphPublished":"unknown","nextAction":{"kind":"command","launcher":"memsphere","args":["migrate","run-flow-graph","--check","--to-project","archive","--run","run-2"]}}],"nextAction":{"kind":"command","launcher":"memsphere","args":["migrate","run-flow-graph","--check","--to-project","archive"]}}}
-{"id":"cli-migrate-syntax-1","value":{"mode":"check","migration":"memory-syntax","status":"ready","affectedFiles":1,"issueCount":1,"issues":[]},"omitted":["issues"]}
+{"id":"cli-migrate-syntax-1","value":{"mode":"check","migration":"memory-syntax","status":"ready","affectedFiles":1,"issueCount":1,"issues":[],"retiredFlowCount":1,"retiredFlowMemories":["procedures/old.yaml"]},"omitted":["issues","retiredFlowCount"]}
 {"id":"cli-migrate-artifact-contract-v2-1","value":{"mode":"check","migration":"artifact-contract-v2","status":"ready","affectedFiles":1,"issueCount":1,"issues":[]},"omitted":["issues"]}
 {"id":"cli-migrate-schema-contract-v2-1","value":{"mode":"check","migration":"schema-contract-v2","status":"ready","affectedFiles":1,"issueCount":1,"issues":[]},"omitted":["issues"]}
 {"id":"cli-archive-list-1","value":{"items":[{"kind":"runs","id":"item-1"}]}}
