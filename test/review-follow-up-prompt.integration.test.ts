@@ -12,6 +12,9 @@ const boundaries = {
   "zh-CN": ["不得修改产品文件", "冒充其他 Reviewer", "改变审查绑定与策略"]
 } as const;
 const identity = { en: "are no longer valid", "zh-CN": "都已失效" } as const;
+// A retry keeps its assignment: it says so instead of declaring earlier identifiers invalid.
+const retryIdentity = { en: "The assignment of this round has not changed", "zh-CN": "本轮的分派没有变" } as const;
+const savedProgress = { en: "progress made before the interruption is saved", "zh-CN": "中断前的进度已保存" } as const;
 const internals = /"nodeId"|requiresReport|commentIds|validationSummary|requestChanges|runnerDecision|\{\{|undefined|\[object Object\]/;
 
 const previous = (comments: number, extra: Partial<OwnEarlierRound> = {}): OwnEarlierRound => ({
@@ -47,6 +50,9 @@ for (const locale of ["en", "zh-CN"] as const) {
       assert.doesNotMatch(text, internals);
       for (const boundary of boundaries[locale]) assert.equal(text.includes(boundary), false, boundary);
     }
+    // A new round exports the candidate to a file named after the round, never over an earlier round's export.
+    for (const text of [listed, counted]) assert.match(text, new RegExp(`--out candidate-${context.round.id}\\.(md|txt)`));
+    assert.doesNotMatch(listed, /--out candidate\.(md|txt)/);
     const quiet = buildArtifactReviewerFollowUp({ context, locale, kind: "round", previous: previous(0, { vote: undefined, summary: undefined, requestChanges: [] }) });
     assert.match(quiet, locale === "en" ? /no participant requested changes[\s\S]*You made no comments/ : /没有参与者要求修改[\s\S]*没有提出意见/);
   });
@@ -55,13 +61,18 @@ for (const locale of ["en", "zh-CN"] as const) {
     const f = await reviewNodeFixture(t, true);
     const context = await reviews.readArtifactReviewForActor(f.input);
     const retry = buildArtifactReviewerFollowUp({ context, locale, kind: "retry" });
-    assert.ok(retry.indexOf(identity[locale]) > 0);
+    assert.ok(retry.indexOf(retryIdentity[locale]) > 0);
+    assert.ok(retry.includes(savedProgress[locale]));
+    assert.equal(retry.includes(identity[locale]), false);
     assert.doesNotMatch(retry, internals);
     const step = buildArtifactReviewerFollowUp({ context, locale, kind: "step" });
     const { firstMessage } = await buildArtifactReviewerPrompt({ context, locale, promptVersion: "artifact-review-v3", permissionControl: "provider_enforced", continuous: true });
-    // 5c carries the same task as a first message, after an independence note and before the identity paragraph.
-    assert.ok(step.includes(firstMessage.trim()));
-    assert.ok(step.indexOf(firstMessage.trim()) < step.indexOf(identity[locale]));
+    // 5c carries the same task as a first message, after an independence note and before the identity paragraph;
+    // only its export lands in a file of its own, since the session directory keeps earlier exports.
+    const task = firstMessage.trim().replace(/--out candidate\.(md|txt)/, `--out candidate-${context.round.id}.$1`);
+    assert.notEqual(task, firstMessage.trim());
+    assert.ok(step.includes(task));
+    assert.ok(step.indexOf(task) < step.indexOf(identity[locale]));
     for (const text of [retry, step]) for (const boundary of boundaries[locale]) assert.equal(text.includes(boundary), false, boundary);
     assert.throws(() => buildArtifactReviewerFollowUp({ context, locale, kind: "round" }), /previous round is required/);
   });

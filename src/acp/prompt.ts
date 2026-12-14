@@ -94,27 +94,32 @@ function permissionLines(context: ArtifactReviewAgentContext, locale: PromptLoca
   });
 }
 
-function subjectCommands(context: ArtifactReviewAgentContext) {
+/**
+ * The commands that read the candidate. A follow-up message lands in a session directory that still holds earlier
+ * exports, so it exports to a file named after the round (unique per review and round) instead of `candidate.<ext>`.
+ */
+function subjectCommands(context: ArtifactReviewAgentContext, followUp = false) {
   const contract = buildAgentReviewContract(context);
   const assignmentOption = `--assignment ${context.assignment.id}`;
   const extension = contract.artifact.format?.name === "markdown" ? "md" : "txt";
+  const file = followUp ? `candidate-${context.round.id}.${extension}` : `candidate.${extension}`;
   return {
     name: contract.artifact.name,
     format: formatArtifactFormat(contract.artifact.format),
-    readCommand: reviewerCommand(`run artifact show ${assignmentOption} --out candidate.${extension}`),
+    readCommand: reviewerCommand(`run artifact show ${assignmentOption} --out ${file}`),
     contractCommand: reviewerCommand(`run artifact contract show ${assignmentOption}`),
     revisionCommand: reviewerCommand(`run artifact show ${assignmentOption}`)
   };
 }
 
 /** The v3 first-message model; a continuous session entering a new review (5c) reuses it as its task. */
-function initialModel(context: ArtifactReviewAgentContext, permissions: ReturnType<typeof permissionLines>): ReviewerInitialPromptModel {
+function initialModel(context: ArtifactReviewAgentContext, permissions: ReturnType<typeof permissionLines>, followUp = false): ReviewerInitialPromptModel {
   const { run, review, round, assignment } = context;
   const submission = review.submissions.find((candidate) => candidate.id === round.submissionId)!;
   // Premises are the accepted Artifacts the candidate depends on directly and the Externals they and the
   // candidate cite. The message names one command that lists them; the Reviewer decides what to read.
   const present = submission.contextArtifacts.length > 0 || (submission.contextExternals?.length ?? 0) > 0;
-  const subject = subjectCommands(context);
+  const subject = subjectCommands(context, followUp);
   return {
     ...reviewNodePromptModel(reviewNodeView(assignment, assignment.draft.comments, { status: assignment.status })),
     permissions,
@@ -148,7 +153,7 @@ export function buildArtifactReviewerFollowUp(input: {
 }): string {
   const { context, locale } = input;
   if (!context.assignment.nodeTree) throw new Error("agent_prompt_version_unsupported: continuous sessions need node reviews");
-  if (input.kind === "step") return renderPrompt("acp.review-v3.follow-up-step", locale, initialModel(context, permissionLines(context, locale)));
+  if (input.kind === "step") return renderPrompt("acp.review-v3.follow-up-step", locale, initialModel(context, permissionLines(context, locale), true));
   if (input.kind === "retry") {
     const view = reviewNodePromptModel(reviewNodeView(context.assignment, context.assignment.draft.comments, { status: context.assignment.status }));
     if (!view.progress) throw new Error("Review node progress is unavailable");
@@ -156,7 +161,7 @@ export function buildArtifactReviewerFollowUp(input: {
   }
   const previous = input.previous;
   if (!previous) throw new Error("The previous round is required for a new round's follow-up");
-  const { subject, submission } = { subject: subjectCommands(context), submission: context.review.submissions.find(s => s.id === context.round.submissionId) };
+  const { subject, submission } = { subject: subjectCommands(context, true), submission: context.review.submissions.find(s => s.id === context.round.submissionId) };
   const listed = previous.comments.length <= FOLLOW_UP_COMMENT_LIST_LIMIT;
   const counts = new Map<string, number>();
   for (const comment of previous.comments) counts.set(comment.disposition ?? "undisposed", (counts.get(comment.disposition ?? "undisposed") ?? 0) + 1);
