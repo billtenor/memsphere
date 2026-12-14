@@ -6,7 +6,7 @@ names:
 defines:
   - 指导 graph 流程记忆的撰写与评审，当前按字段职责、语义去重、约束作用域、依赖与调度和业务完整性组织规范。
 asserts:
-  - "新建 Procedure 使用 mode: graph；修改既有 flow Procedure 时先转换为 graph 再修改，不再新写 flow。"
+  - "Procedure 必须声明 mode: graph；当前版本不再支持 flow，遇到 flow Procedure 先转换为 graph 再修改。"
 sections:
   - !statement
     names: [字段职责]
