@@ -86,7 +86,6 @@
 {"id":"cli-memory-read-1","value":{"syntax":"memsphere-20261027-stable","tag":"!concept","names":["names-1"],"defines":["defines-1"]}}
 {"id":"cli-memory-read-2","value":{"syntax":"memsphere-20261027-stable","tag":"!statement","names":["names-1"],"defines":["defines-1"]}}
 {"id":"cli-memory-read-3","value":{"syntax":"memsphere-20261027-stable","tag":"!schema","names":["names-1"],"defines":["defines-1"]}}
-{"id":"cli-memory-read-4","value":{"syntax":"memsphere-20261027-stable","tag":"!procedure","names":["names-1"],"defines":["defines-1"],"goals":["goals-1"],"flow":{"title":"Notes"}}}
 {"id":"cli-memory-read-5","value":{"syntax":"memsphere-20261027-stable","tag":"!procedure","names":["names-1"],"defines":["defines-1"],"goals":["goals-1"],"mode":"graph","actions":{"title":"Notes"}}}
 {"id":"cli-memory-read-6","options":{"node":"root"},"value":{"memory":{"reference":"concepts/note","kind":"action","names":[]},"node_ref":"node_ref-1","node_type":"node_type-1","context":{"root":{"title":"Notes"},"ancestors":[]},"fragment":{"title":"Notes"}}}
 {"id":"cli-memory-read-7","options":{"effective":true},"value":{"declared":{"title":"Notes"}}}
@@ -126,14 +125,10 @@
 {"id":"cli-run-start-7","value":{"status":"review_configuration_required","reviews":[],"slots":[],"actors":[],"example":{"reviews":{},"slots":{}}}}
 {"id":"cli-run-report-1","value":{"runId":"run-1","stepId":"step-1","artifactId":"artifact-1","status":"running","dependencies":[],"dependencyCount":1}}
 {"id":"cli-run-report-2","value":{"runId":"run-1","stepId":"step-1","artifactId":"artifact-1","stepStatus":"stepStatus-1","artifactStatus":"artifactStatus-1"}}
-{"id":"cli-run-report-3","value":{"runId":"run-1","name":"Example","status":"running"},"omitted":["name"]}
 {"id":"cli-run-abandon-1","value":{"runId":"run-1","name":"Example","status":"abandoned"},"omitted":["name"]}
 {"id":"cli-run-show-1","value":{"run":{"id":"item-1","name":"Example","status":"running"},"steps":[{"id":"item-1","status":"running"}],"stepCount":1,"outputArtifactIds":["outputArtifactIds-1"],"outputArtifactCount":1},"omitted":["stepCount","outputArtifactCount"]}
 {"id":"cli-run-binding-show-1","value":{"runId":"run-1","nextRound":{},"rounds":[{"stepId":"step-1","roundId":"round-1","bindings":{}}]}}
-{"id":"cli-run-binding-show-2","value":{"runId":"run-1","status":"running","readOnly":true,"actors":[],"slots":[]}}
 {"id":"cli-run-binding-update-1","like":"cli-run-binding-show-1"}
-{"id":"cli-run-binding-update-2","value":{"changeId":"changeId-1","slot":"slot-1","nextBinding":{"actorIds":[]},"bindings":{"runId":"run-1","status":"running","readOnly":true,"actors":[],"slots":[]}}}
-{"id":"cli-run-try-run-1","value":{"runId":"run-1","items":[{"assignmentId":"assignmentId-1","promptPath":"promptPath-1","launchPath":"launchPath-1"}]}}
 {"id":"cli-run-step-enter-1","like":"cli-run-start-3"}
 {"id":"cli-run-step-enter-2","like":"cli-run-start-4"}
 {"id":"cli-run-step-enter-3","value":{"runId":"run-1","name":"Example","status":"running","stepId":"step-1"}}
@@ -141,7 +136,6 @@
 {"id":"cli-run-step-rewind-1","options":{"dryRun":true},"value":{"runId":"run-1","dryRun":true,"targetStepId":"targetStepId-1","actionId":"actionId-1","affectedStepIds":["affectedStepIds-1"],"affectedArtifactIds":["affectedArtifactIds-1"],"retainedStepIds":["retainedStepIds-1"]}}
 {"id":"cli-run-step-rewind-2","options":{"dryRun":false},"value":{"runId":"run-1","dryRun":false,"targetStepId":"targetStepId-1","actionId":"actionId-1","affectedStepIds":["affectedStepIds-1"],"affectedArtifactIds":["affectedArtifactIds-1"],"retainedStepIds":["retainedStepIds-1"],"rewindId":"rewindId-1","replacementStepId":"replacementStepId-1","nextAction":{"kind":"command","launcher":"memsphere","args":["run","status","--run","run-1"]}}}
 {"id":"cli-run-step-show-1","value":{"runId":"run-1","step":{"id":"item-1","status":"running","effective":true},"instruction":"Read the submitted record","actor":"agent","rules":[]},"omitted":["rules"]}
-{"id":"cli-run-step-show-2","value":{"ref":"ref-1","procedureName":"procedureName-1","current":true,"procedureAsserts":[{"title":"Notes"}],"step":{"id":"item-1","kind":"action","actor":"agent","instruction":"Read the submitted record","asserts":[],"suggests":[],"details":[]},"runId":"run-1"}}
 {"id":"cli-run-step-show-3","value":{"runId":"run-1","stepId":"step-1","stepStatus":"stepStatus-1","configuration":{},"reviewers":[{"value":"value-1","label":"label-1"}],"missing":["missing-1"]}}
 {"id":"cli-run-step-configure-1","like":"cli-run-step-show-3"}
 {"id":"cli-run-status-1","options":{"run":"run-1"},"context":"exploration-run","value":{"runId":"run-1","name":"Example","status":"running","completedSteps":1,"details":{"kind":"command","launcher":"memsphere","args":["run","status","--run","run-1"]}}}
@@ -159,18 +153,14 @@
 {"id":"cli-run-artifact-show-2","value":{"runId":"run-1","id":"item-1","contentType":"text/plain","content":"content-1","truncated":true}}
 {"id":"cli-run-artifact-show-3","value":{"runId":"run-1","id":"item-1","contentType":"text/plain"}}
 {"id":"cli-run-artifact-show-4","options":{"out":"out-1"},"value":{"runId":"run-1","id":"item-1","contentType":"text/plain","out":"out-1"}}
-{"id":"cli-run-artifact-show-5","value":{"stepRef":"stepRef-1","source":"review_submission","artifact":{"name":"Example"},"runId":"run-1"}}
 {"id":"cli-run-artifact-contract-show-1","value":{"runId":"run-1","stepId":"step-1","rules":[]}}
-{"id":"cli-run-artifact-contract-show-2","value":{"stepRef":"stepRef-1","procedure":{"name":"Example","asserts":[]},"action":{"instruction":"Read the submitted record","asserts":[],"suggests":[],"details":[]},"runId":"run-1"}}
 {"id":"cli-run-artifact-export-1","value":{"runId":"run-1","stepId":"step-1","artifactId":"artifact-1","exported":"exported-1"}}
-{"id":"cli-run-artifact-export-2","value":{"runId":"run-1","stepRef":"stepRef-1","exported":"exported-1"}}
 {"id":"cli-run-artifact-tag-1","value":{"runId":"run-1","artifactId":"artifact-1","tags":["tags-1"]}}
 {"id":"cli-run-artifact-impact-1","value":{"runId":"run-1","artifactIds":["artifactIds-1"]}}
 {"id":"cli-run-schema-show-1","value":{"runId":"run-1","stepId":"step-1","phase":"not_started"}}
 {"id":"cli-run-schema-show-2","value":{"runId":"run-1","stepId":"step-1","phase":"writing","position":"position-1","current":{"id":"item-1","kind":"action","instruction":"Read the submitted record"}}}
 {"id":"cli-run-schema-show-3","value":{"runId":"run-1","stepId":"step-1","phase":"awaiting_finalization","artifactId":"artifact-1"}}
 {"id":"cli-run-schema-show-4","value":{"runId":"run-1","stepId":"step-1","phase":"submitted"}}
-{"id":"cli-run-schema-show-5","value":{"runId":"run-1","stepId":"step-1","artifactName":"artifactName-1","phase":"writing","completed":1,"total":1}}
 {"id":"cli-run-schema-report-1","like":"cli-run-schema-show-1"}
 {"id":"cli-run-schema-report-2","like":"cli-run-schema-show-2"}
 {"id":"cli-run-schema-report-3","like":"cli-run-schema-show-3"}
@@ -179,17 +169,14 @@
 {"id":"cli-run-enter-schema-2","like":"cli-run-schema-show-2"}
 {"id":"cli-run-enter-schema-3","like":"cli-run-schema-show-3"}
 {"id":"cli-run-enter-schema-4","like":"cli-run-schema-show-4"}
-{"id":"cli-run-enter-schema-5","value":{"runId":"run-1","name":"Example","status":"running"},"omitted":["name"]}
 {"id":"cli-run-repeat-1","like":"cli-run-schema-show-1"}
 {"id":"cli-run-repeat-2","like":"cli-run-schema-show-2"}
 {"id":"cli-run-repeat-3","like":"cli-run-schema-show-3"}
 {"id":"cli-run-repeat-4","like":"cli-run-schema-show-4"}
-{"id":"cli-run-repeat-5","value":{"runId":"run-1","name":"Example","status":"running"},"omitted":["name"]}
 {"id":"cli-run-skip-1","like":"cli-run-schema-show-1"}
 {"id":"cli-run-skip-2","like":"cli-run-schema-show-2"}
 {"id":"cli-run-skip-3","like":"cli-run-schema-show-3"}
 {"id":"cli-run-skip-4","like":"cli-run-schema-show-4"}
-{"id":"cli-run-skip-5","value":{"runId":"run-1","name":"Example","status":"running"},"omitted":["name"]}
 {"id":"cli-run-external-add-1","value":{"runId":"run-1","externalId":"externalId-1","source":"fixture"}}
 {"id":"cli-run-external-add-2","value":{"runId":"run-1","externalId":"externalId-1","source":"fixture","checkpointDigest":"checkpointDigest-1"}}
 {"id":"cli-run-external-show-1","like":"cli-run-artifact-show-2"}
@@ -232,17 +219,14 @@
 {"id":"cli-archive-run-1","value":{"runId":"run-1","archived":true}}
 {"id":"cli-archive-restore-run-1","like":"cli-archive-run-1"}
 {"id":"reviewer-run-show-1","value":{"id":"item-1","name":"Example","status":"running","steps":[{"id":"item-1","status":"running","artifactIds":[]}]}}
-{"id":"reviewer-run-show-2","value":{"id":"item-1","name":"Example","status":"running","stepIds":["stepIds-1"]}}
 {"id":"reviewer-run-step-show-1","like":"reviewer-run-show-1"}
-{"id":"reviewer-run-step-show-2","like":"reviewer-run-show-2"}
-{"id":"reviewer-run-artifact-show-1","value":{"artifact":{"name":"Example"}}}
 {"id":"reviewer-run-artifact-show-2","value":{"artifactId":"artifact-1","artifact":{"name":"Example","dependencies":[]},"contextArtifacts":[{"artifactId":"artifact-1","stepId":"step-1","artifact":{"name":"Example","dependencies":[]}}],"contextExternals":[{"externalId":"externalId-1","source":"fixture","viaArtifactIds":[]}],"confirmations":[{"id":"item-1","artifactId":"artifact-1","status":"running","comments":[]}]}}
 {"id":"reviewer-run-artifact-show-3","like":"cli-run-artifact-show-2"}
 {"id":"reviewer-run-artifact-show-4","like":"cli-run-artifact-show-3"}
 {"id":"reviewer-run-artifact-show-5","like":"cli-run-artifact-show-4"}
 {"id":"reviewer-run-artifact-show-6","options":{"out":"out-1"},"value":{"out":"out-1"}}
 {"id":"reviewer-run-artifact-contract-show-1","value":{"procedure":{"name":"Example","asserts":[]},"action":{"instruction":"Read the submitted record","asserts":[],"suggests":[],"details":[]},"artifact":{"name":"Example","final":true}}}
-{"id":"reviewer-run-review-assignment-show-1","value":{"protocol":"flow","memoryReads":{"project":"example"},"status":"running","binding":"binding-1","slots":[],"permissions":["permissions-1"],"comments":[]},"omitted":["comments"]}
+{"id":"reviewer-run-review-assignment-show-1","value":{"protocol":"graph","memoryReads":{"project":"example"},"status":"running","binding":"binding-1","slots":[],"permissions":["permissions-1"],"comments":[]},"omitted":["comments"]}
 {"id":"reviewer-run-review-comment-1","value":{"reviewId":"reviewId-1","roundId":"round-1","assignmentId":"assignmentId-1","status":"running","commentCount":1,"completed":true}}
 {"id":"reviewer-run-review-submit-1","value":{"reviewId":"reviewId-1","roundId":"round-1","assignmentId":"assignmentId-1","status":"running","commentCount":1,"completed":true,"vote":"approve"}}
 {"id":"reviewer-run-review-submit-2","like":"cli-run-review-submit-1"}
@@ -260,7 +244,6 @@
 {"id":"reviewer-memory-read-1","like":"cli-memory-read-1"}
 {"id":"reviewer-memory-read-2","like":"cli-memory-read-2"}
 {"id":"reviewer-memory-read-3","like":"cli-memory-read-3"}
-{"id":"reviewer-memory-read-4","like":"cli-memory-read-4"}
 {"id":"reviewer-memory-read-5","like":"cli-memory-read-5"}
 {"id":"reviewer-memory-read-6","like":"cli-memory-read-6"}
 {"id":"reviewer-memory-read-7","like":"cli-memory-read-7"}

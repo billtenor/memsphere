@@ -394,7 +394,7 @@ const runStep = run
 registerResultAction(addCliOutput(runStep.command("enter")
   .description("Enter a graph Step instance and return its execution prompt.")
   .requiredOption("--run <id>", "run id")
-  .requiredOption("--step <id>", "Step instance id")), async options => { const { graphCommand } = await import("./commands/procedure-graph.js"); const result = await graphCommand("enter", options); if (!result) throw new Error("enter requires a graph Run"); return result; });
+  .requiredOption("--step <id>", "Step instance id")), async options => { const { graphCommand } = await import("./commands/procedure-graph.js"); const result = await graphCommand("enter", options); return result || (await import("./commands/context-control.js")).refuseNonGraphRun(options.run, undefined, new Error("enter requires a graph Run")); });
 
 registerResultAction(runStep.command("store")
   .description("Manage a graph Step's business Store write.")
@@ -404,7 +404,7 @@ registerResultAction(runStep.command("store")
   .requiredOption("--step <id>", "Step instance id")
   .addOption(new Option("--output <format>", "output format").choices(["json", "text"]).default("text")), async options => {
     const { graphCommand } = await import("./commands/procedure-graph.js");
-    const result = await graphCommand("store-retry", options); if (!result) throw new Error("store retry requires a graph Run"); return result;
+    const result = await graphCommand("store-retry", options); return result || (await import("./commands/context-control.js")).refuseNonGraphRun(options.run, undefined, new Error("store retry requires a graph Run"));
   });
 
 registerResultAction(runStep.command("rewind")
@@ -414,7 +414,7 @@ registerResultAction(runStep.command("rewind")
   .option("--dry-run", "preview affected Steps without writes")
   .option("--reason <text>", "reason for rewind")
   .option("--reason-file <path>", "read rewind reason from a file")
-  .addOption(new Option("--output <format>", "output format").choices(["json", "text"]).default("text")), async options => { const { graphCommand } = await import("./commands/procedure-graph.js"); const result = await graphCommand("rewind", options); if (!result) throw new Error("rewind requires a graph Run"); return result; });
+  .addOption(new Option("--output <format>", "output format").choices(["json", "text"]).default("text")), async options => { const { graphCommand } = await import("./commands/procedure-graph.js"); const result = await graphCommand("rewind", options); return result || (await import("./commands/context-control.js")).refuseNonGraphRun(options.run, undefined, new Error("rewind requires a graph Run")); });
 
 registerResultAction(runStep
   .command("show")
@@ -644,7 +644,7 @@ registerResultAction(addCliOutput(snapshot.command("create")
   .option("--name <name>", "name of the new Run")
   .option("--tag <tag>", "tag of the new Run; repeatable", (value: string, previous: string[] = []) => [...previous, value])), snapshotCreateFacts);
 const runExport = registerResultAction(addCliOutput(run.command("export")
-  .description("Export a graph or free exploration Run's current records and bodies into a new directory (legacy flow Runs are not supported).")
+  .description("Export a graph or free exploration Run's current records and bodies into a new directory; a flow Run must be migrated first.")
   .option("--run <id>", "run id")
   .option("--out <dir>", "new directory to create")), runExportFacts);
 registerResultAction(addCliOutput(runExport.command("verify")

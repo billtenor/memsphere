@@ -127,14 +127,12 @@ async function explorationSchema(operation: string, s: ContextControl, config: M
 }
 
 /** Return false only when no --run was given; a Run outside the active Store is refused, never passed on. */
-/** Graph-only commands: flow Runs are retired and free exploration has no such resource. */
-export async function refuseNonGraphRun(runId: string, config?: MemsphereConfig): Promise<never> {
+/** Graph-only commands: a flow Run gets FLOW_RUN_RETIRED; any other id has no such resource. */
+export async function refuseNonGraphRun(runId: string, config?: MemsphereConfig, notGraph: Error = runNotFound(runId)): Promise<never> {
   config ??= await readConfig();
   const retired = await findRetiredFlowRun(retiredFlowRoots(config.runsRoot, config.archiveRoot), runId);
   if (retired) throw new RetiredFlowRunError(retired);
-  const service = await openContextControl(config.scopeRoot);
-  if (service && await service.findRun(runId)) throw failure("INVALID_ARGUMENT", `This operation is available for graph Runs only: ${runId}`);
-  throw runNotFound(runId);
+  throw notGraph;
 }
 
 export async function tryContextCommand(operation: string, options: object, scope?: ContextCommandScope) {

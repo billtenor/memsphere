@@ -52,17 +52,6 @@ export const memoryContracts = {
       item: content.optional(),
       items: content.optional(),
     }),
-    receipt("cli-memory-read-4", "完整 procedure flow",
-      { rule: "完整 JSON 的 tag 在 YAML 中呈现为类型标签。--run 只读冻结版本。" }, {
-      syntax: text,
-      tag: text,
-      names: list(text),
-      defines: list(text),
-      goals: list(text),
-      flow: content,
-      mode: text.optional(),
-      asserts: content.optional(),
-    }),
     receipt("cli-memory-read-5", "完整 procedure graph",
       { rule: "完整 JSON 的 tag 在 YAML 中呈现为类型标签。--run 只读冻结版本。" }, {
       syntax: text,

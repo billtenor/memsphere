@@ -1,6 +1,6 @@
-import { action, bool, content, either, integer, list, literal, map, oneOf, text } from "./types.js";
+import { action, bool,  integer, list, literal, map, oneOf, text } from "./types.js";
 import { yes } from "./types.js";
-import { publicAction, publicBinding, publicRunBindingShowNextroundValue, publicRunBindingShowRoundsItem, publicRunBindingShowSlotsItem, publicRunBindingUpdateBindings, publicRunReportDependenciesItem, publicRunReportReceipt, publicRunShowRun, publicRunShowRunWithSource, publicRunShowStepsItem, publicRunStartActorsItem, publicRunStartCandidatesItem, publicRunStartExample, publicRunStartMaterialsItem, publicRunStartReviewsItem, publicRunStartRulesItem, publicRunStartSlotsItem, publicRunStatusRunsItem, publicRunStepShowConfiguration, publicRunStepShowReviewersItem, publicRunStepShowStep, publicRunStepShowStep2, publicRunTryRunEntryItem, publicSlotsValue2, bindingActor } from "./fields.js";
+import { publicAction,  publicRunBindingShowNextroundValue, publicRunBindingShowRoundsItem,   publicRunReportDependenciesItem,  publicRunShowRun, publicRunShowRunWithSource, publicRunShowStepsItem,  publicRunStartCandidatesItem, publicRunStartExample, publicRunStartMaterialsItem, publicRunStartReviewsItem, publicRunStartRulesItem, publicRunStartSlotsItem, publicRunStatusRunsItem, publicRunStepShowConfiguration, publicRunStepShowReviewersItem, publicRunStepShowStep } from "./fields.js";
 import { receipt } from "./types.js";
 
 export const runStateContracts = {
@@ -132,33 +132,6 @@ export const runStateContracts = {
       nextAction: action.optional(),
       tags: list(text).optional(),
     }),
-    receipt("cli-run-report-3", "历史 flow · 操作后的当前进度",
-      { remove: ["name"], rule: "只给当前步骤适用字段；已终止时无写动作，等待评审才给轮次。" }, {
-      runId: text,
-      name: text,
-      status: text,
-      stepId: text.optional(),
-      instruction: text.optional(),
-      actor: oneOf("agent", "human").optional(),
-      artifactId: text.optional(),
-      artifactName: text.optional(),
-      artifactFormat: text.optional(),
-      dataId: text.optional(),
-      receipt: publicRunReportReceipt.optional(),
-      schemaPhase: text.optional(),
-      schemaField: text.optional(),
-      completedFields: integer.optional(),
-      totalFields: integer.optional(),
-      minimumCount: integer.optional(),
-      maximumCount: integer.optional(),
-      memoryRun: text.optional(),
-      rules: list(publicRunStartRulesItem).optional(),
-      ruleCount: integer.optional(),
-      details: publicAction.optional(),
-      reviewId: text.optional(),
-      roundId: text.optional(),
-      nextAction: action.optional(),
-    }),
   ],
   "run abandon": [
     receipt("cli-run-abandon-1", "已完成或放弃",
@@ -190,17 +163,6 @@ export const runStateContracts = {
       nextRound: map(publicRunBindingShowNextroundValue),
       rounds: list(publicRunBindingShowRoundsItem),
     }),
-    receipt("cli-run-binding-show-2", "历史 flow 绑定",
-      { items: { actors: { schema: bindingActor, select(row) {
-        const { name, ...rest } = row;
-        return name === rest.id ? rest : row;
-      } } }, rule: "graph 只给当前轮及下轮绑定；flow 给可读角色、权限和槽。" }, {
-      runId: text,
-      status: text,
-      readOnly: bool,
-      actors: list(publicRunStartActorsItem),
-      slots: list(publicRunBindingShowSlotsItem),
-    }),
   ],
   "run binding update": [
     receipt("cli-run-binding-update-1", "graph · 当前及下轮绑定",
@@ -208,20 +170,6 @@ export const runStateContracts = {
       runId: text,
       nextRound: map(publicRunBindingShowNextroundValue),
       rounds: list(publicRunBindingShowRoundsItem),
-    }),
-    receipt("cli-run-binding-update-2", "历史 flow 绑定更新",
-      { rule: "graph 显示生效轮次；flow 增加 changeId、slot、nextBinding。" }, {
-      changeId: text,
-      slot: text,
-      nextBinding: either(publicBinding, publicSlotsValue2),
-      bindings: publicRunBindingUpdateBindings,
-    }),
-  ],
-  "run try-run": [
-    receipt("cli-run-try-run-1", "成功",
-      { rule: "给 runId 与为各 assignment 实际生成的 promptPath、launchPath。只给打开产物所需位置，禁止内嵌文件、环境和启动凭据。" }, {
-      runId: text,
-      items: list(publicRunTryRunEntryItem),
     }),
   ],
   "run step enter": [
@@ -330,15 +278,6 @@ export const runStateContracts = {
       artifactName: text.optional(),
       contentType: text.optional(),
       model: text.optional(),
-    }),
-    receipt("cli-run-step-show-2", "历史 flow 步骤",
-      { omitEmpty: ["procedureAsserts"], rule: "依次适用 graph、旧 flow、探索、受限 Reviewer；输入/规则只在当前授权范围。" }, {
-      runId: text,
-      ref: text,
-      procedureName: text,
-      current: bool,
-      procedureAsserts: list(content),
-      step: publicRunStepShowStep2,
     }),
     receipt("cli-run-step-show-3", "自由探索步骤",
       { omitEmpty: ["missing"], rule: "依次适用 graph、旧 flow、探索、受限 Reviewer；输入/规则只在当前授权范围。" }, {
@@ -451,7 +390,7 @@ export const runStateContracts = {
       details: publicAction.optional(),
     }),
     receipt("cli-run-status-7", "不指定 Run · 列表页",
-      { rule: "无 --run 返回 Run 列表页。指定 Run 按下文状态规则选择当前事实。" }, {
+      { rule: "无 --run 返回 Run 列表页；flow Run 只列为需迁移行（retiredFlow）。指定 Run 按下文状态规则选择当前事实。" }, {
       runs: list(publicRunStatusRunsItem),
       total: integer.optional(),
       nextCursor: text.optional(),

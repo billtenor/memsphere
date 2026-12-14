@@ -1526,6 +1526,10 @@ async function handleRequest(
       // Same request schema and service function as the CLI. This Project's View only writes into this Project.
       const snapshotRequest = snapshots.parseSnapshotCreateRequest(body);
       if (snapshotRequest.to?.project !== undefined && snapshotRequest.to.project !== config.project?.name) throw Object.assign(new Error("A View writes snapshots only into its own Project"), { code: "PERMISSION_DENIED" });
+      if ((snapshotRequest.from.project ?? config.project?.name) === config.project?.name) {
+        const retired = await findRetiredFlowRun(retiredFlowRoots(config.runsRoot, config.archiveRoot), snapshotRequest.sourceRunId);
+        if (retired) { sendRunRouteError(response, new RetiredFlowRunError(retired)); return; }
+      }
       const created = await snapshots.createSnapshot({ home: config.homeRoot, currentProject: config.project?.name, now: new Date().toISOString(), ...snapshotRequest });
       const summary = snapshots.summarizeClaim(created.claim);
       sendJson(response, 200, { runId: created.runId, project: created.project, storeSet: created.storeSet, reused: created.reused, mode: summary.mode });
