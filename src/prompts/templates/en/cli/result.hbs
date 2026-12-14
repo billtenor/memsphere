@@ -5,6 +5,9 @@
 {{#each items}}
 - {{this}}
 {{/each}}
+{{#if retiredFlow}}
+Fields starting with retiredFlow list flow Memories or flow Runs that need migration; this version no longer supports them, and operating on one returns an error with the migration steps.
+{{/if}}
 {{#unlessNil content}}
 
 Requested content

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { publicCommandError } from "../src/commands/cli-errors.js";
-import { renderCliError } from "../src/commands/output.js";
+import { renderCliError, renderCliResult } from "../src/commands/output.js";
+import { z } from "zod";
 import { RetiredFlowMemoryError } from "../src/memory/retired-flow.js";
 import { RetiredFlowRunError } from "../src/run/retired-flow-run.js";
 
@@ -49,4 +50,23 @@ test("JSON errors carry only the public facts", () => {
   assert.deepEqual(json, { error: { code: "FLOW_RUN_RETIRED", details: { runId: "run-1", state: "running" } } });
   const memory = JSON.parse(renderCliError(publicCommandError(appMemory), "json", "en"));
   assert.deepEqual(memory, { error: { code: "FLOW_MEMORY_RETIRED", details: { reference: "procedures/old-flow", app: "org.example.app" } } });
+});
+
+test("text results that list retired flow entries add the migration hint, others do not", () => {
+  const render = (value: Record<string, unknown>, locale: "en" | "zh-CN") =>
+    renderCliResult("memory list", z.record(z.unknown()), value, { format: "text", locale });
+  const listed = [
+    { items: [{ reference: "procedures/old", retiredFlow: true }] },
+    { valid: true, retiredFlowMemories: ["procedures/old.yaml"] },
+    { valid: true, retiredFlowCount: 2 },
+    { runs: [{ runId: "run-1", retiredFlow: true }] }
+  ];
+  for (const locale of ["en", "zh-CN"] as const) {
+    const hint = render(listed[0], locale).trimEnd().split("\n").at(-1)!;
+    assert.match(hint, /retiredFlow/);
+    for (const value of listed) assert.ok(render(value, locale).includes(hint), JSON.stringify(value));
+    for (const value of [{ items: [{ reference: "procedures/new" }] }, { valid: true, retiredFlowCount: 0 }]) {
+      assert.ok(!render(value, locale).includes(hint), JSON.stringify(value));
+    }
+  }
 });

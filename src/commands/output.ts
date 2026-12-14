@@ -151,6 +151,13 @@ function displayValue(value: unknown): string {
   return command.success ? formatCliCommand(command.data) : inline(value);
 }
 
+/** Retired flow entries appear as `retiredFlow*` fields, at the top level or on list rows. */
+function listsRetiredFlow(details: Record<string, unknown>): boolean {
+  const marked = (value: unknown) => value !== null && typeof value === "object" && !Array.isArray(value) &&
+    Object.entries(value).some(([key, field]) => key.startsWith("retiredFlow") && field !== undefined && field !== 0);
+  return marked(details) || Object.values(details).some(value => Array.isArray(value) && value.some(marked));
+}
+
 function itemText(item: unknown): string {
   if (item && !Array.isArray(item) && typeof item === "object") {
     return Object.entries(item).filter(([, value]) => value !== undefined)
@@ -360,6 +367,7 @@ export function renderCliResult<Schema extends z.ZodTypeAny>(
       if (scene) output = render(scene.template, options.locale ?? cliLocale(), scene.input as never) + "\n";
       else output = render("cli.result", options.locale ?? cliLocale(), {
         command, facts, items: (items ?? []).map(itemText),
+        ...(listsRetiredFlow(details) ? { retiredFlow: true } : {}),
         content: options.contentStream ? "" : content === undefined ? undefined : inline(content),
         action: commands
       }) + "\n";

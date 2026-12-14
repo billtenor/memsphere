@@ -21,6 +21,8 @@ export const cliResultPromptSchema = z.object({
   facts: z.array(z.object({ label: z.string(), value: z.string() }).strict()),
   items: z.array(z.string()),
   content: z.string().optional(),
+  /** The result lists Memories or Runs that still use the retired flow mode. */
+  retiredFlow: z.boolean().optional(),
   action: z.object({
     kind: z.enum(["command", "choose", "wait", "human_confirmation"]),
     commands: z.array(z.string())

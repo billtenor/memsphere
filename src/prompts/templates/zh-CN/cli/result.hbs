@@ -5,6 +5,9 @@
 {{#each items}}
 - {{this}}
 {{/each}}
+{{#if retiredFlow}}
+retiredFlow 开头的字段所列为需迁移的 flow 记忆或 flow Run，当前版本不再支持；对其执行操作时，错误提示会给出迁移步骤。
+{{/if}}
 {{#unlessNil content}}
 
 读取内容
