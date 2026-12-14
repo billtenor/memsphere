@@ -54,13 +54,7 @@ flow:
 async function finished(t: TestContext, count = 1) {
   const p = await legacyProject(t);
   await p.write("procedures", "simple", FLOW);
-  const ids: string[] = [];
-  for (let i = 0; i < count; i++) {
-    const run = await p.start("simple", { name: `run ${i}` });
-    await p.report(run.id, `draft ${i}`);
-    await p.report(run.id, `result ${i}`);
-    ids.push(run.id);
-  }
+  const ids = (await p.restore("simple-final", { count })).map(run => run.id);
   return { p, ids };
 }
 const graphText = (defines: string) => {

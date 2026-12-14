@@ -27,12 +27,7 @@ async function project(t: TestContext) {
   const { f, p, config, publishGraph, targetRoot } = await legacyFlowProject(t);
   await p.write("procedures", "delivery", PROCEDURE);
   await publishGraph("delivery", PROCEDURE);
-  const finished = async (name: string) => {
-    const run = await p.start("delivery", { name });
-    await p.report(run.id, `${name} draft`);
-    await p.report(run.id, `${name} result`);
-    return run.id;
-  };
+  const finished = async (name: string) => (await p.restore("project-delivery", { names: [name] }))[0].id;
   const env = { ...process.env, MEMSPHERE_HOME: f.home };
   /** The CLI's stdout, stderr and exit code in one Project, whatever the code is. The embedded target is used from its own repository. */
   const cliIn = async (projectName: string, ...args: string[]) => {

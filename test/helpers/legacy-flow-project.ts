@@ -19,7 +19,7 @@ export const TARGET_STORE_SET = "legacy";
 /**
  * A created Project as a user meets the migration: its default StoreSet is active, finished flow Runs sit in its
  * runs folder, and its Managed Memory already publishes the graph version of their Procedures (what
- * `migrate procedure-flow-graph` plus a Memory publish leave). The flow Runs are started from a separate folder holding
+ * `migrate procedure-flow-graph` plus a Memory publish leave). The recorded flow Runs refer to a separate folder holding
  * the original flow Procedures, so the Project Memory only ever contains graph Procedures.
  * A second Project (TARGET) in the same Home receives the export: its default StoreSet is active and it also defines
  * an inactive StoreSet (TARGET_STORE_SET) with its own folders.

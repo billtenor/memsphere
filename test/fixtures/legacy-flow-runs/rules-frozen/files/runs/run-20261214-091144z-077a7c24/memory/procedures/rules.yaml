@@ -1,0 +1,32 @@
+!procedure
+syntax: memsphere-20261027-stable
+name: rules
+defines: [Rules and Schemas]
+asserts:
+  - !ref
+    target: statements/style
+flow:
+  - !action
+    action: Write the report
+    asserts:
+      - Local rule.
+      - !ref
+        target: statements/style
+    artifact: !artifact
+      name: report
+      type: object
+      format: { name: markdown, layout: outline }
+      schema: !ref
+        target: schemas/report-contract
+  - !action
+    action: Write the notes
+    artifact: !artifact
+      name: notes
+      type: object
+      format: { name: markdown, layout: outline }
+      schema: !schema
+        defines: [Notes]
+        fields: [Points]
+  - !if
+    condition: !action { action: extra, artifact: !artifact { name: extra, type: boolean } }
+    then: [!action { action: appendix, artifact: !artifact { name: appendix } }]

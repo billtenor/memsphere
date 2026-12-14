@@ -5,7 +5,6 @@ import { createViewServer } from "../src/commands/view.js";
 import { readProjectConfig } from "../src/config.js";
 import { invokeCliModule } from "./helpers/cli-module.js";
 import { legacyFlowProject, PROJECT, TARGET } from "./helpers/legacy-flow-project.js";
-import { reviewFor } from "./helpers/legacy-flow-runs.js";
 
 /**
  * Flow Runs exported into another Project, read through that Project's View API by their new Run ids: the Run detail, the graph canvas data and every
@@ -31,21 +30,7 @@ flow:
 `;
   await p.write("procedures", "reviewed", procedure);
   await publishGraph("reviewed", procedure);
-  const review = reviewFor("reviewed", ["flow[2]"], { approver: ["alice"], advisor: ["bob"] });
-  const done = await p.start("reviewed", { name: "Reviewed in flow", review });
-  await p.report(done.id, "the brief");
-  await p.report(done.id, "# Draft\n");
-  await p.vote(done.id, "bob", "approve");
-  await p.vote(done.id, "alice", "request_changes", "Add a summary");
-  await p.report(done.id, "# Report\n\nSummary.\n", "Added the summary");
-  await p.vote(done.id, "bob", "approve");
-  await p.delegatedVote(done.id, "alice", "approve", "Alice approved in chat");
-  await p.runnerVote(done.id, "approve");
-  const abandoned = await p.start("reviewed", { name: "Abandoned in flow", review });
-  await p.report(abandoned.id, "another brief");
-  await p.report(abandoned.id, "# Pending\n");
-  await p.vote(abandoned.id, "bob", "approve");
-  await p.abandon(abandoned.id, "Not needed");
+  const [done, abandoned] = await p.restore("project-reviewed");
 
   const migrated = await invokeCliModule(["--project", PROJECT, "migrate", "run-flow-graph", "--write", "--to-project", TARGET, "--output", "json"], f.cwd, { ...process.env, MEMSPHERE_HOME: f.home }, "memsphere");
   const runs = JSON.parse(migrated.stdout).runs as Json[];

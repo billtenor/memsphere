@@ -1,0 +1,13 @@
+!schema
+syntax: memsphere-20261027-stable
+name: report-contract
+defines: [A report]
+type: object
+format:
+  name: markdown
+  layout: outline
+asserts:
+  - !ref
+    target: statements/style
+fields:
+  - Summary
