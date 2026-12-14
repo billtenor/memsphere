@@ -54,6 +54,10 @@ test("run start rejects every invalid participant entry before any Run is writte
     assert.ok(error);
     for (const line of ["participants.runner: the Runner", "participants.human: Human Actor", "participants.missing: unknown Actor id", "participants.codex.context_continuity: expected one of", "participants.traex.context_continuity: CONTEXT_CONTINUITY_UNSUPPORTED"])
       assert.match(error.message, new RegExp(line.replace(/[.]/g, "\\.")));
+    assert.equal((error as Error & { code?: string }).code, "INVALID_ARGUMENT");
+    const unsupported = await g.start({ name: "unsupported", procedure, controlPlane: cp, reviewConfiguration: review({ traex: { contextContinuity: "review" } }) })
+      .then(() => undefined, (cause: Error & { code?: string }) => cause);
+    assert.equal(unsupported?.code, "CONTEXT_CONTINUITY_UNSUPPORTED");
     assert.deepEqual((await f.service.stores.run.list({}, { limit: 10 })).items, []);
   });
 });

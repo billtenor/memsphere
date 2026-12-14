@@ -66,15 +66,16 @@ for (const language of ["zh-CN", "en"] as const) test(`participant context conti
   assert.deepEqual(actors, { runner: undefined, claude: "review", codex: "round", traex: "unsupported", human: undefined });
 
   for (const [participants, code] of [
-    [{ traex: { context_continuity: "review" } }, /CONTEXT_CONTINUITY_UNSUPPORTED|context_continuity/],
-    [{ human: { context_continuity: "run" } }, /human/i],
-    [{ runner: { context_continuity: "run" } }, /runner/i],
-    [{ missing: { context_continuity: "run" } }, /missing/],
-    [{ codex: { context_continuity: "forever" } }, /forever|expected one of/]
+    [{ traex: { context_continuity: "review" } }, "CONTEXT_CONTINUITY_UNSUPPORTED"],
+    [{ human: { context_continuity: "run" } }, "INVALID_ARGUMENT"],
+    [{ runner: { context_continuity: "run" } }, "INVALID_ARGUMENT"],
+    [{ missing: { context_continuity: "run" } }, "INVALID_ARGUMENT"],
+    [{ codex: { context_continuity: "forever" } }, "INVALID_ARGUMENT"]
   ] as const) {
+    // JSON errors carry the public code only; the per-entry reasons are covered by the module test.
     const rejected = await f.run(["run", "start", "--file", f.procedure, "--name", "Rejected", "--review-config", await f.reviewConfig(participants), "--output", "json"], false);
     assert.notEqual(rejected.status, 0);
-    assert.match(rejected.stderr + rejected.stdout, code);
+    assert.equal(JSON.parse(rejected.stderr).error.code, code, rejected.stderr);
   }
 
   const start = await f.call("run", "start", "--file", f.procedure, "--name", "Continuity", "--review-config", await f.reviewConfig({ codex: { context_continuity: "run" } }));

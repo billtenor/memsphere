@@ -1,5 +1,5 @@
 import { listDecisionPolicyDefinitions, type ControlPlaneActor, type ControlPlaneSnapshot, type RunReviewConfiguration } from "./index.js";
-import { CONTEXT_CONTINUITY_UNSUPPORTED_DISPLAY, contextContinuityModes, contextContinuityUnsupportedReason, isContextContinuity, providerSupportsContextContinuity } from "./context-continuity.js";
+import { CONTEXT_CONTINUITY_UNSUPPORTED, CONTEXT_CONTINUITY_UNSUPPORTED_DISPLAY, contextContinuityModes, contextContinuityUnsupportedReason, isContextContinuity, providerSupportsContextContinuity } from "./context-continuity.js";
 import type { RunProcedureTemplate, RunReviewPreflight, RunStep } from "../procedure-steps/types.js";
 
 /** Review configuration preflight shared by flow and graph Run start; it reads only compiled step templates. */
@@ -139,7 +139,11 @@ export function validateRunReviewConfiguration(
     if (!requiredSlots.has(key)) issues.push(`slots.${key}: unknown Review Slot`);
   }
   issues.push(...participantIssues(configuration, snapshot, actorErrors, options));
-  if (issues.length) throw Object.assign(new Error(`Invalid Review configuration:\n- ${issues.join("\n- ")}`), { code: "INVALID_ARGUMENT" });
+  if (issues.length) {
+    // A configuration whose only problem is a continuous mode for an unsupported Provider is reported as such.
+    const unsupported = issues.every(issue => issue.includes(`: ${CONTEXT_CONTINUITY_UNSUPPORTED}:`));
+    throw Object.assign(new Error(`Invalid Review configuration:\n- ${issues.join("\n- ")}`), { code: unsupported ? CONTEXT_CONTINUITY_UNSUPPORTED : "INVALID_ARGUMENT" });
+  }
   if (!snapshot && actorBoundSlots.length) {
     throw new RunReviewControlPlaneRequired(`control_plane config is required for Actor-bound Review Slots:\n- ${actorBoundSlots.join("\n- ")}`);
   }
