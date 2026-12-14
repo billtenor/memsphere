@@ -4,7 +4,7 @@ import { failure } from "../context_control/errors.js";
 export const reviewerCommands = [
   "memory list", "memory read", "memory change show", "run show", "run step show",
   "run artifact show", "run artifact contract show", "run external show",
-  "run review assignment show", "run review show", "run review list", "run review comment",
+  "run review assignment show", "run review show", "run review list",
   "run review comment add", "run review comment update", "run review comment delete",
   "run review report", "run review update", "run review submit"
 ] as const;

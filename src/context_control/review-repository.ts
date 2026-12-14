@@ -339,16 +339,6 @@ export async function retryArtifactReviewAgentAssignment(input: legacy.RetryArti
   const context = await readArtifactReviewForActor(input);
   return { ...context, attempt: context.assignment.attempts!.at(-1)! };
 }
-export async function appendArtifactReviewAgentComment(input: legacy.AppendArtifactReviewAgentCommentInput) {
-  if (!identity(input.reviewId)) return refuseReview(input);
-  if (!input.body.trim() || !["blocking", "risk", "suggestion"].includes(input.severity)) throw failure("INVALID_ARGUMENT", "Comment body and severity required");
-  const context = await readArtifactReviewForActor(input);
-  const submission = context.review.submissions.find(s => s.id === context.round.submissionId)!;
-  return mutateAttempt(input, (review, _attempt, now) => {
-    const stored = storeGraphComments([{ id: `comment-${randomUUID()}`, body: input.body, severity: input.severity, createdAt: now(), updatedAt: now(), ...(input.anchor ? { anchor: { ...input.anchor, submissionId: input.anchor.submissionId ?? submission.id } } : {}) }], submission.id, submission.digest);
-    review.comments.push(...stored);
-  });
-}
 export async function submitArtifactReviewAgentAssignment(input: legacy.SubmitArtifactReviewAgentAssignmentInput) {
   if (!isModelReviewHandle(input.reviewId)) return refuseReview(input);
   const context = await agentContext(input);

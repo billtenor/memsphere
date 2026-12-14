@@ -1,26 +1,18 @@
 import { reviewerCommand } from "./reviewer-invocation.js";
 import { currentReviewNode, reviewNodeView, reviewNodeProgress, nodeSubmitSchema, type NodeMutation, type ReviewNodeState } from "../review-nodes.js";
-import { requireRunContent } from "../project/run-data.js";
 import { isAbsolute, relative, resolve } from "node:path";
 import {
   artifactReviewAssignmentId,
-  type ArtifactReviewAgentAnchorInput,
-  type ArtifactReviewSeverity,
   type ArtifactReviewVoteValue
 } from "../artifact-review.js";
 import { readConfig } from "../config.js";
 import {
-  appendArtifactReviewAgentComment,
   mutateArtifactReviewNodes,
   markArtifactReviewAgentCliReady,
   readArtifactReviewForActor,
   submitArtifactReviewAgentAssignment
 } from "../context_control/review-repository.js";
-import {
-  type ArtifactReviewAgentContext,
-  type RunEvent
-} from "../run/state.js";
-import { buildAgentReviewContract } from "./review-contract.js";
+import { type ArtifactReviewAgentContext } from "../run/state.js";
 import { realpath } from "node:fs/promises";
 import { openContextControl } from "../project/context-control.js";
 import { dirname } from "node:path";
@@ -41,27 +33,6 @@ type BoundAgentReviewSession = {
   assignmentId: string;
   attemptId: string;
 };
-
-export async function agentReviewArtifactPayload(): Promise<unknown> {
-  const binding = await boundAgentReviewSession();
-  const context = await readBoundContext(binding);
-  const submission = context.review.submissions.find((candidate) => candidate.id === context.round.submissionId);
-  if (!submission) throw new Error(`Artifact Review Submission not found: ${context.round.submissionId}`);
-  return {
-    artifact: await expandReviewArtifact(binding.runsRoot, submission.artifact),
-    contextArtifacts: await Promise.all(submission.contextArtifacts.map(async (item) => ({
-      stepId: item.stepId,
-      ...(item.artifactId ? { artifactId: item.artifactId } : {}),
-      artifact: await expandReviewArtifact(binding.runsRoot, item.artifact)
-    }))),
-    revisionSummary: submission.revisionSummary
-  };
-}
-
-export async function agentReviewArtifactContractPayload(): Promise<unknown> {
-  const binding = await boundAgentReviewSession();
-  return buildAgentReviewContract(await readBoundContext(binding));
-}
 
 export async function agentReviewAssignmentDetailPayload(): Promise<unknown> {
   const binding = await boundAgentReviewSession();
@@ -85,17 +56,6 @@ export async function agentReviewAssignmentDetailPayload(): Promise<unknown> {
     vote: context.assignment.submitted?.vote,
     summary: context.assignment.submitted?.summary
   };
-}
-
-export async function addBoundAgentReviewComment(input: {
-  body: string;
-  severity: ArtifactReviewSeverity;
-  anchor?: ArtifactReviewAgentAnchorInput;
-}): Promise<unknown> {
-  const binding = await boundAgentReviewSession(true);
-  if ((await readBoundContext(binding)).assignment.nodeTree) throw new Error("review_node_artifact_protocol_required");
-  const context = await appendArtifactReviewAgentComment({ ...binding, ...input });
-  return agentAssignmentReceipt(context, "comment");
 }
 
 export async function submitBoundAgentReview(input: {
@@ -181,27 +141,6 @@ async function readBoundContext(binding: BoundAgentReviewSession): Promise<Artif
   const attempt = context.assignment.attempts?.find((candidate) => candidate.id === binding.attemptId);
   if (!attempt) throw new Error(`Agent Review attempt not found: ${binding.attemptId}`);
   return { ...context, attempt };
-}
-
-export async function expandReviewArtifact(runsRoot: string, artifact: RunEvent["artifact"]) {
-  const value = artifact.storage === "file" && artifact.path
-    ? (await requireRunContent(runsRoot, "artifact", artifact.path)).toString("utf8")
-    : artifact.value;
-  return {
-    name: artifact.name,
-    type: artifact.type,
-    format: artifact.format,
-    final: artifact.final,
-    storage: artifact.storage ?? (artifact.path ? "file" : "inline"),
-    value,
-    fields: artifact.fields,
-    fileName: artifact.fileName,
-    filePath: artifact.path ? resolve(runsRoot, artifact.path) : undefined,
-    contentType: artifact.contentType,
-    validation: artifact.validation,
-    modelTarget: artifact.modelTarget,
-    modelData: artifact.modelData
-  };
 }
 
 function agentAssignmentReceipt(context: ArtifactReviewAgentContext, operation: "comment" | "submit"): unknown {

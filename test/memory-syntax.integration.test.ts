@@ -8,8 +8,6 @@ import { memoryKinds } from "../src/memory/kinds.js";
 
 import { checkMemorySyntaxMigration, writeMemorySyntaxMigration } from "../src/migration/memory-syntax.js";
 
-import { writeArtifactContractV2Migration } from "../src/migration/artifact-contract-v2.js";
-import { writeSchemaContractV2Migration } from "../src/migration/schema-contract-v2.js";
 import { assertMigrationSourcesUnchanged } from "../src/migration/store-write.js";
 
 async function withTempDir(fn: (dir: string) => Promise<void>): Promise<void> {
@@ -37,7 +35,7 @@ test("Memory syntax migration rejects an unregistered target in an empty store",
   });
 });
 
-test("Memory migration writers share one store lock", async () => {
+test("Memory syntax migration waits for the shared store lock", async () => {
   await withTempDir(async (dir) => {
     const memoryRoot = join(dir, "memory");
     for (const kind of memoryKinds) await mkdir(join(memoryRoot, kind), { recursive: true });
@@ -51,8 +49,6 @@ test("Memory migration writers share one store lock", async () => {
     await writeFile(lockPath, "held");
 
     await assert.rejects(writeMemorySyntaxMigration(config), /Another Memory migration/);
-    await assert.rejects(writeArtifactContractV2Migration(config), /Another Memory migration/);
-    await assert.rejects(writeSchemaContractV2Migration(config), /Another Memory migration/);
   });
 });
 

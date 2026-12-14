@@ -21,10 +21,7 @@ const forbiddenModules = [
   "src/memory/references.ts"
 ];
 
-const forbiddenSymbols = [
-  "memoryCustomTags", "parseMemoryYamlDocument", "procedureMemorySchema", "flowNodeSchema", "ifNodeSchema", "actionNodeSchema",
-  "FlowNode", "IfNode", "WhileNode", "CallNode", "ActionNode", "ArtifactNode", "FlowProcedureNode"
-];
+const forbiddenSymbols = ["memoryCustomTags", "parseMemoryYamlDocument", "procedureMemorySchema", "artifactNodeSchema", "ArtifactNode"];
 
 test("the converter and its command never load flow-only modules", async () => {
   for (const entry of converterFiles) {

@@ -207,7 +207,6 @@ export const publicMemoryListEntryItem: z.ZodTypeAny = object({
   name: text.optional(),
   field: text.optional(),
   artifact: text.optional(),
-  condition_artifact: text.optional(),
   target: text.optional(),
   summary: text.optional(),
   relation: text.optional(),

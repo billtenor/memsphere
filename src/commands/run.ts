@@ -1,6 +1,6 @@
 import { invalidCliOptions } from "./cli-errors.js";
 import { parseRunClassification } from "../context_control/labels.js";
-import { authoredArtifact, fixedReviewContract, reviewAssignmentReceipt, reviewerAssignment, reviewerCandidate } from "./reviewer-output.js";
+import { reviewerAssignment } from "./reviewer-output.js";
 import { z } from "zod";
 import { nextAction } from "../prompts/cli-output.js";
 import { standaloneCommand, cliCommand, emitCliError, commandFacts } from "./output.js";
@@ -21,13 +21,7 @@ import { randomUUID } from "node:crypto";
 import { lstat, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { dispatchArtifactReviewAgents } from "../acp/dispatcher.js";
-import {
-  addBoundAgentReviewComment,
-  agentReviewArtifactContractPayload,
-  agentReviewArtifactPayload,
-  agentReviewAssignmentDetailPayload,
-  submitBoundAgentReview
-} from "../acp/review-session.js";
+import { agentReviewAssignmentDetailPayload } from "../acp/review-session.js";
 import { readConfig } from "../config.js";
 import { createMemoryCatalogForConfig, createProjectMemoryCatalogs } from "../memory/factory.js";
 import { withMemoryChangePreview } from "../memory/changeset.js";
@@ -142,24 +136,6 @@ type RunArtifactShowOptions = RunShowOptions & {
 };
 
 type AgentReviewAssignmentOptions = OutputOptions & { assignment?: string };
-
-type AgentReviewCommentOptions = AgentReviewAssignmentOptions & {
-  body?: string;
-  bodyFile?: string;
-  bodyStdin?: boolean;
-  target?: string;
-  location?: string;
-  sourceHash?: string;
-  submissionId?: string;
-  context?: string;
-  severity?: "blocking" | "risk" | "suggestion";
-};
-
-type AgentReviewSubmitOptions = AgentReviewAssignmentOptions & {
-  vote?: string;
-  summary?: string;
-  summaryFile?: string;
-};
 
 export const runStartCommand = standaloneCommand("run start", runStartFacts);
 
@@ -572,21 +548,7 @@ export async function runStepShowCommand(options: RunStepShowOptions) {
 export async function runArtifactShowCommand(options: RunArtifactShowOptions) {
   const resourceResult = await tryReviewerResource("artifact-show", options);
   if (resourceResult) return resourceResult;
-  const contextResult = await tryContextCommand("artifact-show", options);
-  if (contextResult) return contextResult;
-  if (options.assignment) {
-    if (options.run || options.step) throw new Error("use --assignment or --run with --step, not both");
-    requireBoundAssignment(options.assignment);
-    const value = await agentReviewArtifactPayload() as z.input<typeof reviewerCandidate>;
-    return commandFacts(() => reviewerCandidate.parse({
-      artifact: authoredArtifact(value.artifact)!,
-      contextArtifacts: value.contextArtifacts?.map(item => ({
-        stepId: item.stepId, artifactId: item.artifactId, artifact: authoredArtifact(item.artifact)!
-      })),
-      revisionSummary: value.revisionSummary
-    }));
-  }
-  return missingRun();
+  return await tryContextCommand("artifact-show", options) || missingRun();
 }
 
 export async function runArtifactExportCommand(options: { run: string; step: string; file: string; force?: boolean }) {
@@ -626,106 +588,13 @@ export async function exportArtifactBytes(bytes: Uint8Array, file: string, force
 export async function runArtifactContractShowCommand(options: RunArtifactShowOptions) {
   const resourceResult = await tryReviewerResource("artifact-contract", options);
   if (resourceResult) return resourceResult;
-  const graphResult = !options.assignment && await graphCommand("contract-show", options);
-  if (graphResult) return graphResult;
-  if (options.assignment) {
-    if (options.run || options.step) throw new Error("use --assignment or --run with --step, not both");
-    requireBoundAssignment(options.assignment);
-    const value = await agentReviewArtifactContractPayload() as z.input<typeof fixedReviewContract>;
-    return commandFacts(() => fixedReviewContract.parse(value));
-  }
-  return refuseNonGraphRun(requireRunId(options.run));
+  return await graphCommand("contract-show", options) || refuseNonGraphRun(requireRunId(options.run));
 }
 
 export async function runReviewAssignmentShowCommand(options: AgentReviewAssignmentOptions) {
   requireBoundAssignment(options.assignment);
   const value = await agentReviewAssignmentDetailPayload() as z.input<typeof reviewerAssignment>;
   return commandFacts(() => reviewerAssignment.parse(value));
-}
-
-export async function runReviewCommentCommand(options: AgentReviewCommentOptions) {
-  requireBoundAssignment(options.assignment);
-  const body = await resolveReviewCommentBody(options);
-  if (!options.severity) throw new Error("--severity is required");
-  const hasAnchor = options.target !== undefined
-    || options.location !== undefined
-    || options.sourceHash !== undefined
-    || options.submissionId !== undefined
-    || options.context !== undefined;
-  if (hasAnchor && (!options.target || !options.sourceHash)) {
-    throw new Error("anchored comments require --target and --source-hash");
-  }
-  const value = await addBoundAgentReviewComment({
-    body,
-    severity: options.severity,
-    anchor: hasAnchor ? {
-      target: options.target!,
-      location: options.location,
-      sourceHash: options.sourceHash!,
-      submissionId: options.submissionId,
-      context: options.context
-    } : undefined
-  });
-  const receipt = value as z.input<typeof reviewAssignmentReceipt> & { reviewRoundId: string };
-  return commandFacts(() => reviewAssignmentReceipt.parse({
-    reviewId: receipt.reviewId, roundId: receipt.reviewRoundId, assignmentId: receipt.assignmentId,
-    status: receipt.status, vote: receipt.vote, commentCount: receipt.commentCount, completed: receipt.completed
-  }), { saved: { id: receipt.assignmentId, inspect: cliCommand(["run", "review", "assignment", "show", "--assignment", receipt.assignmentId], "reviewer") } });
-}
-
-export function validateInlineReviewCommentBody(body: string): void {
-  if (!body.includes("\n") && (body.includes("\\n\\n") || body.includes("\\r\\n\\r\\n"))) {
-    throw new Error("multiline Markdown must use --body-stdin; do not encode line breaks as literal \\n sequences");
-  }
-}
-
-export async function resolveReviewCommentBody(
-  options: Pick<AgentReviewCommentOptions, "body" | "bodyFile" | "bodyStdin">,
-  input: AsyncIterable<unknown> = process.stdin
-): Promise<string> {
-  const sources = [options.body !== undefined, options.bodyFile !== undefined, Boolean(options.bodyStdin)]
-    .filter(Boolean).length;
-  if (sources > 1) {
-    throw new Error("use only one of --body, --body-file, or --body-stdin");
-  }
-  if (sources === 0) {
-    throw new Error("--body, --body-file, or --body-stdin is required");
-  }
-  if (options.body !== undefined) {
-    if (!options.body.trim()) throw new Error("comment body must not be empty");
-    validateInlineReviewCommentBody(options.body);
-    return options.body;
-  }
-  if (options.bodyFile !== undefined) {
-    const body = await readFile(options.bodyFile, "utf8");
-    if (!body.trim()) throw new Error("comment body file must not be empty");
-    return body;
-  }
-  let body = "";
-  for await (const chunk of input) body += String(chunk);
-  if (!body.trim()) throw new Error("standard input comment body must not be empty");
-  return body;
-}
-
-export async function runReviewSubmitCommand(options: AgentReviewSubmitOptions) {
-  requireBoundAssignment(options.assignment);
-  if ((await agentReviewAssignmentDetailPayload() as { reviewProgress?: unknown }).reviewProgress) throw new Error("review_node_artifact_protocol_required");
-  if (!options.vote || !["approve", "request_changes", "abstain"].includes(options.vote)) {
-    throw new Error("--vote must be approve, request_changes, or abstain");
-  }
-  if (options.summary !== undefined && options.summaryFile !== undefined) {
-    throw new Error("use only one of --summary or --summary-file");
-  }
-  const summary = options.summaryFile ? await readFile(options.summaryFile, "utf8") : options.summary;
-  const value = await submitBoundAgentReview({
-    vote: options.vote as "approve" | "request_changes" | "abstain",
-    summary
-  });
-  const receipt = value as z.input<typeof reviewAssignmentReceipt> & { reviewRoundId: string };
-  return commandFacts(() => reviewAssignmentReceipt.parse({
-    reviewId: receipt.reviewId, roundId: receipt.reviewRoundId, assignmentId: receipt.assignmentId,
-    status: receipt.status, vote: receipt.vote, commentCount: receipt.commentCount, completed: receipt.completed
-  }), { saved: { id: receipt.assignmentId, inspect: cliCommand(["run", "review", "assignment", "show", "--assignment", receipt.assignmentId], "reviewer") } });
 }
 
 export async function runEnterSchemaCommand(schemaName: string | undefined, options: RunIdOptions) {

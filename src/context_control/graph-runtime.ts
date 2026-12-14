@@ -186,7 +186,7 @@ export class GraphRuntime {
     const cp = input.controlPlane && createControlPlaneSnapshot(input.controlPlane);
     if (cp && Object.hasOwn(cp.actors, "runner")) throw failure("INVALID_ARGUMENT", graphRunnerActorConflict);
     const template: RunProcedureTemplate = { memoryName: procedure.names[0], steps: procedure.actions.map(a => ({ id: `actions[${a.id}]`, instruction: a.description, artifact: a.artifact?.name, reviewSlots: a.artifact?.review })) };
-    const review = validateRunReviewConfiguration(buildRunReviewPreflight({ [procedure.names[0]]: template }, cp, { runnerBinding: true }), input.reviewConfiguration, cp, input.controlPlane?.actorErrors, { runnerBinding: true });
+    const review = validateRunReviewConfiguration(buildRunReviewPreflight({ [procedure.names[0]]: template }, cp), input.reviewConfiguration, cp, input.controlPlane?.actorErrors);
     const memoryRef = `procedures/${procedure.names[0]}`;
     const snapshot = structuredClone(input.memorySnapshot ?? { memories: { [memoryRef]: { memoryRef, payload: { contentType: "application/yaml", content: serializeMemoryYaml(procedure) } } } });
     for (const memory of Object.values(snapshot.memories)) if (memory.app && !memory.app.enabled) throw failure("APP_DISABLED", `App is disabled: ${memory.app.id}`);

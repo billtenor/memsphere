@@ -48,15 +48,15 @@ test("graph preflight lists and accepts the Runner", () => {
   const template: RunProcedureTemplate = { memoryName: "review-graph", steps: [{ id: "actions[A]", instruction: "Deliver", artifact: "Result", reviewSlots: ["approval"] }] };
   const snapshot = createControlPlaneSnapshot(config());
   const configuration = { reviews: { "review-graph#actions[A]": { policy: "artifact_acceptance.unanimous" } }, slots: { [slot("approval")]: { actorIds: ["runner"] } } };
-  const graph = buildRunReviewPreflight({ "review-graph": template }, snapshot, { runnerBinding: true });
+  const graph = buildRunReviewPreflight({ "review-graph": template }, snapshot);
   assert.deepEqual(graph.actors.find(a => a.id === "runner"), { id: "runner", name: "Runner", kind: "runner", permissions: ["artifact.read", "artifact.submit", "decision.decide"] });
   assert.deepEqual(graph.example.slots[slot("approval")], { actors: ["reviewer"] });
-  assert.deepEqual(validateRunReviewConfiguration(graph, configuration, snapshot, undefined, { runnerBinding: true }), configuration);
+  assert.deepEqual(validateRunReviewConfiguration(graph, configuration, snapshot, undefined), configuration);
   const noActors = createControlPlaneSnapshot({ ...config(), actors: {} });
-  assert.deepEqual(buildRunReviewPreflight({ "review-graph": template }, noActors, { runnerBinding: true }).example.slots[slot("approval")], { actors: ["runner"] });
+  assert.deepEqual(buildRunReviewPreflight({ "review-graph": template }, noActors).example.slots[slot("approval")], { actors: ["runner"] });
   const limited = createControlPlaneSnapshot(config(["artifact.read", "artifact.submit"]));
-  assert.equal(buildRunReviewPreflight({ "review-graph": template }, limited, { runnerBinding: true }).actors.some(a => a.id === "runner"), false);
-  assert.throws(() => validateRunReviewConfiguration(graph, configuration, limited, undefined, { runnerBinding: true }), /Runner self-check requires artifact\.read and decision\.decide/);
+  assert.equal(buildRunReviewPreflight({ "review-graph": template }, limited).actors.some(a => a.id === "runner"), false);
+  assert.throws(() => validateRunReviewConfiguration(graph, configuration, limited, undefined), /Runner self-check requires artifact\.read and decision\.decide/);
 });
 
 test("next action enters the self-check before waiting, and waits only for final review", () => {

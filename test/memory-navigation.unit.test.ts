@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { MemoryEntity, ProcedureMemory, SchemaMemory, StatementMemory } from "../src/memory/ast.js";
+import type { MemoryEntity, SchemaMemory, StatementMemory } from "../src/memory/ast.js";
 import {
   MemoryNavigation,
   MemoryNodeNotFoundError,
@@ -147,110 +147,6 @@ test("Schema navigation exposes item and union items as recursive contracts", ()
   assert.equal((read.context.root as SchemaMemory).items, undefined);
   assert.equal(read.context.ancestors[0]?.relation, "items");
   assert.equal(read.fragment, "ID");
-});
-
-function action(name: string, instruction = `Produce ${name}`): ProcedureMemory["flow"][number] {
-  return {
-    tag: "!action",
-    action: instruction,
-    artifact: {
-      tag: "!artifact",
-      name,
-      type: "string",
-      format: { name: "markdown", options: {} }
-    }
-  };
-}
-
-function booleanAction(name: string, instruction: string) {
-  return {
-    tag: "!action" as const,
-    action: instruction,
-    artifact: {
-      tag: "!artifact" as const,
-      name,
-      type: "boolean" as const,
-      format: { name: "plain" as const, options: {} }
-    }
-  };
-}
-
-test("Procedure navigation uses Artifact names as fixed references and preserves control context", () => {
-  const procedure: ProcedureMemory = {
-    tag: "!procedure",
-    names: ["Review flow"],
-    defines: ["Review something."],
-    asserts: ["Keep evidence."],
-    goals: ["Finish review."],
-    flow: [
-      action("Result/One#A", "Prepare the review."),
-      {
-        tag: "!if",
-        condition: booleanAction("Continue", "Decide whether to continue."),
-        then: [action("Result"), action("Result")],
-        elseif: {
-          tag: "!if",
-          condition: booleanAction("Fallback", "Decide whether to use fallback."),
-          then: [{ tag: "!call", target: "Fallback procedure" }]
-        },
-        else: [action("Stopped")]
-      },
-      {
-        tag: "!while",
-        condition: booleanAction("Retry", "Decide whether to retry."),
-        do: [{ tag: "!call", target: "Worker" }]
-      },
-      { tag: "!call", target: "Shared" },
-      { tag: "!call", target: "Shared" }
-    ]
-  };
-  const navigation = new MemoryNavigation(identity("procedures", "Review flow"), procedure);
-
-  assert.deepEqual(navigation.listChildren().items.map((node) => node.node_ref), [
-    "action:Result~1One~2A",
-    "if:Continue",
-    "while:Retry",
-    "call:Shared",
-    "call:Shared#2"
-  ]);
-  const rootNodes = navigation.listChildren().items;
-  assert.equal(rootNodes[0].artifact, "Result/One#A");
-  assert.equal(rootNodes[1].condition_artifact, "Continue");
-  assert.equal(rootNodes[2].condition_artifact, "Retry");
-  assert.equal(rootNodes[3].artifact, undefined);
-  assert.equal(rootNodes[3].target, "Shared");
-
-  assert.deepEqual(navigation.listChildren("if:Continue").items.map((node) => node.node_ref), [
-    "if:Continue/then/action:Result",
-    "if:Continue/then/action:Result#2",
-    "if:Continue/elseif/if:Fallback",
-    "if:Continue/else/action:Stopped"
-  ]);
-
-  const read = navigation.readNode("if:Continue/then/action:Result#2");
-  assert.deepEqual((read.context.root as ProcedureMemory).asserts, ["Keep evidence."]);
-  assert.equal((read.context.root as ProcedureMemory).flow, undefined);
-  assert.equal(read.context.ancestors.length, 1);
-  assert.equal(read.context.ancestors[0].type, "If");
-  assert.equal(read.context.ancestors[0].relation, "then");
-  assert.equal(
-    ((read.context.ancestors[0].value as { condition: { artifact: { name: string } } }).condition.artifact.name),
-    "Continue"
-  );
-  assert.equal((read.fragment as { artifact: { name: string } }).artifact.name, "Result");
-
-  const loopChild = navigation.readNode("while:Retry/do/call:Worker");
-  assert.equal(loopChild.context.ancestors[0].type, "While");
-  assert.equal(loopChild.context.ancestors[0].relation, "do");
-
-  const elseChild = navigation.readNode("if:Continue/else/action:Stopped");
-  assert.deepEqual(
-    elseChild.context.ancestors.map((entry) =>
-      ((entry.value as { condition: { artifact: { name: string } } }).condition.artifact.name)
-    ),
-    ["Continue", "Fallback"]
-  );
-  assert.deepEqual(elseChild.context.ancestors.map((entry) => entry.relation), ["else", "else"]);
 });
 
 test("Concept navigation is empty and unknown node references fail clearly", () => {

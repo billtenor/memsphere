@@ -1,4 +1,4 @@
-import { action, bool, content, either, integer, list, nil, object, oneOf, text } from "./types.js";
+import { action, bool, content, either, list, nil, object, oneOf, text } from "./types.js";
 import { publicCommentsItem, publicMemoryChangeShowFilesItem, publicMemoryChangeShowFilesItem2, publicMemoryChangeShowValidation, publicMemoryListEntryItem, publicMemoryListEntryItem2, publicMemoryListMemory, publicMemoryReadContext, publicMemoryReadMemory, publicRunArtifactContractShowAction, publicRunArtifactContractShowArtifact, publicRunArtifactContractShowProcedure,  publicRunArtifactShowArtifact2, publicRunArtifactShowBusiness, publicRunArtifactShowConfirmationsItem,  publicRunArtifactShowContextartifactsItem2, publicRunArtifactShowContextexternalsItem, publicRunArtifactShowRevisionsummary, publicRunReportDependenciesItem, publicRunReviewAssignmentShowMemoryreads, publicRunReviewAssignmentShowReferencesItem, publicRunReviewAssignmentShowReviewprogress, publicRunReviewListTree, publicRunReviewShowNode, reviewNodeProjection, publicRunShowStepsItem2, publicVote } from "./fields.js";
 import { receipt } from "./types.js";
 
@@ -89,28 +89,7 @@ export const reviewerContracts = {
       summary: text.optional(),
     }),
   ],
-  "run review comment": [
-    receipt("reviewer-run-review-comment-1", "旧协议 · 本人提交回执",
-      { rule: "旧协议提交本人意见的回执，只给任务、轮次、意见数量和完成状态。" }, {
-      reviewId: text,
-      roundId: text,
-      assignmentId: text,
-      status: text,
-      commentCount: integer,
-      completed: bool,
-    }),
-  ],
   "run review submit": [
-    receipt("reviewer-run-review-submit-1", "旧协议 · 本人提交回执",
-      { rule: "旧 flow 返回提交回执；节点协议只给本人提交状态、vote 及必要 ID。" }, {
-      reviewId: text,
-      roundId: text,
-      assignmentId: text,
-      status: text,
-      commentCount: integer,
-      completed: bool,
-      vote: text,
-    }),
     receipt("reviewer-run-review-submit-2", "本人最终提交",
       { remove: ["operation"], rule: "只回本人提交状态；不再给写动作。 绑定身份隐式确定目标；动作使用 Session launcher。", omit: ["nextAction", "tree", "nodes", "comments"] }, {
       status: text,

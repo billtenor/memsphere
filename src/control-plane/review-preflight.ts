@@ -1,7 +1,7 @@
 import { listDecisionPolicyDefinitions, type ControlPlaneSnapshot, type RunReviewConfiguration } from "./index.js";
 import type { RunProcedureTemplate, RunReviewPreflight, RunStep } from "../procedure-steps/types.js";
 
-/** Review configuration preflight shared by flow and graph Run start; it reads only compiled step templates. */
+/** Review configuration preflight for graph Run start; it reads only compiled step templates. */
 
 export class RunReviewConfigurationRequired extends Error {
   constructor(readonly preflight: RunReviewPreflight) {
@@ -13,8 +13,7 @@ export class RunReviewControlPlaneRequired extends Error {
   readonly code = "CONTROL_PLANE_REQUIRED";
 }
 
-/** Graph Runs may bind the reserved `runner` id to a Review Slot; flow Runs keep Actor-only bindings. */
-export type RunReviewBindingOptions = { runnerBinding?: boolean };
+/** Runs may bind the reserved `runner` id to a Review Slot. */
 const RUNNER_BINDING_ID = "runner";
 const RUNNER_SELF_CHECK_PERMISSIONS = ["artifact.read", "decision.decide"];
 const runnerCanSelfCheck = (snapshot: ControlPlaneSnapshot | undefined) =>
@@ -22,8 +21,7 @@ const runnerCanSelfCheck = (snapshot: ControlPlaneSnapshot | undefined) =>
 
 export function buildRunReviewPreflight(
   procedureSnapshots: Record<string, RunProcedureTemplate>,
-  snapshot: ControlPlaneSnapshot | undefined,
-  options: RunReviewBindingOptions = {}
+  snapshot: ControlPlaneSnapshot | undefined
 ): RunReviewPreflight {
   const templates = [...new Map(
     Object.values(procedureSnapshots).map((template) => [template.memoryName, template])
@@ -49,7 +47,7 @@ export function buildRunReviewPreflight(
     kind: actor.kind,
     permissions: [...actor.permissions]
   }));
-  if (options.runnerBinding && runnerCanSelfCheck(snapshot)) {
+  if (runnerCanSelfCheck(snapshot)) {
     actors.push({ id: RUNNER_BINDING_ID, name: "Runner", kind: "runner", permissions: [...snapshot!.runner.permissions] });
   }
   const defaultPolicy = policies[0] ?? "artifact_acceptance.unanimous";
@@ -75,8 +73,7 @@ export function validateRunReviewConfiguration(
   preflight: RunReviewPreflight,
   configuration: RunReviewConfiguration | undefined,
   snapshot: ControlPlaneSnapshot | undefined,
-  actorErrors?: ReadonlyMap<string, string>,
-  options: RunReviewBindingOptions = {}
+  actorErrors?: ReadonlyMap<string, string>
 ): RunReviewConfiguration | undefined {
   if (!preflight.reviews.length) return undefined;
   if (!configuration) throw new RunReviewConfigurationRequired(preflight);
@@ -113,7 +110,7 @@ export function validateRunReviewConfiguration(
           continue;
         }
         seenActorIds.add(actorId);
-        if (options.runnerBinding && actorId === RUNNER_BINDING_ID) {
+        if (actorId === RUNNER_BINDING_ID) {
           // A Project Actor that also claims the reserved id keeps its conflict error instead of silently meaning the Runner.
           if (actorErrors?.has(actorId)) issues.push(`slots.${key}.actors: ${actorErrors.get(actorId)}`);
           else if (snapshot && !runnerCanSelfCheck(snapshot)) {

@@ -815,11 +815,6 @@
       "run review assignment show",
       "reviewer-run-review-assignment-show-1"
     ],
-    "reviewer-run-review-comment-1": [
-      "reviewer",
-      "run review comment",
-      "reviewer-run-review-comment-1"
-    ],
     "cli-run-review-comment-add-1": [
       "native",
       "run review comment add",
@@ -834,11 +829,6 @@
       "native",
       "run review comment delete",
       "cli-run-review-comment-add-1"
-    ],
-    "reviewer-run-review-submit-1": [
-      "reviewer",
-      "run review submit",
-      "reviewer-run-review-submit-1"
     ],
     "cli-run-review-submit-1": [
       "native",
@@ -1084,16 +1074,6 @@
       "native",
       "migrate syntax",
       "cli-migrate-syntax-1"
-    ],
-    "cli-migrate-artifact-contract-v2-1": [
-      "native",
-      "migrate artifact-contract-v2",
-      "cli-migrate-artifact-contract-v2-1"
-    ],
-    "cli-migrate-schema-contract-v2-1": [
-      "native",
-      "migrate schema-contract-v2",
-      "cli-migrate-artifact-contract-v2-1"
     ],
     "cli-archive-list-1": [
       "native",
@@ -2053,7 +2033,7 @@
     },
     "cli-memory-list-1": {
       "memory": "{kind:\"concepts\"|\"procedures\"|\"schemas\"|\"statements\",names:[string]≤10,reference:string}",
-      "items": "[{artifact?:string,condition_artifact?:string,field?:string,has_children:boolean,name?:string,node_ref:string,relation?:string,summary?:string,target?:string,type:string}]",
+      "items": "[{artifact?:string,field?:string,has_children:boolean,name?:string,node_ref:string,relation?:string,summary?:string,target?:string,type:string}]",
       "parent_node_ref?": "string",
       "nextCursor?": "string"
     },
@@ -2655,14 +2635,6 @@
       "vote?": "string",
       "summary?": "string"
     },
-    "reviewer-run-review-comment-1": {
-      "reviewId": "string",
-      "roundId": "string",
-      "assignmentId": "string",
-      "status": "string",
-      "commentCount": "int",
-      "completed": "boolean"
-    },
     "cli-run-review-comment-add-1": {
       "status": "string",
       "progress": "{phase:string,processed:int,total:int}",
@@ -2675,15 +2647,6 @@
       "artifactId?": "string",
       "savedCommentIds?": "[string]",
       "nextAction?": "Action"
-    },
-    "reviewer-run-review-submit-1": {
-      "reviewId": "string",
-      "roundId": "string",
-      "assignmentId": "string",
-      "status": "string",
-      "commentCount": "int",
-      "completed": "boolean",
-      "vote": "string"
     },
     "cli-run-review-submit-1": {
       "status": "string",
@@ -2890,7 +2853,7 @@
     },
     "cli-migrate-syntax-1": {
       "mode": "\"check\"|\"write\"",
-      "migration": "\"artifact-contract-v2\"|\"memory-syntax\"|\"schema-contract-v2\"",
+      "migration": "\"memory-syntax\"",
       "status": "\"blocked\"|\"ready\"",
       "affectedFiles": "int",
       "issueCount": "int",
@@ -3206,17 +3169,6 @@
       "savedNodeId?": "string",
       "keptRuleResult?": "{result:\"not_satisfied\"|\"undetermined\",rulePath:string}",
       "reasonMissing?": "boolean"
-    },
-    "cli-migrate-artifact-contract-v2-1": {
-      "mode": "\"check\"|\"write\"",
-      "migration": "\"artifact-contract-v2\"|\"memory-syntax\"|\"schema-contract-v2\"",
-      "status": "\"blocked\"|\"ready\"",
-      "affectedFiles": "int",
-      "issueCount": "int",
-      "issues": "[{code:string,file:string,path:string}]≤10",
-      "target?": "string",
-      "backupPath?": "string",
-      "nextAction?": "Action"
     }
   },
   "outputOverrides": [
@@ -3549,16 +3501,6 @@
       ],
       "fields": {
         "issues": "?[{code:string,detail?:string,path:string}]"
-      }
-    },
-    {
-      "cases": [
-        "cli-migrate-artifact-contract-v2-1",
-        "cli-migrate-schema-contract-v2-1"
-      ],
-      "fields": {
-        "issueCount": "?int",
-        "issues": "?[{code:string,file:string,path:string}]≤10"
       }
     },
     {

@@ -79,46 +79,10 @@ export type ArtifactNode = {
   review?: string[];
 };
 
-export type ActionNode = {
-  tag: "!action";
-  action: string;
-  actor?: StepActor;
-  asserts?: RulePart[];
-  suggests?: RulePart[];
-  artifact: ArtifactNode;
-};
-
-export type CallNode = {
-  tag: "!call";
-  target: string;
-};
-
-export type IfNode = {
-  tag: "!if";
-  condition: ActionNode;
-  then: FlowNode[];
-  elseif?: IfNode;
-  else?: FlowNode[];
-};
-
-export type WhileNode = {
-  tag: "!while";
-  condition: ActionNode;
-  do: FlowNode[];
-};
-
-export type FlowNode = ActionNode | IfNode | WhileNode | CallNode;
-
 export type ProcedureBase = CommonMemoryNode & {
   tag: "!procedure";
   asserts?: RulePart[];
   goals: string[];
-};
-
-export type FlowProcedureNode = ProcedureBase & {
-  mode?: "flow";
-  flow: FlowNode[];
-  actions?: never;
 };
 
 export type GraphDependency = { tag: "!dependency"; from: string | string[]; when?: string };
@@ -147,8 +111,8 @@ export type GraphAction = {
   | { actor?: StepActor; artifact: GraphArtifactSpec; collect?: never }
   | { collect: string[]; actor?: never; artifact?: never }
 );
-export type GraphProcedureNode = ProcedureBase & { mode: "graph"; actions: GraphAction[]; flow?: never };
-export type ProcedureNode = FlowProcedureNode | GraphProcedureNode;
+export type GraphProcedureNode = ProcedureBase & { mode: "graph"; actions: GraphAction[] };
+export type ProcedureNode = GraphProcedureNode;
 export type GraphProcedureMemory = GraphProcedureNode & VersionedMemory;
 
 export type VersionedMemory = {

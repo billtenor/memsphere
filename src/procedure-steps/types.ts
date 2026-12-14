@@ -5,8 +5,7 @@ import type { EffectiveRuleTree } from "../memory/rules.js";
 import type { ReviewSource } from "../review-nodes.js";
 
 /**
- * Compiled Procedure step types shared by the flow executor, graph Schema writing and Review preflight.
- * They live outside src/run so graph and migration code can use them without loading the flow runtime.
+ * Compiled Procedure step types shared by graph Schema writing, Review preflight and the flow Run migration.
  */
 
 export type SchemaConstraintSource = {

@@ -9,9 +9,6 @@ const ids = z.array(str);
 const ref = z.object({ kind: z.enum(["artifact", "external"]), id: str }).strict();
 const count = z.number().int().nonnegative();
 const format = z.object({ name: str, options: z.record(z.unknown()).optional() }).strict();
-const revisionSummary = z.object({
-  body: str, digest: str, createdAt: str, previousSubmissionId: optional
-}).strict();
 
 export const reviewerArtifact = z.object({
   name: str, type: optional, format: format.optional(), final: z.boolean().optional(),
@@ -23,17 +20,6 @@ export function authoredArtifact(value: z.input<typeof reviewerArtifact> | null)
   const { name, type, format, final, contentType, fileName, storage } = value;
   return { name, type, format, final, contentType, fileName, storage, value: value.value };
 }
-
-export const reviewAssignmentReceipt = z.object({
-  reviewId: str, roundId: str, assignmentId: str, status: str, vote: optional,
-  commentCount: count, completed: z.boolean()
-}).strict();
-
-export const reviewerCandidate = z.object({
-  artifact: reviewerArtifact,
-  contextArtifacts: z.array(z.object({ stepId: str, artifactId: optional, artifact: reviewerArtifact }).strict()).optional(),
-  revisionSummary: revisionSummary.optional()
-}).strict();
 
 export const reviewerAssignment = z.object({
   protocol: z.literal("graph"),

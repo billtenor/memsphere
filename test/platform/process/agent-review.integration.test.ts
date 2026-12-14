@@ -175,8 +175,8 @@ test("Windows PowerShell, CMD, and Git Bash execute Agent Review read, comment, 
       "memsphere run artifact show --output json",
       "memsphere run artifact contract show --output json",
       "memsphere run review assignment show --output json",
-      "memsphere run review comment --severity suggestion --body shell-smoke --output json",
-      "memsphere run review submit --vote approve --summary shell-smoke --output json"
+      "memsphere run review comment add --artifact-file comment.json --output json",
+      "memsphere run review submit --artifact-file submit.json --output json"
     ];
     for (const [command, prefix] of [
       ["powershell.exe", ["-NoProfile", "-Command"]],

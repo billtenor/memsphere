@@ -54,7 +54,7 @@ const memoryNodePage = z.object({
   parent_node_ref: z.string().optional(),
   items: z.array(z.object({
     node_ref: z.string(), type: z.string(), name: z.string().optional(), field: z.string().optional(),
-    artifact: z.string().optional(), condition_artifact: z.string().optional(), target: z.string().optional(),
+    artifact: z.string().optional(), target: z.string().optional(),
     summary: z.string().optional(), relation: z.string().optional(), has_children: z.boolean()
   }).strict()),
   nextCursor: z.string().optional()
@@ -178,10 +178,10 @@ export async function memoryListFacts(reference: string | undefined, options: Me
   }));
 }
 
-function summarizeMemoryNode({ summary, name, field, artifact, condition_artifact, target, type, relation, node_ref, has_children }: MemoryNodeDescriptor) {
+function summarizeMemoryNode({ summary, name, field, artifact, target, type, relation, node_ref, has_children }: MemoryNodeDescriptor) {
   const label = (value?: string) => value === undefined ? undefined : previewText(value, 160).text;
   return { node_ref, type, name: label(name), field: label(field), artifact: label(artifact),
-    condition_artifact: label(condition_artifact), target, relation, has_children,
+    target, relation, has_children,
     summary: summary === undefined ? undefined : previewText(summary, 256).text };
 }
 

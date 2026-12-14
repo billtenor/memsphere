@@ -3,21 +3,13 @@ import { nextAction } from "../prompts/cli-output.js";
 import { savedResult, cliCommand, commandFacts } from "./output.js";
 import { readConfig } from "../config.js";
 import {
-  checkArtifactContractV2Migration,
-  writeArtifactContractV2Migration
-} from "../migration/artifact-contract-v2.js";
-import {
-  checkSchemaContractV2Migration,
-  writeSchemaContractV2Migration
-} from "../migration/schema-contract-v2.js";
-import {
   checkMemorySyntaxMigration,
   writeMemorySyntaxMigration
 } from "../migration/memory-syntax.js";
 
 const migrationResult = z.object({
   mode: z.enum(["check", "write"]),
-  migration: z.enum(["memory-syntax", "artifact-contract-v2", "schema-contract-v2"]),
+  migration: z.literal("memory-syntax"),
   status: z.enum(["ready", "blocked"]),
   target: z.string().optional(),
   affectedFiles: z.number().int().nonnegative(),
@@ -48,7 +40,6 @@ function requireMigrationMode(options: { check?: boolean; write?: boolean }): vo
 }
 
 function emitMigration(manifest: Manifest, options: { write?: boolean; to?: string }) {
-  const command = manifest.migration === "memory-syntax" ? "syntax" : manifest.migration;
   const issues = manifest.issues.slice(0, 10).map(({ code, file, path }) => ({ code, file, path }));
   if (manifest.status === "blocked") process.exitCode = 1;
   return commandFacts(() => migrationResult.parse({
@@ -63,29 +54,9 @@ function emitMigration(manifest: Manifest, options: { write?: boolean; to?: stri
     retiredFlowMemories: manifest.retiredFlowMemories?.slice(0, 10),
     backupPath: manifest.backupRoot,
     nextAction: manifest.status === "blocked"
-      ? cliCommand(["migrate", command, "--check", ...(options.to ? ["--to", options.to] : [])])
+      ? cliCommand(["migrate", "syntax", "--check", ...(options.to ? ["--to", options.to] : [])])
       : options.write ? cliCommand(["validate"]) : undefined
   }), { saved: options.write && manifest.status === "ready" && manifest.files.some(file => file.changed) ? savedResult(manifest.target ?? manifest.migration) : undefined });
-}
-
-export async function migrateArtifactContractV2Command(options: { check?: boolean; write?: boolean }) {
-  requireMigrationMode(options);
-  const config = await readConfig();
-  assertMigrationWriteAllowed(config, options.write);
-  const manifest = options.write
-    ? await writeArtifactContractV2Migration(config)
-    : (await checkArtifactContractV2Migration(config)).manifest;
-  return emitMigration(manifest, options);
-}
-
-export async function migrateSchemaContractV2Command(options: { check?: boolean; write?: boolean }) {
-  requireMigrationMode(options);
-  const config = await readConfig();
-  assertMigrationWriteAllowed(config, options.write);
-  const manifest = options.write
-    ? await writeSchemaContractV2Migration(config)
-    : (await checkSchemaContractV2Migration(config)).manifest;
-  return emitMigration(manifest, options);
 }
 
 export async function migrateMemorySyntaxCommand(options: {
