@@ -23,6 +23,10 @@ export const cliResultPromptSchema = z.object({
   content: z.string().optional(),
   /** The result lists Memories or Runs that still use the retired flow mode. */
   retiredFlow: z.boolean().optional(),
+  /** The issue code of Memory without a declared syntax, when the result lists such issues. */
+  startSyntaxRetired: z.string().optional(),
+  /** The result is blocked by flow Memories it changes (FLOW_MEMORY_RETIRED issues). */
+  flowMemoryBlocked: z.boolean().optional(),
   action: z.object({
     kind: z.enum(["command", "choose", "wait", "human_confirmation"]),
     commands: z.array(z.string())

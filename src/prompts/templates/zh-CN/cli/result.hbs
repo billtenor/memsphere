@@ -8,6 +8,12 @@
 {{#if retiredFlow}}
 retiredFlow 开头的字段所列为需迁移的 flow 记忆或 flow Run，当前版本不再支持；对其执行操作时，错误提示会给出迁移步骤。
 {{/if}}
+{{#if startSyntaxRetired}}
+{{startSyntaxRetired}} 所列记忆未声明 syntax，当前版本不再支持，也不能为其升级 syntax：需先用 memsphere 0.1.5 执行 memsphere migrate syntax --write 升级这些记忆的 syntax；其中的 flow Procedure 再用当前版本的 memsphere migrate procedure-flow-graph 转换。
+{{/if}}
+{{#if flowMemoryBlocked}}
+FLOW_MEMORY_RETIRED 所列为使用已下线 flow 写法的 Procedure，当前版本不再支持：需用 memsphere migrate procedure-flow-graph <文件> --out <新文件> 转换，并以转换结果替换原文件；对该记忆执行 memory read 可查看完整的迁移步骤。
+{{/if}}
 {{#unlessNil content}}
 
 读取内容

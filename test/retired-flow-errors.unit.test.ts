@@ -70,3 +70,44 @@ test("text results that list retired flow entries add the migration hint, others
     }
   }
 });
+
+test("text results explain Memory without a declared syntax once, naming the listed issue code and the old release", () => {
+  const render = (value: Record<string, unknown>, locale: "en" | "zh-CN") =>
+    renderCliResult("validate", z.record(z.unknown()), value, { format: "text", locale });
+  for (const locale of ["en", "zh-CN"] as const) {
+    for (const [field, code] of [["issues", "START_SYNTAX_RETIRED"], ["issues", "migration.syntax.start_retired"]] as const) {
+      const one = render({ valid: false, [field]: [{ code, path: "schemas/a.yaml" }] }, locale);
+      const many = render({ valid: false, [field]: [{ code, path: "schemas/a.yaml" }, { code, path: "schemas/b.yaml" }, { code: "INVALID_MEMORY", path: "c.yaml" }] }, locale);
+      const hint = one.split("\n").find(line => line.includes(code) && line.includes("0.1.5"));
+      assert.ok(hint, one);
+      assert.match(hint!, /migrate syntax --write/);
+      assert.match(hint!, /migrate procedure-flow-graph/);
+      // One explanation however many issues carry the code.
+      assert.equal(many.split("\n").filter(line => line === hint).length, 1, many);
+    }
+    assert.doesNotMatch(render({ valid: false, issues: [{ code: "MIGRATION_REQUIRED", path: "a.yaml" }] }, locale), /0\.1\.5/);
+  }
+});
+
+test("text results blocked by changed flow Memory point to the conversion once; other results do not", () => {
+  const render = (value: Record<string, unknown>, locale: "en" | "zh-CN") =>
+    renderCliResult("memory change validate", z.record(z.unknown()), value, { format: "text", locale });
+  for (const locale of ["en", "zh-CN"] as const) {
+    const blocked = render({ valid: false, issues: [{ code: "FLOW_MEMORY_RETIRED", path: "procedures/a.yaml" }, { code: "FLOW_MEMORY_RETIRED", path: "procedures/b.yaml" }] }, locale);
+    const hints = blocked.split("\n").filter(line => line.includes("migrate procedure-flow-graph"));
+    assert.equal(hints.length, 1, blocked);
+    assert.match(hints[0]!, /FLOW_MEMORY_RETIRED/);
+    assert.match(hints[0]!, /memory read/);
+    assert.doesNotMatch(render({ valid: false, issues: [{ code: "INVALID_MEMORY", path: "a.yaml" }] }, locale), /procedure-flow-graph/);
+  }
+});
+
+test("the Project flow Memory error makes memory edit conditional on the file being Project Memory", () => {
+  for (const locale of ["en", "zh-CN"] as const) {
+    const text = renderCliError(publicCommandError(projectMemory), "text", locale);
+    const line = text.split("\n").find(item => item.includes("memory edit"))!;
+    // run start --file can name a file outside Memory; the same text must hold for it.
+    assert.ok(line.indexOf("procedure-flow-graph") < line.indexOf("memory edit"), text);
+    assert.match(line, /Project Memory/);
+  }
+});

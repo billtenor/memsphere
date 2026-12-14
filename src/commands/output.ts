@@ -158,6 +158,21 @@ function listsRetiredFlow(details: Record<string, unknown>): boolean {
   return marked(details) || Object.values(details).some(value => Array.isArray(value) && value.some(marked));
 }
 
+/** Issue codes of Memory without a declared syntax: validate and ChangeSets use the first, migrate syntax the second. */
+const startSyntaxRetiredCodes = ["START_SYNTAX_RETIRED", "migration.syntax.start_retired"];
+
+/** The first issue code among `codes` that some listed row carries, so its explanation is rendered once. */
+function listedIssueCode(details: Record<string, unknown>, codes: string[]): string | undefined {
+  for (const value of Object.values(details)) {
+    if (!Array.isArray(value)) continue;
+    for (const row of value) {
+      const code = row && typeof row === "object" ? (row as Record<string, unknown>).code : undefined;
+      if (typeof code === "string" && codes.includes(code)) return code;
+    }
+  }
+  return undefined;
+}
+
 function itemText(item: unknown): string {
   if (item && !Array.isArray(item) && typeof item === "object") {
     return Object.entries(item).filter(([, value]) => value !== undefined)
@@ -368,6 +383,8 @@ export function renderCliResult<Schema extends z.ZodTypeAny>(
       else output = render("cli.result", options.locale ?? cliLocale(), {
         command, facts, items: (items ?? []).map(itemText),
         ...(listsRetiredFlow(details) ? { retiredFlow: true } : {}),
+        ...(listedIssueCode(details, startSyntaxRetiredCodes) ? { startSyntaxRetired: listedIssueCode(details, startSyntaxRetiredCodes) } : {}),
+        ...(listedIssueCode(details, ["FLOW_MEMORY_RETIRED"]) ? { flowMemoryBlocked: true } : {}),
         content: options.contentStream ? "" : content === undefined ? undefined : inline(content),
         action: commands
       }) + "\n";

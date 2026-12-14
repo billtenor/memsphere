@@ -8,6 +8,12 @@
 {{#if retiredFlow}}
 Fields starting with retiredFlow list flow Memories or flow Runs that need migration; this version no longer supports them, and operating on one returns an error with the migration steps.
 {{/if}}
+{{#if startSyntaxRetired}}
+Memories listed with {{startSyntaxRetired}} declare no syntax; this version no longer supports them and cannot upgrade their syntax: first upgrade their syntax with memsphere migrate syntax --write in memsphere 0.1.5, then convert any flow Procedure among them with memsphere migrate procedure-flow-graph in this version.
+{{/if}}
+{{#if flowMemoryBlocked}}
+Procedures listed with FLOW_MEMORY_RETIRED use the retired flow mode, which this version no longer supports: convert each with memsphere migrate procedure-flow-graph <file> --out <new file> and replace the original with the result; memory read on that Memory shows the full migration steps.
+{{/if}}
 {{#unlessNil content}}
 
 Requested content

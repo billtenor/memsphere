@@ -39,6 +39,19 @@ function requireMigrationMode(options: { check?: boolean; write?: boolean }): vo
   }
 }
 
+/**
+ * After a blocked migration the next step is a fresh check once the issues are fixed. Memory without a declared syntax
+ * can only be upgraded by an older release, so when it is the only issue a re-check changes nothing and the receipt
+ * explains that step instead.
+ */
+export function migrationNextAction(manifest: Pick<Manifest, "status" | "issues">, options: { write?: boolean; to?: string }) {
+  if (manifest.status === "blocked") {
+    if (manifest.issues.every(issue => issue.code === "migration.syntax.start_retired")) return undefined;
+    return cliCommand(["migrate", "syntax", "--check", ...(options.to ? ["--to", options.to] : [])]);
+  }
+  return options.write ? cliCommand(["validate"]) : undefined;
+}
+
 function emitMigration(manifest: Manifest, options: { write?: boolean; to?: string }) {
   const issues = manifest.issues.slice(0, 10).map(({ code, file, path }) => ({ code, file, path }));
   if (manifest.status === "blocked") process.exitCode = 1;
@@ -53,9 +66,7 @@ function emitMigration(manifest: Manifest, options: { write?: boolean; to?: stri
     retiredFlowCount: manifest.retiredFlowMemories?.length,
     retiredFlowMemories: manifest.retiredFlowMemories?.slice(0, 10),
     backupPath: manifest.backupRoot,
-    nextAction: manifest.status === "blocked"
-      ? cliCommand(["migrate", "syntax", "--check", ...(options.to ? ["--to", options.to] : [])])
-      : options.write ? cliCommand(["validate"]) : undefined
+    nextAction: migrationNextAction(manifest, options)
   }), { saved: options.write && manifest.status === "ready" && manifest.files.some(file => file.changed) ? savedResult(manifest.target ?? manifest.migration) : undefined });
 }
 
