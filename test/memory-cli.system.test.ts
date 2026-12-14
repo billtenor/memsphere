@@ -310,7 +310,9 @@ test("validate suggests syntax migration only for outdated Memory YAML", async (
     assert.equal(retired.code, 1);
     assert.match(retired.stdout, /START_SYNTAX_RETIRED/);
     assert.doesNotMatch(retired.stdout, /MIGRATION_REQUIRED/);
-    assert.doesNotMatch(retired.stdout, /memsphere migrate syntax/);
+    // Memory without a declared syntax cannot be upgraded by this version: it is sent to the last supporting release, not to this version's migration check.
+    assert.doesNotMatch(retired.stdout, /memsphere migrate syntax --check/);
+    assert.match(retired.stdout, /0\.1\.5/);
 
     await writeFile(
       join(memoryRoot, "schemas", "legacy.yaml"),
