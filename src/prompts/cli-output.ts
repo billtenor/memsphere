@@ -21,6 +21,8 @@ export const cliResultPromptSchema = z.object({
   facts: z.array(z.object({ label: z.string(), value: z.string() }).strict()),
   items: z.array(z.string()),
   content: z.string().optional(),
+  /** Failed assignments, each rendered with what its failure code means. */
+  failures: z.array(z.object({ actorId: z.string(), code: z.string() }).strict()).optional(),
   action: z.object({
     kind: z.enum(["command", "choose", "wait", "human_confirmation"]),
     commands: z.array(z.string())

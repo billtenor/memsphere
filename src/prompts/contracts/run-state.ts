@@ -1,6 +1,6 @@
 import { action, bool, content, either, integer, list, literal, map, oneOf, text } from "./types.js";
 import { yes } from "./types.js";
-import { publicAction, publicBinding, publicParticipantContinuity, publicSessionWaitsItem, publicRunBindingShowNextroundValue, publicRunBindingShowRoundsItem, publicRunBindingShowSlotsItem, publicRunBindingUpdateBindings, publicRunReportDependenciesItem, publicRunReportReceipt, publicRunShowRun, publicRunShowRunWithSource, publicRunShowStepsItem, publicRunStartActorsItem, publicRunStartCandidatesItem, publicRunStartExample, publicRunStartMaterialsItem, publicRunStartReviewsItem, publicRunStartRulesItem, publicRunStartSlotsItem, publicRunStatusRunsItem, publicRunStepShowConfiguration, publicRunStepShowReviewersItem, publicRunStepShowStep, publicRunStepShowStep2, publicRunTryRunEntryItem, publicSlotsValue2, bindingActor } from "./fields.js";
+import { publicAction, publicBinding, publicParticipantContinuity, publicSessionWaitsItem, publicParallelSessionWaitsItem, publicRunBindingShowNextroundValue, publicRunBindingShowRoundsItem, publicRunBindingShowSlotsItem, publicRunBindingUpdateBindings, publicRunReportDependenciesItem, publicRunReportReceipt, publicRunShowRun, publicRunShowRunWithSource, publicRunShowStepsItem, publicRunStartActorsItem, publicRunStartCandidatesItem, publicRunStartExample, publicRunStartMaterialsItem, publicRunStartReviewsItem, publicRunStartRulesItem, publicRunStartSlotsItem, publicRunStatusRunsItem, publicRunStepShowConfiguration, publicRunStepShowReviewersItem, publicRunStepShowStep, publicRunStepShowStep2, publicRunTryRunEntryItem, publicSlotsValue2, bindingActor } from "./fields.js";
 import { receipt } from "./types.js";
 
 export const runStateContracts = {
@@ -396,6 +396,7 @@ export const runStateContracts = {
       eligibleSteps: integer.optional(),
       completedSteps: integer.optional(),
       waitingReviews: integer.optional(),
+      waitingForSession: list(publicParallelSessionWaitsItem).optional(),
       reason: text.optional(),
       details: publicAction.optional(),
       nextAction: action.optional(),

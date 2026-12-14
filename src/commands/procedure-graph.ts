@@ -182,6 +182,20 @@ export async function graphNext(g: GraphRuntime, snapshot: Snapshot, project: st
   return { ...base, nextAction: forRun(project, "finish", "--run", run.id) };
 }
 
+/**
+ * Queues form only when reviews run in parallel: every awaited round's queued Attempts, each with the step and review
+ * it waits in, so `run status` shows them while several reviews are awaited.
+ */
+export function parallelSessionWaits(snapshot: Pick<Snapshot, "run" | "steps">, reviews: Review[]) {
+  const { run } = snapshot;
+  const waits = snapshot.steps.filter(step => effectiveStep(run, step.id) && step.status === "awaiting_review").flatMap(step => {
+    const roundId = step.reviewRounds?.at(-1)?.id;
+    return (roundId && roundSessionWaits(run.id, reviews.filter(review => review.roundId === roundId)) || [])
+      .map(wait => ({ actorId: wait.actorId, stepId: step.id, reviewId: graphReviewHandle(run.id, step.id), holder: wait.holder, since: wait.since }));
+  });
+  return waits.length ? waits : undefined;
+}
+
 export async function printGraphStart(snapshot: Snapshot) {
   const config = await readConfig();
   const project = config.project!.name;
@@ -343,6 +357,9 @@ export async function graphCommand(operation: string, input: object, scope?: Con
       const result = await graphNext(g, snapshot, project, !await currentIdentity(), true);
       if (result.reviewId && result.roundId) {
         const waitingForSession = roundSessionWaits(run.id, (await g.records.list<Review>("review", run.id)).filter(review => review.roundId === result.roundId));
+        if (waitingForSession) result.waitingForSession = waitingForSession;
+      } else if (result.waitingReviews) {
+        const waitingForSession = parallelSessionWaits(snapshot, await g.records.list<Review>("review", run.id));
         if (waitingForSession) result.waitingForSession = waitingForSession;
       }
       return printProgress("run status", result, run);

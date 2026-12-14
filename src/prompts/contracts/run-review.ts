@@ -1,5 +1,5 @@
 import { action, bool, either, integer, list, oneOf, text } from "./types.js";
-import { publicAction, publicCommentsItem, publicRunReviewAssignmentShowReviewprogress, publicRunReviewCreateCommentsItem, publicRunReviewListEntryItem, publicRunReviewListEntryItem2, publicRunReviewListTree, publicRunReviewShowAssignmentsItem, publicRunReviewShowCommentsItem, publicRunReviewShowNode, reviewNodeProjection, publicRunReviewWaitStatusEntryItem, publicVote, publicSessionWaitsItem } from "./fields.js";
+import { publicAction, publicCommentsItem, publicRunReviewAssignmentShowReviewprogress, publicRunReviewCreateCommentsItem, publicRunReviewListEntryItem, publicRunReviewListEntryItem2, publicRunReviewListTree, publicRunReviewShowAssignmentsItem, publicRunReviewShowCommentsItem, publicRunReviewShowNode, reviewNodeProjection, publicRunReviewWaitStatusEntryItem, publicVote, publicSessionWaitsItem, publicFailedAssignmentsItem } from "./fields.js";
 import { receipt } from "./types.js";
 
 export const runReviewContracts = {
@@ -37,6 +37,7 @@ export const runReviewContracts = {
       details: publicAction.optional(),
       nextAction: action.optional(),
       waitingForSession: list(publicSessionWaitsItem).optional(),
+      failedAssignments: list(publicFailedAssignmentsItem).optional(),
     }),
     receipt("cli-run-review-wait-3", "过期通知 · 只读原轮次",
       { frozenReviewDetail: true, rule: "仅指向原轮次或只读入口，禁止再给投票和重报动作。", omit: ["assignments", "comments", "vote", "taskId"] }, {

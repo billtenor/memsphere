@@ -787,6 +787,8 @@ const publicSessionHolder: z.ZodTypeAny = object({ stepId: text, reviewHandle: t
 /** A running Attempt queued for its participant's continuous session, with the review holding it. */
 export const publicSessionWait: z.ZodTypeAny = object({ holder: publicSessionHolder, since: text });
 export const publicSessionWaitsItem: z.ZodTypeAny = object({ actorId: text, holder: publicSessionHolder, since: text });
+export const publicParallelSessionWaitsItem: z.ZodTypeAny = object({ actorId: text, stepId: text, reviewId: text, holder: publicSessionHolder, since: text });
+export const publicFailedAssignmentsItem: z.ZodTypeAny = object({ actorId: text, failureCode: text });
 
 export const publicRunReviewShowAssignmentsItem: z.ZodTypeAny = object({
   assignmentId: text,

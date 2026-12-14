@@ -20,6 +20,9 @@ const sessionWait = z.object({ holder: sessionHolder, since: z.string() }).stric
 /** Participants queued for their continuous session, each with the review currently holding it. */
 export const sessionWaits = z.array(z.object({ actorId: z.string(), holder: sessionHolder, since: z.string() }).strict()).optional();
 
+/** Failed assignments of the current round with their failure codes, so a wait that offers retries says why. */
+const failedAssignments = z.array(z.object({ actorId: z.string(), failureCode: z.string() }).strict()).optional();
+
 const comment = z.object({
   commentId: z.string(),
   actorId: z.string(),
@@ -47,7 +50,7 @@ const roundSummary = z.object({
 
 export const reviewReceipts = {
   "run review show": roundSummary.extend({ assignments: z.array(actor), comments: z.array(comment) }),
-  "run review wait": roundSummary.extend({ waitingForSession: sessionWaits }),
+  "run review wait": roundSummary.extend({ waitingForSession: sessionWaits, failedAssignments }),
   "run review vote": roundSummary.extend({ vote: z.string() }),
   "run review retry": roundSummary.extend({ assignmentId: z.string().optional() }),
   "run review submit-for-human": roundSummary.extend({ assignmentId: z.string(), vote: z.string() }),

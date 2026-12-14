@@ -369,7 +369,8 @@ export function renderCliResult<Schema extends z.ZodTypeAny>(
         participants: continuityEntries(details.participants), action: commands
       }) + "\n";
       else output = render("cli.result", options.locale ?? cliLocale(), {
-        command, facts, items: (items ?? []).map(itemText),
+        command, facts: facts.filter(fact => fact.label !== "failedAssignments"), items: (items ?? []).map(itemText),
+        ...(Array.isArray(details.failedAssignments) ? { failures: (details.failedAssignments as Array<{ actorId: string; failureCode: string }>).map(item => ({ actorId: item.actorId, code: item.failureCode })) } : {}),
         content: options.contentStream ? "" : content === undefined ? undefined : inline(content),
         action: commands
       }) + "\n";

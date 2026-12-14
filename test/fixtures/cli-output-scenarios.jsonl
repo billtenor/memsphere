@@ -146,7 +146,7 @@
 {"id":"cli-run-step-show-3","value":{"runId":"run-1","stepId":"step-1","stepStatus":"stepStatus-1","configuration":{},"reviewers":[{"value":"value-1","label":"label-1"}],"missing":["missing-1"]}}
 {"id":"cli-run-step-configure-1","like":"cli-run-step-show-3"}
 {"id":"cli-run-status-1","options":{"run":"run-1"},"context":"exploration-run","value":{"runId":"run-1","name":"Example","status":"running","completedSteps":1,"details":{"kind":"command","launcher":"memsphere","args":["run","status","--run","run-1"]}}}
-{"id":"cli-run-status-2","like":"cli-run-start-2"}
+{"id":"cli-run-status-2","value":{"runId":"run-1","name":"Example","status":"running","waitingReviews":2,"waitingForSession":[{"actorId":"codex","stepId":"step-2","reviewId":"graph-review-run-1__step-2","holder":{"stepId":"step-1","reviewHandle":"graph-review-run-1__step-1","roundId":"round-1"},"since":"2026-12-14T00:00:00.000Z"}]}}
 {"id":"cli-run-status-3","like":"cli-run-start-3"}
 {"id":"cli-run-status-4","value":{"runId":"run-1","name":"Example","status":"running","reviewId":"reviewId-1"},"omitted":["name"]}
 {"id":"cli-run-status-5","like":"cli-run-start-5"}
@@ -197,12 +197,12 @@
 {"id":"cli-run-external-show-2","like":"cli-run-artifact-show-3"}
 {"id":"cli-run-external-show-3","like":"cli-run-artifact-show-4"}
 {"id":"cli-run-review-wait-1","value":{"runId":"run-1","stepId":"step-1","reviewId":"reviewId-1","roundId":"round-1","candidateId":"candidateId-1","scope":"decision","status":"running","roundStatus":"pending","assignmentCount":1,"commentCount":1,"taskId":"taskId-1","nextAction":{"kind":"command","launcher":"memsphere","args":["run","status","--run","run-1"]}}}
-{"id":"cli-run-review-wait-2","value":{"runId":"run-1","stepId":"step-1","reviewId":"reviewId-1","roundId":"round-1","candidateId":"candidateId-1","scope":"decision","status":"running","roundStatus":"pending","assignmentCount":1,"commentCount":1}}
+{"id":"cli-run-review-wait-2","value":{"runId":"run-1","stepId":"step-1","reviewId":"reviewId-1","roundId":"round-1","candidateId":"candidateId-1","scope":"decision","status":"running","roundStatus":"pending","assignmentCount":1,"commentCount":1,"failedAssignments":[{"actorId":"codex","failureCode":"agent_session_resume_failed"}]}}
 {"id":"cli-run-review-wait-3","context":"historical-round","value":{"runId":"run-1","stepId":"step-1","reviewId":"reviewId-1","roundId":"round-1","candidateId":"candidateId-1","scope":"decision","status":"running","roundStatus":"pending","assignmentCount":1,"commentCount":1,"details":{"kind":"command","launcher":"memsphere","args":["run","review","show","--review","reviewId-1","--round","round-1","--all"]},"nextAction":{"kind":"command","launcher":"memsphere","args":["run","review","show","--review","reviewId-1","--round","round-1","--all"]}},"omitted":["candidateId","stepId"]}
 {"id":"cli-run-review-wait-status-1","value":{"items":[{"id":"item-1","roundId":"round-1","currentRound":true,"status":"queued"}],"total":1,"runId":"run-1"},"omitted":["total"]}
 {"id":"cli-run-review-wait-retry-1","value":{"taskId":"taskId-1","roundId":"round-1","status":"running","mayRepeatNotification":true,"runId":"run-1"}}
 {"id":"cli-run-review-vote-1","value":{"runId":"run-1","stepId":"step-1","reviewId":"reviewId-1","roundId":"round-1","candidateId":"candidateId-1","scope":"decision","status":"running","roundStatus":"pending","assignmentCount":1,"commentCount":1,"vote":"approve"}}
-{"id":"cli-run-review-retry-1","like":"cli-run-review-wait-2"}
+{"id":"cli-run-review-retry-1","value":{"runId":"run-1","stepId":"step-1","reviewId":"reviewId-1","roundId":"round-1","candidateId":"candidateId-1","scope":"decision","status":"running","roundStatus":"pending","assignmentCount":1,"commentCount":1}}
 {"id":"cli-run-review-submit-for-human-1","value":{"runId":"run-1","stepId":"step-1","reviewId":"reviewId-1","roundId":"round-1","candidateId":"candidateId-1","scope":"decision","status":"running","roundStatus":"pending","assignmentCount":1,"commentCount":1,"assignmentId":"assignmentId-1","vote":"approve"}}
 {"id":"cli-run-review-resolve-1","value":{"reviewId":"reviewId-1","roundId":"round-1","commentId":"comment-1","disposition":"disposition-1","runId":"run-1"}}
 {"id":"cli-run-review-comment-add-1","value":{"status":"running","progress":{"phase":"reviewing","processed":1,"total":1},"operation":"comment-add","commentId":"comment-1"},"omitted":["operation"]}
@@ -305,7 +305,7 @@
 {"id":"runner-continue-review-vote-1","like":"cli-run-review-vote-1"}
 {"id":"runner-continue-review-resolve-1","like":"cli-run-review-resolve-1"}
 {"id":"runner-continue-review-submit-for-human-1","like":"cli-run-review-submit-for-human-1"}
-{"id":"runner-continue-review-retry-1","like":"cli-run-review-wait-2"}
+{"id":"runner-continue-review-retry-1","value":{"runId":"run-1","stepId":"step-1","reviewId":"reviewId-1","roundId":"round-1","candidateId":"candidateId-1","scope":"decision","status":"running","roundStatus":"pending","assignmentCount":1,"commentCount":1}}
 {"id":"runner-continue-review-start-1","like":"cli-run-review-start-1"}
 {"id":"runner-continue-review-list-1","like":"cli-run-review-list-1"}
 {"id":"runner-continue-review-list-2","like":"cli-run-review-list-2"}

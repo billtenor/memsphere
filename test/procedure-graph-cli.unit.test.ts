@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { graphNext } from "../src/commands/procedure-graph.js";
+import { graphNext, parallelSessionWaits } from "../src/commands/procedure-graph.js";
 import type { GraphRuntime } from "../src/context_control/graph-runtime.js";
 import type { Snapshot } from "../src/context_control/types.js";
 
@@ -50,4 +50,33 @@ test("graph continuation offers explicit enter choices for multiple ready Steps 
   assert.deepEqual(choices.map(c => c.args.slice(-6)), ready.slice(0, 10).map(s => ["step", "enter", "--run", "run-current", "--step", s.id]));
   assert.equal(choices[0].label, "Produce step-0");
   assert.deepEqual((prompt.nextAction as { more?: { args: string[] } }).more?.args, ["--project", "test-project", "run", "show", "--run", "run-current"]);
+});
+
+test("run status lists queued Attempts of every review awaited in parallel, each with its step and review", () => {
+  const run = { id: "run-1", status: "running", frames: [{ graphFrame: { rewinds: [{ affectedStepIds: ["step-old"] }] } }] };
+  const waiting = (actorId: string, roundId: string, holder: { stepId: string; roundId: string }) => ({
+    roundId, reviewer: { role: "reviewer", actorId }, status: "running",
+    attempts: [{ id: `attempt-${actorId}-${roundId}`, startedAt: "2026-12-14T00:00:00.000Z", sessionWait: { since: "2026-12-14T00:00:01.000Z", holder } }]
+  });
+  const steps = [
+    { id: "step-a", status: "awaiting_review", reviewRounds: [{ id: "round-a0" }, { id: "round-a1" }] },
+    { id: "step-b", status: "awaiting_review", reviewRounds: [{ id: "round-b1" }] },
+    { id: "step-old", status: "awaiting_review", reviewRounds: [{ id: "round-old" }] }
+  ];
+  const reviews = [
+    waiting("kimi", "round-b1", { stepId: "step-a", roundId: "round-a1" }),
+    waiting("qwen", "round-a1", { stepId: "step-b", roundId: "round-b1" }),
+    // An earlier round and a superseded step are not awaited.
+    waiting("codex", "round-a0", { stepId: "step-b", roundId: "round-b1" }),
+    waiting("claude", "round-old", { stepId: "step-a", roundId: "round-a1" }),
+    { roundId: "round-a1", reviewer: { role: "reviewer", actorId: "claude" }, status: "running", attempts: [{ id: "a", startedAt: "2026-12-14T00:00:00.000Z" }] }
+  ];
+  const waits = parallelSessionWaits({ run, steps } as unknown as Snapshot, reviews as never);
+  assert.deepEqual(waits, [
+    { actorId: "qwen", stepId: "step-a", reviewId: "graph-review-run-1__step-a",
+      holder: { stepId: "step-b", reviewHandle: "graph-review-run-1__step-b", roundId: "round-b1" }, since: "2026-12-14T00:00:01.000Z" },
+    { actorId: "kimi", stepId: "step-b", reviewId: "graph-review-run-1__step-b",
+      holder: { stepId: "step-a", reviewHandle: "graph-review-run-1__step-a", roundId: "round-a1" }, since: "2026-12-14T00:00:01.000Z" }
+  ]);
+  assert.equal(parallelSessionWaits({ run, steps } as unknown as Snapshot, []), undefined);
 });

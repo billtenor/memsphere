@@ -34,4 +34,6 @@ test("the Runner sees a queued Attempt's session holder, and a failed resume off
   const commands: string[] = failed.nextAction.choices.map((choice: { args: string[] }) => choice.args.join(" "));
   assert.ok(commands.some(command => /^run review retry --review \S+ --assignment \S+$/.test(command)), commands.join("\n"));
   assert.ok(commands.includes(`run binding continuity --run ${runId} --actor agent --mode round`), commands.join("\n"));
+  // The receipt names why the retry is offered.
+  assert.deepEqual(failed.failedAssignments, [{ actorId: "agent", failureCode: "agent_session_resume_failed" }]);
 });

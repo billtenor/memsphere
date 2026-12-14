@@ -1063,7 +1063,7 @@
     "cli-run-status-2": [
       "native",
       "run status",
-      "cli-run-start-2"
+      "cli-run-status-2"
     ],
     "cli-run-status-3": [
       "native",
@@ -2763,7 +2763,8 @@
       "outcome?": "string",
       "details?": "Command",
       "nextAction?": "Action",
-      "waitingForSession?": "[{actorId:string,holder:{reviewHandle:string,roundId:string,stepId:string},since:string}]"
+      "waitingForSession?": "[{actorId:string,holder:{reviewHandle:string,roundId:string,stepId:string},since:string}]",
+      "failedAssignments?": "[{actorId:string,failureCode:string}]"
     },
     "cli-run-review-wait-status-1": {
       "items": "[{currentRound:boolean,id:string,roundId:string,stage?:\"cancel\"|\"recovery\"|\"render\"|\"send\"|\"wait\",status:\"cancelled\"|\"completed\"|\"failed\"|\"queued\"|\"running\"}]",
@@ -3436,6 +3437,18 @@
       "outcome?": "string",
       "details?": "Command",
       "nextAction?": "Action"
+    },
+    "cli-run-status-2": {
+      "runId": "string",
+      "name": "string",
+      "status": "string",
+      "eligibleSteps?": "int",
+      "completedSteps?": "int",
+      "waitingReviews?": "int",
+      "reason?": "string",
+      "details?": "Command",
+      "nextAction?": "Action",
+      "waitingForSession?": "[{actorId:string,holder:{reviewHandle:string,roundId:string,stepId:string},reviewId:string,since:string,stepId:string}]"
     }
   },
   "outputOverrides": [
