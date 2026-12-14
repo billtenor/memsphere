@@ -660,6 +660,8 @@ class RunApplication {
     }
     if (!runId) {
       this.#detail = null;
+      this.#detailError = "";
+      this.#detailErrorRunId = "";
       this.#render();
       return;
     }
@@ -675,7 +677,7 @@ class RunApplication {
       } catch (error) {
         if (this.#route !== route || this.#controller.signal.aborted) return;
         this.#detail = null;
-        this.#detailError = error instanceof Error ? error.message : String(error);
+        this.#detailError = runDetailError(this.#config, error);
         this.#detailErrorRunId = runId;
       }
     }
@@ -841,7 +843,8 @@ class RunApplication {
             meta: { text: typeof run.eventCount === "number" && Number.isFinite(run.eventCount) ? `${shortId(id)} · ${run.eventCount}` : shortId(id) },
             description: review?.id ? { text: `${tr(this.#config, "reviewProgress")} ${review.submitted ?? 0}/${review.total ?? 0}` } : undefined,
             icon: { kind: "system" as const, name: run.status === "running" ? "play-circle" : run.status === "done" ? "check-circle" : "archive" },
-            selected: id === this.#detail?.id,
+            // A Run whose detail was refused (a flow Run) stays the selected row, so its row actions remain reachable.
+            selected: id === (this.#detail?.id ?? this.#detailErrorRunId),
             route: this.#routes.detail.to({ runId: id }, { query: listQuery(this.#status, this.#tag, this.#q) }),
             // A flow Run can still be archived once finished, or restored, so it can be migrated later.
             trailingActions: run.retiredFlow ? retiredFlowActions(run) : run.readOnly ? undefined : [{
@@ -917,7 +920,8 @@ class RunApplication {
   /** A restored flow Run stays a row needing migration; there is no detail to open. */
   async #restoreRetiredFlow(run: Json): Promise<void> {
     this.#busy = true;
-    try { await this.#request(`/api/archive/runs/${encodeURIComponent(run.id)}/restore`, { method: "POST" }); await this.#refresh(); }
+    // A flow Run has no detail to return to; go back to the current status list, which reloads without it.
+    try { await this.#request(`/api/archive/runs/${encodeURIComponent(run.id)}/restore`, { method: "POST" }); await this.#navigate(this.#routes.index.to(undefined, { query: { status: this.#status } })); void this.#loadSummaries(); }
     finally { this.#busy = false; }
   }
   async #restore(run: Json): Promise<void> {
@@ -929,7 +933,7 @@ class RunApplication {
       await this.#refresh();
     } finally { this.#busy = false; }
   }
-  async #archive(run:Json):Promise<void>{if(!await this.#ui.confirm({title:{text:tr(this.#config,"archive")},description:{text:tr(this.#config,"archiveConfirm")},confirmLabel:{text:tr(this.#config,"archive")},cancelLabel:{text:tr(this.#config,"cancel")},closeLabel:{text:tr(this.#config,"close")}}))return;this.#busy=true;try{await this.#request(`/api/archive/runs/${encodeURIComponent(run.id)}`,{method:"POST"});if(run.representation === "context-control")await this.#navigate(this.#routes.index.to(undefined,{query:{status:this.#status}}));else await this.#refresh();}finally{this.#busy=false;}}
+  async #archive(run:Json):Promise<void>{if(!await this.#ui.confirm({title:{text:tr(this.#config,"archive")},description:{text:tr(this.#config,"archiveConfirm")},confirmLabel:{text:tr(this.#config,"archive")},cancelLabel:{text:tr(this.#config,"cancel")},closeLabel:{text:tr(this.#config,"close")}}))return;this.#busy=true;try{await this.#request(`/api/archive/runs/${encodeURIComponent(run.id)}`,{method:"POST"});await this.#navigate(this.#routes.index.to(undefined,{query:{status:this.#status}}));void this.#loadSummaries();}finally{this.#busy=false;}}
   async #abandon(run:Json):Promise<void>{if(!await this.#ui.confirm({title:{text:tr(this.#config,"abandon")},description:{text:tr(this.#config,"abandonConfirm")},confirmLabel:{text:tr(this.#config,"abandon")},cancelLabel:{text:tr(this.#config,"cancel")},closeLabel:{text:tr(this.#config,"close")},tone:"danger"}))return;this.#busy=true;try{await this.#request(`/api/runs/${encodeURIComponent(run.id)}/abandon`,{method:"POST",headers:{"content-type":"application/json"},body:"{}"});await this.#refresh();}finally{this.#busy=false;}}
   async #openReview(runId:string,reviewId:string,roundId?:string):Promise<void>{
     this.#reviewSession.reviewRoundId=roundId??"";

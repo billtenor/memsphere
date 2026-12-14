@@ -671,31 +671,27 @@ test("completed Artifact Review isolates dialog scrolling without mutating Host 
   try {
     await approveSingleActorReview(fixture.runsRoot, fixture.runId, fixture.review.id, fixture.review.currentRoundId);
     await withReviewBrowser(fixture.config, { width: 1440, height: 900 }, async (page, origin) => {
-      await page.goto(`${origin}/tasks/${fixture.runId}`, { waitUntil: "domcontentloaded" });
+      const detailPath = `/tasks/${fixture.runId}`;
+      await page.goto(`${origin}${detailPath}`, { waitUntil: "domcontentloaded" });
       await page.getByText("已完成", { exact: true }).first().waitFor();
-      // A graph Run detail opens its Review from the Run's review entry rather than an expanded flow result card.
-      const reviewButton = page.getByRole("button", { name: /^产物评审/ }).first();
-      await reviewButton.waitFor();
       await page.evaluate(() => document.fonts.ready);
       await waitForAnimationFrames(page, 2);
-      await reviewButton.evaluate((button) => {
-        const content = document.querySelector<HTMLElement>("#memsphere-view-root")!;
+      await page.evaluate(() => {
         const workspace = document.querySelector<HTMLElement>(".run-workspace");
-        if (workspace) workspace.style.paddingTop = "1400px";
-        if (content.contains(button)) button.scrollIntoView({ block: "center" });
-        else content.scrollTop = 600;
+        if (workspace) workspace.style.paddingBottom = "2400px";
+        document.querySelector<HTMLElement>("#memsphere-view-root")!.scrollTop = 600;
       });
-      // Status polling may replace the button while scrolling; a trial click
-      // retries locator resolution without opening the dialog before measurement.
-      await reviewButton.click({ trial: true });
       await waitForAnimationFrames(page, 2);
-      const beforeOpen = await reviewButton.evaluate((button) => ({
-        scrollY: document.querySelector<HTMLElement>("#memsphere-view-root")?.scrollTop ?? 0,
-        top: button.getBoundingClientRect().top
-      }));
+      const beforeOpen = await page.locator("#memsphere-view-root").evaluate(root => ({ scrollY: root.scrollTop }));
       assert(beforeOpen.scrollY > 0);
 
-      await reviewButton.click();
+      // A graph Run has no Run-header Review button (that entry belonged to flow Runs); its Review dialog
+      // is opened by the Review route, so navigate to it in place over the scrolled Run detail.
+      // The legacy /tasks path has been canonicalized to the Project route, so extend the current path.
+      await page.evaluate((suffix) => {
+        history.pushState(null, "", `${location.pathname}${suffix}`);
+        dispatchEvent(new PopStateEvent("popstate", { state: null }));
+      }, `/artifact-reviews/${fixture.review.id}?round=${fixture.review.currentRoundId}`);
       const reviewModal = page.locator("#artifact-review-modal");
       await reviewModal.waitFor();
       const artifactPane = reviewModal.locator("#artifact-review-artifact-pane");
@@ -709,7 +705,7 @@ test("completed Artifact Review isolates dialog scrolling without mutating Host 
 
       await page.getByRole("button", { name: "关闭", exact: true }).click();
       await reviewModal.waitFor({ state: "hidden" });
-      await reviewButton.waitFor({ state: "visible" });
+      await page.waitForURL(url => url.pathname.endsWith(detailPath));
       assert.equal(await page.locator("#memsphere-view-root").evaluate(root => root.scrollTop), beforeOpen.scrollY);
     });
   } finally {
@@ -830,10 +826,9 @@ test("Artifact Review without a Human Assignment keeps the public workspace visi
     await page.goto(`http://127.0.0.1:${address.port}`);
     await page.getByRole("button", { name: "运行", exact: true }).click();
     await page.locator(".mem-view-list-item").first().click();
-    const reviewToggle = page.getByRole("button", { name: /产物评审/ }).first();
-    await reviewToggle.waitFor();
-    assert.match(await reviewToggle.getAttribute("data-view-entry") ?? "", /run\.detail\.review/);
-    await reviewToggle.click();
+    await page.waitForURL(url => url.pathname.endsWith(`/tasks/${started.id}`));
+    // A graph Run opens its Review dialog by the Review route; the Run-header Review button belonged to flow Runs.
+    await page.goto(`http://127.0.0.1:${address.port}/tasks/${started.id}/artifact-reviews/${agentOnlyReview.id}?round=${agentOnlyReview.currentRoundId}`);
     const modal = page.locator("#artifact-review-modal");
     await modal.getByText("Public review material remains visible.", { exact: true }).waitFor();
     await modal.locator("#artifact-review-my-panel").getByText("无需评审", { exact: true }).waitFor();
@@ -971,7 +966,11 @@ test("Agent Activity expands in the participant row without disrupting Human rev
     await page.goto(`http://127.0.0.1:${address.port}`);
     await page.getByRole("button", { name: "运行", exact: true }).click();
     await page.locator(".mem-view-list-item").first().click();
-    await page.getByRole("button", { name: /^产物评审 1\/3$/ }).click();
+    await page.waitForURL(url => url.pathname.endsWith(`/tasks/${started.id}`));
+    // A graph Run opens its Review dialog by the Review route; the Run-header Review button belonged to flow Runs.
+    const activityReview = currentArtifactReview(completedAgentRun);
+    assert(activityReview);
+    await page.goto(`http://127.0.0.1:${address.port}/tasks/${started.id}/artifact-reviews/${activityReview.id}?round=${activityReview.currentRoundId}`);
     const modal = page.locator("#artifact-review-modal");
     await selectIdentity(page, modal.getByRole("combobox", { name: "评审身份" }), "alice");
     let materialChooser = modal.getByRole("combobox", { name: "选择评审材料" });

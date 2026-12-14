@@ -500,10 +500,13 @@ test("archiving the selected finished flow Run returns to the current status lis
       await page.locator(".mem-view-list-item-row:has(.mem-view-list-item.active) .mem-view-list-item-actions button").click();
       await page.locator("dialog.mem-view-confirm").getByRole("button", { name: "归档", exact: true }).click();
       assert.equal((await archived).status(), 200);
-      await page.locator('.view-host-mount[data-view-location="/projects/responsive/tasks"]').waitFor();
-      assert.match(await page.locator(".run-workspace").innerText(), /选择一个 Run/);
+      // Like a graph Run, an archived flow Run returns to the list of the status it was archived from.
+      await page.locator('.view-host-mount[data-view-location="/projects/responsive/tasks?status=done"]').waitFor();
+      await page.locator(".run-workspace").getByText("选择一个 Run 查看详情。", { exact: true }).waitFor();
       assert.doesNotMatch(await page.locator(".run-workspace").textContent() ?? "", /加载中|Loading/);
       assert.equal(new URL(page.url()).pathname, "/projects/responsive/tasks");
+      assert.equal(new URL(page.url()).searchParams.get("status"), "done");
+      assert.equal(await page.locator(".mem-view-list-item", { hasText: runName }).count(), 0);
     } finally {
       await page.close();
     }

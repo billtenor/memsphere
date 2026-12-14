@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { realpathSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -68,7 +69,9 @@ async function memoryRoot(t: TestContext, files: Record<string, string>) {
   return { root, memory };
 }
 
-const retired = (path: string) => (error: unknown) => error instanceof RetiredFlowMemoryError && error.memory.path === path;
+// Windows may spell the temp directory in its 8.3 short form on one side; compare the canonical paths.
+const samePath = (a: string, b: string) => a === b || realpathSync.native(a) === realpathSync.native(b);
+const retired = (path: string) => (error: unknown) => error instanceof RetiredFlowMemoryError && samePath(error.memory.path, path);
 
 test("readers skip flow Memory, list it as needing migration and refuse to read it, while other Memory stays usable", async t => {
   const { memory } = await memoryRoot(t, {
