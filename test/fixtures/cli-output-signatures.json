@@ -3448,7 +3448,7 @@
       "reason?": "string",
       "details?": "Command",
       "nextAction?": "Action",
-      "waitingForSession?": "[{actorId:string,holder:{reviewHandle:string,roundId:string,stepId:string},reviewId:string,since:string,stepId:string}]"
+      "waitingForSession?": "[{actorId:string,holder:{reviewHandle:string,roundId:string,stepId:string},reviewHandle:string,since:string,stepId:string}]"
     }
   },
   "outputOverrides": [

@@ -83,10 +83,10 @@ export function reviewReceipt(command: ReviewReceiptCommand, input: {
     return wait ? [{ actorId: assignment.actorId, ...wait }] : [];
   });
   const waitingForSession = waits.length ? waits : undefined;
-  // A wait that offers retries names each failure, so the reason is visible next to the commands.
+  // A wait that offers retries after a continuous session could not be resumed says why, next to the commands.
   const failures = input.statusOnly || input.taskId ? [] : failed.flatMap(assignment => {
     const code = assignment.attempts?.at(-1)?.failure?.code;
-    return code && /^[a-z0-9_]{1,64}$/i.test(code) ? [{ actorId: assignment.actorId, failureCode: code }] : [];
+    return code && /^agent_session_resume_(?:unsupported|failed)$/.test(code) ? [{ actorId: assignment.actorId, failureCode: code }] : [];
   });
   const failedAssignments = failures.length && action && typeof action === "object" && "kind" in action && action.kind === "choose" ? failures : undefined;
   switch (command) {

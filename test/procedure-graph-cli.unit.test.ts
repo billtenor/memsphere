@@ -73,9 +73,9 @@ test("run status lists queued Attempts of every review awaited in parallel, each
   ];
   const waits = parallelSessionWaits({ run, steps } as unknown as Snapshot, reviews as never);
   assert.deepEqual(waits, [
-    { actorId: "qwen", stepId: "step-a", reviewId: "graph-review-run-1__step-a",
+    { actorId: "qwen", stepId: "step-a", reviewHandle: "graph-review-run-1__step-a",
       holder: { stepId: "step-b", reviewHandle: "graph-review-run-1__step-b", roundId: "round-b1" }, since: "2026-12-14T00:00:01.000Z" },
-    { actorId: "kimi", stepId: "step-b", reviewId: "graph-review-run-1__step-b",
+    { actorId: "kimi", stepId: "step-b", reviewHandle: "graph-review-run-1__step-b",
       holder: { stepId: "step-a", reviewHandle: "graph-review-run-1__step-a", roundId: "round-a1" }, since: "2026-12-14T00:00:01.000Z" }
   ]);
   assert.equal(parallelSessionWaits({ run, steps } as unknown as Snapshot, []), undefined);

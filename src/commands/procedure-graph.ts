@@ -191,7 +191,7 @@ export function parallelSessionWaits(snapshot: Pick<Snapshot, "run" | "steps">, 
   const waits = snapshot.steps.filter(step => effectiveStep(run, step.id) && step.status === "awaiting_review").flatMap(step => {
     const roundId = step.reviewRounds?.at(-1)?.id;
     return (roundId && roundSessionWaits(run.id, reviews.filter(review => review.roundId === roundId)) || [])
-      .map(wait => ({ actorId: wait.actorId, stepId: step.id, reviewId: graphReviewHandle(run.id, step.id), holder: wait.holder, since: wait.since }));
+      .map(wait => ({ actorId: wait.actorId, stepId: step.id, reviewHandle: graphReviewHandle(run.id, step.id), holder: wait.holder, since: wait.since }));
   });
   return waits.length ? waits : undefined;
 }

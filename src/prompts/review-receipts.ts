@@ -20,7 +20,7 @@ const sessionWait = z.object({ holder: sessionHolder, since: z.string() }).stric
 /** Participants queued for their continuous session, each with the review currently holding it. */
 export const sessionWaits = z.array(z.object({ actorId: z.string(), holder: sessionHolder, since: z.string() }).strict()).optional();
 
-/** Failed assignments of the current round with their failure codes, so a wait that offers retries says why. */
+/** Assignments whose continuous session could not be resumed, with the failure code, so a wait offering retries says why. */
 const failedAssignments = z.array(z.object({ actorId: z.string(), failureCode: z.string() }).strict()).optional();
 
 const comment = z.object({
