@@ -15,7 +15,7 @@ import { parseMemoryEntity } from "../memory/store.js";
 import { parseMemoryYaml } from "../memory/yaml.js";
 import { serializeMemoryYaml } from "../memory/serializer.js";
 import { resolveRuleParts } from "../memory/rules.js";
-import { createControlPlaneSnapshot, type ControlPlaneConfig, type PermissionId, type RunReviewConfiguration } from "../control-plane/index.js";
+import { CONTEXT_CONTINUITY_UNSUPPORTED, CONTEXT_CONTINUITY_UNSUPPORTED_DISPLAY, contextContinuityModes, contextContinuityUnsupportedReason, createControlPlaneSnapshot, isContextContinuity, providerSupportsContextContinuity, type ContextContinuity, type ControlPlaneConfig, type PermissionId, type RunReviewConfiguration } from "../control-plane/index.js";
 import { buildRunReviewPreflight, validateRunReviewConfiguration } from "../control-plane/review-preflight.js";
 import type { RunProcedureTemplate } from "../procedure-steps/types.js";
 import type { ArtifactReviewComment, ArtifactReviewVoteValue } from "../artifact-review.js";
@@ -31,12 +31,23 @@ import { collectMemberTriggerIds, collectReplayReady, effectiveStep, mergeArriva
 import { systemContextRuntime, type ContextRuntime } from "./runtime.js";
 import { tracksProcessIdentity, type stopRewindWorker } from "./review-process.js";
 import { graphEvidence, supplementalDependencies } from "./graph-evidence.js";
+import { freezeParticipants, participantContinuity, roundContinuity } from "./review-continuity.js";
 
 const newId = (kind: string) => `${kind}-${randomUUID()}`;
 const own = (value: object, key: string) => Object.hasOwn(value, key);
 export const isGraphRun = (run: Run) => run.frames?.some(frame => frame.type === "graph") === true;
 export const graphRunnerActorConflict = "Graph Actor id runner conflicts with the Runner permission identity; use a distinct Actor id";
 /** A Project Actor may be valid while its ID is reserved in Graph: drop it and record why. */
+/** Agent participants and their continuity as configuration surfaces show it; `unsupported` for a Provider without continuity. */
+function participantDisplay(run: Run, actorIds: string[], value: (actorId: string) => ContextContinuity): Record<string, ContextContinuity | typeof CONTEXT_CONTINUITY_UNSUPPORTED_DISPLAY> {
+  const result: Record<string, ContextContinuity | typeof CONTEXT_CONTINUITY_UNSUPPORTED_DISPLAY> = {};
+  for (const id of [...actorIds].sort()) {
+    const actor = run.permissionConfig?.actors[id];
+    if (actor?.kind !== "agent") continue;
+    result[id] = providerSupportsContextContinuity(actor.agent.providerType) ? value(id) : CONTEXT_CONTINUITY_UNSUPPORTED_DISPLAY;
+  }
+  return result;
+}
 export function graphControlPlane(controlPlane: ControlPlaneConfig): ControlPlaneConfig {
   if (!Object.hasOwn(controlPlane.actors, "runner")) return controlPlane;
   const { runner: _reserved, ...actors } = controlPlane.actors;
@@ -186,7 +197,8 @@ export class GraphRuntime {
     const cp = input.controlPlane && createControlPlaneSnapshot(input.controlPlane);
     if (cp && Object.hasOwn(cp.actors, "runner")) throw failure("INVALID_ARGUMENT", graphRunnerActorConflict);
     const template: RunProcedureTemplate = { memoryName: procedure.names[0], steps: procedure.actions.map(a => ({ id: `actions[${a.id}]`, instruction: a.description, artifact: a.artifact?.name, reviewSlots: a.artifact?.review })) };
-    const review = validateRunReviewConfiguration(buildRunReviewPreflight({ [procedure.names[0]]: template }, cp, { runnerBinding: true }), input.reviewConfiguration, cp, input.controlPlane?.actorErrors, { runnerBinding: true });
+    const options = { runnerBinding: true, participants: { actors: input.controlPlane?.actors ?? {} } };
+    const review = validateRunReviewConfiguration(buildRunReviewPreflight({ [procedure.names[0]]: template }, cp, options), input.reviewConfiguration, cp, input.controlPlane?.actorErrors, options);
     const memoryRef = `procedures/${procedure.names[0]}`;
     const snapshot = structuredClone(input.memorySnapshot ?? { memories: { [memoryRef]: { memoryRef, payload: { contentType: "application/yaml", content: serializeMemoryYaml(procedure) } } } });
     for (const memory of Object.values(snapshot.memories)) if (memory.app && !memory.app.enabled) throw failure("APP_DISABLED", `App is disabled: ${memory.app.id}`);
@@ -194,7 +206,7 @@ export class GraphRuntime {
       ...(input.memorySource ? { memorySource: structuredClone(input.memorySource) } : {}),
       ...structuredClone(input.classification ?? {}),
       ...(input.controlPlane ? { permissionConfig: graphPermissionConfig(input.controlPlane, input.language ?? "zh-CN") } : {}),
-      ...(review ? { reviewConfig: { reviewPolicies: review.reviews, reviewBindings: review.slots } } : {}),
+      ...(review ? { reviewConfig: { reviewPolicies: review.reviews, reviewBindings: review.slots, ...(input.controlPlane ? { participants: freezeParticipants(input.controlPlane.actors, review.participants) } : {}) } } : {}),
       frames: [{ id: newId("frame"), type: "graph", graphFrame: { memoryRef, triggers: [], pendingSteps: [], joins: [], processedStepIds: [], nextCompletionSequence: 1 } }] };
     for (const [index, action] of procedure.actions.entries()) {
       const spec = action.artifact;
@@ -316,8 +328,28 @@ export class GraphRuntime {
     requireEffectiveStep((await this.run(runId)).value, stepId);
   }
   async bindingSnapshot(runId: string) {
-    const snapshot = await this.snapshot(runId);
-    return { runId, bindings: snapshot.run.reviewConfig?.reviewBindings ?? {}, rounds: snapshot.steps.flatMap(step => (step.reviewRounds ?? []).map(round => ({ stepId: step.id, roundId: round.id, bindings: round.reviewConfig.bindings }))) };
+    const snapshot = await this.snapshot(runId), run = snapshot.run;
+    return {
+      runId, bindings: run.reviewConfig?.reviewBindings ?? {},
+      rounds: snapshot.steps.flatMap(step => (step.reviewRounds ?? []).map(round => ({ stepId: step.id, roundId: round.id, bindings: round.reviewConfig.bindings,
+        participants: participantDisplay(run, Object.keys(round.reviewConfig.reviewers).filter(id => round.reviewConfig.reviewers[id].kind === "agent"), id => roundContinuity(round, id)) }))),
+      participants: participantDisplay(run, Object.keys(run.permissionConfig?.actors ?? {}), id => participantContinuity(run, id))
+    };
+  }
+  /** Adjusts one Agent participant's context continuity for this Run; it applies from the next round (and to retries when set to round). */
+  async updateContinuity(runId: string, actorId: string, mode: ContextContinuity) {
+    await this.ensurePermissions(runId);
+    const row = await this.run(runId); const run = structuredClone(row.value); this.active(run); this.authorize(run, "decision.decide");
+    if (!isContextContinuity(mode)) throw failure("INVALID_ARGUMENT", `Context continuity must be one of ${contextContinuityModes.join(", ")}`);
+    const actor = run.permissionConfig && Object.hasOwn(run.permissionConfig.actors, actorId) ? run.permissionConfig.actors[actorId] : undefined;
+    if (actor?.kind !== "agent") throw failure("NOT_FOUND", `Agent participant is not part of this Run: ${actorId}`);
+    if (mode !== "round" && !providerSupportsContextContinuity(actor.agent.providerType)) throw failure(CONTEXT_CONTINUITY_UNSUPPORTED, contextContinuityUnsupportedReason(actorId, actor.agent.providerType));
+    if (participantContinuity(run, actorId) !== mode) {
+      run.reviewConfig ??= { reviewPolicies: {}, reviewBindings: {} };
+      run.reviewConfig.participants = { ...run.reviewConfig.participants, [actorId]: { contextContinuity: mode } };
+      await this.records.update("run", runId, row, run);
+    }
+    return this.bindingSnapshot(runId);
   }
   async updateBinding(runId: string, slot: string, value: { actorIds: string[] } | { skip: true }) {
     await this.ensurePermissions(runId);

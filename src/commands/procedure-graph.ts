@@ -216,7 +216,7 @@ export async function printGraphReviewOutput(
 
 }
 export async function graphCommand(operation: string, input: object, scope?: ContextCommandScope & { run: Run }) {
-  const options = input as Options & { position?: string; count?: string; schemaName?: string; force?: boolean; slot?: string; skip?: boolean; dryRun?: boolean; reason?: string; reasonFile?: string };
+  const options = input as Options & { position?: string; count?: string; schemaName?: string; force?: boolean; slot?: string; skip?: boolean; mode?: string; dryRun?: boolean; reason?: string; reasonFile?: string };
   if (!options.run) return false;
   const config = scope?.config ?? await readConfig();
   const service = scope?.service ?? await openContextControl(config.scopeRoot);
@@ -231,14 +231,17 @@ export async function graphCommand(operation: string, input: object, scope?: Con
   const project = config.project!.name;
   return service!.withGraph(async g => {
     const display = { locale: run.language };
-    if (operation === "binding-show" || operation === "binding-update") {
+    if (operation === "binding-show" || operation === "binding-update" || operation === "binding-continuity") {
       const actors = Array.isArray(options.actor) ? options.actor as string[] : options.actor ? [options.actor] : [];
       if (operation === "binding-update" && options.skip && actors.length) throw failure("INVALID_ARGUMENT", "Choose Actors or skip");
-      const result = operation === "binding-show" ? await g.bindingSnapshot(run.id) : await g.updateBinding(run.id, needed(options.slot, "--slot"), options.skip ? { skip: true } : { actorIds: actors });
+      const result = operation === "binding-show" ? await g.bindingSnapshot(run.id)
+        : operation === "binding-continuity" ? await g.updateContinuity(run.id, needed(typeof options.actor === "string" ? options.actor : undefined, "--actor"), needed(options.mode, "--mode") as never)
+        : await g.updateBinding(run.id, needed(options.slot, "--slot"), options.skip ? { skip: true } : { actorIds: actors });
       return commandFacts(() => graphBindingResult.parse({
         runId: run.id, nextRound: publicBindings(result.bindings),
-        rounds: result.rounds.map(({ stepId, roundId, bindings }) => ({ stepId, roundId, bindings: publicBindings(bindings) }))
-      }), { ...display, saved: operation === "binding-update" ? { id: run.id, inspect: forRun(project, "binding", "show", "--run", run.id) } : undefined });
+        rounds: result.rounds.map(({ stepId, roundId, bindings, participants }) => ({ stepId, roundId, bindings: publicBindings(bindings), participants })),
+        participants: result.participants
+      }), { ...display, saved: operation !== "binding-show" ? { id: run.id, inspect: forRun(project, "binding", "show", "--run", run.id) } : undefined });
     }
     if (operation === "show") {
       const snapshot = await g.snapshot(run.id);

@@ -635,6 +635,11 @@
       "run binding update",
       "cli-run-binding-update-2"
     ],
+    "cli-run-binding-continuity-1": [
+      "native",
+      "run binding continuity",
+      "cli-run-binding-show-1"
+    ],
     "cli-run-try-run-1": [
       "native",
       "run try-run",
@@ -2388,7 +2393,7 @@
       "status": "\"review_configuration_required\"",
       "reviews": "[{artifact:string,policies:[string],scope:string,slots:[string]}]",
       "slots": "[{key:string,name:string,procedure:string}]",
-      "actors": "[{id:string,kind:\"agent\"|\"human\"|\"runner\",name:string,permissions:[string]}]",
+      "actors": "[{contextContinuity?:\"review\"|\"round\"|\"run\"|\"unsupported\",id:string,kind:\"agent\"|\"human\"|\"runner\",name:string,permissions:[string]}]",
       "example": "{reviews:map<{policy:string}>,slots:map<{actors:[string]}|{skip:true}>}",
       "nextAction?": "Action"
     },
@@ -2476,7 +2481,8 @@
     "cli-run-binding-show-1": {
       "runId": "string",
       "nextRound": "map<{actorIds:[string],skipped:boolean}>",
-      "rounds": "[{bindings:map<{actorIds:[string],skipped:boolean}>,roundId:string,stepId:string}]"
+      "rounds": "[{bindings:map<{actorIds:[string],skipped:boolean}>,participants:map<\"review\"|\"round\"|\"run\"|\"unsupported\">,roundId:string,stepId:string}]",
+      "participants": "map<\"review\"|\"round\"|\"run\"|\"unsupported\">"
     },
     "cli-run-binding-show-2": {
       "runId": "string",

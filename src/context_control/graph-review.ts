@@ -5,6 +5,7 @@ import { artifactReviewAgentsSubmitted, evaluateArtifactReviewRound, type Artifa
 import type { GraphAction, GraphProcedureMemory } from "../memory/ast.js";
 import type { NewReviewComment, Review, ReviewRound, Run, Step } from "./types.js";
 import { failure } from "./errors.js";
+import { frozenRoundContinuity } from "./review-continuity.js";
 
 export const graphScope = (procedure: string, action: string) => `${procedure}#actions[${action}]`;
 /** Reserved Review binding for the Runner itself; Project Actors named `runner` are stripped at graph start. */
@@ -62,7 +63,7 @@ export function createGraphRound(run: Run, procedure: GraphProcedureMemory, acti
       }
       const actor = run.permissionConfig && Object.hasOwn(run.permissionConfig.actors, actorId) ? run.permissionConfig.actors[actorId] : undefined;
       if (!actor || !actor.permissions.includes("artifact.read") || !actor.permissions.some(p => p === "decision.assess" || p === "decision.decide")) throw failure("PERMISSION_DENIED", `Reviewer ${actorId} requires artifact.read and decision.assess/decide`);
-      reviewers[actorId] = { id: actorId, kind: actor.kind, name: actor.name || actorId, permissions: [...actor.permissions] };
+      reviewers[actorId] = { id: actorId, kind: actor.kind, name: actor.name || actorId, permissions: [...actor.permissions], ...frozenRoundContinuity(run, actorId) };
     }
   }
   if (!Object.keys(reviewers).length && !Object.values(bindings).some(b => b.actorIds.includes(RUNNER_REVIEWER))) return undefined;

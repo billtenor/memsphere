@@ -89,6 +89,7 @@ export const nativeProtocols = {
   "run show": "result",
   "run binding show": "result",
   "run binding update": "result",
+  "run binding continuity": "result",
   "run try-run": "result",
   "run step enter": "result",
   "run step store retry": "result",

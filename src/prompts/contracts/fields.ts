@@ -316,7 +316,7 @@ const runActor = {
 };
 export const publicRunStartActorsItem: z.ZodTypeAny = object(runActor);
 /** Graph preflight also lists the Runner as a Review binding candidate; flow binding output keeps Actor kinds. */
-export const publicRunStartCandidatesItem: z.ZodTypeAny = object({ ...runActor, kind: oneOf("human", "agent", "runner") });
+export const publicRunStartCandidatesItem: z.ZodTypeAny = object({ ...runActor, kind: oneOf("human", "agent", "runner"), contextContinuity: oneOf("round", "review", "run", "unsupported").optional() });
 export const bindingActor = object({ ...runActor, name: runActor.name.optional() });
 
 export const publicReviewsValue: z.ZodTypeAny = object({
@@ -380,10 +380,14 @@ export const publicRunBindingShowNextroundValue: z.ZodTypeAny = object({
   skipped: bool
 });
 
+/** Context continuity of one Agent participant; `unsupported` when its Provider cannot keep a session yet. */
+export const publicParticipantContinuity: z.ZodTypeAny = oneOf("round", "review", "run", "unsupported");
+
 export const publicRunBindingShowRoundsItem: z.ZodTypeAny = object({
   stepId: text,
   roundId: text,
-  bindings: map(publicRunBindingShowNextroundValue)
+  bindings: map(publicRunBindingShowNextroundValue),
+  participants: map(publicParticipantContinuity)
 });
 
 export const publicBinding: z.ZodTypeAny = object({
