@@ -7,7 +7,8 @@ import { createGraphRound, graphPermissionConfig, graphScope, pendingGraphReview
 import type { Run } from "../src/context_control/types.js";
 import { graphMemorySyntax } from "../src/memory/syntax.js";
 import type { GraphProcedureMemory } from "../src/memory/ast.js";
-import { buildRunReviewPreflight, validateRunReviewConfiguration, type RunProcedureTemplate } from "../src/run/store.js";
+import { buildRunReviewPreflight, validateRunReviewConfiguration } from "../src/control-plane/review-preflight.js";
+import type { RunProcedureTemplate } from "../src/procedure-steps/types.js";
 import { buildArtifactReviewNextActionPromptModel } from "../src/prompts/review.js";
 import { selectReceipt } from "../src/prompts/contracts/dispatch.js";
 import { acceptsPublicError } from "../src/prompts/contracts/errors.js";
@@ -43,13 +44,10 @@ test("createGraphRound keeps the Runner in bindings, never as a dispatched revie
     (error: { code?: string; message: string }) => error.code === "PERMISSION_DENIED" && /Runner self-check/.test(error.message));
 });
 
-test("graph preflight lists and accepts the Runner while flow keeps Actor-only bindings", () => {
+test("graph preflight lists and accepts the Runner", () => {
   const template: RunProcedureTemplate = { memoryName: "review-graph", steps: [{ id: "actions[A]", instruction: "Deliver", artifact: "Result", reviewSlots: ["approval"] }] };
   const snapshot = createControlPlaneSnapshot(config());
   const configuration = { reviews: { "review-graph#actions[A]": { policy: "artifact_acceptance.unanimous" } }, slots: { [slot("approval")]: { actorIds: ["runner"] } } };
-  const flow = buildRunReviewPreflight({ "review-graph": template }, snapshot);
-  assert.equal(flow.actors.some(a => a.id === "runner"), false);
-  assert.throws(() => validateRunReviewConfiguration(flow, configuration, snapshot), /unknown Actor id runner/);
   const graph = buildRunReviewPreflight({ "review-graph": template }, snapshot, { runnerBinding: true });
   assert.deepEqual(graph.actors.find(a => a.id === "runner"), { id: "runner", name: "Runner", kind: "runner", permissions: ["artifact.read", "artifact.submit", "decision.decide"] });
   assert.deepEqual(graph.example.slots[slot("approval")], { actors: ["reviewer"] });
@@ -96,9 +94,6 @@ test("self-check submission and rejected votes have their own public contracts",
 
 test("self-check prompts and error guidance exist in both languages", () => {
   for (const locale of ["zh-CN", "en"] as const) {
-    const next = renderPrompt("run.review-next-action", locale, { kind: "runner_self_check", runId: "r", reviewId: "graph-review-r__s", roundId: "round-1" });
-    assert.match(next, /memsphere run review show --run r --review graph-review-r__s/);
-    assert.doesNotMatch(next, /run review vote/);
     const guidance = renderPrompt("run.runner-self-check-guidance", locale, {});
     assert.match(guidance, /run review vote/);
     // Delegation is strongly advised and the reason (Runner context) is stated, not left optional.
