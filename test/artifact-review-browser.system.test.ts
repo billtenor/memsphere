@@ -976,11 +976,14 @@ test("Agent Activity expands in the participant row without disrupting Human rev
     let materialChooser = modal.getByRole("combobox", { name: "选择评审材料" });
     await materialChooser.selectOption({ label: "前序产物 · current requirement" });
     await modal.getByText("Keep Activity visible.", { exact: true }).waitFor();
-    assert.equal(await modal.locator("#artifact-review-artifact-pane .artifact-review-target").count(), 0);
+    // A graph preceding material keeps locate anchors (.artifact-review-target) for comments anchored to it,
+    // but it is read-only: it offers no inline comment entry.
+    assert.equal(await modal.locator("#artifact-review-artifact-pane .inline-plus").count(), 0);
     materialChooser = modal.getByRole("combobox", { name: "选择评审材料" });
     await materialChooser.selectOption({ label: "待评审产物 · activity candidate" });
     await modal.getByText("Review this implementation.", { exact: true }).waitFor();
     assert((await modal.locator("#artifact-review-artifact-pane .artifact-review-target").count()) > 0);
+    assert((await modal.locator("#artifact-review-artifact-pane .inline-plus").count()) > 0);
     assert.equal(await modal.getByText("评审证据包", { exact: true }).count(), 0);
     const composer = await openReviewComposer(modal);
     await composer.fill("Human draft remains visible");
