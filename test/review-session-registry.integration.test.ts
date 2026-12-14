@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { REVIEW_SESSION_DIRECTORY_PREFIX, ReviewSessionRegistry, reviewSessionKey, reviewSessionRuntime } from "../src/acp/review-session-registry.js";
+import { REVIEW_SESSION_DIRECTORY_PREFIX, ReviewSessionRegistry, reviewSessionKey, reviewSessionRuntime, type ReviewSessionKey } from "../src/acp/review-session-registry.js";
+import { isDeepStrictEqual } from "node:util";
 import { readAgentActivitySnapshot } from "../src/acp/activity.js";
 import { graphReviewId } from "../src/context_control/graph-review.js";
 import { endOverlappingSessions, enterReviewSession, leaveReviewSession, recordSessionEntry, type ContinuityAttempt, type SessionEntryInput } from "../src/acp/review-session-entry.js";
@@ -24,6 +25,18 @@ async function fixture(t: TestContext) {
 
 const exists = (path: string) => stat(path).then(() => true, () => false);
 
+/** Polls the key's queue until it holds exactly these Attempts, in order; fails after the timeout. */
+async function queued(registry: ReviewSessionRegistry, key: ReviewSessionKey, attemptIds: string[], timeoutMs = 5_000) {
+  const deadline = Date.now() + timeoutMs;
+  let current: string[] = [];
+  while (Date.now() < deadline) {
+    current = (await registry.read(key))?.queue.map(ticket => ticket.attemptId) ?? [];
+    if (isDeepStrictEqual(current, attemptIds)) return;
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  assert.fail(`queue did not reach ${JSON.stringify(attemptIds)}; last read ${JSON.stringify(current)}`);
+}
+
 test("a review session is created once, queues later entries in order and resumes for them", async t => {
   const f = await fixture(t);
   const first = await f.enter("a1");
@@ -33,8 +46,9 @@ test("a review session is created once, queues later entries in order and resume
 
   const holders: Array<string | undefined> = [];
   const second = f.enter("a2", { roundId: "r2", onWait: async holder => { holders.push(holder?.roundId); } });
+  await queued(f.registry, first.key, ["a1", "a2"]);
   const third = f.enter("a3", { roundId: "r3" });
-  await new Promise(resolve => setTimeout(resolve, 50));
+  await queued(f.registry, first.key, ["a1", "a2", "a3"]);
   await leaveReviewSession(f.registry, first.key, "a1", f.readState);
   const entered2 = await second;
   assert.equal(entered2.resume, "acp-1");
@@ -61,7 +75,7 @@ test("an entry cancelled while queued leaves the queue without entering", async 
   const first = await f.enter("a1");
   const controller = new AbortController();
   const waiting = f.enter("a2", { signal: controller.signal });
-  await new Promise(resolve => setTimeout(resolve, 30));
+  await queued(f.registry, first.key, ["a1", "a2"]);
   controller.abort(new Error("cancelled"));
   await assert.rejects(waiting, (error: Error) => error.name === "AbortError");
   await leaveReviewSession(f.registry, first.key, "a2", f.readState);

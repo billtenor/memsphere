@@ -19,6 +19,8 @@ test("a ticket left by a worker process that is gone no longer blocks the queue"
   const registry = new ReviewSessionRegistry(root);
   const key = reviewSessionKey({ runId: "run-1", actorId: "agent", stepId: "s1" }, "run");
   const child = spawn(process.execPath, ["-e", "process.send('ready'); setInterval(() => {}, 1000)"], { stdio: ["ignore", "ignore", "ignore", "ipc"] });
+  // Registered at once, so a failure anywhere below still stops the child.
+  t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill(); });
   await once(child, "message");
   const pid = child.pid!;
   const identity = await captureProcessIdentity(pid);
