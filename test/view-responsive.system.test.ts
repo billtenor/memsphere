@@ -12,7 +12,7 @@ import { parseControlPlaneConfig } from "../src/control-plane.js";
 import { currentMemorySyntax } from "../src/memory/syntax.js";
 import { runGit } from "../src/git.js";
 import { editMemories, validateMemoryChange } from "../src/memory/changeset.js";
-import type { RunState } from "../src/run/store.js";
+import type { RunState } from "../src/run/state.js";
 
 const runId = "run-responsive-view";
 const legacyRunId = "run-responsive-legacy";
