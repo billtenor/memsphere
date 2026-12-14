@@ -15,9 +15,6 @@ const converterFiles = [
 ];
 
 const forbiddenModules = [
-  "src/run/store.ts",
-  "src/commands/flow-output.ts",
-  "src/commands/legacy-run-output.ts",
   "src/commands/run.ts",
   "src/commands/migrate.ts",
   "src/memory/navigation.ts",
@@ -60,7 +57,8 @@ const runMigrationFiles = [
   "src/commands/migrate-run-flow-graph.ts"
 ];
 const movedNeutralFiles = ["src/procedure-steps/types.ts", "src/control-plane/review-preflight.ts", "src/context_control/schema-steps.ts"];
-const flowRuntimeModules = ["src/run/", "src/archive/store.ts", "src/commands/run.ts", "src/commands/migrate.ts", "src/commands/flow-output.ts", "src/commands/legacy-run-output.ts"];
+// The flow runtime itself is gone; these are the Run command and archive modules it used to back.
+const flowRuntimeModules = ["src/run/", "src/archive/store.ts", "src/commands/run.ts", "src/commands/migrate.ts"];
 
 test("the flow Run migration and the modules moved for it never load the flow runtime", async () => {
   for (const entry of [...runMigrationFiles, ...movedNeutralFiles]) {

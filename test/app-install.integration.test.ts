@@ -9,7 +9,7 @@ import { projectCreateCommand } from "../src/commands/project.js";
 import { resolveProjectContext } from "../src/project/resolver.js";
 import { readConfig } from "../src/config.js";
 import { createMemoryCatalogForConfig, createProjectMemoryCatalogs } from "../src/memory/factory.js";
-import { startRun } from "../src/run/store.js";
+import { startGraphRun } from "../src/commands/procedure-graph.js";
 import { checkApp, installApp, setAppEnabled } from "../src/app/install.js";
 import { readAppState } from "../src/app/state.js";
 import { packageDigest } from "../src/app/files.js";
@@ -91,28 +91,25 @@ test("Mounted write target is rejected before touching either the target or Home
   assert.equal(await packageDigest(context.home), before);
 }));
 
-test("Disabled App procedures reject direct, file and indirect Run starts while existing Run sources stay frozen", async () => fixture(async (root, context, app) => {
+test("Disabled App procedures reject direct and file Run starts while existing Run sources stay frozen", async () => fixture(async (root, context, app) => {
   const manifest = JSON.parse(await readFile(join(app, "app.json"), "utf8"));
   manifest.assets.memories.push({ key: "procedure", path: "memories/procedure.yaml" });
   await writeFile(join(app, "app.json"), JSON.stringify(manifest));
-  await writeFile(join(app, "memories/procedure.yaml"), "!procedure\nsyntax: memsphere-20260721-stable\nnames: [app-work]\nflow:\n  - !action\n    action: Produce a note\n    artifact: !artifact\n      name: note\n      format: markdown\n");
+  await writeFile(join(app, "memories/procedure.yaml"), "!procedure\nsyntax: memsphere-20261027-stable\nnames: [app-work]\ndefines: [App work]\nmode: graph\nactions:\n  - !action\n    id: note\n    description: Produce a note\n    dependencies: [!dependency {from: START}]\n    artifact:\n      name: note\n      model: {definedBy: raw.json, definition: '{}'}\n      payload: {contentType: text/markdown}\n");
   await installApp(context, app);
   const config = await readConfig();
-  const input = () => ({ memoryRoot: config.memoryRoot, runsRoot: config.runsRoot, name: "App task",
-    memoryCatalog: createMemoryCatalogForConfig(config), projectMemoryCatalogs: createProjectMemoryCatalogs(config) });
-  await assert.rejects(startRun({ ...input(), procedureName: "app-work" }), /disabled/);
+  const input = () => ({ memoryRoot: config.memoryRoot, root: config.scopeRoot, name: "App task", language: config.language,
+    catalog: createMemoryCatalogForConfig(config), projectCatalogs: createProjectMemoryCatalogs(config) });
+  await assert.rejects(startGraphRun({ ...input(), procedure: "app-work" }), /disabled/);
   await setAppEnabled(context, "example.app", true);
-  const run = await startRun({ ...input(), procedureName: "app-work" });
-  assert.equal(run.appSources?.[0].id, "example.app");
+  const run = (await startGraphRun({ ...input(), procedure: "app-work" })).run;
+  assert.equal(run.memorySnapshot?.memories[run.memoryRef!]?.app?.id, "example.app");
   const before = JSON.stringify(run);
   await setAppEnabled(context, "example.app", false);
   assert.equal(JSON.stringify(run), before);
   const installed = (await readAppState(context.primary)).installations["example.app"];
-  await assert.rejects(startRun({ ...input(), procedureFile: join(config.memoryRoot, installed.memories.find(m => m.key === "procedure")!.path) }), /disabled/);
-  const caller = join(root, "caller.yaml");
-  await writeFile(caller, "!procedure\nsyntax: memsphere-20260721-stable\nnames: [caller]\nflow:\n  - !call\n    target: app-work\n");
-  await assert.rejects(startRun({ ...input(), procedureFile: caller }), /disabled/);
-  assert.equal((await input().memoryCatalog.read("procedures/app-work")).names[0], "app-work");
+  await assert.rejects(startGraphRun({ ...input(), file: join(config.memoryRoot, installed.memories.find(m => m.key === "procedure")!.path) }), /disabled/);
+  assert.equal((await input().catalog.read("procedures/app-work")).names[0], "app-work");
 }));
 
 test("Two Apps share one CLI descriptor with isolated bindings; Projects never inherit installations", async () => fixture(async (root, context, directory) => {
@@ -147,7 +144,7 @@ test("A ChangeSet freezes App ownership in its digest and rejects disabled candi
   const manifest = JSON.parse(await readFile(join(directory, "app.json"), "utf8"));
   manifest.assets.memories = [{ key: "work", path: "work.yaml" }]; manifest.entrypoints.agent = ["procedures/app-work"];
   await writeFile(join(directory, "app.json"), JSON.stringify(manifest));
-  await writeFile(join(directory, "work.yaml"), "!procedure\nsyntax: memsphere-20260721-stable\nnames: [app-work]\nflow:\n  - !action\n    action: Produce a note\n    artifact: !artifact\n      name: note\n      format: markdown\n");
+  await writeFile(join(directory, "work.yaml"), "!procedure\nsyntax: memsphere-20261027-stable\nnames: [app-work]\ndefines: [App work]\nmode: graph\nactions:\n  - !action\n    id: note\n    description: Produce a note\n    dependencies: [!dependency {from: START}]\n    artifact:\n      name: note\n      model: {definedBy: raw.json, definition: '{}'}\n      payload: {contentType: text/markdown}\n");
   await assert.rejects(installApp(context, directory, {}, { afterMemoryPublish: async () => { throw new Error("interrupted"); } }), /interrupted/);
   const state = await readAppState(context.primary);
   const changeId = state.operations["example.app"].changeId!;
@@ -159,7 +156,7 @@ test("A ChangeSet freezes App ownership in its digest and rejects disabled candi
     const catalog = new DefaultMemoryCatalog(new AppSnapshotMemoryProvider(preview.memoryRoot, preview.change.app_ownership));
     assert.equal((await catalog.resolve("procedures/app-work")).app?.enabled, false);
     const config = await readConfig();
-    await assert.rejects(startRun({ memoryRoot: preview.memoryRoot, runsRoot: config.runsRoot, name: "Candidate", procedureName: "app-work", memoryCatalog: catalog }), /disabled/);
+    await assert.rejects(startGraphRun({ memoryRoot: preview.memoryRoot, root: config.scopeRoot, name: "Candidate", language: config.language, procedure: "app-work", catalog }), /disabled/);
   } });
 }));
 
