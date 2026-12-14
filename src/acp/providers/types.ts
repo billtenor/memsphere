@@ -44,6 +44,8 @@ export type AcpProviderAdapter<Id extends string = string> = {
   session?: {
     assertAgent?(agentInfo: { name: string } | null | undefined): void;
     newSessionRequest?(cwd: string, model: string | undefined): acp.NewSessionRequest;
+    /** The `session/resume` request of a continuous session; derived from `newSessionRequest` when absent. */
+    resumeSessionRequest?(cwd: string, model: string | undefined, sessionId: string): acp.ResumeSessionRequest;
     /** Permission mode the session must effectively run in before the first prompt. */
     requiredMode?: string;
     /** Extra diagnosis appended when the required mode is unavailable. */

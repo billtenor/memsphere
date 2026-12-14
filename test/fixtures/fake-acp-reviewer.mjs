@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Readable, Writable } from "node:stream";
 import * as acp from "@agentclientprotocol/sdk";
-import { access, appendFile } from "node:fs/promises";
+import { access, appendFile, readFile, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
 
@@ -22,7 +22,11 @@ const app = acp
       agentCapabilities: {
         loadSession: false,
         // Same advertisement shape as claude-agent-acp: declaring the capability accepts append.
-        ...(process.env.FAKE_ACP_SYSTEM_PROMPT ? { sessionCapabilities: { systemPrompt: { mode: { override: {} } } } } : {})
+        // FAKE_ACP_RESUME declares session/resume, as the verified claude, codex, kimi and qwen adapters do.
+        ...(process.env.FAKE_ACP_SYSTEM_PROMPT || process.env.FAKE_ACP_RESUME ? { sessionCapabilities: {
+          ...(process.env.FAKE_ACP_SYSTEM_PROMPT ? { systemPrompt: { mode: { override: {} } } } : {}),
+          ...(process.env.FAKE_ACP_RESUME ? { resume: {} } : {})
+        } } : {})
       },
       agentInfo: { name: "memsphere-fake-reviewer", version: "1.0.0" }
     };
@@ -35,10 +39,26 @@ const app = acp
     }
     const sessionId = `fake-${randomUUID()}`;
     sessions.add(sessionId);
+    await persistSession(sessionId, params.cwd);
     if (process.env.EXPLORATION_TEST_LAUNCHES) await appendFile(process.env.EXPLORATION_TEST_LAUNCHES, `${sessionId}\n`);
     // Some callers launch this fixture through the codex adapter, which
     // requires the session to run in codex-acp's `agent` (Auto review) mode.
     return { sessionId, modes: { currentModeId: "agent", availableModes: [{ id: "agent", name: "Agent" }] } };
+  })
+  // FAKE_ACP_SESSIONS persists session ids with their cwd across processes, as a real Provider keeps its
+  // transcripts; FAKE_ACP_RESUME_FAIL makes every resume fail as if the Provider lost the session.
+  .onRequest(acp.methods.agent.session.resume, async ({ params }) => {
+    const known = await persistedSessions();
+    if (process.env.FAKE_ACP_RESUME_FAIL || known[params.sessionId] === undefined) throw acp.RequestError.resourceNotFound(params.sessionId);
+    assert.equal(params.cwd, known[params.sessionId]);
+    sessions.add(params.sessionId);
+    // FAKE_ACP_RESUME_MODE resumes in another mode, so the Client has to set the required mode again.
+    const current = process.env.FAKE_ACP_RESUME_MODE || "agent";
+    return { modes: { currentModeId: current, availableModes: [{ id: "agent", name: "Agent" }, ...(current === "agent" ? [] : [{ id: current, name: current }])] } };
+  })
+  .onRequest(acp.methods.agent.session.setMode, async ({ params }) => {
+    if (process.env.FAKE_ACP_TRANSCRIPT) await appendFile(process.env.FAKE_ACP_TRANSCRIPT, JSON.stringify({ method: "session/set_mode", params }) + "\n");
+    return {};
   })
   .onRequest(acp.methods.agent.session.prompt, async ({ params, client, signal }) => {
     if (!sessions.has(params.sessionId)) throw new Error(`unknown session: ${params.sessionId}`);
@@ -112,19 +132,30 @@ const inbound = acp.ndJsonStream(
   Writable.toWeb(process.stdout),
   Readable.toWeb(process.stdin)
 );
-// FAKE_ACP_TRANSCRIPT records the raw session/new and session/prompt requests as received on the
+// FAKE_ACP_TRANSCRIPT records the raw session/new, session/resume and session/prompt requests as received on the
 // wire, before SDK parsing, so tests observe exactly what the Client sent.
 app.connect(process.env.FAKE_ACP_TRANSCRIPT ? {
   writable: inbound.writable,
   readable: inbound.readable.pipeThrough(new TransformStream({
     async transform(message, controller) {
-      if (message.method === "session/new" || message.method === "session/prompt") {
+      if (message.method === "session/new" || message.method === "session/resume" || message.method === "session/prompt") {
         await appendFile(process.env.FAKE_ACP_TRANSCRIPT, JSON.stringify({ method: message.method, params: message.params }) + "\n");
       }
       controller.enqueue(message);
     }
   }))
 } : inbound);
+
+async function persistedSessions() {
+  if (!process.env.FAKE_ACP_SESSIONS) return {};
+  try { return JSON.parse(await readFile(process.env.FAKE_ACP_SESSIONS, "utf8")); }
+  catch (error) { if (error.code === "ENOENT") return {}; throw error; }
+}
+
+async function persistSession(sessionId, cwd) {
+  if (!process.env.FAKE_ACP_SESSIONS) return;
+  await writeFile(process.env.FAKE_ACP_SESSIONS, JSON.stringify({ ...await persistedSessions(), [sessionId]: cwd }));
+}
 
 async function completeReview(vote, client, sessionId, graphAlreadyRead = false) {
   if (mode === 'rewind-gated' && process.env.REVIEW_TEST_SETUP_API) {

@@ -224,7 +224,7 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
   }
 }
 
-function classifyAgentFailure(error: unknown): ArtifactReviewAgentFailure {
+export function classifyAgentFailure(error: unknown): ArtifactReviewAgentFailure {
   const message = error instanceof Error ? error.message : String(error);
   if (error instanceof AcpProviderConfigurationError) {
     return {
@@ -236,6 +236,9 @@ function classifyAgentFailure(error: unknown): ArtifactReviewAgentFailure {
       category: "provider"
     };
   }
+  // Continuous sessions never fall back to a new session: both codes are final for the Attempt.
+  const resumeCode = message.match(/^(agent_session_resume_(?:unsupported|failed)):/)?.[1];
+  if (resumeCode) return { stage: "session", code: resumeCode, message, category: "provider" };
   if (/listen EPERM|EACCES/i.test(message)) {
     return { stage: "session", code: "agent_environment_failed", message, category: "environment" };
   }
