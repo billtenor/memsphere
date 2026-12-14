@@ -12,4 +12,7 @@ test("a session holder is named by its Step and round from the Run's graph work,
   assert.deepEqual(sessionHolderName(work, { stepId: "step-b", roundId: "round-b1" }), { step: "Write the pear note" });
   assert.deepEqual(sessionHolderName(work, { stepId: "step-gone", roundId: "round-x" }), { step: "step-gone" });
   assert.deepEqual(sessionHolderName(undefined, { stepId: "step-a", roundId: "round-a1" }), { step: "step-a" });
+  // The server's names win, and stand even when the page has no graph work (inline cards, a directly opened review).
+  assert.deepEqual(sessionHolderName(undefined, { stepId: "step-a", roundId: "round-a1", stepName: "苹果说明", roundNumber: 1 }), { step: "苹果说明", round: 1 });
+  assert.deepEqual(sessionHolderName(work, { stepId: "step-a", roundId: "round-a1", stepName: "苹果说明" }), { step: "苹果说明", round: 1 });
 });

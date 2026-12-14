@@ -9,7 +9,8 @@ import { frozenRoundContinuity } from "./review-continuity.js";
 
 /** The public form of an Attempt's wait for its continuous session: the holder is named by its review handle. */
 export function sessionWaitView(runId: string, wait: NonNullable<NonNullable<Review["attempts"]>[number]["sessionWait"]>) {
-  return { holder: { stepId: wait.holder.stepId, reviewHandle: `graph-review-${runId}__${wait.holder.stepId}`, roundId: wait.holder.roundId }, since: wait.since };
+  const { stepId, roundId, stepName, roundNumber } = wait.holder;
+  return { holder: { stepId, reviewHandle: `graph-review-${runId}__${stepId}`, roundId, ...(stepName ? { stepName } : {}), ...(roundNumber ? { roundNumber } : {}) }, since: wait.since };
 }
 /** Participants of a round whose running Attempt waits for its continuous session; undefined when none waits. */
 export function roundSessionWaits(runId: string, reviews: Review[]) {

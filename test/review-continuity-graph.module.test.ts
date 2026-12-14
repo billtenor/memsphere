@@ -168,6 +168,14 @@ test("a queued Attempt shows the review holding its session only while it runs",
     ended.attempts![0].completion = { kind: "cancelled", at: "2026-01-01T00:00:03.000Z" } as never;
     assert.equal(projectGraphRound(run, step, round, [ended]).assignments.find(a => a.actorId === "claude")!.attempts![0].waitingForSession, undefined);
     assert.equal(roundSessionWaits(runId, [ended]), undefined);
+    // A wait is recorded with its holder named as the Run page names Steps (Artifact name, else Action description) and
+    // numbered by the holder's round; the projection carries both so every view shows them without the Run's work.
+    assert.deepEqual(await g.sessionHolder(runId, { stepId, roundId: round.id }), { stepId, roundId: round.id, stepName: "Result", roundNumber: 1 });
+    assert.deepEqual(await g.sessionHolder(runId, { stepId: "other", roundId: "round-x" }), { stepId: "other", roundId: "round-x" });
+    const named = structuredClone(waiting);
+    named.attempts![0].sessionWait!.holder = await g.sessionHolder(runId, { stepId, roundId: round.id });
+    assert.deepEqual(projectGraphRound(run, step, round, [named]).assignments.find(a => a.actorId === "claude")!.attempts![0].waitingForSession!.holder,
+      { stepId, reviewHandle: `graph-review-${runId}__${stepId}`, roundId: round.id, stepName: "Result", roundNumber: 1 });
   });
 });
 

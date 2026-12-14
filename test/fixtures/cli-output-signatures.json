@@ -2747,7 +2747,7 @@
       "taskId": "string",
       "nextAction": "Action",
       "details?": "Command",
-      "waitingForSession?": "[{actorId:string,holder:{reviewHandle:string,roundId:string,stepId:string},since:string}]"
+      "waitingForSession?": "[{actorId:string,holder:{reviewHandle:string,roundId:string,roundNumber?:int,stepId:string,stepName?:string},since:string}]"
     },
     "cli-run-review-wait-2": {
       "runId": "string",
@@ -2763,7 +2763,7 @@
       "outcome?": "string",
       "details?": "Command",
       "nextAction?": "Action",
-      "waitingForSession?": "[{actorId:string,holder:{reviewHandle:string,roundId:string,stepId:string},since:string}]",
+      "waitingForSession?": "[{actorId:string,holder:{reviewHandle:string,roundId:string,roundNumber?:int,stepId:string,stepName?:string},since:string}]",
       "failedAssignments?": "[{actorId:string,failureCode:string}]"
     },
     "cli-run-review-wait-status-1": {
@@ -2964,7 +2964,7 @@
       "roundStatus": "string",
       "assignmentCount": "int",
       "commentCount": "int",
-      "assignments": "[{actorId:string,assignmentId:string,binding:\"advisory\"|\"decision\",failureCode?:string,kind:\"agent\"|\"human\"|\"runner\",name:string,progress?:{phase:string,processed:int,total:int},status:string,summary?:string,vote?:string,waitingForSession?:{holder:{reviewHandle:string,roundId:string,stepId:string},since:string}}]≤10",
+      "assignments": "[{actorId:string,assignmentId:string,binding:\"advisory\"|\"decision\",failureCode?:string,kind:\"agent\"|\"human\"|\"runner\",name:string,progress?:{phase:string,processed:int,total:int},status:string,summary?:string,vote?:string,waitingForSession?:{holder:{reviewHandle:string,roundId:string,roundNumber?:int,stepId:string,stepName?:string},since:string}}]≤10",
       "comments": "[{actorId:string,body:string,commentId:string,disposition?:string,severity?:string,truncated?:boolean}]",
       "outcome?": "string",
       "details?": "Command",
@@ -3419,7 +3419,7 @@
       "stepStatus?": "string",
       "roundId?": "string",
       "waitingReviews?": "int",
-      "waitingForSession?": "[{actorId:string,holder:{reviewHandle:string,roundId:string,stepId:string},since:string}]",
+      "waitingForSession?": "[{actorId:string,holder:{reviewHandle:string,roundId:string,roundNumber?:int,stepId:string,stepName?:string},since:string}]",
       "details?": "Command",
       "nextAction?": "Action"
     },
@@ -3448,7 +3448,7 @@
       "reason?": "string",
       "details?": "Command",
       "nextAction?": "Action",
-      "waitingForSession?": "[{actorId:string,holder:{reviewHandle:string,roundId:string,stepId:string},reviewHandle:string,since:string,stepId:string}]"
+      "waitingForSession?": "[{actorId:string,holder:{reviewHandle:string,roundId:string,roundNumber?:int,stepId:string,stepName?:string},reviewHandle:string,since:string,stepId:string}]"
     }
   },
   "outputOverrides": [

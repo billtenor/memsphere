@@ -1192,8 +1192,8 @@ class ArtifactReviewSession {
   }
   #submitAssignment(context:Json):Promise<Response>{return fetch(projectApiUrl(this.#config,this.#assignmentUrl(context,"submit")),{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({expectedRevision:context.review.round.revision}),signal:this.#controller.signal});}
   async #responseError(response:Response):Promise<string>{const text=await response.text();try{const payload=JSON.parse(text);return typeof payload?.error==="string"?payload.error:text;}catch{return text||tr(this.#config,"conflict");}}
-  /** The review holding a session, named by its Step from the Run on this page, with its round when the page knows it; IDs otherwise. */
-  #sessionHolder(holder:{stepId:string;roundId:string}):string{
+  /** The review holding a session, named by the server (or else the Run on this page), with its round when known; IDs otherwise. */
+  #sessionHolder(holder:{stepId:string;roundId:string;stepName?:string;roundNumber?:number}):string{
     const name=sessionHolderName(this.#detail?.context?.graph?.work,holder);
     return name.round?tr(this.#config,"sessionHolderRound").replace("{step}",name.step).replace("{round}",String(name.round)):name.step;
   }

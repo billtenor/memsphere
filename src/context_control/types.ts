@@ -87,7 +87,8 @@ export type ReviewAttempt = {
   /** `continuity` is the continuous mode this Attempt runs in; absent means `round`. */
   session?: { provider?: string; id?: string; protocolVersion?: number; agentName?: string; agentVersion?: string; model?: string; continuity?: SessionContinuity };
   /** The Attempt waits for its continuous session, which another review currently holds. */
-  sessionWait?: { since: string; holder: { stepId: string; roundId: string } };
+  /** `stepName` and `roundNumber` name the holding review as the Run shows it; they are captured when the wait is saved. */
+  sessionWait?: { since: string; holder: { stepId: string; roundId: string; stepName?: string; roundNumber?: number } };
   completion?: { at: string; kind: "completed" | "failed" | "cancelled"; stopReason?: string; failure?: { stage: string; code: string; message: string; category?: string } };
 };
 export type ReviewRound = {

@@ -783,7 +783,7 @@ export const reviewNodeProjection = {
   }
 };
 
-const publicSessionHolder: z.ZodTypeAny = object({ stepId: text, reviewHandle: text, roundId: text });
+const publicSessionHolder: z.ZodTypeAny = object({ stepId: text, reviewHandle: text, roundId: text, stepName: text.optional(), roundNumber: integer.optional() });
 /** A running Attempt queued for its participant's continuous session, with the review holding it. */
 export const publicSessionWait: z.ZodTypeAny = object({ holder: publicSessionHolder, since: text });
 export const publicSessionWaitsItem: z.ZodTypeAny = object({ actorId: text, holder: publicSessionHolder, since: text });

@@ -834,6 +834,17 @@ export class GraphRuntime {
       ...(projected.votes.find(v => v.subject.kind === "runner") ? { runnerDecision: projected.votes.find(v => v.subject.kind === "runner")!.value } : {})
     };
   }
+  /**
+   * The review holding a continuous session, named as the Run shows its Step (Artifact name, else Action description)
+   * with the round's number; a Step that cannot be read keeps its IDs only.
+   */
+  async sessionHolder(runId: string, holder: { stepId: string; roundId: string }) {
+    const run = (await this.run(runId)).value, step = (await this.records.get<Step>("step", runId, holder.stepId))?.value;
+    if (!step?.source?.actionId) return holder;
+    const action = this.action(run, step), index = step.reviewRounds?.findIndex(round => round.id === holder.roundId) ?? -1;
+    const stepName = action.artifact?.name || action.description;
+    return { ...holder, ...(stepName ? { stepName } : {}), ...(index >= 0 ? { roundNumber: index + 1 } : {}) };
+  }
   /** Best effort: a session that cannot be cleaned now stays pending for the next sweep. */
   private async sweepReviewSessions(runId: string) {
     await this.runtime.reviewSessions?.sweep(runId, () => this.reviewSessionState(runId)).catch(() => undefined);

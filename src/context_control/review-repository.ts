@@ -309,8 +309,10 @@ export async function recordArtifactReviewAgentContinuity(input: AttemptInput & 
 }
 /** Saves (or clears) which review holds the continuous session this Attempt waits for. */
 export async function recordArtifactReviewAgentSessionWait(input: AttemptInput & { holder?: { stepId: string; roundId: string } }) {
+  // The holder's Step name and round number are captured once here, so every read shows them without more queries.
+  const holder = input.holder && identity(input.reviewId) ? await use(input, (g, id) => g.sessionHolder(id.runId, input.holder!)) : input.holder;
   return mutateAttempt(input, (_r, a, now) => {
-    if (input.holder) a.sessionWait = { since: a.sessionWait?.since ?? now(), holder: input.holder };
+    if (holder) a.sessionWait = { since: a.sessionWait?.since ?? now(), holder };
     else delete a.sessionWait;
   });
 }

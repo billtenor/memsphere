@@ -15,7 +15,7 @@ const actor = z.object({
   waitingForSession: z.lazy(() => sessionWait).optional()
 }).strict();
 
-const sessionHolder = z.object({ stepId: z.string(), reviewHandle: z.string(), roundId: z.string() }).strict();
+const sessionHolder = z.object({ stepId: z.string(), reviewHandle: z.string(), roundId: z.string(), stepName: z.string().optional(), roundNumber: z.number().int().positive().optional() }).strict();
 const sessionWait = z.object({ holder: sessionHolder, since: z.string() }).strict();
 /** Participants queued for their continuous session, each with the review currently holding it. */
 export const sessionWaits = z.array(z.object({ actorId: z.string(), holder: sessionHolder, since: z.string() }).strict()).optional();

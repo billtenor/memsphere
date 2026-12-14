@@ -146,7 +146,7 @@
 {"id":"cli-run-step-show-3","value":{"runId":"run-1","stepId":"step-1","stepStatus":"stepStatus-1","configuration":{},"reviewers":[{"value":"value-1","label":"label-1"}],"missing":["missing-1"]}}
 {"id":"cli-run-step-configure-1","like":"cli-run-step-show-3"}
 {"id":"cli-run-status-1","options":{"run":"run-1"},"context":"exploration-run","value":{"runId":"run-1","name":"Example","status":"running","completedSteps":1,"details":{"kind":"command","launcher":"memsphere","args":["run","status","--run","run-1"]}}}
-{"id":"cli-run-status-2","value":{"runId":"run-1","name":"Example","status":"running","waitingReviews":2,"waitingForSession":[{"actorId":"codex","stepId":"step-2","reviewHandle":"graph-review-run-1__step-2","holder":{"stepId":"step-1","reviewHandle":"graph-review-run-1__step-1","roundId":"round-1"},"since":"2026-12-14T00:00:00.000Z"}]}}
+{"id":"cli-run-status-2","value":{"runId":"run-1","name":"Example","status":"running","waitingReviews":2,"waitingForSession":[{"actorId":"codex","stepId":"step-2","reviewHandle":"graph-review-run-1__step-2","holder":{"stepId":"step-1","reviewHandle":"graph-review-run-1__step-1","roundId":"round-1","stepName":"Apple note","roundNumber":1},"since":"2026-12-14T00:00:00.000Z"}]}}
 {"id":"cli-run-status-3","like":"cli-run-start-3"}
 {"id":"cli-run-status-4","value":{"runId":"run-1","name":"Example","status":"running","reviewId":"reviewId-1"},"omitted":["name"]}
 {"id":"cli-run-status-5","like":"cli-run-start-5"}

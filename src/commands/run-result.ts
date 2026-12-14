@@ -70,7 +70,7 @@ export const runProgressSchema = runSummarySchema.extend({
    * run status only: participants queued for their continuous session in the awaited round; with several reviews
    * awaited at once, each entry also names the waiting review's step and review.
    */
-  waitingForSession: z.array(z.object({ actorId: z.string(), stepId: z.string().optional(), reviewHandle: z.string().optional(), holder: z.object({ stepId: z.string(), reviewHandle: z.string(), roundId: z.string() }).strict(), since: z.string() }).strict()).optional(),
+  waitingForSession: z.array(z.object({ actorId: z.string(), stepId: z.string().optional(), reviewHandle: z.string().optional(), holder: z.object({ stepId: z.string(), reviewHandle: z.string(), roundId: z.string(), stepName: z.string().optional(), roundNumber: z.number().int().positive().optional() }).strict(), since: z.string() }).strict()).optional(),
   warningCount: z.number().int().nonnegative().optional(),
   ruleCount: z.number().int().nonnegative().optional(),
   memoryRun: z.string().optional(),
