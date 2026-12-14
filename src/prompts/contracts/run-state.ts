@@ -158,7 +158,7 @@ export const runStateContracts = {
   ],
   "run binding show": [
     receipt("cli-run-binding-show-1", "graph · 当前及下轮绑定",
-      { rule: "graph 只给当前轮及下轮绑定；flow 给可读角色、权限和槽。" }, {
+      { rule: "graph 只给当前轮及下轮绑定。" }, {
       runId: text,
       nextRound: map(publicRunBindingShowNextroundValue),
       rounds: list(publicRunBindingShowRoundsItem),
@@ -166,7 +166,7 @@ export const runStateContracts = {
   ],
   "run binding update": [
     receipt("cli-run-binding-update-1", "graph · 当前及下轮绑定",
-      { rule: "graph 显示生效轮次；flow 增加 changeId、slot、nextBinding。" }, {
+      { rule: "graph 显示生效轮次。" }, {
       runId: text,
       nextRound: map(publicRunBindingShowNextroundValue),
       rounds: list(publicRunBindingShowRoundsItem),
@@ -269,7 +269,7 @@ export const runStateContracts = {
       runId: text, stepId: text, candidates: list(text)
     }),
     receipt("cli-run-step-show-1", "graph 步骤",
-      { omitEmpty: ["rules"], rule: "依次适用 graph、旧 flow、探索、受限 Reviewer；输入/规则只在当前授权范围。" }, {
+      { omitEmpty: ["rules"], rule: "依次适用 graph、探索、受限 Reviewer；输入/规则只在当前授权范围。" }, {
       runId: text,
       step: publicRunStepShowStep,
       instruction: text,
@@ -280,7 +280,7 @@ export const runStateContracts = {
       model: text.optional(),
     }),
     receipt("cli-run-step-show-3", "自由探索步骤",
-      { omitEmpty: ["missing"], rule: "依次适用 graph、旧 flow、探索、受限 Reviewer；输入/规则只在当前授权范围。" }, {
+      { omitEmpty: ["missing"], rule: "依次适用 graph、探索、受限 Reviewer；输入/规则只在当前授权范围。" }, {
       runId: text,
       stepId: text,
       stepStatus: text,

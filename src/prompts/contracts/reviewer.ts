@@ -23,7 +23,7 @@ export const reviewerContracts = {
   ],
   "run artifact show": [
     receipt("reviewer-run-artifact-show-2", "Reviewer graph · 当前冻结候选及其固定上下文",
-      { rule: "按 Step 列 graph 产物；按 ID 给预览/导出；旧 flow 查已上报材料；Reviewer 按协议取固定候选或明确选择的材料。" }, {
+      { rule: "按 Step 列 graph 产物；按 ID 给预览/导出；Reviewer 按协议取固定候选或明确选择的材料。" }, {
       artifactId: text,
       artifact: publicRunArtifactShowArtifact2,
       contextArtifacts: list(publicRunArtifactShowContextartifactsItem2),
@@ -60,7 +60,7 @@ export const reviewerContracts = {
       dependencies: list(publicRunReportDependenciesItem).optional(),
     }),
     receipt("reviewer-run-artifact-show-6", "冻结候选文件导出",
-      { rule: "按 Step 列 graph 产物；按 ID 给预览/导出；旧 flow 查已上报材料；Reviewer 按协议取固定候选或明确选择的材料。" }, {
+      { rule: "按 Step 列 graph 产物；按 ID 给预览/导出；Reviewer 按协议取固定候选或明确选择的材料。" }, {
       out: text,
     }),
   ],

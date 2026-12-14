@@ -31,7 +31,7 @@ export const runWorkContracts = {
       { items: { items: { schema: stepArtifactItem, select(row) {
         const { dependencies, ...rest } = row;
         return Array.isArray(dependencies) && dependencies.length === 0 ? rest : row;
-      } } }, rule: "按 Step 列 graph 产物；按 ID 给预览/导出；旧 flow 查已上报材料；Reviewer 按协议取固定候选或明确选择的材料。" }, {
+      } } }, rule: "按 Step 列 graph 产物；按 ID 给预览/导出；Reviewer 按协议取固定候选或明确选择的材料。" }, {
       runId: text,
       stepId: text,
       items: list(publicRunArtifactShowEntryItem),
@@ -76,7 +76,7 @@ export const runWorkContracts = {
   ],
   "run artifact export": [
     receipt("cli-run-artifact-export-1", "graph／探索 · 草稿导出",
-      { rule: "graph/探索给导出位置及适用提交动作；旧 flow 给 stepRef 和文件。" }, {
+      { rule: "graph/探索给导出位置及适用提交动作。" }, {
       runId: text,
       stepId: text,
       artifactId: text,

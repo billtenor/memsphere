@@ -141,7 +141,7 @@ export type RunBindingChange = {
 };
 
 export type RunState = {
-  /** Transient application projection for a model-backed Run; never persisted by the flow writer. */
+  /** Transient application projection for a model-backed Run; never persisted. */
   frozenMemoryRunId?: string;
   modelProjectRoot?: string;
   modelTargets?: Record<string, ModelArtifactTarget>;

@@ -78,7 +78,7 @@ graph Procedure Run 的 Review Slot 可以绑定 Runner（`run binding update --
 | 编辑节点或意见 | `run review update --node N ...`、`run review comment add/update/delete ...` | `continue review update ...`、`continue review comment ...` |
 | 提交自检 | `run review submit --run R --review graph-review-R__S --artifact '{"vote":"approve","summary":"结论"}'` | `continue review submit --artifact ...` |
 
-节点判断可以在 Agent 评审期间先记录；`submit` 需等全部 Agent 意见提交，否则返回 `REVIEW_NOT_READY`。自检提交的投票就是本轮 Runner 决定票，该轮 `run review vote` 在提交前后都返回 `RUNNER_VOTE_IN_SELF_CHECK`。未提交自检时，不带 `--round` 的 `run review show` 给自检节点；提交后给轮次摘要，摘要中的 Runner 记录含进度、投票和总结。改绑只影响下一轮；旧 flow Run 不支持绑定 Runner。
+节点判断可以在 Agent 评审期间先记录；`submit` 需等全部 Agent 意见提交，否则返回 `REVIEW_NOT_READY`。自检提交的投票就是本轮 Runner 决定票，该轮 `run review vote` 在提交前后都返回 `RUNNER_VOTE_IN_SELF_CHECK`。未提交自检时，不带 `--round` 的 `run review show` 给自检节点；提交后给轮次摘要，摘要中的 Runner 记录含进度、投票和总结。改绑只影响下一轮。
 
 ## 结束、归档与恢复
 
