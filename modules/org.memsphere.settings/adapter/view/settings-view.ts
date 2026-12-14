@@ -1,5 +1,6 @@
 import { AppSettingsPage } from "./app-settings-page.js";
 import { appSettingsText } from "../../../../src/view/app-settings-copy.js";
+import { providerSupportsContextContinuity } from "../../../../src/control-plane/context-continuity.js";
 import { modelRegistrationSetupEnabled } from "../../../shared/model-browser-features.js";
 import type { RouteLocation, RouteTarget, RouteToken, ViewMount, ViewUi, SlotRegistry } from "@memsphere/view-sdk";
 import type { SettingsViewConfig } from "./index.js";
@@ -1061,10 +1062,12 @@ ${modelRegistrationSetupEnabled ? `<button class="btn" data-action="initialize-m
     return `<details class="settings-participant" data-participant="${escapeAttr(id)}"${open ? " open" : ""}><summary class="settings-participant-summary"><div><strong>${escapeHtml(runner ? this.t("runner", "执行者") : actor.name?.trim() ? actor.name : id)}</strong> ${pill(runner ? "runner" : actor.kind)}<div class="settings-participant-summary-meta">${escapeHtml(this.t("settings.permissionCount", `${count} 项权限`, { count }))}</div></div></summary><div class="settings-participant-body"><div class="settings-participant-actions"><button class="btn danger" data-remove-participant="${escapeAttr(id)}"${runner ? " disabled" : ""}>${escapeHtml(this.t("common.delete", "删除"))}</button></div>${basic}<h4>${escapeHtml(this.t("settings.permissions", "权限"))}</h4><div class="settings-permissions">${permissions}</div>${runtime}</div></details>`;
   }
 
-  /** Default context continuity of an Agent participant's reviews; Traex cannot resume a session, so it stays round. */
+  /** Default context continuity of an Agent participant's reviews; a Provider type that cannot resume a session stays round. */
   continuityField(id: string, actor: JsonObject): string {
     const label = this.t("settings.contextContinuity", "评审上下文连续性");
-    if ((actor.agent?.provider ?? "traex") === "traex") return `<div class="settings-field"><div class="settings-label">${escapeHtml(label)}</div><p class="settings-help">${escapeHtml(this.t("settings.contextContinuityUnsupported", "暂不支持"))}</p></div>`;
+    const provider = actor.agent?.provider ?? "traex";
+    const providerType = String(this.#scopes.global.draft?.acp_providers?.[provider]?.type ?? provider);
+    if (!providerSupportsContextContinuity(providerType)) return `<div class="settings-field"><div class="settings-label">${escapeHtml(label)}</div><p class="settings-help">${escapeHtml(this.t("settings.contextContinuityUnsupported", "暂不支持"))}</p></div>`;
     return selectField(`actor.${id}.context_continuity`, label, actor.agent?.context_continuity ?? "round", [
       ["round", this.t("settings.contextContinuity.round", "每轮新会话")],
       ["review", this.t("settings.contextContinuity.review", "同一评审延续")],
