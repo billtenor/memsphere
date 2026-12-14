@@ -95,6 +95,7 @@ export type PromptInputMap = {
   "cli.data.read.metadata": DataReadPrompt;
   "cli.data.read.content": DataReadPrompt & { body: string };
   "cli.result": CliResultPrompt;
+  "cli.run-binding": import("./cli-output.js").CliRunBindingPrompt;
   "cli.error": CliErrorPrompt;
   "cli.help": CliHelpPrompt;
   "cli.continue": CliContinuePrompt;

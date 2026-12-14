@@ -146,6 +146,10 @@ export function inline(value: unknown): string {
   return escapeDisplayControls(JSON.stringify(value) ?? "");
 }
 
+/** graph Run binding receipts, whose text words each participant's context continuity. */
+const runBindingReceipts = new Set(["cli-run-binding-show-1", "cli-run-binding-update-1", "cli-run-binding-continuity-1"]);
+const continuityEntries = (value: Record<string, string> | undefined) => Object.entries(value ?? {}).map(([actorId, mode]) => ({ actorId, mode }));
+
 function displayValue(value: unknown): string {
   const command = cliCommandSchema.safeParse(value);
   return command.success ? formatCliCommand(command.data) : inline(value);
@@ -358,6 +362,12 @@ export function renderCliResult<Schema extends z.ZodTypeAny>(
       const render = invocation.getStore()?.render ?? renderPrompt;
       const scene = reviewerReceiptPrompt(options.receiptId, details, commands);
       if (scene) output = render(scene.template, options.locale ?? cliLocale(), scene.input as never) + "\n";
+      else if (options.receiptId && runBindingReceipts.has(options.receiptId)) output = render("cli.run-binding", options.locale ?? cliLocale(), {
+        command, facts: facts.filter(fact => fact.label !== "rounds" && fact.label !== "participants"),
+        rounds: ((details.rounds ?? []) as Array<{ stepId: string; roundId: string; bindings: unknown; participants?: Record<string, string> }>).map(round => ({
+          stepId: round.stepId, roundId: round.roundId, bindings: inline(round.bindings), participants: continuityEntries(round.participants) })),
+        participants: continuityEntries(details.participants), action: commands
+      }) + "\n";
       else output = render("cli.result", options.locale ?? cliLocale(), {
         command, facts, items: (items ?? []).map(itemText),
         content: options.contentStream ? "" : content === undefined ? undefined : inline(content),
