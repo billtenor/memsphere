@@ -17,7 +17,7 @@ const frozenRunRecords = join("test", "fixtures", "legacy-flow-runs");
 const legacy = (hash: string) => `test/fixtures/legacy-general-task/${hash}.yaml`;
 
 const ready = [
-  "evals/procedure-writing-quality/cases/002-seeded-review/fixtures/memories/procedures/release-candidate.yaml",
+  "test/fixtures/procedure-flow-corpus/release-candidate.yaml",
   "test/fixtures/agent-review/.memsphere/memory/procedures/traex-artifact-review-smoke.yaml",
   "test/fixtures/agent-review/.memsphere/memory/procedures/traex-code-fact-review-smoke.yaml",
   "test/fixtures/run-harness/procedures/memsphere-harness-child.yaml",
@@ -137,7 +137,7 @@ flow:
 
 
 test("release-candidate Actions that refer to earlier material are flagged for manual review", async () => {
-  const result = await converted("evals/procedure-writing-quality/cases/002-seeded-review/fixtures/memories/procedures/release-candidate.yaml");
+  const result = await converted("test/fixtures/procedure-flow-corpus/release-candidate.yaml");
   const upstream = result.notices.find(entry => entry.code === "upstream_reference")?.paths ?? [];
   // "按已批准方案完成演练。" sits after the approval loop and reads the approved plan, not its direct input.
   assert.ok(upstream.some(path => /mentions .*已批准/.test(path)), JSON.stringify(upstream));
