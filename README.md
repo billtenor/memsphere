@@ -530,7 +530,7 @@ Continue 使用当前 Agent 会话：先在“设置 → Runner Agent”探测 C
 
 使用 Claude Code Reviewer 时，请另行安装 `@agentclientprotocol/claude-agent-acp` 并认证 Claude Code。Reviewer 要求适配器的 ACP 协议版本兼容，且会话以 `auto` 权限模式运行；所选模型须支持 auto 模式（Claude 设置也不能禁用它），否则启动失败并说明原因。参与者配置的模型在 ACP 会话中生效。
 
-评审人权限：每次评审有一个独立的空目录作为默认目录，评审人可在其中随意读写、执行命令，需要代码时自行检出；Memsphere 不复制代码。目录外的操作按 Provider 分两类：
+评审人权限：评审人有一个默认目录，round 模式下每轮评审各用一个新的空目录；连续模式下目录在会话开始时为空，随会话保留到会话结束。评审人可在其中随意读写、执行命令，需要代码时自行检出；Memsphere 不复制代码。目录外的操作按 Provider 分两类：
 
 - Provider 控制（Claude Code、Codex、Traex）：Claude Code 以 `auto` 模式由其自动审批判断；Codex 以 `agent`（Auto review）模式运行，越出工作区或联网由其自动审查判断；Traex 使用 workspace-write 沙箱、不请求审批并开放网络。仍需要人工确认的请求一律被拒绝，评审人收到拒绝后继续评审，下一轮提醒会说明。会话无法进入所需模式时启动失败。
 - 全部放行（Kimi、Qwen）：沿用自动批准全部操作，不受目录限制。

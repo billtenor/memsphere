@@ -524,7 +524,7 @@ Continue uses the calling Agent session. Detect Codex, Traex, or Claude Code und
 
 For Claude Code Reviewers, install `@agentclientprotocol/claude-agent-acp` separately and authenticate Claude Code. The adapter must support the compatible ACP protocol version and the session runs in `auto` permission mode; the chosen model must support auto mode (and Claude settings must not disable it), otherwise startup fails with the reason. You can choose a model on the Agent Actor.
 
-Reviewer permissions: every review gets a fresh empty default directory where the Reviewer may read, write and run commands freely, checking out code itself when needed; Memsphere copies no code. Operations outside it fall into two classes by Provider:
+Reviewer permissions: the Reviewer gets a default directory. In round mode every round of review gets a fresh empty one; in a continuous mode the directory is empty when the session starts and is kept for the session until it ends. The Reviewer may read, write and run commands freely in it, checking out code itself when needed; Memsphere copies no code. Operations outside it fall into two classes by Provider:
 
 - Provider-controlled (Claude Code, Codex, Traex): Claude Code's automatic approval decides in `auto` mode; Codex runs in `agent` (Auto review) mode, whose automatic review decides on leaving the workspace or going online; Traex uses the workspace-write sandbox without approval prompts and with network access. Requests that still need human confirmation are always denied; the Reviewer continues after the denial and the next reminder says so. If the session cannot enter the required mode, startup fails.
 - Unrestricted (Kimi, Qwen): all operations stay automatically approved, without directory limits.
