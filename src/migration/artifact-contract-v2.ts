@@ -100,10 +100,10 @@ export async function checkArtifactContractV2Migration(
   if (issues.length === 0 && options.validateOutputs !== false) validatePreparedOutputs(prepared, issues);
 
   if (options.includeRuns !== false) {
-    // Deleted with this migration in the next step; flow Runs are only read as raw records here.
+    // Deleted with this migration in the next step; flow Runs are only read as raw records here (v1 records carry no contractVersion).
     for (const run of await listRetiredFlowRuns(retiredFlowRoots(config.runsRoot), "active")) {
       const record = JSON.parse(await readFile(run.entry.mainPath, "utf8")) as { contractVersion?: number };
-      if (record.contractVersion === 1 && run.status === "running") {
+      if ((record.contractVersion ?? 1) === 1 && run.status === "running") {
         issues.push({
           code: "migration.artifact.running_v1_run",
           file: run.id,
