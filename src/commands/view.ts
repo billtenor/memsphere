@@ -2640,18 +2640,7 @@ function publicArtifactReviewRounds(review: ArtifactReviewContext["review"],sele
 }
 
 function findReviewStep(run: RunState, stepId: string): RunStep | undefined {
-  const visit = (steps: readonly RunStep[]): RunStep | undefined => {
-    for (const step of steps) {
-      if (step.id === stepId) return step;
-      const nested = step.branches
-        ? visit([...step.branches.truthy, ...step.branches.falsy])
-        : step.loop
-          ? visit(step.loop.body)
-          : undefined;
-      if (nested) return nested;
-    }
-    return undefined;
-  };
+  const visit = (steps: readonly RunStep[]) => steps.find(step => step.id === stepId);
   return visit(run.plan ?? []) ?? [...run.stack].reverse().map((frame) => visit(frame.steps)).find(Boolean);
 }
 

@@ -33,7 +33,7 @@ export type RunStep = {
   stepExecutionId?: string;
   modelDataId?: string;
   id: string;
-  kind?: "action" | "branch" | "loop" | "call" | "repeat";
+  kind?: "action" | "repeat";
   instruction: string;
   actor?: StepActor;
   artifact?: string;
@@ -53,14 +53,6 @@ export type RunStep = {
   details?: string[];
   schemaContext?: SchemaStepContext;
   controlPlane?: ArtifactControlPlane;
-  target?: string;
-  branches?: {
-    truthy: RunStep[];
-    falsy: RunStep[];
-  };
-  loop?: {
-    body: RunStep[];
-  };
   repeat?: {
     parentPath: string;
     fieldIndex: number;

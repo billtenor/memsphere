@@ -1,5 +1,5 @@
 import { listDecisionPolicyDefinitions, type ControlPlaneSnapshot, type RunReviewConfiguration } from "./index.js";
-import type { RunProcedureTemplate, RunReviewPreflight, RunStep } from "../procedure-steps/types.js";
+import type { RunProcedureTemplate, RunReviewPreflight } from "../procedure-steps/types.js";
 
 /** Review configuration preflight for graph Run start; it reads only compiled step templates. */
 
@@ -31,7 +31,7 @@ export function buildRunReviewPreflight(
   const policies = (snapshot?.decisionPolicyCatalog.definitions ?? listDecisionPolicyDefinitions())
     .map((policy) => policy.id);
   for (const template of templates) {
-    for (const step of flattenRunSteps(template.steps)) {
+    for (const step of template.steps) {
       if (!step.artifact || !step.reviewSlots?.length) continue;
       const scope = `${template.memoryName}#${step.id}`;
       reviews.push({ scope, artifact: step.artifact, slots: [...step.reviewSlots], policies });
@@ -134,15 +134,3 @@ export function validateRunReviewConfiguration(
   return structuredClone(configuration);
 }
 
-export function flattenRunSteps(steps: readonly RunStep[]): RunStep[] {
-  const flattened: RunStep[] = [];
-  for (const step of steps) {
-    flattened.push(step);
-    if (step.branches) {
-      flattened.push(...flattenRunSteps(step.branches.truthy));
-      flattened.push(...flattenRunSteps(step.branches.falsy));
-    }
-    if (step.loop) flattened.push(...flattenRunSteps(step.loop.body));
-  }
-  return flattened;
-}

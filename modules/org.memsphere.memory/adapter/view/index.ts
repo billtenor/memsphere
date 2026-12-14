@@ -169,15 +169,10 @@ const fallbackMessages: Readonly<Record<string, string>> = Object.freeze({
   "asserts": "必须遵守",
   "suggests": "建议遵守",
   "goals": "目标",
-  "flow": "执行流程",
   "format": "格式",
   "repeat": "重复结构",
   "unbounded": "不限",
   "sections": "章节",
-  "call": "调用",
-  "if": "如果",
-  "while": "循环",
-  "else": "否则",
   "step": "步骤",
   "executor": "执行者",
   "human": "Human",
@@ -216,8 +211,8 @@ const englishFallbackMessages: Readonly<Record<string, string>> = Object.freeze(
   "change.beforeFullContent": "Full content before deletion",
   "change.store": "Store: {value}", "change.validationFailed": "Validation failed",
   names: "Aliases", defines: "Defines", asserts: "Required rules", suggests: "Suggested rules",
-  goals: "Goals", flow: "Flow", format: "Format", repeat: "Repeat", unbounded: "Unbounded",
-  sections: "Sections", call: "Call", if: "If", while: "While", else: "Else", step: "Step",
+  goals: "Goals", format: "Format", repeat: "Repeat", unbounded: "Unbounded",
+  sections: "Sections", step: "Step",
   executor: "Executor", human: "Human",
   artifact: "Artifact", final: "Final", inlineSchema: "Artifact format & structure", review: "Review",
   reviewerCount: "Reviewers: {count}", expandAll: "Expand all", collapseAll: "Collapse all"
@@ -263,7 +258,7 @@ const memoryStyles = `
   .memory-module textarea { min-height:88px; resize:vertical; }
   .memory-count,.memory-muted,.memory-subtitle { color:var(--muted); }
   .memory-count { margin:0 9px 8px; color:var(--mem-view-color-text-muted); font-size:10px; }
-  .memory-comment-list,.memory-flow { display:grid; gap:2px; }
+  .memory-comment-list { display:grid; gap:2px; }
   .memory-list-accessory { flex:0 0 auto; border-top:1px solid var(--line); }
   .memory-list-accessory-content { display:grid; gap:10px; padding:12px 14px; }
   .memory-related-actions { display:grid; justify-items:start; gap:4px; }
@@ -289,10 +284,6 @@ const memoryStyles = `
   .memory-panel p,.memory-panel li { font-size:var(--memory-page-text-body); line-height:var(--memory-page-line-body); }
   .memory-meta { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0 12px; }
   .memory-pill { display:inline-flex; min-width:0; max-width:100%; overflow-wrap:anywhere; border:1px solid var(--line); border-radius:999px; background:var(--soft); color:var(--muted); padding:2px 8px; font-size:var(--memory-page-text-label); line-height:var(--memory-page-line-compact); }
-  .memory-flow-actor { display:inline-flex; flex:none; align-items:center; gap:5px; padding-top:2px; white-space:nowrap; }
-  .memory-flow-meta { display:flex; align-items:baseline; flex-wrap:wrap; gap:12px; min-width:0; margin-left:auto; }
-  .memory-flow-meta .memory-artifact-row { margin-left:0; }
-  @media(max-width:820px){.memory-flow-meta{grid-column:2;margin-left:0}.memory-flow-actor{padding-top:0}}
   .memory-market-row { align-items:start; }
   .memory-market-status { border:1px solid var(--line); border-radius:999px; background:var(--surface); color:var(--muted); padding:1px 6px; font-size:11px; white-space:nowrap; }
   .memory-market-status[data-status=consistent],.memory-market-status[data-status=importing] { border-color:var(--mem-view-color-border-strong); color:var(--accent); }
@@ -343,7 +334,6 @@ const memoryStyles = `
   .memory-pill.strong { border-color:var(--mem-view-color-border-strong); background:var(--accent-soft); color:var(--mem-view-color-accent); font-weight:700; }
   .memory-pill.done { border-color:var(--mem-view-color-success); background:var(--mem-view-color-success-soft); color:var(--mem-view-color-success); }
   .action-contracts { margin:0 13px 10px; padding:9px 12px; border:1px solid var(--line); border-radius:6px; background:var(--mem-view-color-subtle); }
-  .memory-flow-item>.memory-artifact-schema { margin:0 13px 10px; }
   .memory-artifact-diff-card{margin:0;border:0;border-radius:0;box-shadow:none;background:transparent}.memory-artifact-diff-card+.memory-artifact-diff-card{border-top:1px solid var(--line)}
   .memory-artifact-diff-card .memory-section-header{padding:10px 8px;background:transparent;min-height:40px;width:auto;flex:0 1 auto}.memory-artifact-diff-card .memory-section-header:hover{background:var(--mem-view-color-subtle)}
   .memory-artifact-diff-card .memory-node-title{font-size:13px;line-height:1.55;font-weight:600}
@@ -373,10 +363,8 @@ const memoryStyles = `
   .memory-section.memory-commentable:hover>.memory-inline-plus { display:none; }
   .memory-section.memory-commentable>.memory-section-header:hover~.memory-inline-plus,.memory-section.memory-commentable>.memory-inline-plus:hover,.memory-section.memory-commentable>.memory-inline-plus:focus { display:grid; }
   .text-list>li>.memory-commentable,.memory-inline-diff-content>span.memory-commentable { display:inline; width:auto; }
-  .text-list>li>.memory-commentable>.memory-inline-plus,.memory-inline-diff-content>span.memory-commentable>.memory-inline-plus,.memory-artifact-row.memory-commentable>.memory-inline-plus,.memory-flow-action.memory-commentable>.memory-inline-plus { position:static; display:inline-grid; place-items:center; vertical-align:middle; margin:-2px 0 0 8px; opacity:0; pointer-events:none; }
-  .memory-commentable:hover>.memory-inline-plus,.memory-commentable>.memory-inline-plus:focus,.text-list>li:not(.memory-inline-diff-item):hover>.memory-commentable>.memory-inline-plus,.memory-inline-diff-line:hover .memory-inline-diff-content>span.memory-commentable>.memory-inline-plus,.memory-inline-diff-line:hover .memory-artifact-row.memory-commentable>.memory-inline-plus { opacity:1; pointer-events:auto; }
-  .memory-flow-action.memory-commentable { display:inline; }
-  .memory-artifact-row.memory-commentable { padding-left:3px; }
+  .text-list>li>.memory-commentable>.memory-inline-plus,.memory-inline-diff-content>span.memory-commentable>.memory-inline-plus { position:static; display:inline-grid; place-items:center; vertical-align:middle; margin:-2px 0 0 8px; opacity:0; pointer-events:none; }
+  .memory-commentable:hover>.memory-inline-plus,.memory-commentable>.memory-inline-plus:focus,.text-list>li:not(.memory-inline-diff-item):hover>.memory-commentable>.memory-inline-plus,.memory-inline-diff-line:hover .memory-inline-diff-content>span.memory-commentable>.memory-inline-plus { opacity:1; pointer-events:auto; }
   .memory-inline-comments { display:grid; gap:8px; margin:8px 0; padding:0 8px; min-width:0; color:var(--text); white-space:normal; }
   .memory-inline-comments .memory-comment { margin:0; }
   .memory-schema-field>.memory-inline-comments,.memory-schema-field>.memory-inline-comment-editor { grid-column:1 / -1; }
@@ -415,8 +403,6 @@ const memoryStyles = `
   .memory-inline-diff-list-row { display:grid; grid-template-columns:42px minmax(0,1fr); align-items:start; gap:7px; }
   .memory-inline-diff-label { padding-top:1px; color:inherit; font-size:var(--memory-page-text-label); font-weight:650; line-height:var(--memory-page-line-compact); letter-spacing:0; opacity:.78; }
   .memory-inline-diff-content { min-width:0; font-size:var(--memory-page-text-body); line-height:var(--memory-page-line-body); white-space:pre-wrap; overflow-wrap:anywhere; }
-  .memory-inline-diff-content>.memory-artifact-row { flex-wrap:nowrap; margin-left:0; overflow-x:auto; }
-  .memory-inline-diff-content>.memory-artifact-row>* { flex:none; white-space:nowrap; }
   .memory-inline-old { background:var(--mem-view-color-danger-soft); color:var(--mem-view-color-danger); }
   .memory-inline-new { background:var(--mem-view-color-accent-soft); color:var(--mem-view-color-accent); }
   li.memory-inline-marker-old::marker { color:var(--mem-view-color-danger); }
@@ -436,10 +422,6 @@ const memoryStyles = `
   .memory-artifact-diff-card>.memory-section-body{padding:0 12px 16px}
   .memory-artifact-rule-list>.memory-collapsible-body{padding:0}
 
-  .memory-module .memory-diff-view .memory-inline-diff-line .memory-artifact-details,.memory-module .memory-diff-view .memory-inline-diff-line .memory-review-details { position:static; display:inline-flex; visibility:visible; opacity:1; pointer-events:auto; transform:none; width:auto; max-width:100%; box-shadow:none; border:0; padding:0; background:transparent; }
-  .memory-inline-diff-line .memory-artifact-row { flex-wrap:wrap; }
-  .memory-module .memory-diff-view .memory-inline-diff-line :is(.memory-artifact-summary,.memory-artifact-details,.memory-review-summary,.memory-review-details,.memory-pill) { min-width:0; max-width:100%; white-space:normal; overflow-wrap:anywhere; flex-wrap:wrap; }
-  @media(max-width:820px){.memory-module .memory-change-workspace .memory-flow-head>.memory-inline-diff-pair,.memory-module .memory-change-workspace .memory-flow-head>.memory-inline-diff-line{grid-column:2;max-width:100%;min-width:0}}
   .memory-diff-empty { padding:18px 14px; color:var(--muted); font-size:var(--memory-page-text-body); line-height:var(--memory-page-line-body); text-align:center; }
   .memory-deleted-candidate { display:grid; gap:4px; margin:0 0 14px; border:1px dashed var(--mem-view-color-danger); border-radius:var(--memory-page-radius-section); background:var(--mem-view-color-danger-soft); padding:14px; color:var(--mem-view-color-danger); }
   .memory-deleted-candidate strong { font-size:var(--memory-page-text-section-title); line-height:var(--memory-page-line-compact); }
@@ -473,7 +455,7 @@ const memoryStyles = `
   .memory-comment-target:hover { color:var(--accent); text-decoration:underline; text-underline-offset:2px; }
   .memory-comment-body { margin:8px 0 0; color:var(--text); font-size:var(--memory-page-text-body); line-height:var(--memory-page-line-body); white-space:pre-wrap; overflow-wrap:anywhere; }
   .memory-comment-actions { display:flex; justify-content:flex-end; gap:6px; margin-top:9px; padding-top:8px; border-top:1px solid var(--mem-view-color-border); }
-  @media(max-width:820px){.memory-layout{display:block}.memory-sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line)}.memory-change-layout{display:block}.memory-change-main{width:auto}.memory-change-viewbar{align-items:stretch;flex-direction:column}.memory-comments{position:static;top:auto;height:auto;max-height:none;margin:14px 0 0;border:1px solid var(--line);border-radius:var(--memory-page-radius-section)}.memory-section-body{padding:4px 12px 14px}.memory-flow-head{display:grid}.memory-artifact-row{margin-left:0}}
+  @media(max-width:820px){.memory-layout{display:block}.memory-sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line)}.memory-change-layout{display:block}.memory-change-main{width:auto}.memory-change-viewbar{align-items:stretch;flex-direction:column}.memory-comments{position:static;top:auto;height:auto;max-height:none;margin:14px 0 0;border:1px solid var(--line);border-radius:var(--memory-page-radius-section)}.memory-section-body{padding:4px 12px 14px}}
   @container mem-page-layout (max-width:560px) {
     .memory-change-layout { display:block; }
     .memory-panel { padding:12px; }
@@ -2007,12 +1989,11 @@ class MemoryApplication {
   }
 
   private inlineCommentHost(anchor: HTMLElement): HTMLElement {
-    return anchor.closest<HTMLElement>("li, .memory-schema-field, .memory-flow-head") ?? anchor;
+    return anchor.closest<HTMLElement>("li, .memory-schema-field") ?? anchor;
   }
 
   private insertInlineComment(host: HTMLElement, content: HTMLElement): void {
     if (host.matches(".memory-section")) sectionBody(host).prepend(content);
-    else if (host.matches(".memory-flow-head, .memory-artifact-row")) host.after(content);
     else host.append(content);
   }
 
