@@ -50,11 +50,13 @@ async function startRun(input: { root: string; name: string; procedure: GraphPro
   const start = await service.withGraph(g => g.start({ name: input.name, procedure: input.procedure, controlPlane: input.controlPlane, reviewConfiguration: input.reviewConfiguration }));
   return { id: start.run.id };
 }
-/** Report the next open Step: a pending Step is entered first; a Step sent back for revision is re-entered. */
-async function reportRun(input: { runsRoot: string; runId: string; artifact: { kind: "inline"; value: string }; revisionSummary?: string }): Promise<RunState> {
+/** Report the next open Step, or the open Step of `actionId`: Steps that are ready in parallel have no defined order,
+ * so a fixture with parallel Actions must name the one it reports. A pending Step is entered first; a Step sent back
+ * for revision is re-entered. */
+async function reportRun(input: { runsRoot: string; runId: string; artifact: { kind: "inline"; value: string }; revisionSummary?: string; actionId?: string }): Promise<RunState> {
   const service = (await openContextControl(dirname(input.runsRoot)))!;
   await service.withGraph(async g => {
-    const step = (await g.snapshot(input.runId)).steps.find(candidate => candidate.status !== "done");
+    const step = (await g.snapshot(input.runId)).steps.find(candidate => candidate.status !== "done" && (!input.actionId || candidate.source?.actionId === input.actionId));
     assert(step, "graph Run has no open Step");
     if (step.status !== "running") await g.enter(input.runId, step.id);
     await g.report(input.runId, step.id, { text: input.artifact.value, ...(input.revisionSummary ? { revisionSummary: input.revisionSummary } : {}) });
@@ -897,12 +899,13 @@ test("Agent Activity expands in the participant row without disrupting Human rev
       slots: { Decider: ["alice", "bob"], Advisor: ["reviewer-agent"] }
     })
   });
-  await reportRun({ runsRoot, runId: started.id, artifact: { kind: "inline", value: "# Current requirement\n\nKeep Activity visible.\n" } });
-  await reportRun({ runsRoot, runId: started.id, artifact: { kind: "inline", value: "# Implementation summary\n\nImplemented Activity projection.\n" } });
-  await reportRun({ runsRoot, runId: started.id, artifact: { kind: "inline", value: "# Validation report\n\nFocused tests passed.\n" } });
+  await reportRun({ runsRoot, runId: started.id, actionId: "requirement", artifact: { kind: "inline", value: "# Current requirement\n\nKeep Activity visible.\n" } });
+  await reportRun({ runsRoot, runId: started.id, actionId: "implementation", artifact: { kind: "inline", value: "# Implementation summary\n\nImplemented Activity projection.\n" } });
+  await reportRun({ runsRoot, runId: started.id, actionId: "validation", artifact: { kind: "inline", value: "# Validation report\n\nFocused tests passed.\n" } });
   const pending = await reportRun({
     runsRoot,
     runId: started.id,
+    actionId: "candidate",
     artifact: { kind: "inline", value: "# Activity candidate\n\nReview this implementation.\n" }
   });
   const review = currentArtifactReview(pending);
