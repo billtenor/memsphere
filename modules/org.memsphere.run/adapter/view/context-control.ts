@@ -18,7 +18,7 @@ export type InlineReviewHistory = { roundIds: readonly string[]; selectRound: (r
 export type InlineReview = { id: string; roundId: string; history?: InlineReviewHistory };
 export type InlineReviewNote = { reviewer: { source?: string }; comments: { body: string }[]; createdAt: string };
 type RunWorkflow = { procedure: ProcedureDefinition; work: WorkflowStep[] };
-type Snapshot = { lazy?:boolean; graph?: RunWorkflow; workflow?: RunWorkflow; explorationReviews?: ExplorationReview[]; run: { id: string; status: string; permissionConfig?: { actors?: Record<string, { name?: string }> }; frames?: Array<{ type: string; graphFrame?: JoinFrame }>; origin?: { snapshot?: { claimExternalId: string } } }; outputArtifactIds: string[]; artifacts: Artifact[]; externals?: Array<{ id: string; source: string }>; steps: Array<{ id: string; createdAt: string }>; completeIds: string[]; reviews: Array<InlineReviewNote & { artifactId: string }> };
+type Snapshot = { lazy?:boolean; graph?: RunWorkflow; workflow?: RunWorkflow; explorationReviews?: ExplorationReview[]; run: { id: string; status: string; participantNames?: Record<string, string>; permissionConfig?: { actors?: Record<string, { name?: string }> }; frames?: Array<{ type: string; graphFrame?: JoinFrame }>; origin?: { snapshot?: { claimExternalId: string } } }; outputArtifactIds: string[]; artifacts: Artifact[]; externals?: Array<{ id: string; source: string }>; steps: Array<{ id: string; createdAt: string }>; completeIds: string[]; reviews: Array<InlineReviewNote & { artifactId: string }> };
 const element = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text?: string): HTMLElementTagNameMap[K] => {
   const node = document.createElement(tag); node.className = className; if (text !== undefined) node.textContent = text; return node;
 };
@@ -82,7 +82,8 @@ export function createContextGraph(ui: ViewUi, request: (path: string, init?: Re
     participantsInfo.hidden = !entries.length;
     participantsBody.replaceChildren(element("p", "", label("调整从下一轮开始生效；改为“每轮新会话”时，本轮的重试也会新开会话。", "Changes apply from the next round; switching to a new session each round also makes this round's retries start a new session.")));
     for (const [actorId, mode] of entries) {
-      const name = run.permissionConfig?.actors?.[actorId]?.name || actorId;
+      // The overview carries only the frozen names; a full Run payload still has its permission configuration.
+      const name = run.participantNames?.[actorId] || run.permissionConfig?.actors?.[actorId]?.name || actorId;
       if (mode === "unsupported") {
         const row = element("div", "cc-participant"); row.append(element("strong", "", name), element("span", "", ` · ${label("暂不支持", "Not supported yet")}`));
         participantsBody.append(row); continue;

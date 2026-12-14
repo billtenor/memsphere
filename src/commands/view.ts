@@ -15,7 +15,7 @@ import { readRun } from "../run/store.js";
 import { isGraphRun } from "../context_control/graph-runtime.js";
 import { isModelReviewHandle } from "../context_control/exploration-review.js";
 import { openContextControl } from "../project/context-control.js";
-import { contextRunDetailPayload, contextRunPayload, contextRunSummaries, contextRunSummary, assertUniqueRunSources } from "../context_control/view.js";
+import { contextRunDetailPayload, lazyRunPayload, contextRunPayload, contextRunSummaries, contextRunSummary, assertUniqueRunSources } from "../context_control/view.js";
 import { createContextRunReader } from "../project/context-run-summaries.js";
 import { closeRunCommandStates } from "../home/command-state-store.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -1859,9 +1859,7 @@ async function handleRequest(
         const projection=await withContextControlViewRead(config.scopeRoot,()=>contextLocation.service.viewProjection(runId,representation as "overview"|"artifacts"|"action",url.searchParams.get("action")??undefined));
         if(projection){
           const payload=await contextRunDetailPayload(projection,true,{surface:representation as "overview"|"artifacts"|"action",actionId:url.searchParams.get("action")??undefined});
-          const {memorySnapshot,permissionConfig,reviewConfig,...base}=payload;
-          const {memorySnapshot:_memory,permissionConfig:_permissions,reviewConfig:_reviews,...run}=payload.context.run;
-          sendJson(response,200,{run:{...base,context:{...payload.context,run,lazy:true}}});return;
+          sendJson(response,200,{run:lazyRunPayload(payload)});return;
         }
       }
       const action = representation === "action" ? { surface: "action" as const, actionId: url.searchParams.get("action") ?? undefined } : undefined;

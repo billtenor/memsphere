@@ -81,6 +81,17 @@ function writingProgress(a: Snapshot["artifacts"][number], snapshot: Snapshot) {
   return { index: writing.index, items: writing.items.map(item => ({ id: item.id, path: item.schemaContext?.path })), skipped: writing.skipped, submitting: Boolean(writing.submission),
     validation: validation?.artifactId === a.id && validation.draftRevision === snapshot.artifactRevisions?.[a.id] ? validation : undefined };
 }
+/**
+ * A lazy projection's response: the Run without its frozen Memory, permission and review configuration. Only the
+ * frozen participant names leave the permission configuration, for the panels that name participants.
+ */
+export function lazyRunPayload(payload: Awaited<ReturnType<typeof contextRunDetailPayload>>) {
+  const { memorySnapshot: _memorySnapshot, permissionConfig, reviewConfig: _reviewConfig, ...base } = payload;
+  const { memorySnapshot: _memory, permissionConfig: _permissions, reviewConfig: _reviews, ...run } = payload.context.run;
+  const participantNames = Object.fromEntries(Object.entries(permissionConfig?.actors ?? {}).flatMap(([actorId, actor]) => actor.name ? [[actorId, actor.name]] : []));
+  return { ...base, context: { ...payload.context, run: { ...run, participantNames }, lazy: true } };
+}
+
 export async function contextRunDetailPayload(snapshot: Snapshot, lightweight = false, projection?: { surface: 'overview' | 'artifacts' | 'action'; actionId?: string }, config?: MemsphereConfig) {
   const actionId = projection?.surface === "action" ? projection.actionId : undefined;
   const payload = contextRunPayload(snapshot, lightweight, actionId);
