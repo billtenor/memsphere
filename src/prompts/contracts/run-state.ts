@@ -1,6 +1,6 @@
 import { action, bool, content, either, integer, list, literal, map, oneOf, text } from "./types.js";
 import { yes } from "./types.js";
-import { publicAction, publicBinding, publicParticipantContinuity, publicRunBindingShowNextroundValue, publicRunBindingShowRoundsItem, publicRunBindingShowSlotsItem, publicRunBindingUpdateBindings, publicRunReportDependenciesItem, publicRunReportReceipt, publicRunShowRun, publicRunShowRunWithSource, publicRunShowStepsItem, publicRunStartActorsItem, publicRunStartCandidatesItem, publicRunStartExample, publicRunStartMaterialsItem, publicRunStartReviewsItem, publicRunStartRulesItem, publicRunStartSlotsItem, publicRunStatusRunsItem, publicRunStepShowConfiguration, publicRunStepShowReviewersItem, publicRunStepShowStep, publicRunStepShowStep2, publicRunTryRunEntryItem, publicSlotsValue2, bindingActor } from "./fields.js";
+import { publicAction, publicBinding, publicParticipantContinuity, publicSessionWaitsItem, publicRunBindingShowNextroundValue, publicRunBindingShowRoundsItem, publicRunBindingShowSlotsItem, publicRunBindingUpdateBindings, publicRunReportDependenciesItem, publicRunReportReceipt, publicRunShowRun, publicRunShowRunWithSource, publicRunShowStepsItem, publicRunStartActorsItem, publicRunStartCandidatesItem, publicRunStartExample, publicRunStartMaterialsItem, publicRunStartReviewsItem, publicRunStartRulesItem, publicRunStartSlotsItem, publicRunStatusRunsItem, publicRunStepShowConfiguration, publicRunStepShowReviewersItem, publicRunStepShowStep, publicRunStepShowStep2, publicRunTryRunEntryItem, publicSlotsValue2, bindingActor } from "./fields.js";
 import { receipt } from "./types.js";
 
 export const runStateContracts = {
@@ -430,6 +430,7 @@ export const runStateContracts = {
       stepStatus: text.optional(),
       roundId: text.optional(),
       waitingReviews: integer.optional(),
+      waitingForSession: list(publicSessionWaitsItem).optional(),
       details: publicAction.optional(),
       nextAction: action.optional(),
     }),

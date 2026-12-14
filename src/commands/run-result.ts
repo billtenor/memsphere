@@ -66,6 +66,8 @@ export const runProgressSchema = runSummarySchema.extend({
   completedSteps: z.number().int().nonnegative().optional(),
   eligibleSteps: z.number().int().nonnegative().optional(),
   waitingReviews: z.number().int().nonnegative().optional(),
+  /** run status only: participants queued for their continuous session in the awaited round. */
+  waitingForSession: z.array(z.object({ actorId: z.string(), holder: z.object({ stepId: z.string(), reviewHandle: z.string(), roundId: z.string() }).strict(), since: z.string() }).strict()).optional(),
   warningCount: z.number().int().nonnegative().optional(),
   ruleCount: z.number().int().nonnegative().optional(),
   memoryRun: z.string().optional(),

@@ -5,8 +5,10 @@ import { parseMemoryEntity } from "../src/memory/store.js";
 import { graphMemorySyntax } from "../src/memory/syntax.js";
 import type { GraphAction, GraphProcedureMemory } from "../src/memory/ast.js";
 import type { GraphRuntime } from "../src/context_control/graph-runtime.js";
-import { createGraphRound } from "../src/context_control/graph-review.js";
-import type { Run } from "../src/context_control/types.js";
+import { createGraphRound, graphReviewId, projectGraphRound, roundSessionWaits } from "../src/context_control/graph-review.js";
+import type { Review, Run, Step } from "../src/context_control/types.js";
+import { ContextControl } from "../src/context_control/service.js";
+import type { ReviewSessionSweepState } from "../src/context_control/runtime.js";
 import type { ControlPlaneActor, ControlPlaneConfig, RunReviewConfiguration } from "../src/control-plane/index.js";
 
 const A: GraphAction = { tag: "!action", id: "A", description: "Produce A", dependencies: [{ tag: "!dependency", from: "START" }],
@@ -115,5 +117,78 @@ test("Runs without participant records read as round everywhere", async t => {
     await g.records.update("run", start.run.id, row, legacy);
     const shown = await g.bindingSnapshot(start.run.id);
     assert.deepEqual(shown.participants, { claude: "round", codex: "round", traex: "unsupported" });
+  });
+});
+
+test("the local session clean-up runs after the Run changes, with the state read after the change", async t => {
+  const f = await contextModuleFixture(t);
+  const calls: Array<{ runId: string; state: ReviewSessionSweepState }> = [];
+  const service = new ContextControl(f.stores, async () => { throw new Error("No external content fixture"); }, { now: f.clock.iso, workers: f.workers,
+    reviewSessions: { sweep: async (runId, state) => { calls.push({ runId, state: await state() }); return []; } } });
+  await service.withGraph(async g => {
+    const start = await g.start({ name: "sweep", procedure, controlPlane: cp, reviewConfiguration: review() });
+    const runId = start.run.id, stepId = start.steps[0].id;
+    await g.enter(runId, stepId);
+    await g.report(runId, stepId, { text: '"first"' });
+    await g.advance(runId);
+    assert.deepEqual(calls.at(-1), { runId, state: { runRunning: true, openStepIds: [stepId], attemptEndedAt: {} } });
+    await g.abandon(runId, "stop");
+    assert.equal(calls.at(-1)!.state.runRunning, false);
+  });
+  // A failing clean-up never fails the Run operation that triggered it.
+  const failing = new ContextControl(f.stores, async () => { throw new Error("unused"); }, { now: f.clock.iso, workers: f.workers,
+    reviewSessions: { sweep: async () => { throw new Error("disk full"); } } });
+  await failing.withGraph(async g => {
+    const start = await g.start({ name: "failing", procedure, controlPlane: cp, reviewConfiguration: review() });
+    await g.abandon(start.run.id, "stop");
+  });
+});
+
+test("a queued Attempt shows the review holding its session only while it runs", async t => {
+  const f = await fixture(t);
+  await f.use(async g => {
+    const start = await g.start({ name: "queue", procedure, controlPlane: cp, reviewConfiguration: review() });
+    const runId = start.run.id, stepId = start.steps[0].id;
+    await g.enter(runId, stepId);
+    const round = (await g.report(runId, stepId, { text: '"first"' })).step.reviewRounds![0];
+    const row = await g.records.require<Review>("review", runId, graphReviewId(round.id, "claude"));
+    const waiting = structuredClone(row.value);
+    waiting.status = "running";
+    waiting.attempts![0] = { ...waiting.attempts![0], startedAt: "2026-01-01T00:00:01.000Z", sessionWait: { since: "2026-01-01T00:00:02.000Z", holder: { stepId: "other", roundId: "round-x" } } };
+    const run = (await g.records.require<Run>("run", runId, runId)).value, step = (await g.records.require<Step>("step", runId, stepId)).value;
+    const holder = { stepId: "other", reviewHandle: `graph-review-${runId}__other`, roundId: "round-x" };
+    const projected = projectGraphRound(run, step, round, [waiting]);
+    assert.deepEqual(projected.assignments.find(a => a.actorId === "claude")!.attempts![0].waitingForSession, { holder, since: "2026-01-01T00:00:02.000Z" });
+    assert.deepEqual(roundSessionWaits(runId, [waiting]), [{ actorId: "claude", holder, since: "2026-01-01T00:00:02.000Z" }]);
+    const ended = structuredClone(waiting);
+    ended.attempts![0].completion = { kind: "cancelled", at: "2026-01-01T00:00:03.000Z" } as never;
+    assert.equal(projectGraphRound(run, step, round, [ended]).assignments.find(a => a.actorId === "claude")!.attempts![0].waitingForSession, undefined);
+    assert.equal(roundSessionWaits(runId, [ended]), undefined);
+  });
+});
+
+test("a Reviewer reads only its own earlier rounds of the same review", async t => {
+  const f = await fixture(t);
+  await f.use(async g => {
+    const start = await g.start({ name: "earlier", procedure, controlPlane: cp, reviewConfiguration: review() });
+    const runId = start.run.id, stepId = start.steps[0].id;
+    await g.enter(runId, stepId);
+    const round1 = (await g.report(runId, stepId, { text: '"first"' })).step.reviewRounds![0];
+    // A second round of the same review, as a revision would create it.
+    const row = await g.records.require<Step>("step", runId, stepId);
+    const round2 = { ...createGraphRound((await g.records.require<Run>("run", runId, runId)).value, procedure, A, round1.artifactId)!, id: "round-2" };
+    await g.records.update("step", runId, row, { ...row.value, reviewRounds: [...row.value.reviewRounds!, round2] });
+
+    const earlier = await g.ownEarlierRound(runId, stepId, round1.id, "claude", "round-2");
+    assert.equal(earlier.roundId, round1.id);
+    assert.equal(earlier.sequence, 1);
+    assert.deepEqual(earlier.current, { sequence: 2, version: 1 });
+    assert.deepEqual(earlier.comments, []);
+    for (const denied of [
+      () => g.ownEarlierRound(runId, stepId, "round-2", "claude", "round-2"),
+      () => g.ownEarlierRound(runId, stepId, round1.id, "claude", round1.id),
+      () => g.ownEarlierRound(runId, stepId, round1.id, "not-a-reviewer", "round-2"),
+      () => g.ownEarlierRound(runId, stepId, "round-elsewhere", "claude", "round-2")
+    ]) await assert.rejects(denied(), { code: "REVIEW_RESOURCE_DENIED" });
   });
 });

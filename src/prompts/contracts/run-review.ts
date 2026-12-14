@@ -1,5 +1,5 @@
 import { action, bool, either, integer, list, oneOf, text } from "./types.js";
-import { publicAction, publicCommentsItem, publicRunReviewAssignmentShowReviewprogress, publicRunReviewCreateCommentsItem, publicRunReviewListEntryItem, publicRunReviewListEntryItem2, publicRunReviewListTree, publicRunReviewShowAssignmentsItem, publicRunReviewShowCommentsItem, publicRunReviewShowNode, reviewNodeProjection, publicRunReviewWaitStatusEntryItem, publicVote } from "./fields.js";
+import { publicAction, publicCommentsItem, publicRunReviewAssignmentShowReviewprogress, publicRunReviewCreateCommentsItem, publicRunReviewListEntryItem, publicRunReviewListEntryItem2, publicRunReviewListTree, publicRunReviewShowAssignmentsItem, publicRunReviewShowCommentsItem, publicRunReviewShowNode, reviewNodeProjection, publicRunReviewWaitStatusEntryItem, publicVote, publicSessionWaitsItem } from "./fields.js";
 import { receipt } from "./types.js";
 
 export const runReviewContracts = {
@@ -19,6 +19,7 @@ export const runReviewContracts = {
       taskId: text,
       nextAction: action,
       details: publicAction.optional(),
+      waitingForSession: list(publicSessionWaitsItem).optional(),
     }),
     receipt("cli-run-review-wait-2", "轮次可供读取",
       { frozenReviewDetail: true, rule: "正式轮次形成结论才给 outcome；需要决策时给本身份可执行的下一步。", omit: ["assignments", "comments", "vote", "taskId"] }, {
@@ -35,6 +36,7 @@ export const runReviewContracts = {
       outcome: text.optional(),
       details: publicAction.optional(),
       nextAction: action.optional(),
+      waitingForSession: list(publicSessionWaitsItem).optional(),
     }),
     receipt("cli-run-review-wait-3", "过期通知 · 只读原轮次",
       { frozenReviewDetail: true, rule: "仅指向原轮次或只读入口，禁止再给投票和重报动作。", omit: ["assignments", "comments", "vote", "taskId"] }, {

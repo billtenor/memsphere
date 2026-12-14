@@ -389,6 +389,11 @@ const reviewerFollowUpRoundPromptSchema = z.object({
     }).strict()
   }).strict()
 }).strict();
+const reviewerEarlierRoundPromptSchema = z.object({
+  roundId: z.string(), sequence: z.number().int().positive(), vote: z.string().optional(), summary: z.string().optional(),
+  requestChanges: z.array(z.string()), runnerDecision: z.string().optional(),
+  comments: z.array(z.object({ id: z.string().optional(), body: z.string(), severity: z.string().optional(), disposition: z.string().optional(), note: z.string().optional(), validation: z.string().optional() }).strict())
+}).strict();
 const reviewerInitialPromptSchema = reviewNodePromptSchema.extend({
   permissions: z.array(permissionSchema),
   subject: z.object({ name: z.string(), format: z.string(), readCommand: z.string(), contractCommand: z.string(), revised: z.boolean(), revisionCommand: z.string() }).strict(),
@@ -421,6 +426,7 @@ const definitions = {
   "acp.review-v3.reminder": { path: "acp-review-v3/reminder.hbs", schema: reviewerReminderPromptSchema, audience: "acp_reviewer", purpose: "instruction" },
   "acp.review-v3.follow-up-round": { path: "acp-review-v3/follow-up-round.hbs", schema: reviewerFollowUpRoundPromptSchema, audience: "acp_reviewer", purpose: "instruction" },
   "acp.review-v3.follow-up-retry": { path: "acp-review-v3/follow-up-retry.hbs", schema: z.object({ progress: reviewPromptProgress }).strict(), audience: "acp_reviewer", purpose: "instruction" },
+  "acp.review-v3.round": { path: "acp-review-v3/round.hbs", schema: reviewerEarlierRoundPromptSchema, audience: "acp_reviewer", purpose: "receipt" },
   "acp.review-v3.follow-up-step": { path: "acp-review-v3/follow-up-step.hbs", schema: reviewerInitialPromptSchema, audience: "acp_reviewer", purpose: "instruction" },
 
   "run.async-wait": { path: "run/async-wait.hbs", schema: z.object({ taskId: z.string() }).strict(), audience: "runner", purpose: "receipt" },

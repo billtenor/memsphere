@@ -578,6 +578,16 @@ export const publicCommentsItem: z.ZodTypeAny = object({
   anchor: publicAnchor.optional()
 });
 
+/** One of the Reviewer's own comments from an earlier round, with the Runner's disposition. */
+export const publicOwnEarlierComment: z.ZodTypeAny = object({
+  commentId: text.optional(),
+  body: text,
+  severity: text.optional(),
+  disposition: text.optional(),
+  note: text.optional(),
+  validationSummary: text.optional()
+});
+
 export const publicRunArtifactShowConfirmationsItem: z.ZodTypeAny = object({
   id: text,
   roundId: text.optional(),
@@ -773,6 +783,11 @@ export const reviewNodeProjection = {
   }
 };
 
+const publicSessionHolder: z.ZodTypeAny = object({ stepId: text, reviewHandle: text, roundId: text });
+/** A running Attempt queued for its participant's continuous session, with the review holding it. */
+export const publicSessionWait: z.ZodTypeAny = object({ holder: publicSessionHolder, since: text });
+export const publicSessionWaitsItem: z.ZodTypeAny = object({ actorId: text, holder: publicSessionHolder, since: text });
+
 export const publicRunReviewShowAssignmentsItem: z.ZodTypeAny = object({
   assignmentId: text,
   actorId: text,
@@ -783,7 +798,8 @@ export const publicRunReviewShowAssignmentsItem: z.ZodTypeAny = object({
   vote: text.optional(),
   summary: text.optional(),
   progress: publicRunReviewAssignmentShowReviewprogress.optional(),
-  failureCode: text.optional()
+  failureCode: text.optional(),
+  waitingForSession: publicSessionWait.optional()
 });
 
 export const publicRunReviewShowCommentsItem: z.ZodTypeAny = object({

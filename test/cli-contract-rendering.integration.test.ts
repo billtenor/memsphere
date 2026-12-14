@@ -54,7 +54,9 @@ function assertLabeledFacts(text: string, value: Record<string, unknown>, id: st
  */
 const worded = new Set(["phase", "status", "kind", "severity", "result", "protocol", "binding", "confirmation", "storage", "type", "final",
   "operation", "options", "truncated", "valueTruncated", "reported", "applicable", "requiresReport", "complete", "hasContent", "isCurrent",
-  "commentIds", "reasonCommentId", "assertCount", "suggestCount", "path", "submissionId", "sourceHash", "context", "targetRef", "createdAt", "updatedAt", "details"]);
+  "commentIds", "reasonCommentId", "assertCount", "suggestCount", "path", "submissionId", "sourceHash", "context", "targetRef", "createdAt", "updatedAt", "details",
+  // An earlier round read by its Reviewer words the Runner's disposition and decision like a vote.
+  "disposition", "runnerDecision"]);
 /**
  * Facts a Reviewer receipt leaves out of its text on purpose; --output json keeps them. Assignment show drops binding
  * internals (slots, permission IDs, steps, rounds) and names the frozen Memory Run once; the candidate read points to

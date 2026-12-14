@@ -7,6 +7,20 @@ import type { NewReviewComment, Review, ReviewRound, Run, Step } from "./types.j
 import { failure } from "./errors.js";
 import { frozenRoundContinuity } from "./review-continuity.js";
 
+/** The public form of an Attempt's wait for its continuous session: the holder is named by its review handle. */
+export function sessionWaitView(runId: string, wait: NonNullable<NonNullable<Review["attempts"]>[number]["sessionWait"]>) {
+  return { holder: { stepId: wait.holder.stepId, reviewHandle: `graph-review-${runId}__${wait.holder.stepId}`, roundId: wait.holder.roundId }, since: wait.since };
+}
+/** Participants of a round whose running Attempt waits for its continuous session; undefined when none waits. */
+export function roundSessionWaits(runId: string, reviews: Review[]) {
+  const waits = reviews.flatMap(review => {
+    const last = review.attempts?.at(-1);
+    return review.status === "running" && review.reviewer.actorId && last?.startedAt && !last.completion && last.sessionWait
+      ? [{ actorId: review.reviewer.actorId, ...sessionWaitView(runId, last.sessionWait) }] : [];
+  });
+  return waits.length ? waits : undefined;
+}
+
 export const graphScope = (procedure: string, action: string) => `${procedure}#actions[${action}]`;
 /** Reserved Review binding for the Runner itself; Project Actors named `runner` are stripped at graph start. */
 export const RUNNER_REVIEWER = "runner";
@@ -120,13 +134,15 @@ export function projectGraphRound(run: Run, step: Step, round: ReviewRound, revi
       draft: { comments, ...(review?.vote?.value ? { vote: review.vote.value } : {}) },
       ...(submitted ? { submitted: { comments, vote: review!.vote!.value, summary: review!.vote!.summary, submittedAt: review!.endedAt!, authorization: auth,
         ...(review!.vote!.delegationNote ? { delegation: { kind: "runner" as const, runId: run.id, humanActorId: actorId, authorizationNote: review!.vote!.delegationNote, authorization: authorizeArtifactOperation({ controlPlane: cp, subject: { kind: "runner" }, permission: "decision.decide" }) } } : {}) } } : {}),
-      attempts: review?.attempts?.map((attempt, index) => ({ id: attempt.id, sequence: index + 1,
-        status: attempt.completion?.kind === "failed" ? "failed" : attempt.completion?.kind === "cancelled" ? "cancelled" : review.status === "submitted" ? "submitted" : !attempt.startedAt ? "queued" : "running",
+      attempts: review?.attempts?.map((attempt, index) => { const status = attempt.completion?.kind === "failed" ? "failed" as const : attempt.completion?.kind === "cancelled" ? "cancelled" as const : review.status === "submitted" ? "submitted" as const : !attempt.startedAt ? "queued" as const : "running" as const; return { id: attempt.id, sequence: index + 1,
+        status,
+        // Queued behind the review that holds this participant's continuous session; shown only while running.
+        ...(status === "running" && attempt.sessionWait ? { waitingForSession: sessionWaitView(run.id, attempt.sessionWait) } : {}),
         provider: run.permissionConfig!.actors[actorId].kind === "agent" ? (run.permissionConfig!.actors[actorId] as Extract<NonNullable<Run["permissionConfig"]>["actors"][string], { kind: "agent" }>).agent.provider : "",
         createdAt: attempt.createdAt, startedAt: attempt.startedAt, workerPid: attempt.workerPid, cliReadyAt: attempt.cliReadyAt, promptVersion: attempt.promptVersion,
         sessionId: attempt.session?.id, protocolVersion: attempt.session?.protocolVersion, agentName: attempt.session?.agentName, agentVersion: attempt.session?.agentVersion, model: attempt.session?.model,
         completedAt: attempt.completion?.at, stopReason: attempt.completion?.stopReason,
-        failure: attempt.completion?.failure as import("../artifact-review.js").ArtifactReviewAgentFailure | undefined }))
+        failure: attempt.completion?.failure as import("../artifact-review.js").ArtifactReviewAgentFailure | undefined }; })
     };
   });
   const dto: ArtifactReviewRound = { id: round.id, sequence: (step.reviewRounds ?? []).findIndex(r => r.id === round.id) + 1, submissionId: round.artifactId,

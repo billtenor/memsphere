@@ -253,6 +253,7 @@
 {"id":"reviewer-run-review-show-2","like":"cli-run-review-show-2"}
 {"id":"reviewer-run-review-show-3","like":"cli-run-review-show-3"}
 {"id":"reviewer-run-review-show-4","like":"cli-run-review-show-5"}
+{"id":"reviewer-run-review-show-5","options":{"round":"round-1"},"value":{"roundId":"round-1","sequence":1,"vote":"request_changes","summary":"Evidence is missing.","comments":[{"commentId":"comment-1","body":"Cite the source.","severity":"blocking","disposition":"accepted-fixed","note":"Added in section 2"}],"requestChanges":["Agent"],"runnerDecision":"request_changes"}}
 {"id":"reviewer-run-external-show-1","like":"cli-run-artifact-show-2"}
 {"id":"reviewer-run-external-show-2","like":"cli-run-artifact-show-3"}
 {"id":"reviewer-run-external-show-3","like":"cli-run-artifact-show-4"}
