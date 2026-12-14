@@ -4,7 +4,9 @@ import { cliCommandSchema, nextAction } from "../prompts/cli-output.js";
 export const runSummarySchema = z.object({
   runId: z.string(),
   name: z.string(),
-  status: z.string()
+  status: z.string(),
+  /** A retired flow Run: listed only so it can be migrated with memsphere migrate run-flow-graph. */
+  retiredFlow: z.literal(true).optional()
 }).strict();
 
 export const runPageSchema = z.object({

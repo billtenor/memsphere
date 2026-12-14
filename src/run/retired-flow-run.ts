@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { discoverLegacyRuns, type LegacyRoots, type LegacyRunEntry } from "../migration/legacy-flow-run-source.js";
 
 /**
@@ -22,6 +23,8 @@ export type RetiredFlowRun = {
   procedureName?: string;
   createdAt?: string;
   updatedAt?: string;
+  /** Review ids recorded on the Run, so a Review handle of a flow Run is recognized too. */
+  reviewIds: string[];
   entry: LegacyRunEntry;
 };
 
@@ -52,9 +55,11 @@ async function summarize(entry: LegacyRunEntry): Promise<RetiredFlowRun> {
   const status = text(record.status);
   const state: RetiredFlowRunState = entry.location === "archived" ? "archived"
     : status === "done" || status === "abandoned" ? "finished" : "running";
+  const reviews = Array.isArray(record.artifactReviews) ? record.artifactReviews as unknown[] : [];
+  const reviewIds = reviews.flatMap(review => review && typeof review === "object" && text((review as Record<string, unknown>).id) ? [String((review as Record<string, unknown>).id)] : []);
   return {
     id: entry.id, state, status, name: text(record.name), procedureName: text(record.procedureName),
-    createdAt: text(record.createdAt), updatedAt: text(record.updatedAt), entry
+    createdAt: text(record.createdAt), updatedAt: text(record.updatedAt), reviewIds, entry
   };
 }
 
@@ -73,4 +78,16 @@ export async function findRetiredFlowRun(roots: LegacyRoots, id: string): Promis
 export async function assertNotRetiredFlowRun(roots: LegacyRoots, id: string): Promise<void> {
   const run = await findRetiredFlowRun(roots, id);
   if (run) throw new RetiredFlowRunError(run);
+}
+
+/** The roots of a Project whose runs root is known; the archive root is its sibling `archives`. */
+export function retiredFlowRoots(runsRoot: string, archiveRoot = join(dirname(runsRoot), "archives")): LegacyRoots {
+  return { runsRoot, archiveRoot };
+}
+
+/** Throws {@link RetiredFlowRunError} when `reviewId` belongs to a flow Run. */
+export async function assertNotRetiredFlowReview(roots: LegacyRoots, reviewId: string): Promise<void> {
+  for (const run of await listRetiredFlowRuns(roots)) {
+    if (run.reviewIds.includes(reviewId)) throw new RetiredFlowRunError(run);
+  }
 }

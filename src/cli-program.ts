@@ -85,8 +85,7 @@ import {
   runSkipCommand,
   runStartFacts,
   runStepShowCommand,
-  runStatusCommand,
-  runTryRunCommand
+  runStatusCommand
 } from "./commands/run.js";
 import { skillInitFacts, skillUpgradeFacts } from "./commands/skill.js";
 import { validateFacts } from "./commands/validate.js";
@@ -387,11 +386,6 @@ registerResultAction(runBinding
   .option("--actor <id>", "bind a frozen Actor; repeat for multiple Actors", (value, previous: string[]) => [...previous, value], [])
   .option("--skip", "explicitly skip this Slot for future Reviews")
   .addOption(new Option("--output <format>", "output format").choices(["json", "text"]).default("text")), runBindingUpdateCommand);
-
-registerResultAction(addCliOutput(run
-  .command("try-run")
-  .description("Generate Agent Review launch and Prompt evidence without starting ACP Agents.")
-  .requiredOption("--run <id>", "run id")), runTryRunCommand);
 
 const runStep = run
   .command("step")

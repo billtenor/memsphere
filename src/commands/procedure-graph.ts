@@ -30,7 +30,7 @@ import type { ContextCommandScope, Options } from "./context-control.js";
 import { appProcedureFileSource } from "../app/run.js";
 import { join, resolve } from "node:path";
 import { isRetiredFlowMemoryError } from "../memory/retired-flow.js";
-import { readRun as readLegacyRun } from "../run/store.js";
+import { findRetiredFlowRun, retiredFlowRoots } from "../run/retired-flow-run.js";
 import { flattenEffectiveRules } from "../memory/rules.js";
 
 /** A retired flow Procedure file is refused with its own location. */
@@ -201,7 +201,7 @@ export async function printGraphStart(snapshot: Snapshot) {
 }
 export async function printGraphReviewOutput(
   command: "run review wait" | "run review vote" | "run review submit-for-human" | "run review submit",
-  review: ArtifactReview<import("../run/store.js").RunEvent["artifact"]>,
+  review: ArtifactReview<import("../run/state.js").RunEvent["artifact"]>,
   round: ArtifactReviewRound,
   runId: string,
   options: { vote?: string; assignmentId?: string; output?: "text" | "json"; enter?: boolean; readOnly?: boolean } = {}
@@ -232,12 +232,7 @@ export async function graphCommand(operation: string, input: object, scope?: Con
   const service = scope?.service ?? await openContextControl(config.scopeRoot);
   const run = scope?.run ?? (service && await service.findRun(options.run));
   if (!run || !isGraphRun(run)) return false;
-  for (const root of [config.runsRoot, join(config.archiveRoot, "runs")]) {
-    let legacy = false;
-    try { await readLegacyRun(root, run.id); legacy = true; }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-    if (legacy) throw failure("AMBIGUOUS_RUN", "Run ID exists in both legacy and model Stores");
-  }
+  if (await findRetiredFlowRun(retiredFlowRoots(config.runsRoot, config.archiveRoot), run.id)) throw failure("AMBIGUOUS_RUN", "Run ID exists in both storage sources");
   const project = config.project!.name;
   return service!.withGraph(async g => {
     const display = { locale: run.language };

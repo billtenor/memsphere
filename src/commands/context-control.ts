@@ -11,7 +11,7 @@ import { readReportCandidates, saveReportCandidates } from "../home/report-candi
 import { readFile, writeFile } from "node:fs/promises";
 import { Option } from "commander";
 import { readConfig, type MemsphereConfig } from "../config.js";
-import { readRun, listRuns } from "../run/store.js";
+import { findRetiredFlowRun, listRetiredFlowRuns, RetiredFlowRunError, retiredFlowRoots } from "../run/retired-flow-run.js";
 import { openContextControl } from "../project/context-control.js";
 import { failure, type ContextControl } from "../context_control/service.js";
 import { runNotFound } from "../context_control/errors.js";
@@ -126,7 +126,17 @@ async function explorationSchema(operation: string, s: ContextControl, config: M
     operation === "schema-report" ? await inputText(o, true) : operation === "schema-repeat" ? Number(o.count) : undefined);
 }
 
-/** Return false only for a proven legacy Run, never for a failed new Store. */
+/** Return false only when no --run was given; a Run outside the active Store is refused, never passed on. */
+/** Graph-only commands: flow Runs are retired and free exploration has no such resource. */
+export async function refuseNonGraphRun(runId: string, config?: MemsphereConfig): Promise<never> {
+  config ??= await readConfig();
+  const retired = await findRetiredFlowRun(retiredFlowRoots(config.runsRoot, config.archiveRoot), runId);
+  if (retired) throw new RetiredFlowRunError(retired);
+  const service = await openContextControl(config.scopeRoot);
+  if (service && await service.findRun(runId)) throw failure("INVALID_ARGUMENT", `This operation is available for graph Runs only: ${runId}`);
+  throw runNotFound(runId);
+}
+
 export async function tryContextCommand(operation: string, options: object, scope?: ContextCommandScope) {
   const o = options as Options;
   const resourceResult = ["artifact-show", "external-show", "review-show", "review-list"].includes(operation) && await tryReviewerResource(operation, o);
@@ -139,13 +149,10 @@ export async function tryContextCommand(operation: string, options: object, scop
   if (o.candidates && (!run || isGraphRun(run))) throw failure("INVALID_ARGUMENT", "Candidate lists require a free exploration Step");
   const graphResult = service && run && isGraphRun(run) && await graphCommand(operation, o, { config, service, run });
   if (graphResult) return graphResult;
-  let legacy = false;
-  try { await readRun(config.runsRoot, o.run); legacy = true; } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-  if (run && legacy) throw failure("AMBIGUOUS_RUN", "Run ID exists in both storage sources");
-  if (!run) {
-    if (newFlags) throw failure("INVALID_ARGUMENT", "Free exploration options require a model-backed Run");
-    return false;
-  }
+  const retired = await findRetiredFlowRun(retiredFlowRoots(config.runsRoot, config.archiveRoot), o.run);
+  if (run && retired) throw failure("AMBIGUOUS_RUN", "Run ID exists in both storage sources");
+  if (retired) throw new RetiredFlowRunError(retired);
+  if (!run) throw runNotFound(o.run);
   const stepTarget = schemaOperations.has(operation) || ["step-show", "step-configure", "report"].includes(operation);
   const unsupported = given({ "--step": stepTarget ? undefined : o.step, "--assignment": o.assignment, "--actor": o.actor });
   if (unsupported.length) throw invalidCliOptions("not_allowed", ...unsupported);
@@ -480,17 +487,20 @@ export function registerExplorationCommands(run: import("commander").Command) {
 
 export async function contextRunList(options: object) {
   const o = options as Options; const config = await readConfig(); const service = await openContextControl(config.scopeRoot);
-  const [legacy, archived, current] = await Promise.all([listRuns(config.runsRoot), listRuns(join(config.archiveRoot, "runs")), service?.listRunEntries() ?? []]);
-  if (current.some(entry => [...legacy, ...archived].some(old => old.id === entry.id))) throw failure("AMBIGUOUS_RUN", "Run ID exists in both storage sources");
+  const [retired, current] = await Promise.all([listRetiredFlowRuns(retiredFlowRoots(config.runsRoot, config.archiveRoot)), service?.listRunEntries() ?? []]);
+  if (current.some(entry => retired.some(old => old.id === entry.id))) throw failure("AMBIGUOUS_RUN", "Run ID exists in both storage sources");
   const filter = parseRunListFilter({ tags: o.tag, search: o.search, archived: o.archived ? true : undefined });
-  // Without --archived the established scope stays: active legacy Runs plus unarchived model Runs.
-  const archivedLegacy = filter.archived ? (await listRuns(join(config.archiveRoot, "runs"))).map(run => ({ ...run, archived: true })) : [];
-  const rows: RunListRow[] = [...legacy, ...archivedLegacy, ...current.filter(e => filter.archived || !e.run?.archived).map(e =>
+  // Retired flow Runs are listed as needing migration: active ones by default, archived ones with --archived.
+  const flowRows: RunListRow[] = retired.filter(run => filter.archived ? run.state === "archived" : run.state !== "archived").map(run => ({
+    id: run.id, name: run.name ?? run.id, status: run.status ?? "unknown", createdAt: run.createdAt ?? "", retiredFlow: true,
+    ...(run.state === "archived" ? { archived: true } : {})
+  }));
+  const rows: RunListRow[] = [...flowRows, ...current.filter(e => filter.archived || !e.run?.archived).map(e =>
     e.run ?? { id: e.id, name: e.id, status: "unavailable", createdAt: "" }
   )].map(run => ({ ...run, name: run.name ?? run.id }));
   const filtered = filterRuns(rows, filter).sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
   const page = paginateCliItems(filtered.map(run => ({
-    runId: run.id, name: previewText(run.name, 110).text, status: run.status
+    runId: run.id, name: previewText(run.name, 110).text, status: run.status, ...(run.retiredFlow ? { retiredFlow: true as const } : {})
   })), { limit: o.limit, cursor: o.cursor }, { command: "run.status", scope: { project: config.project?.name ?? null }, filters: runListFilterScope(filter) }, "summary");
   // The total adds information only for a filtered or paginated list (every page of it, including the last); an unfiltered single page already shows every Run.
   const total = page.nextCursor || o.cursor || !isFilterEmpty(filter) ? { total: filtered.length } : {};

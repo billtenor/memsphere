@@ -11,7 +11,7 @@ import { agentTypes, detectRunnerAgents } from "../runner/identity.js";
 import { commandFacts, savedResult } from "./output.js";
 import { daemonStatusSchema, publicDaemonStatus } from "../daemon/public-status.js";
 import { withContextControlViewRead } from "../project/context-control-access.js";
-import { readRun } from "../run/store.js";
+import { findRetiredFlowRun, listRetiredFlowRuns, RetiredFlowRunError, retiredFlowRoots, type RetiredFlowRun } from "../run/retired-flow-run.js";
 import { isGraphRun } from "../context_control/graph-runtime.js";
 import { isModelReviewHandle } from "../context_control/exploration-review.js";
 import { openContextControl } from "../project/context-control.js";
@@ -109,24 +109,15 @@ import {
   planMemoryMarketImport
 } from "../market/store.js";
 import {
-  abandonRun,
   ArtifactAuthorizationFailure,
   ArtifactReviewConflictError,
   ArtifactReviewSubmissionConflictError,
   artifactReviewForActor,
-  buildRunBindingSnapshot,
-  buildSchemaWritingSnapshot,
-  currentArtifactReview,
-  ensureCurrentSchemaDraft,
   findArtifactReview,
-  listRuns,
-  listRunSummaries,
-  parseRunState,
   readArtifactReviewForActor,
   retryArtifactReviewAgentAssignment,
   resolveArtifactReviewComment,
   submitArtifactReviewAssignment,
-  updateRunSlotBinding,
   updateArtifactReviewDraft,
   type ArtifactReviewDraftInput,
   type ArtifactReviewContext,
@@ -1464,10 +1455,8 @@ async function handleRequest(
           search: url.searchParams.get("q") ?? undefined
         });
       } catch (error) { sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) }); return; }
-      const activeLegacy = await listRunSummaries(config.runsRoot);
-      const archivedLegacy = (await listRunSummaries(join(config.archiveRoot, "runs"))).map(run => ({ ...run, archived: true, readOnly: true }));
-      // Legacy flow Runs have no tags; a tag filter never matches them.
-      const legacyRuns = [...activeLegacy, ...archivedLegacy];
+      // Flow Runs are listed only as rows needing migration; they have no tags, so a tag filter never matches them.
+      const legacyRuns = (await listRetiredFlowRuns(retiredFlowRoots(config.runsRoot, config.archiveRoot))).map(retiredFlowRunRow);
       const contextRuns = await viewCache.contextRunSummaries(config);
       assertUniqueRunSources(legacyRuns, contextRuns);
       const runs = [...legacyRuns, ...contextRuns].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -1513,7 +1502,7 @@ async function handleRequest(
   if (request.method === "POST" && runTagsMatch) {
     // Same write gate as Settings: loopback, or a valid operator token off loopback.
     if (!authorizeSettingsRequest(request, response, config, options, true)) return;
-    if (!contextLocation) { sendJson(response, 404, { error: "Only Store-backed Runs have tags", code: "NOT_FOUND" }); return; }
+    if (!contextLocation) { await refuseRetiredFlowRun(config, decodeURIComponent(runTagsMatch[1])).catch(error => sendRunRouteError(response, error)); return; }
     try {
       const body = await readJsonBody<{ add?: unknown; remove?: unknown }>(request);
       const list = (value: unknown, name: string) => { if (value === undefined) return undefined; if (!Array.isArray(value) || value.some(v => typeof v !== "string")) throw Object.assign(new Error(`${name} must be a list of tags`), { code: "INVALID_ARGUMENT" }); return value as string[]; };
@@ -1545,7 +1534,7 @@ async function handleRequest(
 
   const runExportMatch = url.pathname.match(/^\/api\/runs\/([^/]+)\/export$/);
   if (request.method === "GET" && runExportMatch) {
-    if (!contextLocation) { sendJson(response, 404, { error: "Only Store-backed Runs can be exported", code: "NOT_FOUND" }); return; }
+    if (!contextLocation) { await refuseRetiredFlowRun(config, decodeURIComponent(runExportMatch[1])).catch(error => sendRunRouteError(response, error)); return; }
     try {
       const { exportManifest, readRunForExport } = await import("../context_control/run-export.js");
       const manifest = exportManifest(await withContextControlViewRead(config.scopeRoot, () => readRunForExport(contextLocation.service.stores, contextLocation.run.id)));
@@ -1584,19 +1573,9 @@ async function handleRequest(
         sendJson(response, 200, { run: await contextRunDetailPayload(await contextLocation.service.snapshot(contextLocation.run.id)), warnings });
         return;
       }
-      const result = await abandonRun({
-        runsRoot,
-        runId: decodeURIComponent(runAbandonMatch[1]),
-        source: "view",
-        reason: body.reason,
-        actorId: body.actorId
-      });
-      sendJson(response, 200, {
-        run: await toViewRunPayload(runsRoot, result.run),
-        warnings: result.terminationWarnings
-      });
+      await refuseRetiredFlowRun(config, decodeURIComponent(runAbandonMatch[1]));
     } catch (error) {
-      sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) });
+      sendRunRouteError(response, error);
     }
     return;
   }
@@ -1606,7 +1585,8 @@ async function handleRequest(
     const runId = decodeURIComponent(runBindingsMatch[1]);
     try {
       if (request.method === "GET") {
-        sendJson(response, 200, contextLocation && isGraphRun(contextLocation.run) ? await contextLocation.service.withGraph(g => g.bindingSnapshot(runId)) : buildRunBindingSnapshot(await readRun(runsRoot, runId)));
+        if (!contextLocation || !isGraphRun(contextLocation.run)) await refuseRetiredFlowRun(config, runId);
+        sendJson(response, 200, await contextLocation!.service.withGraph(g => g.bindingSnapshot(runId)));
         return;
       }
       if (request.method === "POST") {
@@ -1626,12 +1606,10 @@ async function handleRequest(
           const snapshot = await contextLocation.service.withGraph(g => g.updateBinding(runId, slot, skip ? { skip: true } : { actorIds: actorIds ?? [] }));
           sendJson(response, 200, { bindings: snapshot }); return;
         }
-        const result = await updateRunSlotBinding({ runsRoot, runId, slot, actorIds, skip });
-        sendJson(response, 200, { change: result.change, bindings: result.snapshot });
-        return;
+        await refuseRetiredFlowRun(config, runId);
       }
     } catch (error) {
-      sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) });
+      sendRunRouteError(response, error);
       return;
     }
   }
@@ -1679,7 +1657,7 @@ async function handleRequest(
       const runId = decodeURIComponent(directArtifactReviewRoundMatch[1]);
       const reviewId = decodeURIComponent(directArtifactReviewRoundMatch[2]);
       const roundId = decodeURIComponent(directArtifactReviewRoundMatch[3]);
-      const located = isModelReviewHandle(reviewId) ? { runsRoot, ...await withContextControlViewRead(config.scopeRoot,async()=>findArtifactReview({ runsRoot, reviewId,service:await contextControlForView(config),...(compact?{viewRoundId:roundId,viewMaterialIndex:material.startsWith("context:")?Number(material.slice(8)):undefined}:{}) })) } : await readViewRunById(config, runId);
+      const located = isModelReviewHandle(reviewId) ? { runsRoot, ...await withContextControlViewRead(config.scopeRoot,async()=>findArtifactReview({ runsRoot, reviewId,service:await contextControlForView(config),...(compact?{viewRoundId:roundId,viewMaterialIndex:material.startsWith("context:")?Number(material.slice(8)):undefined}:{}) })) } : await refuseRetiredFlowRun(config, runId);
       if (located.run.id !== runId) throw new Error("Run/Review identity mismatch");
       const review = located.run.artifactReviews?.find((candidate) => candidate.id === reviewId);
       if (!review) throw new Error(`Artifact Review not found: ${reviewId}`);
@@ -1834,12 +1812,9 @@ async function handleRequest(
 
   const eventContentMatch=url.pathname.match(/^\/api\/runs\/([^/]+)\/events\/(\d+)\/artifact$/);
   if(request.method==="GET"&&eventContentMatch){
-    if(contextLocation){sendJson(response,404,{error:"Legacy artifact not found"});return;}
-    const located=await readViewRunById(config,decodeURIComponent(eventContentMatch[1]));
-    const event=located.run.events[Number(eventContentMatch[2])];
-    if(!event?.artifact){sendJson(response,404,{error:"Artifact not found"});return;}
-    const artifact=structuredClone(event.artifact);await hydrateArtifactContent(located.runsRoot,located.run.id,artifact);
-    const {authorization:_authorization,...publicArtifact}=artifact;sendJson(response,200,{artifact:publicArtifact});return;
+    if(contextLocation){sendJson(response,404,{error:"Artifact not found"});return;}
+    try{await refuseRetiredFlowRun(config,decodeURIComponent(eventContentMatch[1]));}catch(error){sendRunRouteError(response,error);}
+    return;
   }
 
   const runMatch = url.pathname.match(/^\/api\/runs\/([^/]+)$/);
@@ -1860,27 +1835,7 @@ async function handleRequest(
       sendJson(response, 200, { run: await withContextControlViewRead(config.scopeRoot, async () => contextRunDetailPayload(await contextLocation.service.inspect(runId), false, action, config)) });
       return;
     }
-    let located: Awaited<ReturnType<typeof readViewRunById>>;
-    try {
-      located = await readViewRunById(config, runId);
-    } catch (error) {
-      if (error instanceof Error && error.message === `Run not found: ${runId}`) {
-        sendJson(response, 404, { code: "NOT_FOUND", error: RUN_NOT_FOUND_HINT });
-        return;
-      }
-      throw error;
-    }
-    if (located.runsRoot === runsRoot) await dispatchArtifactReviewAgents({ config, run: located.run });
-    const run = located.runsRoot === runsRoot
-      ? await ensureCurrentSchemaDraft(
-        located.runsRoot,
-        await readRun(located.runsRoot, located.run.id)
-      )
-      : { ...located.run, readOnly: true as const };
-    const payload = await toViewRunPayload(located.runsRoot, run, url.searchParams.get("representation")==="overview");
-    sendJson(response, 200, {
-      run: located.runsRoot === runsRoot ? payload : { ...(payload as Record<string, unknown>), archived: true }
-    });
+    try { await refuseRetiredFlowRun(config, runId); } catch (error) { sendRunRouteError(response, error); }
     return;
   }
 
@@ -1890,8 +1845,9 @@ async function handleRequest(
     const id = decodeURIComponent(restoreContextRunMatch[1]);
     const located = await contextRunForView(config, id);
     if (!located) {
-      const run = await restoreRun({ archiveRoot, runsRoot, id });
-      sendJson(response, 200, { run: await toViewRunPayload(runsRoot, run) }); return;
+      try { sendJson(response, 200, { restored: await restoreRun({ archiveRoot, runsRoot, id }) }); }
+      catch (error) { sendRunRouteError(response, error); }
+      return;
     }
     await located.service.archive(id, false);
     sendJson(response, 200, { run: await contextRunDetailPayload(await located.service.snapshot(id)) }); return;
@@ -1904,12 +1860,8 @@ async function handleRequest(
       await located.service.archive(id);
       sendJson(response, 200, { archived: { kind: "runs", id, archived: true } }); return;
     }
-    const entry = await archiveRun({
-      archiveRoot,
-      runsRoot,
-      id: decodeURIComponent(archiveRunMatch[1])
-    });
-    sendJson(response, 200, { archived: entry });
+    try { sendJson(response, 200, { archived: await archiveRun({ archiveRoot, runsRoot, id }) }); }
+    catch (error) { sendRunRouteError(response, error); }
     return;
   }
 
@@ -2413,79 +2365,36 @@ async function contextRunForView(config: MemsphereConfig, runId: string) {
   const service = await contextControlForView(config);
   const run = service && await service.findViewRun(runId);
   if (!run) return undefined;
-  try { await readViewRunById(config, runId); }
-  catch (error) {
-    if (error instanceof Error && error.message === `Run not found: ${runId}`) return { service: service!, run };
-    throw error;
-  }
-  throw new Error("Run ID exists in both legacy and model Stores");
+  if (await findRetiredFlowRun(retiredFlowRoots(config.runsRoot, config.archiveRoot), runId)) throw new Error("Run ID exists in both storage sources");
+  return { service: service!, run };
   });
 }
 
 async function loadRunPayload(config: MemsphereConfig): Promise<unknown[]> {
-  const runs = await listRuns(config.runsRoot);
-  await Promise.all(runs.map((run) => dispatchArtifactReviewAgents({ config, run })));
-  const refreshed = await listRuns(config.runsRoot);
-  const restored = await Promise.all(
-    refreshed.map((run) => ensureCurrentSchemaDraft(config.runsRoot, run))
-  );
-  const legacy = await Promise.all(restored.map((run) => toViewRunPayload(config.runsRoot, run)));
   const context = await contextRunSummaries(await contextControlForView(config));
-  assertUniqueRunSources(restored, context);
-  return [...legacy, ...context.filter(run => !run.archived)];
+  return context.filter(run => !run.archived);
 }
 
-async function toViewRunPayload(runsRoot: string, run: RunState, lightweight=false): Promise<unknown> {
-  const hydrated = lightweight?run:await hydrateRunArtifactContent(runsRoot, run);
-  const { artifactReviews: _privateArtifactReviews, ...publicRun } = hydrated;
-  const review = currentArtifactReview(hydrated);
-  const schemaWriting = await schemaWritingPayload(runsRoot, hydrated);
-  const summary=(candidate:NonNullable<RunState["artifactReviews"]>[number])=>{
-    const value=artifactReviewSummary(candidate,hydrated.controlPlane,hydrated.language) as {id:string;stepId?:string;status:string;artifactName:string;currentRoundId:string;policyId?:string;round?:{id:string;sequence:number;total:number;submitted:number}};
-    if(!lightweight)return value;
-    const {id,stepId,status,artifactName,currentRoundId,policyId,round}=value;
-    return {id,stepId,status,artifactName,currentRoundId,policyId,round:round?{id:round.id,sequence:round.sequence,total:round.total,submitted:round.submitted}:undefined};
+/** A flow Run is listed only as a read-only row that needs migration. */
+function retiredFlowRunRow(run: RetiredFlowRun) {
+  return {
+    id: run.id, name: run.name ?? run.procedureName ?? run.id, status: run.status ?? "unknown", procedureName: run.procedureName ?? "",
+    createdAt: run.createdAt ?? "", updatedAt: run.updatedAt ?? run.createdAt ?? "",
+    archived: run.state === "archived", readOnly: true, retiredFlow: true as const
   };
-  return toEffectiveRuleDisplayValue({
-    ...publicRun,
-    ...(lightweight?{events:publicRun.events.map((event,index)=>{
-      if(!event.artifact)return event;
-      const {value,content,renderedContent,contentRef,...artifact}=event.artifact as typeof event.artifact & Record<string,unknown>;
-      return {...event,artifact:{...artifact,lazyUrl:`/api/runs/${encodeURIComponent(run.id)}/events/${index}/artifact`}};
-    })}:{}),
-    bindingSnapshot: buildRunBindingSnapshot(hydrated),
-    artifactReview: review ? summary(review) : undefined,
-    artifactReviewSummaries: (hydrated.artifactReviews ?? []).map((candidate) =>
-      summary(candidate)
-    ),
-    schemaWriting
-  });
 }
 
-async function schemaWritingPayload(runsRoot: string, run: RunState): Promise<unknown> {
-  const snapshot = buildSchemaWritingSnapshot(runsRoot, run);
-  if (!snapshot) return snapshot;
-  const publicSnapshot = { ...snapshot, readOnly: run.status !== "running" };
-  if (!snapshot.draft) return publicSnapshot;
-  try {
-    const content = (await requireRunContent(runsRoot, "artifact", snapshot.draft.path)).toString("utf8");
-    return {
-      ...publicSnapshot,
-      draft: {
-        ...snapshot.draft,
-        content,
-        renderedContent: renderMarkdownContent(content)
-      }
-    };
-  } catch (error) {
-    return {
-      ...publicSnapshot,
-      draft: {
-        ...snapshot.draft,
-        contentError: error instanceof Error ? error.message : String(error)
-      }
-    };
-  }
+/** Flow Run routes: a flow Run gets the dedicated error; any other id is not found. */
+async function refuseRetiredFlowRun(config: MemsphereConfig, runId: string): Promise<never> {
+  const retired = await findRetiredFlowRun(retiredFlowRoots(config.runsRoot, config.archiveRoot), runId);
+  if (retired) throw new RetiredFlowRunError(retired);
+  throw Object.assign(new Error(RUN_NOT_FOUND_HINT), { code: "NOT_FOUND" });
+}
+
+function sendRunRouteError(response: ServerResponse, error: unknown): void {
+  if (error instanceof RetiredFlowRunError) { sendJson(response, 409, { code: error.code, error: error.message, details: error.details }); return; }
+  const code = (error as { code?: string })?.code;
+  sendJson(response, code === "NOT_FOUND" ? 404 : 400, { error: error instanceof Error ? error.message : String(error), ...(code ? { code } : {}) });
 }
 
 function artifactReviewSummary(
@@ -2581,41 +2490,8 @@ async function findViewArtifactReview(
   config: MemsphereConfig,
   reviewId: string
 ): Promise<{ runsRoot: string; run: RunState; review: NonNullable<RunState["artifactReviews"]>[number] }> {
-  if (isModelReviewHandle(reviewId)) return { runsRoot: config.runsRoot, ...await findArtifactReview({ runsRoot: config.runsRoot, reviewId }) };
-  const roots = [config.runsRoot, join(config.archiveRoot, "runs")];
-  for (const runsRoot of roots) {
-    try {
-      await access(runsRoot);
-      const located = await findArtifactReview({ runsRoot, reviewId });
-      return { runsRoot, ...located };
-    } catch (error) {
-      if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") continue;
-      if (error instanceof Error && /Artifact Review not found/.test(error.message)) continue;
-      throw error;
-    }
-  }
-  throw new Error(`Artifact Review not found: ${reviewId}`);
-}
-
-async function readViewRunById(
-  config: MemsphereConfig,
-  runId: string
-): Promise<{ runsRoot: string; run: RunState }> {
-  if (!/^run-[a-zA-Z0-9-]+$/.test(runId)) throw new Error(`Run not found: ${runId}`);
-  const archivedRunsRoot = join(config.archiveRoot, "runs");
-  for (const candidateRoot of [config.runsRoot, archivedRunsRoot]) {
-    try {
-      const run = await readRun(candidateRoot, runId);
-      return {
-        runsRoot: candidateRoot,
-        run: candidateRoot === archivedRunsRoot ? { ...run, readOnly: true } : run
-      };
-    } catch (error) {
-      if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") continue;
-      throw error;
-    }
-  }
-  throw new Error(`Run not found: ${runId}`);
+  // A flow Run's Review id gets FLOW_RUN_RETIRED from the repository; other unknown ids are not found.
+  return { runsRoot: config.runsRoot, ...await findArtifactReview({ runsRoot: config.runsRoot, reviewId }) };
 }
 
 function normalizeActivityInteger(value: string | null, fallback: number, name: string): number {
@@ -2829,20 +2705,6 @@ function renderArtifactReviewMarkdown(value: string): string {
 
 function artifactReviewSlotNames(slotIds: string[]): string[] {
   return slotIds.map((slotId) => slotId.includes("::") ? slotId.slice(slotId.lastIndexOf("::") + 2) : slotId);
-}
-
-export async function hydrateRunArtifactContent(runsRoot: string, run: RunState): Promise<RunState> {
-  const hydrated = parseRunState(JSON.parse(JSON.stringify(run)));
-  for (const event of hydrated.events) {
-    const artifact = event.artifact as RunState["events"][number]["artifact"] & {
-      content?: string;
-      contentError?: string;
-      renderedContent?: string;
-      renderedContentType?: string;
-    };
-    await hydrateArtifactContent(runsRoot, hydrated.id, artifact);
-  }
-  return hydrated;
 }
 
 async function hydrateArtifactContent(
@@ -3331,6 +3193,7 @@ function normalizeArtifactReviewDraft(input: { vote?: unknown; comments?: unknow
 }
 
 function sendArtifactReviewError(response: ServerResponse, error: unknown): void {
+  if (error instanceof RetiredFlowRunError) { sendRunRouteError(response, error); return; }
   if (error instanceof Error && "code" in error && ["REVIEW_CONFLICT", "PERMISSION_DENIED", "RUN_FINISHED", "NOT_FOUND"].includes(String(error.code))) {
     const status = error.code === "REVIEW_CONFLICT" ? 409 : error.code === "NOT_FOUND" ? 404 : 403;
     sendJson(response, status, { error: error.message, code: error.code }); return;
@@ -3403,10 +3266,6 @@ function summarizeZodIssues(issues: ZodIssue[]): string[] {
 
 function summarizeZodIssue(issue: ZodIssue): string {
   const path = issue.path.join(".") || "(root)";
-
-  if (issue.code === "invalid_union" && issue.path[0] === "flow" && typeof issue.path[1] === "number") {
-    return `${path}: 流程步骤不符合当前 DSL。请使用 { action, artifact }，或 !if / !while / !call 结构。`;
-  }
 
   if (issue.code === "invalid_type") {
     return `${path}: 类型不正确，期望 ${issue.expected}，实际 ${issue.received}。`;

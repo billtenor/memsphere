@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { cliCommand, commandFacts, previewText } from "../commands/output.js";
-import { authoredArtifact, reviewerCandidate } from "../commands/flow-output.js";
+import { authoredArtifact, reviewerCandidate } from "../commands/reviewer-output.js";
 import { destination, fixedCandidate, fixedConfirmation, fixedConfirmationList, fixedMaterial,
   fixedReviewContract, fixedRunSummary, publicConfirmation } from "../commands/reviewer-output.js";
 import { createHash } from "node:crypto";

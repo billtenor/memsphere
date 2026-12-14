@@ -1,12 +1,9 @@
 import { invalidCliOptions } from "./cli-errors.js";
 import { parseRunClassification } from "../context_control/labels.js";
-import { fixedReviewContract } from "./reviewer-output.js";
-import { authoredArtifact, flowArtifactDetail, flowBindings, flowBindingUpdate, flowContractDetail, flowStepDetail,
-  legacySchemaWriting, reviewAssignmentReceipt, reviewerAssignment, reviewerCandidate } from "./flow-output.js";
-import { runOverviewSchema } from "./run-result.js";
+import { authoredArtifact, fixedReviewContract, reviewAssignmentReceipt, reviewerAssignment, reviewerCandidate } from "./reviewer-output.js";
 import { z } from "zod";
 import { nextAction } from "../prompts/cli-output.js";
-import { standaloneCommand, cliCommand, emitCliError, commandFacts, paginateCliItems, previewText } from "./output.js";
+import { standaloneCommand, cliCommand, emitCliError, commandFacts } from "./output.js";
 import { reviewReceipt } from "./review-output.js";
 import { tryReviewerResource } from "../acp/reviewer-resources.js";
 import { currentIdentity, readRunnerAgents, detectRunnerAgent, checkQueueCapability } from "../runner/identity.js";
@@ -17,18 +14,12 @@ import { inspectReview, notificationRound, reviewReady } from "../daemon/review.
 import { ensureDaemon, ensureClaudeNotificationDaemon, daemonControl } from "../daemon/service.js";
 import { registerTask, type DaemonTask } from "../daemon/tasks.js";
 import { prepareClaudeReviewRecipient, readClaudeReviewCallback } from "../daemon/claude-review-callback.js";
-import { tryContextCommand, startExploration, contextRunList } from "./context-control.js";
+import { tryContextCommand, startExploration, contextRunList, refuseNonGraphRun } from "./context-control.js";
 import { graphCommand, startGraphRun, printGraphStart, printGraphReviewOutput } from "./procedure-graph.js";
 import type { Snapshot as GraphSnapshot } from "../context_control/types.js";
 import { randomUUID } from "node:crypto";
 import { lstat, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { requireRunContent } from "../project/run-data.js";
-import {
-  type ArtifactReview,
-  type ArtifactReviewRound
-} from "../artifact-review.js";
-import { tryRunArtifactReviewAgents } from "../acp/debug.js";
 import { dispatchArtifactReviewAgents } from "../acp/dispatcher.js";
 import {
   addBoundAgentReviewComment,
@@ -40,49 +31,23 @@ import {
 import { readConfig } from "../config.js";
 import { createMemoryCatalogForConfig, createProjectMemoryCatalogs } from "../memory/factory.js";
 import { withMemoryChangePreview } from "../memory/changeset.js";
-import type { EffectiveRuleTree, RuleChannel } from "../memory/rules.js";
-import {
-  toEffectiveRuleDisplayEntries,
-  toEffectiveRuleDisplayValue,
-  type EffectiveRuleDisplayEntry
-} from "../memory/serializer.js";
 import {
   type RunReviewConfiguration
 } from "../control-plane/index.js";
 import {
-  type PromptLocale
-} from "../prompts/index.js";
-import {
-  abandonRun,
-  type ArtifactReportSource,
-  buildRunBindingSnapshot,
-  buildSchemaWritingSnapshot,
-  currentArtifactReview,
-  currentFrame,
-  currentStep,
-  enterSchema,
-  ensureCurrentSchemaDraft,
   findArtifactReview,
   normalizeRunName,
-  readRun,
   readArtifactReviewForRunner,
-  repeatRun,
   resolveArtifactReviewComment,
   retryArtifactReviewAgentAssignment,
   RunReviewConfigurationRequired,
-  reportRun,
-  type SchemaWritingSnapshot,
-  skipRun,
   submitArtifactReviewRunnerVote,
   submitArtifactReviewHumanAssignmentForRunner,
-  updateRunSlotBinding,
   waitForArtifactReview,
   type ArtifactReviewDraftInput,
   type RunState
 } from "../context_control/review-repository.js";
-import { parseModelArtifactWriteOptions } from "../project/model-artifact.js";
-import { assertReportExecutionCapability } from "../report-execution.js";
-import { legacyRunFacts, emitReviewPreflight } from "./legacy-run-output.js";
+import { emitReviewPreflight } from "./review-preflight-output.js";
 
 type ReportOptions = {
   output?: "text" | "json";
@@ -310,34 +275,7 @@ export function parseRunReviewConfiguration(value: unknown): RunReviewConfigurat
 }
 
 export async function runReportCommand(options: ReportOptions) {
-  const contextResult = await tryContextCommand("report", options);
-  if (contextResult) return contextResult;
-  const runId = requireRunId(options.run);
-  let writeOptions;
-  if (options.writeOptions !== undefined) {
-    let value: unknown;
-    try { value = JSON.parse(options.writeOptions); }
-    catch { throw new TypeError("--write-options must be an inline JSON object"); }
-    writeOptions = parseModelArtifactWriteOptions(value);
-  }
-  const artifact = readArtifactOption(options);
-  if (options.revisionSummary !== undefined && options.revisionSummaryFile !== undefined) {
-    throw new Error("use only one of --revision-summary or --revision-summary-file");
-  }
-  const revisionSummary = options.revisionSummaryFile
-    ? await readFile(options.revisionSummaryFile, "utf8")
-    : options.revisionSummary;
-  const config = await readConfig();
-  const run = await reportRun({
-    runsRoot: config.runsRoot,
-    runId,
-    artifact,
-    writeOptions,
-    revisionSummary,
-    beforeArtifactReview: assertReportExecutionCapability
-  });
-  await dispatchArtifactReviewAgents({ config, run });
-  return legacyRunFacts("run report", run, config, options.output, true);
+  return await tryContextCommand("report", options) || missingRun();
 }
 
 export async function runReviewWaitCommand(options: ReviewWaitOptions) {
@@ -609,76 +547,15 @@ export async function runReviewResolveCommand(options: ReviewResolveOptions) {
 export async function runShowCommand(options: RunShowOptions) {
   const resourceResult = await tryReviewerResource("run-show", options);
   if (resourceResult) return resourceResult;
-  const contextResult = await tryContextCommand("show", options);
-  if (contextResult) return contextResult;
-  const runId = requireRunId(options.run);
-  const config = await readConfig();
-  const run = await readRun(config.runsRoot, runId);
-  const locations = runStepLocations(run);
-  const frame = currentFrame(run);
-  const current = currentStep(run);
-  const seen = new Set(run.events.map(event => event.stepId));
-  const rows = locations.map(item => ({
-    id: locatedStepRef(item),
-    actionId: item.step.id,
-    status: item.memoryName === frame?.memoryName && item.step.id === current?.id ? "running"
-      : seen.has(item.step.id) ? "done" : "pending"
-  }));
-  const page = paginateCliItems(rows, { limit: options.limit, cursor: options.cursor }, {
-    command: "run.show", scope: { project: config.project?.name, runId }
-  }, "summary");
-  return commandFacts(() => runOverviewSchema.parse({
-    run: { id: run.id, name: previewText(run.name ?? run.id, 160).text, status: run.status },
-    steps: page.items, stepCount: rows.length, outputArtifactIds: [], outputArtifactCount: 0, nextCursor: page.nextCursor
-  }), { locale: run.language });
+  return await tryContextCommand("show", options) || missingRun();
 }
 
 export async function runBindingShowCommand(options: RunBindingShowOptions) {
-  const graphResult = await graphCommand("binding-show", options);
-  if (graphResult) return graphResult;
-  const runId = requireRunId(options.run);
-  const config = await readConfig();
-  const run = await readRun(config.runsRoot, runId);
-  const { runId: id, status, actors, slots, readOnly } = buildRunBindingSnapshot(run);
-  return commandFacts(() => flowBindings.parse({ runId: id, status, actors, slots, readOnly }), { locale: run.language });
+  return await graphCommand("binding-show", options) || refuseNonGraphRun(requireRunId(options.run));
 }
 
 export async function runBindingUpdateCommand(options: RunBindingUpdateOptions) {
-  const graphResult = await graphCommand("binding-update", options);
-  if (graphResult) return graphResult;
-  const runId = requireRunId(options.run);
-  const slot = options.slot?.trim();
-  if (!slot) throw new Error("--slot <procedure::slot> is required");
-  const actorIds = options.actor?.map((actor) => actor.trim()).filter(Boolean);
-  if (options.skip && actorIds?.length) throw new Error("use --actor or --skip, not both");
-  if (!options.skip && !actorIds?.length) throw new Error("provide at least one --actor <id> or use --skip");
-  const config = await readConfig();
-  const result = await updateRunSlotBinding({
-    runsRoot: config.runsRoot,
-    runId,
-    slot,
-    actorIds: options.skip ? undefined : actorIds,
-    skip: options.skip
-  });
-  const { runId: id, status, actors, slots, readOnly } = result.snapshot;
-  return commandFacts(() => flowBindingUpdate.parse({
-    changeId: result.change.id, slot, nextBinding: result.change.after,
-    bindings: { runId: id, status, actors, slots, readOnly }
-  }), { locale: result.run.language, saved: { id: result.change.id, inspect: cliCommand(["--project", config.project!.name, "run", "binding", "show", "--run", id]) } });
-}
-
-const tryRunResult = z.object({
-  runId: z.string(), items: z.array(z.object({ assignmentId: z.string(), promptPath: z.string(), launchPath: z.string() }).strict())
-}).strict();
-
-export async function runTryRunCommand(options: RunIdOptions) {
-  const runId = requireRunId(options.run);
-  const config = await readConfig();
-  const run = await readRun(config.runsRoot, runId);
-  const generated = await tryRunArtifactReviewAgents({ config, run });
-  return commandFacts(() => tryRunResult.parse({
-    runId, items: generated.map(({ assignmentId, promptPath, launchPath }) => ({ assignmentId, promptPath, launchPath }))
-  }), { locale: run.language });
+  return await graphCommand("binding-update", options) || refuseNonGraphRun(requireRunId(options.run));
 }
 
 export async function runStepShowCommand(options: RunStepShowOptions) {
@@ -687,13 +564,7 @@ export async function runStepShowCommand(options: RunStepShowOptions) {
   }
   const resourceResult = await tryReviewerResource("step-show", options);
   if (resourceResult) return resourceResult;
-  const contextResult = await tryContextCommand("step-show", options);
-  if (contextResult) return contextResult;
-  const runId = requireRunId(options.run);
-  const stepRef = requireStepRef(options.step);
-  const config = await readConfig();
-  const run = await readRun(config.runsRoot, runId);
-  return commandFacts(() => flowStepDetail.parse({ ...(buildRunStepDetail(run, stepRef) as object), runId: run.id }), { locale: run.language });
+  return await tryContextCommand("step-show", options) || missingRun();
 }
 
 export async function runArtifactShowCommand(options: RunArtifactShowOptions) {
@@ -713,43 +584,13 @@ export async function runArtifactShowCommand(options: RunArtifactShowOptions) {
       revisionSummary: value.revisionSummary
     }));
   }
-
-  const runId = requireRunId(options.run);
-  const stepRef = requireStepRef(options.step);
-  const config = await readConfig();
-  const run = await readRun(config.runsRoot, runId);
-  const value = await buildRunArtifactDetail(config.runsRoot, run, stepRef) as z.input<typeof flowArtifactDetail>;
-  return commandFacts(() => flowArtifactDetail.parse({
-    runId: run.id, stepRef: value.stepRef, source: value.source, artifact: authoredArtifact(value.artifact),
-    revisionSummary: value.revisionSummary
-  }), { locale: run.language });
+  return missingRun();
 }
 
 export async function runArtifactExportCommand(options: { run: string; step: string; file: string; force?: boolean }) {
-  const contextResult = await tryContextCommand("schema-export", options);
-  if (contextResult) return contextResult;
-  const config = await readConfig();
-  const run = await readRun(config.runsRoot, requireRunId(options.run));
-  await exportRunArtifact(config.runsRoot, run, requireStepRef(options.step), options.file, options.force, join(config.archiveRoot, "runs"));
-  return commandFacts(() => z.object({ runId: z.string(), stepRef: z.string(), exported: z.string() }).strict().parse({
-    runId: run.id, stepRef: options.step, exported: resolve(options.file)
-  }), { locale: run.language, saved: { id: resolve(options.file) } });
+  return await tryContextCommand("schema-export", options) || missingRun();
 }
 
-export async function exportRunArtifact(runsRoot: string, run: RunState, reference: string, file: string, force = false, archivedRunsRoot = join(dirname(runsRoot), "archives", "runs")): Promise<void> {
-  const located = findRunStep(run, reference);
-  const draft = run.schemaDrafts?.[located.step.id];
-  const review = [...(run.artifactReviews ?? [])].reverse().find((candidate) => candidate.stepId === located.step.id);
-  const round = review?.rounds.find((candidate) => candidate.id === review.currentRoundId);
-  const submission = round && review?.submissions.find((candidate) => candidate.id === round.submissionId);
-  const event = [...run.events].reverse().find((candidate) => candidate.stepId === located.step.id);
-  const selected = draft && ["writing", "awaiting_finalization"].includes(draft.status) ? draft : submission?.artifact ?? event?.artifact;
-  if (!selected?.path) throw new Error(`No file Artifact to export: ${reference}`);
-  const bytes = await requireRunContent(runsRoot, "artifact", selected.path);
-  await exportArtifactBytes(bytes, file, force, [runsRoot, archivedRunsRoot]);
-}
-
-/** Shared local-copy export; callers provide bytes without exposing managed paths. */
 export async function exportArtifactBytes(bytes: Uint8Array, file: string, force: boolean, managedRoots: string[]): Promise<void> {
   const target = resolve(file);
   const parent = await realpath(dirname(target));
@@ -791,12 +632,7 @@ export async function runArtifactContractShowCommand(options: RunArtifactShowOpt
     const value = await agentReviewArtifactContractPayload() as z.input<typeof fixedReviewContract>;
     return commandFacts(() => fixedReviewContract.parse(value));
   }
-
-  const runId = requireRunId(options.run);
-  const stepRef = requireStepRef(options.step);
-  const config = await readConfig();
-  const run = await readRun(config.runsRoot, runId);
-  return commandFacts(() => flowContractDetail.parse({ ...(buildRunArtifactContractDetail(run, stepRef) as object), runId: run.id }), { locale: run.language });
+  return refuseNonGraphRun(requireRunId(options.run));
 }
 
 export async function runReviewAssignmentShowCommand(options: AgentReviewAssignmentOptions) {
@@ -891,108 +727,28 @@ export async function runReviewSubmitCommand(options: AgentReviewSubmitOptions) 
 }
 
 export async function runEnterSchemaCommand(schemaName: string | undefined, options: RunIdOptions) {
-  const contextResult = await tryContextCommand("schema-enter", { ...options, schemaName });
-  if (contextResult) return contextResult;
-  const runId = requireRunId(options.run);
-  const config = await readConfig();
-  const run = await enterSchema({
-    memoryRoot: config.memoryRoot,
-    runsRoot: config.runsRoot,
-    runId,
-    schemaName
-  });
-  const snapshot = buildSchemaWritingSnapshot(config.runsRoot, run);
-  if (!snapshot) throw new Error(`run has no active Schema writing context: ${runId}`);
-  return legacyRunFacts("run enter-schema", run, config, options.output);
+  return await tryContextCommand("schema-enter", { ...options, schemaName }) || missingRun();
 }
 
 export async function runSchemaShowCommand(options: RunSchemaShowOptions) {
-  const contextResult = await tryContextCommand("schema-show", options);
-  if (contextResult) return contextResult;
-  const runId = requireRunId(options.run);
-  const config = await readConfig();
-  const run = await ensureCurrentSchemaDraft(config.runsRoot, await readRun(config.runsRoot, runId));
-  const snapshot = buildSchemaWritingSnapshot(config.runsRoot, run);
-  if (!snapshot) throw new Error(`run has no active Schema writing context: ${runId}`);
-  const result = snapshot;
-  const phase = result.draft?.status ?? "writing";
-  const action = phase === "awaiting_finalization"
-    ? cliCommand(["run", "artifact", "export", "--run", runId, "--step", `${result.procedureName}#${result.parentStepId}`, "--file", "<local-copy>"])
-    : cliCommand(["run", "status", "--run", runId]);
-  return commandFacts(() => legacySchemaWriting.parse({
-    runId, stepId: result.parentStepId, artifactName: result.artifact.name, phase,
-    completed: result.progress.completed, total: result.progress.total, currentField: result.currentField?.path,
-    nextAction: action
-  }), { locale: run.language });
-}
-
-export function buildSchemaWritingDetail(snapshot: SchemaWritingSnapshot): unknown {
-  return toEffectiveRuleDisplayValue(snapshot);
+  return await tryContextCommand("schema-show", options) || missingRun();
 }
 
 export async function runRepeatCommand(countValue: string, options: RunIdOptions) {
-  const contextResult = await tryContextCommand("schema-repeat", { ...options, count: countValue });
-  if (contextResult) return contextResult;
-  const runId = requireRunId(options.run);
-  if (!/^\d+$/.test(countValue)) {
-    throw new Error("repeat count must be a non-negative integer");
-  }
-  const count = Number(countValue);
-  if (!Number.isSafeInteger(count)) {
-    throw new Error("repeat count must be a safe integer");
-  }
-  const config = await readConfig();
-  const run = await repeatRun({ runsRoot: config.runsRoot, runId, count });
-  return legacyRunFacts("run repeat", run, config, options.output);
+  return await tryContextCommand("schema-repeat", { ...options, count: countValue }) || missingRun();
 }
 
 export async function runSkipCommand(options: RunIdOptions) {
-  const contextResult = await tryContextCommand("schema-skip", options);
-  if (contextResult) return contextResult;
-  const runId = requireRunId(options.run);
-  const config = await readConfig();
-  const run = await skipRun({ runsRoot: config.runsRoot, runId });
-  return legacyRunFacts("run skip", run, config, options.output);
+  return await tryContextCommand("schema-skip", options) || missingRun();
 }
 
 export async function runAbandonCommand(options: RunAbandonOptions) {
-  const contextResult = await tryContextCommand("abandon", options);
-  if (contextResult) return contextResult;
-  const runId = requireRunId(options.run);
-  if (options.reason !== undefined && options.reasonFile !== undefined) {
-    throw new Error("use only one of --reason or --reason-file");
-  }
-  const reason = options.reasonFile ? await readFile(options.reasonFile, "utf8") : options.reason;
-  const config = await readConfig();
-  const result = await abandonRun({
-    runsRoot: config.runsRoot,
-    runId,
-    source: "cli",
-    actorId: options.actor,
-    reason
-  });
-  return legacyRunFacts("run abandon", result.run, config, options.output, false, result.terminationWarnings.length);
+  return await tryContextCommand("abandon", options) || missingRun();
 }
 
 export async function runStatusCommand(options: RunIdOptions) {
-  if (!options.run) {
-    return contextRunList(options);
-  }
-  const contextResult = await tryContextCommand("status", options);
-  if (contextResult) return contextResult;
-  const config = await readConfig();
-  const run = await ensureCurrentSchemaDraft(config.runsRoot, await readRun(config.runsRoot, options.run));
-  return legacyRunFacts("run status", run, config, options.output);
-}
-
-function readArtifactOption(options: ReportOptions): ArtifactReportSource {
-  if (typeof options.artifact === "string") {
-    return { kind: "inline", value: options.artifact };
-  }
-  if (options.artifactFile) {
-    return { kind: "file", path: options.artifactFile };
-  }
-  throw new Error("report requires --artifact <value> or --artifact-file <path>");
+  if (!options.run) return contextRunList(options);
+  return await tryContextCommand("status", options) || missingRun();
 }
 
 function requireRunId(value: string | undefined): string {
@@ -1003,10 +759,8 @@ function requireRunId(value: string | undefined): string {
   return runId;
 }
 
-function requireStepRef(value: string | undefined): string {
-  const stepRef = value?.trim();
-  if (!stepRef) throw new Error("--step <ref> is required");
-  return stepRef;
+function missingRun(): never {
+  throw new Error("--run <id> is required");
 }
 
 function requireBoundAssignment(value: string | undefined): string {
@@ -1018,240 +772,8 @@ function requireBoundAssignment(value: string | undefined): string {
   return assignmentId;
 }
 
-type LocatedRunStep = {
-  memoryName: string;
-  step: NonNullable<RunState["plan"]>[number];
-  parentRef?: string;
-  relation?: "truthy" | "falsy" | "loop";
-};
-
-export function buildRunOverview(run: RunState): unknown {
-  const frame = currentFrame(run);
-  const step = currentStep(run);
-  const currentRef = frame && step ? `${frame.memoryName}#${step.id}` : undefined;
-  const reportedStepIds = new Set(run.events.map((event) => event.stepId));
-  const reviewsByStep = new Map((run.artifactReviews ?? []).map((review) => [review.stepId, review]));
-  const steps = runStepLocations(run);
-  return {
-    id: run.id,
-    name: run.name,
-    procedureName: run.procedureName,
-    status: run.status,
-    createdAt: run.createdAt,
-    updatedAt: run.updatedAt,
-    memoryProjects: run.memoryProjects,
-    memorySource: run.memorySource,
-    totalSteps: steps.length,
-    currentStepRef: currentRef,
-    steps: steps.map((located) => ({
-      ref: locatedStepRef(located),
-      procedureName: located.memoryName,
-      id: located.step.id,
-      kind: located.step.kind ?? "action",
-      actor: located.step.actor ?? "agent",
-      instruction: located.step.instruction,
-      parentRef: located.parentRef,
-      relation: located.relation,
-      current: locatedStepRef(located) === currentRef,
-      artifactState: located.step.artifact
-        ? runArtifactState(reportedStepIds.has(located.step.id), reviewsByStep.get(located.step.id)?.status)
-        : undefined,
-      artifact: artifactContractSummary(located.step)
-    }))
-  };
-}
-
-export function buildRunStepDetail(run: RunState, reference: string): unknown {
-  return stepDetail(run, findRunStep(run, reference));
-}
-
-function runArtifactState(
-  reported: boolean,
-  reviewStatus: ArtifactReview<RunState["events"][number]["artifact"]>["status"] | undefined
-): "not_reported" | "under_review" | "revision_requested" | "reported" {
-  if (reported || reviewStatus === "passed") return "reported";
-  if (reviewStatus === "awaiting_revision") return "revision_requested";
-  if (reviewStatus === "pending" || reviewStatus === "awaiting_runner_vote") return "under_review";
-  return "not_reported";
-}
-
-function stepDetail(run: RunState, located: LocatedRunStep): unknown {
-  const frame = currentFrame(run);
-  const active = currentStep(run);
-  const currentRef = frame && active ? `${frame.memoryName}#${active.id}` : undefined;
-  return toEffectiveRuleDisplayValue({
-    ref: locatedStepRef(located),
-    procedureName: located.memoryName,
-    current: locatedStepRef(located) === currentRef,
-    procedureAsserts: toEffectiveRuleDisplayEntries(procedureAssertsFor(run, located.memoryName)),
-    step: {
-      id: located.step.id,
-      kind: located.step.kind ?? "action",
-      actor: located.step.actor ?? "agent",
-      instruction: located.step.instruction,
-      asserts: publicRuleTree(located.step.assertTree, "asserts"),
-      suggests: publicRuleTree(located.step.suggestTree, "suggests"),
-      details: located.step.details ?? [],
-      artifact: artifactContractDetail(located.step)
-    }
-  });
-}
-
-export async function buildRunArtifactDetail(runsRoot: string, run: RunState, reference: string): Promise<unknown> {
-  const located = findRunStep(run, reference);
-  const review = [...(run.artifactReviews ?? [])].reverse()
-    .find((candidate) => candidate.stepId === located.step.id);
-  const round = review?.rounds.find((candidate) => candidate.id === review.currentRoundId);
-  const submission = round
-    ? review?.submissions.find((candidate) => candidate.id === round.submissionId)
-    : undefined;
-  const event = [...run.events].reverse().find((candidate) => candidate.stepId === located.step.id);
-  const artifact = submission?.artifact ?? event?.artifact;
-  return {
-    stepRef: locatedStepRef(located),
-    source: submission ? "review_submission" : event ? "run_event" : "not_reported",
-    artifact: artifact ? await artifactForDisplay(runsRoot, artifact) : null,
-    revisionSummary: submission?.revisionSummary
-  };
-}
-
-export function buildRunArtifactContractDetail(run: RunState, reference: string): unknown {
-  const located = findRunStep(run, reference);
-  return toEffectiveRuleDisplayValue({
-    stepRef: locatedStepRef(located),
-    procedure: {
-      name: located.memoryName,
-      asserts: toEffectiveRuleDisplayEntries(procedureAssertsFor(run, located.memoryName))
-    },
-    action: {
-      instruction: located.step.instruction,
-      asserts: publicRuleTree(located.step.assertTree, "asserts"),
-      suggests: publicRuleTree(located.step.suggestTree, "suggests"),
-      details: located.step.details ?? []
-    },
-    artifact: artifactContractDetail(located.step)
-  });
-}
-
-function procedureAssertsFor(run: RunState, memoryName: string): EffectiveRuleTree {
-  const template = Object.values(run.procedureSnapshots ?? {})
-    .find((candidate) => candidate.memoryName === memoryName);
-  return template?.assertTree
-    ?? (memoryName === run.procedureName ? run.assertTree : undefined)
-    ?? ruleTreeOrEmpty("asserts");
-}
-
-function ruleTreeOrEmpty(channel: RuleChannel): EffectiveRuleTree {
-  return { channel, entries: [], sections: [] };
-}
-
-function publicRuleTree(tree: EffectiveRuleTree | undefined, channel: RuleChannel): EffectiveRuleDisplayEntry[] {
-  return toEffectiveRuleDisplayEntries(tree ?? ruleTreeOrEmpty(channel));
-}
-
-async function artifactForDisplay(
-  runsRoot: string,
-  artifact: RunState["events"][number]["artifact"]
-): Promise<unknown> {
-  const value = artifact.storage === "file" && artifact.path
-    ? (await requireRunContent(runsRoot, "artifact", artifact.path)).toString("utf8")
-    : artifact.value;
-  return {
-    name: artifact.name,
-    type: artifact.type,
-    format: artifact.format,
-    final: artifact.final,
-    storage: artifact.storage ?? (artifact.path ? "file" : "inline"),
-    value,
-    fields: artifact.fields,
-    fileName: artifact.fileName,
-    filePath: artifact.path ? resolve(runsRoot, artifact.path) : undefined,
-    contentType: artifact.contentType,
-    validation: artifact.validation,
-    modelTarget: artifact.modelTarget,
-    modelData: artifact.modelData
-  };
-}
-
-function artifactContractSummary(step: LocatedRunStep["step"]): unknown {
-  if (!step.artifact) return undefined;
-  return {
-    name: step.artifact,
-    type: step.type,
-    format: step.format,
-    final: step.final ?? false
-  };
-}
-
-function artifactContractDetail(step: LocatedRunStep["step"]): unknown {
-  if (!step.artifact) return undefined;
-  return {
-    name: step.artifact,
-    type: step.type,
-    format: step.format,
-    schema: step.schema,
-    final: step.final ?? false,
-    review: step.reviewPolicy
-  };
-}
-
-function findRunStep(run: RunState, reference: string): LocatedRunStep {
-  const locations = runStepLocations(run);
-  const separator = reference.lastIndexOf("#");
-  const matches = separator >= 0
-    ? locations.filter((candidate) => (
-      candidate.memoryName === reference.slice(0, separator)
-      && candidate.step.id === reference.slice(separator + 1)
-    ))
-    : locations.filter((candidate) => candidate.step.id === reference);
-  if (matches.length === 1) return matches[0];
-  if (!matches.length) throw new Error(`Run step not found: ${reference}`);
-  throw new Error(`Run step reference is ambiguous; use one of: ${matches.map(locatedStepRef).join(", ")}`);
-}
-
-function runStepLocations(run: RunState): LocatedRunStep[] {
-  const procedures = new Map<string, RunState["plan"]>();
-  if (run.plan) procedures.set(run.procedureName, run.plan);
-  for (const template of Object.values(run.procedureSnapshots ?? {})) {
-    if (!procedures.has(template.memoryName)) procedures.set(template.memoryName, template.steps);
-  }
-  for (const frame of run.stack) {
-    if (frame.type === "procedure" && !procedures.has(frame.memoryName)) {
-      procedures.set(frame.memoryName, frame.steps);
-    }
-  }
-  const locations: LocatedRunStep[] = [];
-  for (const [memoryName, steps] of procedures) {
-    collectRunStepLocations(memoryName, steps ?? [], locations);
-  }
-  return locations;
-}
-
-function collectRunStepLocations(
-  memoryName: string,
-  steps: NonNullable<RunState["plan"]>,
-  output: LocatedRunStep[],
-  parentRef?: string,
-  relation?: LocatedRunStep["relation"]
-): void {
-  for (const step of steps) {
-    const located = { memoryName, step, parentRef, relation } satisfies LocatedRunStep;
-    output.push(located);
-    const nextParent = locatedStepRef(located);
-    if (step.branches) {
-      collectRunStepLocations(memoryName, step.branches.truthy, output, nextParent, "truthy");
-      collectRunStepLocations(memoryName, step.branches.falsy, output, nextParent, "falsy");
-    }
-    if (step.loop) collectRunStepLocations(memoryName, step.loop.body, output, nextParent, "loop");
-  }
-}
-
-function locatedStepRef(located: LocatedRunStep): string {
-  return `${located.memoryName}#${located.step.id}`;
-}
-
 export async function runSchemaReportCommand(options: object) {
   const result = await tryContextCommand("schema-report", options);
-  if (!result) throw new Error("schema report requires a graph or free exploration Step; flow uses run report");
+  if (!result) throw new Error("schema report requires a graph or free exploration Step");
   return result;
 }

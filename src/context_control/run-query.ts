@@ -3,7 +3,7 @@ import { failure } from "./errors.js";
 /** One row in a merged Run list, whichever storage source it came from. */
 export type RunListRow = {
   id: string; name: string; status: string; createdAt: string;
-  archived?: boolean; tags?: string[];
+  archived?: boolean; tags?: string[]; retiredFlow?: true;
 };
 export type RunListFilter = {
   /** undefined keeps the caller's established archive scope; true/false selects one side. */
