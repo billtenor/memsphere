@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { artifactReviewAssignmentId, artifactReviewRoundControlPlane, type ArtifactReview, type ArtifactReviewRound } from "../artifact-review.js";
 import { reviewCommentId, reviewNodeProgress } from "../review-nodes.js";
-import type { RunState } from "../run/store.js";
+import type { RunState } from "../run/state.js";
 import { buildArtifactReviewNextActionPromptModel } from "../prompts/review.js";
 import { nextAction } from "../prompts/cli-output.js";
 import { cliCommand, commandFacts, previewText } from "./output.js";

@@ -134,7 +134,7 @@ export function publicCommandError(error: unknown, project?: string): PublicCliE
     return { code, details: { data } };
   }
   if (code === "INVALID_ARGUMENT") {
-    if (details.protocol === "flow" || details.protocol === "graph") return { code, details: { protocol: details.protocol } };
+    if (details.protocol === "graph") return { code, details: { protocol: details.protocol } };
     if (error instanceof Error && reviewNodeInputError.test(error.message)) return { code, details: { diagnostics: [{ code: error.message, path: [] }] } };
     const issues = Array.isArray(source.issues) ? source.issues : Array.isArray(source.details) ? source.details : [];
     if (issues.length) return { code, details: { diagnostics: diagnostics(issues) } };

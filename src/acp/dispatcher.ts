@@ -9,9 +9,11 @@ import type { MemsphereConfig } from "../config.js";
 import {
   claimArtifactReviewAgentAssignment,
   failArtifactReviewAgentAssignment,
-  readRun,
-  type RunState
+  readRun
 } from "../context_control/review-repository.js";
+import {
+  type RunState
+} from "../run/state.js";
 import { currentCliRuntimeDescriptor, type CliRuntimeDescriptor } from "./cli-runtime.js";
 import { captureProcessIdentity, captureProcessGroup, stopRewindWorker } from "../context_control/review-process.js";
 import { spawnCommand } from "../platform-process.js";

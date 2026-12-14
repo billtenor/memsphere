@@ -257,12 +257,6 @@ export type ArtifactReviewAgentContext = ArtifactReviewContext & {
   attempt: ArtifactReviewAgentAttempt;
 };
 
-export function currentArtifactReview(run: RunState): ArtifactReview<RunEvent["artifact"]> | undefined {
-  return run.artifactReviews?.find((review) => (
-    review.status !== "passed" && review.status !== "cancelled" && currentStep(run)?.id === review.stepId
-  ));
-}
-
 export function artifactReviewForActor(input: {
   run: RunState;
   review: ArtifactReview<RunEvent["artifact"]>;
@@ -323,52 +317,6 @@ export function activeProcedureAssertTrees(run: RunState): EffectiveRuleTree[] {
     seen.add(key);
     return true;
   });
-}
-
-/**
- * Render a frozen rule tree without exposing internal rule ids or YAML paths.
- * Each returned string is one Markdown list block; references and sections stay
- * nested so their names continue to carry emphasis in prompts.
- */
-export function renderEffectiveRuleTree(
-  tree: EffectiveRuleTree | undefined,
-  locale: PromptLocale = "en"
-): string[] {
-  if (!tree) return [];
-  const sourceLabel = locale === "zh-CN" ? "来自" : "From";
-  const sectionLabel = locale === "zh-CN" ? "章节" : "Section";
-  const contextLabel = locale === "zh-CN" ? "上下文" : "Context";
-  const rulesLabel = locale === "zh-CN" ? "规则" : "Rules";
-  const indent = (blocks: string[]): string => blocks
-    .map((block) => block.split("\n").map((line) => `  ${line}`).join("\n"))
-    .join("\n");
-  const renderParts = (
-    entries: EffectiveRuleTree["entries"],
-    sections: EffectiveRuleTree["sections"]
-  ): string[] => {
-    const blocks = entries.map((entry) => {
-      if (entry.kind === "rule") return entry.text;
-      const nested = renderParts(entry.entries, entry.sections);
-      return nested.length
-        ? `${sourceLabel} ${entry.target}\n${indent(nested.map((value) => `- ${value}`))}`
-        : `${sourceLabel} ${entry.target}`;
-    });
-    for (const section of sections) {
-      const nested = renderParts(section.entries, section.sections);
-      const groups: string[] = [];
-      if (section.defines.length) {
-        groups.push(`${contextLabel}:\n${indent(section.defines.map((value) => `- ${value}`))}`);
-      }
-      if (nested.length) {
-        groups.push(`${rulesLabel}:\n${indent(nested.map((value) => `- ${value}`))}`);
-      }
-      blocks.push(groups.length
-        ? `${sectionLabel} ${section.name}\n${indent(groups)}`
-        : `${sectionLabel} ${section.name}`);
-    }
-    return blocks;
-  };
-  return renderParts(tree.entries, tree.sections);
 }
 
 /** Inputs of the Review application protocol; graph and exploration Reviews implement them. */

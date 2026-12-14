@@ -11,6 +11,7 @@ import { agentTypes, detectRunnerAgents } from "../runner/identity.js";
 import { commandFacts, savedResult } from "./output.js";
 import { daemonStatusSchema, publicDaemonStatus } from "../daemon/public-status.js";
 import { withContextControlViewRead } from "../project/context-control-access.js";
+import { isRetiredFlowMemoryError } from "../memory/retired-flow.js";
 import { findRetiredFlowRun, listRetiredFlowRuns, RetiredFlowRunError, retiredFlowRoots, type RetiredFlowRun } from "../run/retired-flow-run.js";
 import { isGraphRun } from "../context_control/graph-runtime.js";
 import { isModelReviewHandle } from "../context_control/exploration-review.js";
@@ -109,21 +110,23 @@ import {
   planMemoryMarketImport
 } from "../market/store.js";
 import {
-  ArtifactAuthorizationFailure,
-  ArtifactReviewConflictError,
-  ArtifactReviewSubmissionConflictError,
-  artifactReviewForActor,
   findArtifactReview,
   readArtifactReviewForActor,
   retryArtifactReviewAgentAssignment,
   resolveArtifactReviewComment,
   submitArtifactReviewAssignment,
-  updateArtifactReviewDraft,
+  updateArtifactReviewDraft
+} from "../context_control/review-repository.js";
+import {
+  ArtifactAuthorizationFailure,
+  ArtifactReviewConflictError,
+  ArtifactReviewSubmissionConflictError,
+  artifactReviewForActor,
   type ArtifactReviewDraftInput,
   type ArtifactReviewContext,
   type RunState,
   type RunStep
-} from "../context_control/review-repository.js";
+} from "../run/state.js";
 import {
   renderViewHostHtml,
   viewRuntimeBundlePath,
@@ -189,6 +192,7 @@ type MemoryPayload = {
 type MemoryLoadError = {
   message: string;
   issues: string[];
+  code?: "FLOW_MEMORY_RETIRED";
 };
 
 export async function viewStartCommand() {
@@ -3230,6 +3234,7 @@ function formatError(error: unknown): string {
 }
 
 function formatMemoryLoadError(error: unknown): MemoryLoadError {
+  if (isRetiredFlowMemoryError(error)) return { code: error.code, message: error.message, issues: [] };
   if (error instanceof ZodError) {
     const issues = summarizeZodIssues(error.issues);
     return {

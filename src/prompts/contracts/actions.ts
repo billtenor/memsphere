@@ -3,7 +3,7 @@ import type { Command } from "commander";
 import { reviewerCapabilities, validateReviewerIdentities, type ReviewerIdentityOption } from "../../acp/reviewer-command-policy.js";
 import type { CliCommand } from "../cli-command.js";
 
-type ActionScope = { program: Command; reviewer: boolean; project?: string; protocol?: "graph" | "flow" };
+type ActionScope = { program: Command; reviewer: boolean; project?: string; protocol?: "graph" };
 const scope = new AsyncLocalStorage<ActionScope>();
 const routers = new WeakMap<Command, Command>();
 const roots = new WeakMap<Command, Command>();
@@ -73,7 +73,7 @@ export function validPublicCommand(command: CliCommand): boolean {
     const protocol = context.protocol;
     if (!protocol) return false;
     const native = path[0] === "continue" ? ["run", "review", ...path.slice(1)].join(" ") : path.join(" ");
-    if (!reviewerCapabilities(protocol).commands.some(candidate => candidate === native)) return false;
+    if (!reviewerCapabilities().commands.some(candidate => candidate === native)) return false;
     try {
       validateReviewerIdentities(native, identities, { project: context.project, run: process.env.MEMSPHERE_REVIEW_RUN_ID,
         assignment: process.env.MEMSPHERE_REVIEW_ASSIGNMENT_ID }, Boolean(process.env.MEMSPHERE_REVIEW_MEMORY_RUN_ID));

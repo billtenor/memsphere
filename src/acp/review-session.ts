@@ -1,7 +1,7 @@
 import { reviewerCommand } from "./reviewer-invocation.js";
 import { currentReviewNode, reviewNodeView, reviewNodeProgress, nodeSubmitSchema, type NodeMutation, type ReviewNodeState } from "../review-nodes.js";
 import { requireRunContent } from "../project/run-data.js";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { isAbsolute, relative, resolve } from "node:path";
 import {
   artifactReviewAssignmentId,
   type ArtifactReviewAgentAnchorInput,
@@ -14,11 +14,12 @@ import {
   mutateArtifactReviewNodes,
   markArtifactReviewAgentCliReady,
   readArtifactReviewForActor,
-  readRun,
-  submitArtifactReviewAgentAssignment,
+  submitArtifactReviewAgentAssignment
+} from "../context_control/review-repository.js";
+import {
   type ArtifactReviewAgentContext,
   type RunEvent
-} from "../context_control/review-repository.js";
+} from "../run/state.js";
 import { buildAgentReviewContract } from "./review-contract.js";
 import { realpath } from "node:fs/promises";
 import { openContextControl } from "../project/context-control.js";
@@ -26,7 +27,8 @@ import { dirname } from "node:path";
 import type { Review } from "../context_control/types.js";
 import { effectiveStep } from "../context_control/graph-rewind.js";
 import { graphReviewHandle } from "../context_control/review-repository.js";
-import { ExplorationReviews, explorationReviewHandle, isModelReviewHandle } from "../context_control/exploration-review.js";
+import { ExplorationReviews, explorationReviewHandle } from "../context_control/exploration-review.js";
+import { assertNotRetiredFlowRun, retiredFlowRoots } from "../run/retired-flow-run.js";
 
 type BoundAgentReviewSession = {
   // Reuse only the open Store handle within this binding operation. Each
@@ -66,15 +68,13 @@ export async function agentReviewAssignmentDetailPayload(): Promise<unknown> {
   const context = await readBoundContext(binding);
   const resources = await (await import("./reviewer-resources.js")).reviewerResources();
   return {
-    protocol: isModelReviewHandle(binding.reviewId) ? "graph" : "flow",
-    ...(resources ? {
-      artifactId: resources.candidate.id,
-      references: [
-        ...resources.artifacts.map(a => ({ kind: "artifact", id: a.id, stepId: a.stepId, confirmation: resources.confirmations.some(r => r.artifactId === a.id) ? "submitted-reviews" : a.id === resources.candidate.id ? "current-candidate" : "accepted-without-independent-review", readCommand: reviewerCommand(`run artifact show --run ${resources.run.id} --artifact ${a.id} --out ${a.id}.md`) })),
-        ...resources.externals.map(e => ({ kind: "external", id: e.id, source: e.source, viaArtifactIds: resources.artifacts.filter(a => a.dependencies.some(r => r.kind === "external" && r.id === e.id)).map(a => a.id), readCommand: reviewerCommand(`run external show --run ${resources.run.id} --external ${e.id} --out ${e.id}.txt`) })),
-        ...resources.confirmations.map(r => ({ kind: "review", id: r.id, artifactId: r.artifactId, roundId: r.roundId, readCommand: reviewerCommand(`run review show --review ${r.id} --output json`) }))
-      ]
-    } : {}),
+    protocol: "graph",
+    artifactId: resources.candidate.id,
+    references: [
+      ...resources.artifacts.map(a => ({ kind: "artifact", id: a.id, stepId: a.stepId, confirmation: resources.confirmations.some(r => r.artifactId === a.id) ? "submitted-reviews" : a.id === resources.candidate.id ? "current-candidate" : "accepted-without-independent-review", readCommand: reviewerCommand(`run artifact show --run ${resources.run.id} --artifact ${a.id} --out ${a.id}.md`) })),
+      ...resources.externals.map(e => ({ kind: "external", id: e.id, source: e.source, viaArtifactIds: resources.artifacts.filter(a => a.dependencies.some(r => r.kind === "external" && r.id === e.id)).map(a => a.id), readCommand: reviewerCommand(`run external show --run ${resources.run.id} --external ${e.id} --out ${e.id}.txt`) })),
+      ...resources.confirmations.map(r => ({ kind: "review", id: r.id, artifactId: r.artifactId, roundId: r.roundId, readCommand: reviewerCommand(`run review show --review ${r.id} --output json`) }))
+    ],
     memoryReads: { project: reviewerCommand("memory list --output json"), frozen: process.env.MEMSPHERE_REVIEW_MEMORY_RUN_ID ? reviewerCommand(`memory list --run ${context.run.id} --output json`) : undefined },
     status: context.assignment.status,
     reviewProgress: reviewNodeProgress(context.assignment, context.assignment.status),
@@ -136,9 +136,14 @@ export async function boundAgentReviewSession(write = false): Promise<BoundAgent
     if (actor === "runner") throw new Error("review_assignment_not_bound");
     directed = await readArtifactReviewForActor({ service, runsRoot: config.runsRoot, reviewId: explorationReviewHandle(runId, row.value.id), roundId: round.id, actorId: actor });
   }
-  const run = directed?.run ?? await readRun(config.runsRoot, runId);
+  if (!directed) {
+    // A Session bound to a flow Run cannot continue: the historical flow Review protocol is retired.
+    await assertNotRetiredFlowRun(retiredFlowRoots(config.runsRoot, config.archiveRoot), runId);
+    throw new Error(`review_assignment_not_bound: ${assignmentId}`);
+  }
+  const run = directed.run;
   for (const review of run.artifactReviews ?? []) {
-    const selectedRound = directed?.round.id ?? process.env.MEMSPHERE_REVIEW_ROUND_ID;
+    const selectedRound = directed.round.id;
     const matches = review.rounds.filter(candidate => (!selectedRound || candidate.id === selectedRound) && candidate.assignments.some(a => artifactReviewAssignmentId(a) === assignmentId && a.attempts?.some(attempt => attempt.id === attemptId)));
     if (matches.length > 1) throw new Error("review_assignment_not_bound");
     const round = matches[0];

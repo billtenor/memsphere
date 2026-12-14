@@ -95,7 +95,7 @@ export const reviewerContracts = {
   "run review assignment show": [
     receipt("reviewer-run-review-assignment-show-1", "成功",
       { omitEmpty: ["comments"], rule: "本人 assignment 的协议、权限、候选引用和受限读取方式。禁止同伴草稿或全部分派状态。" }, {
-      protocol: oneOf("flow", "graph"),
+      protocol: oneOf("graph"),
       memoryReads: publicRunReviewAssignmentShowMemoryreads,
       status: text,
       binding: text,

@@ -23,9 +23,6 @@ import {
   createContentCanvas,
   createContentList,
   createContentListDisclosure,
-  renderContentFlow,
-  type ContentFlowHooks,
-  type ContentFlowNode
 } from "../../../shared/view/content-flow.js";
 import { createPageLayout, pageLayoutStyles } from "../../../shared/view/page-layout.js";
 import { defaultContentStyles } from "../../../shared/view/default-content-styles.js";
@@ -92,6 +89,7 @@ const fallbackMessages: Readonly<Record<string, string>> = Object.freeze({
   "memory.active": "已生效",
   "memory.editConfirm": "创建一个记忆变更来修改这条记忆？",
   "memory.invalidYaml": "记忆 YAML 无效",
+  "memory.retiredFlow": "flow Procedure 需迁移",
   "memory.hideSystem": "隐藏系统记忆",
   "memory.relatedChangeSets": "修改中（{count}）",
   "market.empty": "记忆市场中没有可用内容。",
@@ -200,7 +198,7 @@ const englishFallbackMessages: Readonly<Record<string, string>> = Object.freeze(
   layout: "Layout", min: "Minimum", max: "Maximum", string: "Short text", boolean: "Boolean",
   number: "Number", markdown: "Document", effectiveRuleCount: "effective rules",
   referenceNotFound: "Reference not found", "change.sourceUnavailable": "Source workspace unavailable",
-  "memory.invalidYaml": "Invalid Memory YAML", "change.draftPreview": "Draft preview",
+  "memory.invalidYaml": "Invalid Memory YAML", "memory.retiredFlow": "Flow Procedure needs migration", "change.draftPreview": "Draft preview",
   "memory.recentSearch": "Search recently used", "memory.recentEmpty": "No recently used Memory yet. Open one and it will appear here.",
   "market.search": "Search Memory Market", "change.search": "Search ChangeSets",
   "change.diff": "Diff", "change.candidateContent": "Full content", "change.before": "Before", "change.after": "After",
@@ -1797,7 +1795,9 @@ class MemoryApplication {
     const context = this.renderChangePreviewContext();
     if (detail.error) {
       const diagnostic = [detail.path, errorMessage(detail.error)].filter(Boolean).join(": ");
-      const error = errorWorkspace(this.t("memory.invalidYaml"), diagnostic);
+      // A flow Procedure is refused with its own error and the one step that migrates it.
+      const retired = (detail.error as JsonRecord).code === "FLOW_MEMORY_RETIRED";
+      const error = errorWorkspace(this.t(retired ? "memory.retiredFlow" : "memory.invalidYaml"), retired ? [detail.path, String((detail.error as JsonRecord).message ?? "")].filter(Boolean).join(": ") : diagnostic);
       const wrap = el("div"); if (context) wrap.append(context); wrap.append(error); return wrap;
     }
     const entity = (detail.entity ?? detail) as JsonRecord;
@@ -2856,127 +2856,7 @@ function renderProcedure(node: JsonRecord, path: string, t: (key: string) => str
     }
     return document;
   }
-  const steps = array(node.flow);
-  if (steps.length) {
-    const flowTitle = blockTitle(t("flow")); flowTitle.classList.add("mem-content-flow-title"); document.append(flowTitle);
-    const models = steps.map((step, index) => normalizeMemoryFlowNode(step, `${path}.flow[${index + 1}]`));
-    const flow = renderContentFlow(models, memoryFlowHooks(t, comment, options));
-    flow.dataset.diffPath = `${path}.flow`;
-    for (const item of flow.querySelectorAll<HTMLElement>("[data-flow-node-path]")) {
-      item.dataset.diffPath = item.dataset.flowNodePath;
-      for (const branch of item.querySelectorAll<HTMLElement>(":scope > [data-flow-branch]")) {
-        const children = branch.querySelector<HTMLElement>(":scope > .memory-flow-children");
-        if (children) children.dataset.diffPath = `${item.dataset.flowNodePath}.${branch.dataset.flowBranch}`;
-      }
-    }
-    document.append(flow);
-  }
   return document;
-}
-
-function normalizeMemoryFlowNode(value: unknown, path: string): ContentFlowNode<JsonRecord> {
-  const node = value && typeof value === "object" ? value as JsonRecord : { action: String(value ?? "") };
-  const tag = String(node.tag ?? "!action");
-  const control = node.condition && typeof node.condition === "object" ? node.condition as JsonRecord : node;
-  const action = String(control.action ?? node.action ?? node.condition ?? "");
-  const kind = tag === "!call" ? "call" : tag === "!if" ? "branch" : tag === "!while" ? "loop" : "action";
-  const branches = (["then", "do", "else"] as const).flatMap(key => {
-    const values = array(node[key]);
-    return values.length ? [{ kind: key, nodes: values.map((child, index) => normalizeMemoryFlowNode(child, `${path}.${key}[${index + 1}]`)) }] : [];
-  });
-  return {
-    id: path,
-    path,
-    kind,
-    action,
-    target: String(node.target ?? ""),
-    source: node,
-    content: control,
-    branches
-  };
-}
-
-function flowContentPath(node: ContentFlowNode<JsonRecord>): string { return `${node.path}${node.content === node.source ? "" : ".condition"}`; }
-
-function memoryFlowHooks(t: (key: string) => string, comment?: CommentCallback, options: RenderOptions = {}): ContentFlowHooks<JsonRecord> {
-  return {
-    ui: options.ui,
-    labels: { step: t("step"), if: t("if"), while: t("while"), call: t("call"), else: t("else") },
-    renderAction: node => commentable(el("span", "memory-flow-action mem-content-flow-action", node.action), `${flowContentPath(node)}.action`, node.action, comment),
-    renderCallTarget: node => renderMemoryReference({ tag: "!ref", target: node.target ?? "" }, options, t),
-    renderMeta: node => renderArtifactMeta(node.content, flowContentPath(node), t, comment),
-    decorateHead: (head, node) => {
-      if (node.kind === "call") commentable(head, node.path, node.source, comment);
-      else if (node.content.actor === "human") {
-        const path = `${node.path}${node.content === node.source ? "" : ".condition"}.actor`;
-        const actor = el("span", "memory-flow-actor");
-        actor.append(el("span", "memory-flow-actor-label memory-artifact-label mem-content-artifact-label", t("executor")), " ", el("span", "memory-flow-actor-value memory-pill strong mem-content-artifact-name", t("human")));
-        commentable(actor, path, "human", comment);
-        const meta = el("div", "memory-flow-meta");
-        const artifact = head.querySelector(".memory-artifact-row");
-        meta.append(actor);
-        if (artifact) meta.append(artifact);
-        head.append(meta);
-      }
-    },
-    renderBody: node => {
-      const holder = el("div");
-      for (const key of ["asserts", "suggests"] as const) appendRuleList(holder, key, array(node.content[key]), node.content.effectiveRules as JsonRecord | undefined, flowContentPath(node), t, comment, options, "action-contracts");
-      const artifact = artifactContract(node.content);
-      if (artifact.schema && typeof artifact.schema === "object") {
-        if (isReference(artifact.schema)) holder.append(renderMemoryReference(artifact.schema, options, t));
-        else {
-          const schema = renderSchema(artifact.schema as JsonRecord, 1, t("inlineSchema"), `${flowContentPath(node)}.artifact.schema`, t, comment, options, 2);
-          schema.classList.remove("open");
-          schema.classList.add("memory-artifact-schema");
-          holder.append(schema);
-        }
-      }
-      return [...holder.childNodes];
-    }
-  };
-}
-
-function renderArtifactMeta(step: JsonRecord, path: string, t: (key: string) => string, comment?: CommentCallback): HTMLElement {
-  const row = el("div", "memory-artifact-row mem-content-artifact-contract");
-  row.dataset.diffGroup = `${path}.artifact`; row.dataset.diffPath = `${path}.artifact`;
-  const artifact = artifactContract(step);
-  const name = String(artifact.name ?? "");
-  const artifactSummary = el("span", "memory-artifact-summary mem-content-artifact-summary");
-  artifactSummary.append(el("span", "memory-artifact-label mem-content-artifact-label", t("artifact")));
-  if (name) artifactSummary.append(anchored(el("span", "memory-pill strong mem-content-artifact-name", name), `${path}.artifact.name`));
-  const artifactDetails = el("span", "memory-artifact-details mem-content-artifact-details");
-  if (artifact.type) artifactDetails.append(anchored(el("span", "memory-pill", String(artifact.type)), `${path}.artifact.type`));
-  if (artifact.format) artifactDetails.append(anchored(el("span", "memory-pill", formatLabel(artifact.format)), `${path}.artifact.format`));
-  if (artifact.final) artifactDetails.append(anchored(el("span", "memory-pill done", t("final")), `${path}.artifact.final`));
-  if (artifactDetails.childElementCount) {
-    artifactSummary.tabIndex = 0;
-    artifactSummary.append(artifactDetails);
-  }
-  row.append(artifactSummary);
-  const reviewers = Array.isArray(artifact.review) ? artifact.review : typeof artifact.review === "string" ? [artifact.review] : [];
-  if (reviewers.length) {
-    const reviewSummary = el("span", "memory-review-summary mem-content-review-summary");
-    reviewSummary.tabIndex = 0;
-    reviewSummary.append(el("span", "memory-review-count mem-content-review-count", t("reviewerCount").replace("{count}", String(reviewers.length))));
-    const reviewDetails = el("span", "memory-review-details mem-content-review-details");
-    reviewers.forEach((value, index) => reviewDetails.append(anchored(el("span", "memory-pill", String(value)), `${path}.artifact.review[${index + 1}]`)));
-    reviewSummary.append(reviewDetails);
-    row.append(reviewSummary);
-  }
-  if (comment) {
-    const target = `${path}.artifact`;
-    row.classList.add("memory-commentable");
-    row.dataset.anchor = target;
-    row.append(plusButton(() => comment(target, scalar(artifact), { anchor: target })));
-  }
-  return row;
-}
-
-function artifactContract(step: JsonRecord): JsonRecord {
-  return step.artifact && typeof step.artifact === "object"
-    ? step.artifact as JsonRecord
-    : { name: step.artifact, type: step.type, format: step.format, schema: step.schema, final: step.final, review: step.reviewPolicy };
 }
 
 function renderGeneric(node: JsonRecord, path: string, t: (key: string) => string, comment?: CommentCallback, options: RenderOptions = {}): HTMLElement {
@@ -3038,7 +2918,6 @@ function commentable(node: HTMLElement, target: string, snapshot: unknown, comme
   if (!comment) return node;
   node.classList.add("memory-commentable"); node.append(plusButton(() => comment(target, scalar(snapshot), { anchor: target }))); return node;
 }
-function anchored(node: HTMLElement, target: string): HTMLElement { node.dataset.anchor = target; return node; }
 function plusButton(run: () => void): HTMLButtonElement {
   const plus=button("","memory-inline-plus",run);plus.title="添加评论";plus.setAttribute("aria-label","添加评论");
   const svg=globalThis.document.createElementNS("http://www.w3.org/2000/svg","svg");svg.setAttribute("viewBox","0 0 12 12");svg.setAttribute("width","12");svg.setAttribute("height","12");svg.setAttribute("aria-hidden","true");svg.style.display="block";

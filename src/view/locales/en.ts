@@ -235,7 +235,6 @@ export const enViewMessages = {
   "run.step.stopped": "Stopped",
   "run.notStarted": "Not started",
   "run.noArtifacts": "No artifact has been reported yet.",
-  "run.legacyReadOnly": "Legacy read-only",
   "run.artifactValidated": "Validated",
   "change.commentOutdated": "Content changed",
   "change.commentOutdatedHelp": "The content at this location changed after the comment was submitted; the comment still needs handling.",

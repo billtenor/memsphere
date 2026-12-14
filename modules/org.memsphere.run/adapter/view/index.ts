@@ -15,8 +15,7 @@ import {
   type ViewRenderContext,
   type ViewUi
 } from "@memsphere/view-sdk";
-import { createRunDetailState, currentRunStep, renderRunDetail } from "./run-detail.js";
-import { DisclosureState, nativeDisclosure, type DisclosureBinding } from "../../../shared/view/disclosure-state.js";
+import { DisclosureState } from "../../../shared/view/disclosure-state.js";
 import { runDetailStyles } from "./run-styles.js";
 import { contentFlowStyles } from "../../../shared/view/content-flow.js";
 import { createPageLayout, pageLayoutStyles } from "../../../shared/view/page-layout.js";
@@ -32,6 +31,9 @@ const zh: Readonly<Record<string, string>> = Object.freeze({
   run: "运行", running: "运行中", done: "已完成", abandoned: "已废弃",
   tags: "标签", tagFilter: "标签", sourceSnapshot: "快照来源", filterRuns: "按名称或 ID 筛选", findRun: "查找 Run…",
   loading: "加载中…", empty: "当前状态下没有 Run。", choose: "选择一个 Run 查看详情。",
+  needsMigration: "需迁移",
+  retiredFlowRunning: "这是 flow Run，当前版本无法继续或查看。请先用旧版本 memsphere（0.1.5）结束或放弃它，再用 memsphere migrate run-flow-graph 迁移。",
+  retiredFlowFinished: "这是已结束的 flow Run，当前版本无法查看。请用 memsphere migrate run-flow-graph 迁移后查看。",
   runNotFound: "未找到这个运行。运行记录来自当前生效的上下文控制存储集；如果刚切换过，请在“设置 → 业务存储”中检查当前生效的存储集并切回原来的存储集。",
   retry: "重试", refresh: "刷新", archive: "归档", abandon: "废弃", review: "产物评审", jumpCurrent: "跳到当前步骤",
   finish: "结束运行", finishConfirm: "以当前成果结束这个 Run？结束后产物与评审记录将保持只读。", restore: "恢复归档", archived: "已归档",
@@ -68,6 +70,9 @@ const en: Readonly<Record<string, string>> = Object.freeze({
   run: "Runs", running: "Running", done: "Done", abandoned: "Abandoned",
   tags: "Tags", tagFilter: "Tag", sourceSnapshot: "Snapshot of", filterRuns: "Filter by name or ID", findRun: "Find a run…",
   loading: "Loading…", empty: "No runs in this status.", choose: "Choose a run to inspect.",
+  needsMigration: "Needs migration",
+  retiredFlowRunning: "This is a flow Run, which this version cannot continue or show. Finish or abandon it with memsphere 0.1.5 first, then migrate it with memsphere migrate run-flow-graph.",
+  retiredFlowFinished: "This is a finished flow Run, which this version cannot show. Migrate it with memsphere migrate run-flow-graph to view it.",
   runNotFound: "Run not found. Run records come from the active StoreSet; if it was just switched, check the active StoreSet in Settings → Business Stores and switch back to the original location.",
   retry: "Retry", refresh: "Refresh", archive: "Archive", abandon: "Abandon", review: "Artifact review", jumpCurrent: "Jump to current step",
   finish: "Finish run", finishConfirm: "Finish this run with its current outputs? Artifacts and reviews will become read-only.", restore: "Restore", archived: "Archived",
@@ -585,7 +590,6 @@ class RunApplication {
   readonly #reviewOnly:boolean;
   readonly #runDetailCache: Map<string, Json>;
   #disclosures = new DisclosureState();
-  #runDetailState = createRunDetailState();
   #polling: Promise<void> | undefined;
   #disposed = false;
   #runListVersion = "";
@@ -621,33 +625,7 @@ class RunApplication {
       if (run.archived) return [action("restore", () => this.#restore(run))];
       return run.status === "running" ? [action("finish", () => this.#finish(run)), action("abandon", () => this.#abandon(run))] : [action("archive", () => this.#archive(run))];
     }
-    const actions: PublishedRunHeaderAction[] = [];
-    if (run.archived) return [{ id: "restore", order: 200, stateKey: `restore:${run.id}`, value: { label: { text: tr(this.#config, "restore") }, run: () => this.#restore(run) } }];
-    if (run.readOnly) return [];
-    if (currentRunStep(run)) {
-      actions.push({
-        id: "jump-current",
-        order: 200,
-        stateKey: `jump:${String(run.id)}`,
-        value: {
-          label: { text: tr(this.#config, "jumpCurrent") },
-          run: () => this.#detailRoot?.querySelector<HTMLElement>('[data-current-task-step="true"]')?.scrollIntoView({ block: "center", behavior: "smooth" })
-        }
-      });
-    }
-    const review = run.artifactReview || run.artifactReviewSummaries?.find((item: Json) => item.status !== "passed");
-    if (review?.id) {
-      actions.push({
-        id: "review",
-        order: 300,
-        stateKey: `review:${String(run.id)}:${String(review.id)}:${review.round?.submitted ?? 0}:${review.round?.total ?? 0}`,
-        value: {
-          label: { text: `${tr(this.#config, "review")} ${review.round?.submitted ?? 0}/${review.round?.total ?? 0}` },
-          run: () => this.#openReview(String(run.id), String(review.id))
-        }
-      });
-    }
-    return actions;
+    return [];
   }
   async start(): Promise<void> {
     this.#renderLoading();
@@ -831,6 +809,11 @@ class RunApplication {
   #visible(): Json[] { return this.#runs.filter(run=>(this.#status === "archived" ? run.archived : !run.archived && run.status === this.#status)); }
   contentListDescriptor(): ContentListDescriptor {
     const runs = this.#visible();
+    const retiredFlowActions = (run: Json) => run.archived
+      ? [{ label: { text: tr(this.#config, "restore") }, icon: { kind: "system" as const, name: "archive" }, run: () => this.#restoreRetiredFlow(run) }]
+      : run.status === "done" || run.status === "abandoned"
+        ? [{ label: { text: tr(this.#config, "archive") }, icon: { kind: "system" as const, name: "archive" }, run: () => this.#archive(run) }]
+        : undefined;
     return {
       label: { text: `${tr(this.#config, "run")} · ${tr(this.#config, this.#status)}` },
       filter: { label: { text: tr(this.#config, "filterRuns") }, placeholder: { text: tr(this.#config, "findRun") }, value: this.#q,
@@ -854,13 +837,14 @@ class RunApplication {
           return {
             id,
             title: { text: displayName(run) },
-            badge: Array.isArray(run.tags) && run.tags.length ? { text: run.tags.join(" · ") } : undefined,
+            badge: run.retiredFlow ? { text: tr(this.#config, "needsMigration") } : Array.isArray(run.tags) && run.tags.length ? { text: run.tags.join(" · ") } : undefined,
             meta: { text: typeof run.eventCount === "number" && Number.isFinite(run.eventCount) ? `${shortId(id)} · ${run.eventCount}` : shortId(id) },
             description: review?.id ? { text: `${tr(this.#config, "reviewProgress")} ${review.submitted ?? 0}/${review.total ?? 0}` } : undefined,
             icon: { kind: "system" as const, name: run.status === "running" ? "play-circle" : run.status === "done" ? "check-circle" : "archive" },
             selected: id === this.#detail?.id,
             route: this.#routes.detail.to({ runId: id }, { query: listQuery(this.#status, this.#tag, this.#q) }),
-            trailingActions: run.readOnly ? undefined : [{
+            // A flow Run can still be archived once finished, or restored, so it can be migrated later.
+            trailingActions: run.retiredFlow ? retiredFlowActions(run) : run.readOnly ? undefined : [{
               label: { text: tr(this.#config, destructive ? "abandon" : "archive") },
               icon: { kind: "system" as const, name: "archive" },
               run: () => destructive ? this.#abandon(run) : this.#archive(run)
@@ -885,41 +869,8 @@ class RunApplication {
   #renderDetail(): HTMLElement {
     const wrap=document.createElement("div"); const run=this.#detail;
     if(!run){const feedback=this.#ui.feedback(this.#detailError?{state:"error",title:{text:this.#detailError},icon:{kind:"system",name:"warning-circle"},action:this.#detailErrorRunId?{label:{text:tr(this.#config,"retry")},run:()=>this.#select(this.#detailErrorRunId)}:undefined}:{state:"empty",title:{text:tr(this.#config,"choose")}});feedback.classList.add(this.#detailError?"run-error":"run-panel");wrap.append(feedback);return wrap;}
-    if (!this.#renderContext) return wrap;
-    const detail = renderRunDetail(run, {
-      locale: this.#config.locale,
-      state: this.#runDetailState,
-      ui: this.#ui,
-      renderContext: this.#renderContext,
-      request: (path, init) => this.#request(path, init),
-      refresh: () => this.#refresh(),
-      openReview: (runId, reviewId) => this.#openReview(runId, reviewId),
-      renderArtifact: this.#renderArtifact
-    });
-    const bindings: DisclosureBinding[] = [];
-    detail.querySelectorAll<HTMLDetailsElement>("details:not([data-disclosure-key])").forEach(node => {
-      const parent = node.parentElement?.closest<HTMLElement>("[data-disclosure-key], [data-step-id]");
-      const summaries: string[] = [];
-      for (let ancestor: HTMLElement | null = node; ancestor && ancestor !== parent; ancestor = ancestor.parentElement) {
-        if (ancestor instanceof HTMLDetailsElement) summaries.unshift(ancestor.querySelector(":scope > summary")?.textContent || "");
-      }
-      node.dataset.disclosureKey = JSON.stringify(["native", parent?.dataset.disclosureKey || parent?.dataset.stepId || "run", summaries]);
-    });
-    detail.querySelectorAll<HTMLElement>("[data-disclosure-key]").forEach(node => {
-      const key = node.dataset.disclosureKey!;
-      if (node instanceof HTMLDetailsElement) bindings.push(nativeDisclosure(node, key));
-      else if (node.matches(".effective-section, .effective-reference")) {
-        const body = node.querySelector<HTMLElement>(":scope > .section-body")!;
-        const header = node.querySelector<HTMLElement>(":scope > .section-header")!;
-        bindings.push({ key, read: () => !body.hidden, write: expanded => {
-          body.hidden = !expanded;
-          header.setAttribute("aria-expanded", String(expanded));
-        }});
-      }
-    });
-    this.#disclosures.restore(JSON.stringify([this.#config.projectApiBase || "", run.id]), bindings);
-    detail.querySelector(".run-detail-content")?.dispatchEvent(new Event("disclosure-state-restored"));
-    return detail;
+    // Only Store-backed Runs have a detail; a flow Run's detail request is refused with FLOW_RUN_RETIRED.
+    return wrap;
   }
   /** Tags and snapshot source of a Run. Each tag links to the list filtered by it; the source is shown as text. */
   #renderClassification(run: Json): HTMLElement {
@@ -962,6 +913,12 @@ class RunApplication {
       await this.#request(`/api/runs/${encodeURIComponent(run.id)}/finish`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ artifactIds }) });
       await this.#navigate(this.#routes.detail.to({ runId: run.id }, { query: { status: "done" } }));
     } finally { this.#busy = false; }
+  }
+  /** A restored flow Run stays a row needing migration; there is no detail to open. */
+  async #restoreRetiredFlow(run: Json): Promise<void> {
+    this.#busy = true;
+    try { await this.#request(`/api/archive/runs/${encodeURIComponent(run.id)}/restore`, { method: "POST" }); await this.#refresh(); }
+    finally { this.#busy = false; }
   }
   async #restore(run: Json): Promise<void> {
     this.#busy = true;
@@ -1328,7 +1285,11 @@ class ArtifactReviewSession {
 /** A missing Run is explained with the StoreSet hint; other failures keep the server text. */
 function runDetailError(config: Readonly<RunConfig>, error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
-  try { if ((JSON.parse(message) as { code?: unknown }).code === "NOT_FOUND") return tr(config, "runNotFound"); } catch { /* not a JSON error body */ }
+  try {
+    const body = JSON.parse(message) as { code?: unknown; details?: { state?: unknown } };
+    if (body.code === "NOT_FOUND") return tr(config, "runNotFound");
+    if (body.code === "FLOW_RUN_RETIRED") return `${tr(config, "needsMigration")} · ${tr(config, body.details?.state === "running" ? "retiredFlowRunning" : "retiredFlowFinished")}`;
+  } catch { /* not a JSON error body */ }
   return message;
 }
 function tr(config: Readonly<RunConfig>, key: string): string { const candidate=config.messages?.[key];return typeof candidate==="string"?candidate:((config.locale||document.documentElement.lang).startsWith("en")?en:zh)[key]||key; }

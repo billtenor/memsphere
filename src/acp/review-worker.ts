@@ -173,9 +173,8 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
       }
     });
     const permissionControl = launch.runtime.permissionControl;
-    const promptVersion = claimed.assignment.nodeTree ? "artifact-review-v3" : claimed.attempt.promptVersion ?? launch.promptVersion;
     const locale = resolvePromptLocale(claimed.run.language);
-    const prompt = await buildArtifactReviewerPrompt({ context: claimed, promptVersion, locale, permissionControl });
+    const prompt = await buildArtifactReviewerPrompt({ context: claimed, locale, permissionControl });
     const result = await (options.runSession ?? runAgentReviewAcpSession)({
       launch,
       signal: sessionSignal,
@@ -183,7 +182,7 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
       onBeforeStop: providerPid => recordArtifactReviewAgentProcesses({ ...common, workerPid: process.pid, providerPid }),
       prompt: prompt.firstMessage,
       systemPrompt: prompt.systemPrompt,
-      reminder: ({ permissionDenied }) => buildArtifactReviewerReminder(locale, promptVersion, { permissionControl, permissionDenied }),
+      reminder: ({ permissionDenied }) => buildArtifactReviewerReminder(locale, { permissionControl, permissionDenied }),
       workspaceRoot,
       isSubmitted,
       onSession: async (metadata) => {

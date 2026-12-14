@@ -36,8 +36,6 @@ import {
 } from "../memory/changeset.js";
 import { resolveProjectContext } from "../project/resolver.js";
 import { readConfig } from "../config.js";
-import { RunMemoryProvider } from "../memory/run-provider.js";
-import { readRun } from "../run/store.js";
 import { getViewServiceStatus, viewServiceUrl } from "../view/service.js";
 import { parseListLimit, type PaginationOptions } from "../pagination.js";
 
@@ -293,14 +291,7 @@ export async function createMemoryCommandCatalog(runId?: string): Promise<Memory
   const service = await (await import("../project/context-control.js")).openContextControl(config.scopeRoot);
   const graph = service && await service.findRun(runId);
   if (graph && (await import("../context_control/graph-runtime.js")).isGraphRun(graph)) return (await import("../context_control/memory-provider.js")).graphMemoryCatalog(graph);
-  const run = await readRun(config.runsRoot, runId);
-  if (!run.memorySource || !run.memorySnapshot) {
-    throw new Error(`Run ${runId} does not have a frozen ChangeSet Memory snapshot`);
-  }
-  const memoryRoot = join(config.runsRoot, run.id, run.memorySnapshot.path);
-  const revision = run.memoryProjects?.primary.revision
-    ?? `changeset:${run.memorySource.changeId}@${run.memorySource.checkpointDigest}`;
-  return createMemoryCatalogForConfig(config, { memoryRoot, revision, runId: run.id, provider: new RunMemoryProvider(config.runsRoot, run) });
+  return (await import("./context-control.js")).refuseNonGraphRun(runId, config);
 }
 
 export async function memoryEditCommand(references: string[], options: { change?: string } = {}) {

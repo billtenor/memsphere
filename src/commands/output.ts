@@ -34,7 +34,7 @@ export function commandFromContract(parent: Command, contract: { readonly route:
 }
 
 type OutputEnvironment = { locale?: PromptLocale; render?: typeof renderPrompt; write?: (output: string) => Promise<void> };
-type Invocation = OutputEnvironment & { format: CliFormat; locale: PromptLocale; scope?: OutputScope; program?: Command; returnsFacts?: boolean; reviewerProtocol?: "graph" | "flow"; receipt?: { output: string; saved?: ResultOptions["saved"] }; invalid?: CliOutputError; delivered?: boolean; afterDelivery?: () => Promise<void> };
+type Invocation = OutputEnvironment & { format: CliFormat; locale: PromptLocale; scope?: OutputScope; program?: Command; returnsFacts?: boolean; reviewerProtocol?: "graph"; receipt?: { output: string; saved?: ResultOptions["saved"] }; invalid?: CliOutputError; delivered?: boolean; afterDelivery?: () => Promise<void> };
 const invocation = new AsyncLocalStorage<Invocation>();
 
 export function setContinueOutputBinding(binding: NonNullable<OutputScope["binding"]>) {
@@ -47,7 +47,7 @@ export function isBoundContinueStep(runId: string, stepId: string) {
   return scope?.role === "runnerContinue" && scope.binding?.runId === runId && scope.binding.stepId === stepId;
 }
 
-export function setReviewerOutputProtocol(protocol: "graph" | "flow") {
+export function setReviewerOutputProtocol(protocol: "graph") {
   const state = invocation.getStore();
   if (state) state.reviewerProtocol = protocol;
 }
@@ -393,7 +393,7 @@ export type PublicCliError = {
     actualRevision?: string;
     modelRef?: string;
     path?: string;
-    protocol?: "graph" | "flow";
+    protocol?: "graph";
     reference?: string;
     app?: string;
     state?: "running" | "finished" | "archived";

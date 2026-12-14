@@ -40,7 +40,7 @@ const detailsByCode: Record<string, z.ZodTypeAny> = {
   DATA_VALIDATION_FAILED: z.object({ data: z.array(z.object({
     storeId: id, checked: count, failureCount: count, failures: z.array(z.object({ id }).strict()).max(10)
   }).strict()).max(10) }).strict(),
-  INVALID_ARGUMENT: z.union([z.object({ protocol: z.enum(["graph", "flow"]) }).strict(), z.object({ diagnostics }).strict()]),
+  INVALID_ARGUMENT: z.union([z.object({ protocol: z.literal("graph") }).strict(), z.object({ diagnostics }).strict()]),
   ARTIFACT_VALIDATION_FAILED: z.object({ correctable: z.boolean(), issueCount: count,
     diagnostics: z.array(z.object({ code: id, field: optional }).strict()).max(10) }).strict(),
   HUMAN_CONFIRMATION_REQUIRED: z.object({ runId: id }).strict(),

@@ -4,7 +4,7 @@ import { createGraphCanvas, graphStatistics } from '../../../shared/view/graph-c
 import { createProcedureGraph, type ProcedureDefinition, type ProcedureAction } from "../../../shared/view/procedure-graph.js";
 import { graphRuleGroup } from "../../../shared/view/graph-rules.js";
 import type { ViewUi } from "@memsphere/view-sdk";
-import { renderArtifactValue } from "./run-detail.js";
+import { renderArtifactValue } from "./artifact-value.js";
 import { contextControlStyles } from "./context-control-styles.js";
 import { layoutGraph } from "./graph-layout.js";
 

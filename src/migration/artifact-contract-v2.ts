@@ -7,7 +7,7 @@ import { memoryKinds, type MemoryKind } from "../memory/kinds.js";
 import { memorySyntaxRegistry } from "../memory/schema.js";
 import { currentMemorySyntax } from "../memory/syntax.js";
 import { parseMemoryYaml, parseMemoryYamlDocument } from "../memory/yaml.js";
-import { listRuns } from "../run/store.js";
+import { listRetiredFlowRuns, retiredFlowRoots } from "../run/retired-flow-run.js";
 import { assertMigrationSourcesUnchanged, withMemoryStoreMigrationLock } from "./store-write.js";
 import { validateMigrationOutputRoot } from "./validate-output.js";
 
@@ -100,8 +100,10 @@ export async function checkArtifactContractV2Migration(
   if (issues.length === 0 && options.validateOutputs !== false) validatePreparedOutputs(prepared, issues);
 
   if (options.includeRuns !== false) {
-    for (const run of await listRuns(config.runsRoot)) {
-      if (run.contractVersion === 1 && run.status === "running") {
+    // Deleted with this migration in the next step; flow Runs are only read as raw records here.
+    for (const run of await listRetiredFlowRuns(retiredFlowRoots(config.runsRoot), "active")) {
+      const record = JSON.parse(await readFile(run.entry.mainPath, "utf8")) as { contractVersion?: number };
+      if (record.contractVersion === 1 && run.status === "running") {
         issues.push({
           code: "migration.artifact.running_v1_run",
           file: run.id,

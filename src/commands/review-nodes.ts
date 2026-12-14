@@ -45,7 +45,7 @@ export async function reviewNodeCommand(operation: string, options: ReviewNodeOp
   const input = await reviewNodeInput(operation, options);
   if (!binding) return options.review!.startsWith("graph-review-") ? graphSelfCheckNodes(operation, options, input, scope) : explorationReviewNodes(operation, options, input, scope);
   const context = await boundReviewNodeContext();
-  setReviewerOutputProtocol(isModelReviewHandle(context.review.id) ? "graph" : "flow");
+  setReviewerOutputProtocol("graph");
   if (!context.assignment.nodeTree) throw failure("REVIEW_PROTOCOL_UNSUPPORTED", "This Assignment uses the historical Review protocol");
   let result: unknown;
   if (reading) result = await boundReviewNodeView({ nodeId: options.node, all: options.all, list: operation === "list" });

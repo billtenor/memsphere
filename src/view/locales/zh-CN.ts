@@ -303,7 +303,6 @@ export const zhCNViewMessages = {
   "run.step.stopped": "已停止",
   "run.notStarted": "未开始",
   "run.noArtifacts": "还没有上报产物。",
-  "run.legacyReadOnly": "旧版只读",
   "run.artifactValidated": "校验通过",
   "run.archiveConfirm": "归档这个运行？归档后它将不再出现在运行列表中。",
   "run.abandonConfirm": "确认废弃这个运行？废弃后将不能继续执行。",

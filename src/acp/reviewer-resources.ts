@@ -1,16 +1,15 @@
 import { z } from "zod";
 import { cliCommand, commandFacts, previewText } from "../commands/output.js";
-import { authoredArtifact, reviewerCandidate } from "../commands/reviewer-output.js";
+import { authoredArtifact } from "../commands/reviewer-output.js";
 import { destination, fixedCandidate, fixedConfirmation, fixedConfirmationList, fixedMaterial,
   fixedReviewContract, fixedRunSummary, publicConfirmation } from "../commands/reviewer-output.js";
 import { createHash } from "node:crypto";
 import { explorationArtifactDto, graphArtifactDto } from "../context_control/review-repository.js";
 import { buildReviewContract } from "./review-contract.js";
-import { artifactReviewAssignmentId } from "../artifact-review.js";
 import { dirname, resolve, relative, isAbsolute, basename, join } from "node:path";
 import { open, realpath, lstat, mkdtemp, link, rm } from "node:fs/promises";
 import { readConfig } from "../config.js";
-import { boundAgentReviewSession, boundReviewNodeContext, expandReviewArtifact } from "./review-session.js";
+import { boundAgentReviewSession } from "./review-session.js";
 import { inReviewerSession } from "./reviewer-commands.js";
 import { failure } from "../context_control/errors.js";
 import type { Artifact, External, Review, Step } from "../context_control/types.js";
@@ -25,7 +24,8 @@ export async function reviewerResources() {
   const service = binding.service;
   const runId = process.env.MEMSPHERE_REVIEW_RUN_ID!;
   const run = service && await service.findRun(runId);
-  if (!service || !run) return undefined;
+  // A bound Session always targets a graph or free exploration Run; flow Runs are refused while binding.
+  if (!service || !run) throw failure("REVIEW_CONTEXT_INVALID", "Review Run is unavailable");
   const exploration = explorationReviewIdentity(binding.reviewId);
   if (exploration) {
     const repository = new ExplorationReviews(service);
@@ -33,7 +33,7 @@ export async function reviewerResources() {
     const scope = await repository.materials(runId, row.value);
     return { binding, config, service, run, own: row.value, candidate, ...scope, confirmations: [] as Review[] };
   }
-  if (!run.frames?.some(f => f.type === "graph")) return undefined;
+  if (!run.frames?.some(f => f.type === "graph")) throw failure("REVIEW_CONTEXT_INVALID", "Review Run is unavailable");
   return service.withGraph(async g => {
     const own = (await g.records.require<Review>("review", runId, binding.assignmentId)).value;
     const candidate = (await g.records.require<Artifact>("artifact", runId, own.artifactId)).value;
@@ -118,40 +118,6 @@ export async function tryReviewerResource(operation: string, o: Options) {
     if (value !== undefined && (typeof value !== "string" || !value.trim())) throw failure("INVALID_ARGUMENT", `${key} must be a nonblank value`);
   }
   const scope = await reviewerResources();
-  if (!scope) {
-    const context = await boundReviewNodeContext();
-    if (o.run && o.run !== context.run.id || o.assignment && o.assignment !== artifactReviewAssignmentId(context.assignment)) throw failure("REVIEW_IDENTITY_CONFLICT", "Session identity conflicts with target");
-    const submission = context.review.submissions.find(s => s.id === context.round.submissionId)!;
-    const allowedSteps = [context.review.stepId, ...submission.contextArtifacts.map(a => a.stepId)];
-    if (o.step && !allowedSteps.includes(o.step)) throw denied(o.step);
-    if (operation === "run-show" || operation === "step-show") {
-      return commandFacts(() => fixedRunSummary.parse({ id: context.run.id, name: context.run.name,
-        status: context.run.status, stepIds: o.step ? [o.step] : allowedSteps
-      }), { locale: context.run.language });
-    }
-    if (operation === "external-show" || o.review || o.artifact) throw Object.assign(failure("INVALID_ARGUMENT", "Fixed targets require a graph Review"), { details: { protocol: "flow" } });
-    if (operation === "artifact-contract") {
-      if (o.step && o.step !== context.review.stepId) throw Object.assign(failure("INVALID_ARGUMENT", "Historical flow supports the pinned candidate contract only"), { details: { protocol: "flow" } });
-      const contract = await (await import("./review-session.js")).agentReviewArtifactContractPayload() as z.input<typeof fixedReviewContract>;
-      return commandFacts(() => fixedReviewContract.parse(contract), { locale: context.run.language });
-    }
-    // Legacy candidate/context payload and contracts retain the existing protocol.
-    // Explicit Step reads must still use the pinned submission rather than latest Run state.
-    if (operation === "artifact-show" && (o.step || o.out)) {
-      const item = !o.step || o.step === context.review.stepId ? submission.artifact : submission.contextArtifacts.find(a => a.stepId === o.step)!.artifact;
-      const artifact = await expandReviewArtifact((await readConfig(process.env.MEMSPHERE_CONFIG_PATH)).runsRoot, item);
-      const value = artifact.value;
-      if (o.out) {
-        const out = await exportReviewerBody(o.out, Buffer.from(typeof value === "string" ? value : JSON.stringify(value)));
-        const inspect = cliCommand(["run", "artifact", "show", "--step", o.step ?? context.review.stepId], "reviewer");
-        return commandFacts({ out }, { locale: context.run.language, saved: { id: out, inspect } });
-      }
-      else return commandFacts(() => reviewerCandidate.parse({ artifact: authoredArtifact(artifact)!,
-        revisionSummary: !o.step || o.step === context.review.stepId ? submission.revisionSummary : undefined
-      }), { locale: context.run.language });
-    }
-    return false;
-  }
   const { service, run, own, candidate, artifacts, steps, externals, confirmations, bodies } = scope;
   if (o.run && o.run !== run.id || o.assignment && o.assignment !== own.id) throw failure("REVIEW_IDENTITY_CONFLICT", "Session identity conflicts with explicit target");
   const display = { locale: run.language };
