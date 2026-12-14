@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -74,6 +75,7 @@ test("a review-mode retry resumes its session, continues from saved progress, an
 
 const exec = promisify(execFile);
 const cli = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
+const workerFixture = fileURLToPath(new URL("./fixtures/continuity-review-worker.mjs", import.meta.url));
 const action = (id: string) => ({ tag: "!action" as const, id, description: `Deliver ${id}`, dependencies: [{ tag: "!dependency" as const, from: "START" }], artifact: { name: `Result ${id}`, model: { definedBy: "raw.json", definition: "{}" }, payload: { contentType: "text/markdown" }, review: ["approval"] } });
 type Wire = { method: string; params: Record<string, any> };
 
@@ -107,6 +109,21 @@ async function harness(t: test.TestContext, input: { actions: string[]; continui
         startupTimeoutMs: 10000, idleTimeoutMs, maxRuntimeMs: null, promptVersion: "artifact-review-v3", runtime: { permissionControl: "unrestricted" } }) }) });
     return reviews.readArtifactReviewForActor(input);
   };
+  // The worker in its own detached process group, as the real dispatcher starts it: a rewind may then stop the
+  // Attempt's recorded worker, which it refuses to do for the test process itself.
+  const detachedWorker = async (stepId: string, roundId: string, mode: string) => {
+    const input = target(stepId, roundId), initial = await reviews.readArtifactReviewForActor(input);
+    const file = join(scratch, `worker-${Math.random().toString(36).slice(2)}.json`);
+    await writeFile(file, JSON.stringify({ config: join(f.root, "config.json"), review: input.reviewId, round: roundId, assignment: initial.assignment.id!, workspaceRoot: f.root,
+      cliEntrypoint: cli, providerArgs: [fake, mode, marker], idleTimeoutMs: 10000,
+      providerEnv: { MEMSPHERE_HOME: f.home, FAKE_ACP_RESUME: "1", FAKE_ACP_SESSIONS: sessions, FAKE_ACP_TRANSCRIPT: transcript } }));
+    const child = spawn(process.execPath, [workerFixture, file], { detached: true, stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, MEMSPHERE_HOME: f.home } });
+    t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill(); });
+    let errors = ""; child.stderr!.on("data", chunk => { errors += chunk; });
+    const [code] = await once(child, "exit");
+    assert.equal(code, 0, errors);
+    return reviews.readArtifactReviewForActor(input);
+  };
   const wire = async () => (await readFile(transcript, "utf8").catch(() => "")).trim().split("\n").filter(Boolean).map(line => JSON.parse(line) as Wire);
   const runCli = async (...args: string[]) => {
     const { stdout } = await exec(process.execPath, [cli, "--project", "test-project", ...args, "--output", "json"], { cwd: f.root, env: { ...process.env, MEMSPHERE_HOME: f.home, CODEX_THREAD_ID: "", TRAECLI_THREAD_ID: "", CLAUDE_CODE_SESSION_ID: "" } });
@@ -117,7 +134,7 @@ async function harness(t: test.TestContext, input: { actions: string[]; continui
     : (await exec("ps", ["-eo", "args"])).stdout.split("\n").filter(line => line.includes(marker));
   const oldHome = process.env.MEMSPHERE_HOME; process.env.MEMSPHERE_HOME = f.home;
   t.after(() => { if (oldHome === undefined) delete process.env.MEMSPHERE_HOME; else process.env.MEMSPHERE_HOME = oldHome; });
-  return { f, service, scratch, runId, stepOf, report, target, worker, wire, runCli, leftoverProviders };
+  return { f, service, scratch, runId, stepOf, report, target, worker, detachedWorker, wire, runCli, leftoverProviders };
 }
 
 async function until<T>(read: () => Promise<T | undefined>, what: string, timeoutMs = 60000): Promise<T> {
@@ -173,7 +190,7 @@ test("a session directory goes at rewind, abandon and finish, with no Provider p
 
   const rewound = await harness(t, { actions: ["A"], continuity: "review" });
   const a = await rewound.report("A");
-  assert.equal((await rewound.worker(a.step.id, a.step.reviewRounds![0].id, "approve")).assignment.status, "submitted");
+  assert.equal((await rewound.detachedWorker(a.step.id, a.step.reviewRounds![0].id, "approve")).assignment.status, "submitted");
   const reviewDirectory = await sessionDirectory(rewound);
   assert.ok((await stat(reviewDirectory)).isDirectory());
   await rewound.service.withGraph(g => g.rewind(rewound.runId, a.step.id, "replace the candidate"));
