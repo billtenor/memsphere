@@ -15,6 +15,11 @@ const identity = { en: "are no longer valid", "zh-CN": "都已失效" } as const
 // A retry keeps its assignment: it says so instead of declaring earlier identifiers invalid.
 const retryIdentity = { en: "The assignment of this round has not changed", "zh-CN": "本轮的分派没有变" } as const;
 const savedProgress = { en: "progress made before the interruption is saved", "zh-CN": "中断前的进度已保存" } as const;
+// A new round asks the reviewer to follow up on the revisions and its own earlier issues.
+const roundTask = {
+  en: ["focusing on the revisions and the issues from the previous round", "raise any issue that is still unresolved again in this round, and leave out the ones that have been resolved"],
+  "zh-CN": ["重点关注修订内容和上一轮的问题", "仍未解决的问题需要在本轮重新提出，已解决的不必再提"]
+} as const;
 const internals = /"nodeId"|requiresReport|commentIds|validationSummary|requestChanges|runnerDecision|\{\{|undefined|\[object Object\]/;
 
 const previous = (comments: number, extra: Partial<OwnEarlierRound> = {}): OwnEarlierRound => ({
@@ -49,6 +54,7 @@ for (const locale of ["en", "zh-CN"] as const) {
       assert.deepEqual([...order].sort((a, b) => a - b), order);
       assert.doesNotMatch(text, internals);
       for (const boundary of boundaries[locale]) assert.equal(text.includes(boundary), false, boundary);
+      for (const part of roundTask[locale]) assert.ok(text.includes(part), part);
     }
     // A new round exports the candidate to a file named after the round, never over an earlier round's export.
     for (const text of [listed, counted]) assert.match(text, new RegExp(`--out candidate-${context.round.id}\\.(md|txt)`));
