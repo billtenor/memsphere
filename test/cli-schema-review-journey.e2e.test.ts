@@ -99,8 +99,9 @@ test("a Schema author receives the original Review wakeup, verifies the saved ca
   const configPath = join(f.root, "config.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));
   config.store = { type: "embedded", repository_path: f.root, memory_path: "memory" };
+  // The fixture Provider does not declare session resume, so the reviewer keeps round (the default is review).
   config.control_plane = { runner: { permissions: ["artifact.read", "artifact.write", "artifact.submit", "decision.decide"] },
-    actors: { reader: { kind: "agent", permissions: ["artifact.read", "decision.assess"], agent: { provider: "codex" } } } };
+    actors: { reader: { kind: "agent", permissions: ["artifact.read", "decision.assess"], agent: { provider: "codex", context_continuity: "round" } } } };
   await writeFile(configPath, JSON.stringify(config));
   await writeFile(join(f.home, "config.json"), JSON.stringify({ language: "en", acp_providers: { codex: { idle_timeout_ms: 30000 } },
     runner_agents: { codex: { identity_enabled: true, async_enabled: true } } }));

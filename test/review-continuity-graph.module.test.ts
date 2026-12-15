@@ -71,12 +71,13 @@ test("rounds freeze the participant value so an adjustment applies from the next
     const first = await g.report(runId, stepId, { text: '"first"' });
     const round1 = first.step.reviewRounds![0];
     assert.equal(round1.reviewConfig.reviewers.claude.contextContinuity, "review");
-    assert.equal(Object.hasOwn(round1.reviewConfig.reviewers.codex, "contextContinuity"), false);
+    // codex sets nothing in the Project: a Provider that can resume sessions defaults to review.
+    assert.equal(round1.reviewConfig.reviewers.codex.contextContinuity, "review");
     assert.equal(Object.hasOwn(round1.reviewConfig.reviewers.human, "contextContinuity"), false);
 
     const updated = await g.updateContinuity(runId, "codex", "run");
     assert.deepEqual(updated.participants, { claude: "review", codex: "run", traex: "unsupported" });
-    assert.deepEqual(updated.rounds.map(r => r.participants), [{ claude: "review", codex: "round", traex: "unsupported" }]);
+    assert.deepEqual(updated.rounds.map(r => r.participants), [{ claude: "review", codex: "review", traex: "unsupported" }]);
     // The same value again is a successful no-op.
     const before = (await g.records.require<Run>("run", runId, runId)).revision;
     await g.updateContinuity(runId, "codex", "run");
@@ -87,7 +88,7 @@ test("rounds freeze the participant value so an adjustment applies from the next
     assert.equal(next.reviewConfig.reviewers.codex.contextContinuity, "run");
     assert.equal(next.reviewConfig.reviewers.claude.contextContinuity, "review");
     const stored = (await g.snapshot(runId)).steps[0].reviewRounds![0];
-    assert.equal(Object.hasOwn(stored.reviewConfig.reviewers.codex, "contextContinuity"), false);
+    assert.equal(stored.reviewConfig.reviewers.codex.contextContinuity, "review");
   });
 });
 

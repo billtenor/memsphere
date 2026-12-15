@@ -1,5 +1,5 @@
 import { listDecisionPolicyDefinitions, type ControlPlaneActor, type ControlPlaneSnapshot, type RunReviewConfiguration } from "./index.js";
-import { CONTEXT_CONTINUITY_UNSUPPORTED, CONTEXT_CONTINUITY_UNSUPPORTED_DISPLAY, contextContinuityModes, contextContinuityUnsupportedReason, isContextContinuity, providerSupportsContextContinuity } from "./context-continuity.js";
+import { CONTEXT_CONTINUITY_UNSUPPORTED, CONTEXT_CONTINUITY_UNSUPPORTED_DISPLAY, contextContinuityModes, contextContinuityUnsupportedReason, defaultContextContinuity, isContextContinuity, providerSupportsContextContinuity } from "./context-continuity.js";
 import type { RunProcedureTemplate, RunReviewPreflight, RunStep } from "../procedure-steps/types.js";
 
 /** Review configuration preflight shared by flow and graph Run start; it reads only compiled step templates. */
@@ -150,7 +150,7 @@ export function validateRunReviewConfiguration(
   return structuredClone(configuration);
 }
 
-const projectDefault = (actor: ControlPlaneActor | undefined) => (actor?.kind === "agent" ? actor.agent.contextContinuity : undefined) ?? "round";
+const projectDefault = (actor: ControlPlaneActor | undefined) => actor?.kind === "agent" ? actor.agent.contextContinuity ?? defaultContextContinuity(actor.agent.providerType) : "round";
 
 /** Run-level context continuity applies to the Agent participants of a graph Run only. */
 function participantIssues(configuration: RunReviewConfiguration, snapshot: ControlPlaneSnapshot | undefined, actorErrors: ReadonlyMap<string, string> | undefined, options: RunReviewBindingOptions): string[] {

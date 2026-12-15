@@ -86,7 +86,7 @@ test("review-config participants parse into the Run-level override and flow Runs
   assert.throws(() => validateRunReviewConfiguration(buildRunReviewPreflight({ p: template }, snapshot), configuration, snapshot), /participants: participant context continuity requires a graph Run/);
   const graph = { runnerBinding: true, participants: { actors: config.actors } };
   assert.deepEqual(validateRunReviewConfiguration(buildRunReviewPreflight({ p: template }, snapshot, graph), configuration, snapshot, undefined, graph)?.participants, configuration.participants);
-  // The graph preflight shows each Agent participant's Project default.
-  assert.deepEqual(buildRunReviewPreflight({ p: template }, snapshot, graph).actors.map(actor => actor.contextContinuity), ["round", undefined]);
+  // The graph preflight shows each Agent participant's Project default; an unset one defaults to review.
+  assert.deepEqual(buildRunReviewPreflight({ p: template }, snapshot, graph).actors.map(actor => actor.contextContinuity), ["review", undefined]);
   assert.equal(buildRunReviewPreflight({ p: template }, snapshot).actors[0].contextContinuity, undefined);
 });

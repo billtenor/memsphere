@@ -29,6 +29,15 @@ export function providerSupportsContextContinuity(providerType: string): boolean
   return providerType !== "traex";
 }
 
+/**
+ * The value an Agent participant uses when neither the Project nor the Run sets one: `review`, or `round` for a
+ * Provider that cannot resume a session. Runs started before continuity existed froze no value and keep reading
+ * `round` (see context_control/review-continuity.ts).
+ */
+export function defaultContextContinuity(providerType: string): ContextContinuity {
+  return providerSupportsContextContinuity(providerType) ? "review" : "round";
+}
+
 /** The reason a configuration is rejected when it gives an unsupported Provider a continuous mode. */
 export function contextContinuityUnsupportedReason(actorId: string, providerType: string): string {
   return `${CONTEXT_CONTINUITY_UNSUPPORTED}: context continuity is not supported yet for the ${providerType} Provider of Actor ${actorId}; only round is available`;

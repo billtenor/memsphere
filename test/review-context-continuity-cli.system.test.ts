@@ -63,7 +63,7 @@ for (const language of ["zh-CN", "en"] as const) test(`participant context conti
   const preflight = await f.call("run", "start", "--file", f.procedure, "--name", "Preflight");
   assert.equal(preflight.status, "review_configuration_required");
   const actors = Object.fromEntries(preflight.actors.map((a: { id: string; contextContinuity?: string }) => [a.id, a.contextContinuity]));
-  assert.deepEqual(actors, { runner: undefined, claude: "review", codex: "round", traex: "unsupported", human: undefined });
+  assert.deepEqual(actors, { runner: undefined, claude: "review", codex: "review", traex: "unsupported", human: undefined });
 
   for (const [participants, code] of [
     [{ traex: { context_continuity: "review" } }, "CONTEXT_CONTINUITY_UNSUPPORTED"],

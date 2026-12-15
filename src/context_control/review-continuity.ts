@@ -1,4 +1,4 @@
-import { isContextContinuity, isSessionContinuity, type ContextContinuity, type ControlPlaneActor, type SessionContinuity } from "../control-plane/index.js";
+import { defaultContextContinuity, isContextContinuity, isSessionContinuity, type ContextContinuity, type ControlPlaneActor, type SessionContinuity } from "../control-plane/index.js";
 import type { ReviewRound, Run } from "./types.js";
 
 /**
@@ -22,14 +22,14 @@ export function roundContinuity(round: Pick<ReviewRound, "reviewConfig">, actorI
 }
 
 /**
- * The values frozen when a Run starts: Run-level override, then the Project default, then `round`, for every Agent
- * participant of the frozen control plane.
+ * The values frozen when a Run starts: Run-level override, then the Project default, then the Provider's default
+ * (`review`, or `round` without session resume), for every Agent participant of the frozen control plane.
  */
 export function freezeParticipants(actors: Record<string, ControlPlaneActor>, overrides: Record<string, { contextContinuity: ContextContinuity }> = {}): Record<string, { contextContinuity: ContextContinuity }> {
   const frozen: Record<string, { contextContinuity: ContextContinuity }> = {};
   for (const [id, actor] of Object.entries(actors).sort(([a], [b]) => a.localeCompare(b))) {
     if (actor.kind !== "agent") continue;
-    frozen[id] = { contextContinuity: overrides[id]?.contextContinuity ?? actor.agent.contextContinuity ?? "round" };
+    frozen[id] = { contextContinuity: overrides[id]?.contextContinuity ?? actor.agent.contextContinuity ?? defaultContextContinuity(actor.agent.providerType) };
   }
   return frozen;
 }

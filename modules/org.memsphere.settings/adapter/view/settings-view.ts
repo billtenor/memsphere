@@ -1,6 +1,6 @@
 import { AppSettingsPage } from "./app-settings-page.js";
 import { appSettingsText } from "../../../../src/view/app-settings-copy.js";
-import { providerSupportsContextContinuity } from "../../../../src/control-plane/context-continuity.js";
+import { defaultContextContinuity, providerSupportsContextContinuity } from "../../../../src/control-plane/context-continuity.js";
 import { modelRegistrationSetupEnabled } from "../../../shared/model-browser-features.js";
 import type { RouteLocation, RouteTarget, RouteToken, ViewMount, ViewUi, SlotRegistry } from "@memsphere/view-sdk";
 import type { SettingsViewConfig } from "./index.js";
@@ -1068,7 +1068,7 @@ ${modelRegistrationSetupEnabled ? `<button class="btn" data-action="initialize-m
     const provider = actor.agent?.provider ?? "traex";
     const providerType = String(this.#scopes.global.draft?.acp_providers?.[provider]?.type ?? provider);
     if (!providerSupportsContextContinuity(providerType)) return `<div class="settings-field"><div class="settings-label">${escapeHtml(label)}</div><p class="settings-help">${escapeHtml(this.t("settings.contextContinuityUnsupported", "暂不支持"))}</p></div>`;
-    return selectField(`actor.${id}.context_continuity`, label, actor.agent?.context_continuity ?? "round", [
+    return selectField(`actor.${id}.context_continuity`, label, actor.agent?.context_continuity ?? defaultContextContinuity(providerType), [
       ["round", this.t("settings.contextContinuity.round", "每轮新会话")],
       ["review", this.t("settings.contextContinuity.review", "同一评审延续")],
       ["run", this.t("settings.contextContinuity.run", "整个 Run 延续")]
@@ -1434,8 +1434,8 @@ ${modelRegistrationSetupEnabled ? `<button class="btn" data-action="initialize-m
     else if (key === "system_prompt") setOptional(actor, "system_prompt", value);
     else if (key === "provider") { actor.agent ??= {}; actor.agent.provider = value; if (value === "traex") delete actor.agent.context_continuity; }
     else if (key === "model") { actor.agent ??= {}; setOptional(actor.agent, "model", value); }
-    // round is the default: it is not written, so the Project file stays as it was.
-    else if (key === "context_continuity") { actor.agent ??= {}; setOptional(actor.agent, "context_continuity", value === "round" ? "" : value); }
+    // review is the default: it is not written, so the Project file stays as it was.
+    else if (key === "context_continuity") { actor.agent ??= {}; setOptional(actor.agent, "context_continuity", value === "review" ? "" : value); }
   }
 
   updatePermission(input: HTMLInputElement): void {
