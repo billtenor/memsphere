@@ -5,7 +5,7 @@
  * - exactly five legacy `dataStores.context_control/*` entries equivalent to the default layout;
  * - no legacy entries at all.
  * Everything else is blocked with a diagnostic. Records are never written here: the records
- * format is checked read-only; `project models initialize` remains the record upgrader.
+ * format is checked read-only; the models stage of `project upgrade` is the record upgrader.
  */
 import { isDeepStrictEqual } from "node:util";
 import { readContextControlModels } from "../../context_control/model-assets.js";
@@ -59,7 +59,7 @@ export async function upgradeStoreBindings(root: string, options: { signal?: Abo
   const host = await createProjectModelHost({}, { root, ...project });
   for (const asset of readContextControlModels()) {
     if (!(await host.has(asset.id)) || !isDeepStrictEqual((await host.definition(asset.id)).definition, asset.definition))
-      throw serviceError("CONTEXT_RECORDS_UPGRADE_REQUIRED", "context_control records need the existing record upgrade first; run memsphere project models initialize, then rerun project upgrade", { model: asset.id });
+      throw serviceError("CONTEXT_RECORDS_UPGRADE_REQUIRED", "context_control models are not current; resolve the models stage failure, then rerun memsphere project upgrade", { model: asset.id });
   }
   try { await commitBindingChange(root, draft => {
     // Admission above ran outside the lock: re-check under it against the same five entries.

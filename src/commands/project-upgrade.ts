@@ -25,7 +25,8 @@ const upgradeResult = z.object({
   overall: phase,
   models: z.object({
     status: phase, created: count.optional(), updated: count.optional(), retained: count.optional(),
-    system: z.object({ status: z.enum(["installed", "upgraded", "unchanged"]), created: count, updated: count, retained: count }).strict().optional()
+    system: z.object({ status: z.enum(["installed", "upgraded", "unchanged"]), created: count, updated: count, retained: count }).strict().optional(),
+    contextControl: z.object({ status: z.enum(["upgraded", "unchanged"]), records: count, recordConversion: z.literal("not_applicable").optional() }).strict().optional()
   }).strict(),
   storeBindings: z.object({ status: phase, case: z.enum(["legacy-default", "zero-binding"]).optional(),
     blocked: z.object({ missing: z.array(z.string()).optional(), modelMismatch: z.array(z.string()).optional(), locationNotDefault: z.array(z.string()).optional(), otherFactory: z.array(z.string()).optional() }).strict().optional(),
@@ -87,7 +88,7 @@ export async function projectUpgradeCommand(name?: string, options: { output?: "
       return upgradeProjectModelRegistrations({}, { root: context.primary.paths.root, memoryRoot: context.primary.memoryRoot, modelsDirectory: config.modelsDirectory, modelRegistration: config.modelRegistration }, { config: { path: context.primary.paths.configPath, value: config } });
     });
     result.models = { status: models.changed ? "upgraded" : "unchanged",
-      created: models.created, updated: models.updated, retained: models.retained, system: models.system };
+      created: models.created, updated: models.updated, retained: models.retained, system: models.system, contextControl: models.contextControl };
     // Models are ready; convert pre-StoreSet context_control configuration (config only, no records).
     stage = "storeBindings";
     const { upgradeStoreBindings } = await import("../compat/context-control-store-set/index.js");

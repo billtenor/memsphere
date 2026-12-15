@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { installSystemModels } from "./helpers/context-control.js";
 
 import { createHash } from "node:crypto";
 
@@ -88,6 +89,7 @@ test("Context Control ignores former Project and Run gates for recovery and inde
 test("free exploration persists model-backed create/read/report and immutable revisions across reopening", async t => {
   const { root } = await businessFixture(t, {});
   assert.equal(await openContextControl(root), undefined);
+  await installSystemModels(root);
   await assert.rejects(openContextControl(root, true), { code: "CONTEXT_STORE_SET_INACTIVE" });
   await activateDefaultContextControl(root, { writer: "project-create" });
   const service = (await openContextControl(root, true))!;

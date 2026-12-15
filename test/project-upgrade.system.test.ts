@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { chmod, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { publishFixtureDefinition } from "./helpers/business-data.js";
+import { publishLegacyContextModel } from "./helpers/context-control.js";
+import { definitionHash } from "../src/context_control/model-assets.js";
 import { alterDefinition, definitionPath, fixture, managedDrift, memoryPath, registrations, systemModel } from "./helpers/project-upgrade.js";
 
 test("project upgrade CLI upgrades both Managed resources through dedicated publication and repeats without writes", async () => {
@@ -144,10 +145,10 @@ test("project upgrade CLI brings a previous context control model to the bundled
   const f = await fixture();
   try {
     const project = f.create("context-models");
-    const bundled = await readFile(new URL("../reserved-models/context-control/run.json", import.meta.url), "utf8");
-    const previous = JSON.parse(bundled);
-    delete previous.definitions.ReviewConfig.properties.participants;
-    await publishFixtureDefinition(project, "memsphere/context_control/run.json", `${JSON.stringify(previous, null, 2)}\n`);
+    // The run model of the release before context continuity, in that release's layout (five Project models).
+    const previous = await readFile(new URL("./fixtures/context-control-run-before-participants.json", import.meta.url), "utf8");
+    assert.equal(definitionHash(JSON.parse(previous)), "cdcf23d320468ae8bfd327b7314493c67d5393bb9d900d1cd168ea0c42ec5026");
+    await publishLegacyContextModel(project, "memsphere/context_control/run.json", previous);
     const stale = f.run(["--project", "context-models", "run", "start", "--name", "before upgrade", "--output", "json"]);
     assert.notEqual(stale.status, 0, "precondition: a previous context model blocks Runs");
     assert.match(stale.stderr, /MODEL_INCOMPATIBLE/);
@@ -155,6 +156,7 @@ test("project upgrade CLI brings a previous context control model to the bundled
     assert.equal(result.status, 0, JSON.stringify(value));
     assert.equal(value.overall, "upgraded", "a stale context model is upgrade work, not an unchanged Project");
     assert.equal(value.validation, "passed");
+    assert.deepEqual(value.models.contextControl, { status: "upgraded", records: 0 });
     const started = f.run(["--project", "context-models", "run", "start", "--name", "after upgrade", "--output", "json"]);
     assert.equal(started.status, 0, `project upgrade alone must leave Runs startable: ${started.stderr}`);
     assert.equal(JSON.parse(started.stdout).status, "running");

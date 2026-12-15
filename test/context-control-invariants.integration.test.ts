@@ -7,8 +7,7 @@ import { readContextControlModels } from "../src/context_control/model-assets.js
 import { openContextControl } from "../src/project/context-control.js";
 import { businessFixture } from "./helpers/business-data.js";
 import { commitModelOperation, withModelMaintenance } from "../src/project/model-operation.js";
-import { upgradeContextControlOutputs } from "../src/project/context-control-upgrade.js";
-import { openNewContextControl } from "./helpers/context-control.js";
+import { openNewContextControl, publishLegacyContextModel, upgradeContextModels } from "./helpers/context-control.js";
 
 const time = "2026-10-27T00:00:00.000Z";
 const graph = () => ({ memoryRef: "procedures/a", triggers: [], joins: [], pendingSteps: [], processedStepIds: [], nextCompletionSequence: 1 });
@@ -21,8 +20,8 @@ for (const status of ["failed", "cancelled"]) test(`known model upgrade preserve
   const value = { ...step(), runId: r.id, status };
   await service.stores.step.create({}, `${r.id}/s`, value);
   const before = await service.stores.step.get({}, `${r.id}/s`);
-  for (const entity of ["run", "step"]) await writeFile(join(f.root, `models/json-schema/draft-07/memsphere/context_control/${entity}.json`), await readFile(new URL(`./fixtures/context-control-${entity}-before-graph.json`, import.meta.url), "utf8"));
-  assert.equal((await withModelMaintenance(f.root, () => upgradeContextControlOutputs(f.root)))?.records, 0);
+  for (const entity of ["run", "step"]) await publishLegacyContextModel(f.root, `memsphere/context_control/${entity}.json`, await readFile(new URL(`./fixtures/context-control-${entity}-before-graph.json`, import.meta.url), "utf8"));
+  assert.equal((await upgradeContextModels(f.root)).records, 0);
   const reopened = (await openContextControl(f.root))!;
   assert.deepEqual(await reopened.stores.step.get({}, `${r.id}/s`), before);
   assert.equal((await reopened.snapshot(r.id)).steps[0].status, status);
@@ -42,8 +41,8 @@ for (const entity of ["run", "step"] as const) test(`generic ${entity} writes, c
   await assert.rejects(store.get({}, key), /discriminated/);
   const path = join(f.root, `models/json-schema/draft-07/memsphere/context_control/${entity}.json`);
   const old = await readFile(new URL(`./fixtures/context-control-${entity}-before-graph.json`, import.meta.url), "utf8");
-  await writeFile(path, old);
-  await assert.rejects(withModelMaintenance(f.root, () => upgradeContextControlOutputs(f.root)));
+  await publishLegacyContextModel(f.root, `memsphere/context_control/${entity}.json`, old);
+  await assert.rejects(upgradeContextModels(f.root));
   assert.equal(await readFile(path, "utf8"), old);
 });
 
@@ -62,11 +61,11 @@ for (const nextStatus of ["done", "awaiting_review"] as const) test(`submission 
   await assert.rejects(store.get({}, key), /discriminated.*round/);
   const schemaPath = join(f.root, "models/json-schema/draft-07/memsphere/context_control/step.json");
   const prior = await readFile(new URL("./fixtures/context-control-step-before-review-invariant.json", import.meta.url), "utf8");
-  await writeFile(schemaPath, prior);
-  await assert.rejects(withModelMaintenance(f.root, () => upgradeContextControlOutputs(f.root)), /discriminated.*round/);
+  await publishLegacyContextModel(f.root, "memsphere/context_control/step.json", prior);
+  await assert.rejects(upgradeContextModels(f.root), /discriminated.*round/);
   assert.equal(await readFile(schemaPath, "utf8"), prior);
   await writeFile(path, JSON.stringify({ ...before, revision: Number(before.revision) }));
-  assert.equal((await withModelMaintenance(f.root, () => upgradeContextControlOutputs(f.root)))?.records, 0);
+  assert.equal((await upgradeContextModels(f.root)).records, 0);
   assert.deepEqual(await (await openContextControl(f.root))!.stores.step.get({}, key), before);
 });
 
@@ -82,11 +81,11 @@ for (const conflict of ["different", "duplicate", "schema"] as const) test(`subm
   const path = join(f.root, `data/context_control/steps/${key}.json`); await writeFile(path, JSON.stringify({ ...before, revision: Number(before.revision), value: bad }));
   await assert.rejects(store.get({}, key), /sole recovery intent/);
   const schemaPath = join(f.root, "models/json-schema/draft-07/memsphere/context_control/step.json");
-  const previous = await readFile(new URL("./fixtures/context-control-step-before-review-invariant.json", import.meta.url), "utf8"); await writeFile(schemaPath, previous);
-  await assert.rejects(withModelMaintenance(f.root, () => upgradeContextControlOutputs(f.root)), /sole recovery intent/);
+  const previous = await readFile(new URL("./fixtures/context-control-step-before-review-invariant.json", import.meta.url), "utf8"); await publishLegacyContextModel(f.root, "memsphere/context_control/step.json", previous);
+  await assert.rejects(upgradeContextModels(f.root), /sole recovery intent/);
   assert.equal(await readFile(schemaPath, "utf8"), previous);
   await writeFile(path, JSON.stringify({ ...before, revision: Number(before.revision) }));
-  assert.equal((await withModelMaintenance(f.root, () => upgradeContextControlOutputs(f.root)))?.records, 0);
+  assert.equal((await upgradeContextModels(f.root)).records, 0);
   assert.deepEqual(await (await openContextControl(f.root))!.stores.step.get({}, key), before);
 });
 
@@ -96,7 +95,7 @@ test("an opened Context Control rejects changed model bytes and refreshes after 
   const created = await service.start("Model refresh");
   const before = await service.snapshot(created.id);
   const asset = readContextControlModels().find(asset => asset.entity === "review")!;
-  const path = join(f.root, "models/json-schema/draft-07", asset.id);
+  const path = join(f.root, "models/registrations/system/definitions/json-schema/draft-07", asset.id);
   const original = await readFile(path);
   const changed = Buffer.from(JSON.stringify({ ...asset.definition as object, description: "Changed model contract" }));
   await withModelMaintenance(f.root, () => commitModelOperation(f.root, "model.update", [{ path, before: original, after: changed }]));

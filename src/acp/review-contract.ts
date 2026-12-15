@@ -60,6 +60,7 @@ export function buildAgentReviewContract(context: ArtifactReviewContext): AgentR
     procedureRules: activeProcedureAssertTrees(context.run), step,
     artifactName: context.review.artifactName
   });
+  if (step.frozenSchema !== undefined) contract.artifact.schema = structuredClone(step.frozenSchema);
   contract.artifact.modelTarget = step.store && context.run.modelTargets?.[step.store]
     ? { storeId: step.store, modelRef: context.run.modelTargets[step.store].modelRef, dataId: submission?.artifact.modelTarget?.dataId ?? `${context.run.id}--${step.stepExecutionId}` }
     : undefined;

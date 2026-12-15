@@ -1,4 +1,5 @@
 import { processGates } from "./fixtures/process-gates.mjs";
+import { installSystemModels } from "./helpers/context-control.js";
 import { invokeCliModule } from "./helpers/cli-module.js";
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
@@ -305,7 +306,7 @@ test("a Runner without artifact.read cannot reach asynchronous review registrati
   const f = await businessFixture(t, {});
   await exec("git", ["init", "-b", "master"], { cwd: f.root });
   await writeFile(join(f.root, "config.json"), JSON.stringify({ store: { type: "embedded", repository_path: f.root, memory_path: "memory" }, control_plane: { runner: { permissions: ["artifact.submit", "decision.decide"] }, actors: { human: { kind: "human", permissions: ["artifact.read", "decision.decide"] } } } }));
-  await activateDefaultContextControl(f.root, { writer: "project-create" });
+  await installSystemModels(f.root); await activateDefaultContextControl(f.root, { writer: "project-create" });
   await writeFile(join(f.home, "config.json"), JSON.stringify({ runner_agents: { codex: { identity_enabled: true, async_enabled: true } } }));
   const env = { ...process.env, MEMSPHERE_HOME: f.home, CODEX_THREAD_ID: "denied-session", TRAECLI_THREAD_ID: "" };
   const call = (...args: string[]) => exec(process.execPath, [cli, "--project", "test-project", ...args], { cwd: f.root, env });

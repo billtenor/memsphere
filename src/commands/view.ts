@@ -130,9 +130,9 @@ import {
   updateArtifactReviewDraft,
   type ArtifactReviewDraftInput,
   type ArtifactReviewContext,
-  type RunState,
-  type RunStep
+  type RunState
 } from "../context_control/review-repository.js";
+import { buildAgentReviewContract } from "../acp/review-contract.js";
 import {
   renderViewHostHtml,
   viewRuntimeBundlePath,
@@ -2648,32 +2648,17 @@ async function artifactReviewContextPayload(
   if(!compact||material==="candidate")await hydrateArtifactContent(runsRoot, context.run.id, artifact);
   if(compact&&material!=="candidate"){delete artifact.content;delete artifact.renderedContent;delete artifact.value;}
   const { authorization: _authorization, ...publicArtifact } = artifact;
-  const reviewStep = findReviewStep(context.run, context.review.stepId);
+  // Show exactly the frozen contract the Agent Reviewer receives; an unreadable old contract
+  // is reported on this material only, so the rest of the review stays available.
+  let contractValue: unknown, contractError: string | undefined;
+  try { contractValue = buildAgentReviewContract(context as ArtifactReviewContext); }
+  catch (error) { contractError = error instanceof Error ? error.message : String(error); }
   const contractArtifact = {
     name: "Frozen Review Contract",
     type: "object",
     format: { name: "json", options: {} },
     storage: "inline",
-    value: {
-      procedure: {
-        name: context.run.procedureName,
-        asserts: context.run.asserts ?? []
-      },
-      action: {
-        instruction: reviewStep?.instruction ?? "",
-        asserts: reviewStep?.asserts ?? [],
-        suggests: reviewStep?.suggests ?? [],
-        details: reviewStep?.details ?? []
-      },
-      artifact: {
-        name: reviewStep?.artifact ?? context.review.artifactName,
-        type: reviewStep?.type,
-        format: reviewStep?.format,
-        schema: reviewStep?.schema,
-        final: reviewStep?.final ?? false,
-        review: reviewStep?.reviewSlots ?? []
-      }
-    }
+    ...(contractError === undefined ? { value: contractValue } : { contentError: contractError })
   };
   const contextArtifacts = structuredClone(submission.contextArtifacts).map((item, index) => {
     // Associate snapshots with the accepted review that existed when they were frozen.
@@ -2759,22 +2744,6 @@ function publicArtifactReviewRounds(review: ArtifactReviewContext["review"],sele
     commentDispositions: structuredClone(round.commentDispositions ?? []),
     revisionSummary: review.submissions.find((submission) => submission.id === round.submissionId)?.revisionSummary
   }));
-}
-
-function findReviewStep(run: RunState, stepId: string): RunStep | undefined {
-  const visit = (steps: readonly RunStep[]): RunStep | undefined => {
-    for (const step of steps) {
-      if (step.id === stepId) return step;
-      const nested = step.branches
-        ? visit([...step.branches.truthy, ...step.branches.falsy])
-        : step.loop
-          ? visit(step.loop.body)
-          : undefined;
-      if (nested) return nested;
-    }
-    return undefined;
-  };
-  return visit(run.plan ?? []) ?? [...run.stack].reverse().map((frame) => visit(frame.steps)).find(Boolean);
 }
 
 function publicArtifactReviewAttempt(attempt: ArtifactReviewAgentAttempt | undefined): unknown {

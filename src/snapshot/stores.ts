@@ -109,7 +109,7 @@ export async function openResolvedGroup(group: ResolvedGroup, write: boolean): P
   const runtimes = new Map<string, ModelRuntime>();
   for (const entity of ENTITIES) {
     const runtime = await host.runtime(modelId(entity)).catch(() => undefined);
-    if (!runtime) throw failure("MODEL_INCOMPATIBLE", `Project ${group.project} has no installed ${modelId(entity)}; run memsphere project models initialize there`);
+    if (!runtime) throw failure("MODEL_INCOMPATIBLE", `Project ${group.project} has no installed ${modelId(entity)}; run memsphere project upgrade there`);
     runtimes.set(storeId(entity), runtime);
   }
   const stores = {} as Record<Entity, ValueStore>;

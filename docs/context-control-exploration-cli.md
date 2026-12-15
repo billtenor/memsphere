@@ -23,7 +23,7 @@ memsphere continue finish --authorization "用户已检查当前成果并明确�
 - 每份产物自动带default标签，--tag及artifact tag可添加；--depends-on接受artifact:ID、external:ID、tag:名称，标签当次固定为具体ID。external add支持短source/content或结构化file，成功只返回runId、externalId。轻量Review支持重复--comment或--comment-file，不引入正式轮次或门禁。
 - outputs从完整submitted产物及实际依赖、修订关系推导；Run.outputOverrides只保存人工添加／移除，report及redo不写Run。outputs update支持重复--add／--remove及幂等操作；人工添加明确保留，人工移除隐藏具体ID，直到反向操作。默认图是成果根的依赖闭包，空集合不回退全图。移出根不删除产物，仍被依赖时仍显示。
 - 部分report错误若给出已保存Artifact／Step身份，先执行回执中的run status恢复，不盲目原样重发；新report不承诺请求去重。terminal状态只读，Human决定取消后可abandon。
-- 自由探索持久化使用五个项目模型Store；Run的data_id为run_id，其他实体为run_id/实体_id。Home CommandState不依赖Project登记。已知旧模型需显式project models initialize转换，保留历史及已有成果选择，转换为人工增删差值。
+- 自由探索持久化使用五个系统模型Store；Run的data_id为run_id，其他实体为run_id/实体_id。Home CommandState不依赖Project登记。已知旧模型由project upgrade接管为只读系统模型并转换，保留历史及已有成果选择，转换为人工增删差值。
 - 图属于现有Run模块；External点击显示完整来源和内容，产物浮窗左右展示内容及Review，历史选择只切图、浮窗翻页不关闭。空白或边上可按住鼠标手抓平移，悬停边高亮直接端点。无graph DSL、缩放或图编辑器。
 
 

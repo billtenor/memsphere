@@ -34,7 +34,7 @@ export function createContextRunReader(projectRoot: string, options: { isolateCo
         const host = await createProjectModelHost({}, { root, ...project });
         const asset = readContextControlModels().find(asset => asset.entity === "run")!;
         if (!isDeepStrictEqual((await host.definition(asset.id)).definition, asset.definition)) {
-          throw failure("MODEL_INCOMPATIBLE", `Context control models need an explicit upgrade: memsphere project models initialize (${asset.id})`);
+          throw failure("MODEL_INCOMPATIBLE", `Context control models are missing or not current; run memsphere project upgrade (${asset.id})`);
         }
         const result = await openBusinessStore({}, root, storeId("run"));
         if (result.store.kind !== "ValueStore" || result.binding.model !== modelId("run")) {

@@ -84,6 +84,86 @@
         "storage": "store",
         "store_id": "models/system/raw"
       }
+    },
+    {
+      "source": "system-models/context-control/run.json",
+      "metaModel": "json-schema/draft-07.json",
+      "registration": {
+        "modelRef": "memsphere/context_control/run.json",
+        "name": "运行",
+        "package": "memsphere.builtin",
+        "tags": [
+          "run"
+        ],
+        "description": "整个流程的一次运行实例，保存记忆快照、运行级配置、流程调度状态及成果的人工调整。成果集合由已完整提交的产物关系推导。",
+        "package_name": "Memsphere 内置",
+        "storage": "store",
+        "store_id": "models/system/json-schema/draft-07"
+      }
+    },
+    {
+      "source": "system-models/context-control/step.json",
+      "metaModel": "json-schema/draft-07.json",
+      "registration": {
+        "modelRef": "memsphere/context_control/step.json",
+        "name": "步骤",
+        "package": "memsphere.builtin",
+        "tags": [
+          "run"
+        ],
+        "description": "一个 Action 的一次运行实例，保存来源、输入、产物要求、执行进度、各轮评审及意见处理记录、完成结果引用。",
+        "package_name": "Memsphere 内置",
+        "storage": "store",
+        "store_id": "models/system/json-schema/draft-07"
+      }
+    },
+    {
+      "source": "system-models/context-control/artifact.json",
+      "metaModel": "json-schema/draft-07.json",
+      "registration": {
+        "modelRef": "memsphere/context_control/artifact.json",
+        "name": "产物",
+        "package": "memsphere.builtin",
+        "tags": [
+          "run"
+        ],
+        "description": "Step 生产的一份产物，保存内容、依赖及所属 Run 内的标签。草稿只保留当前内容；提交后除 tags 外的字段及引用内容固定，修改内容须创建新的 Artifact。",
+        "package_name": "Memsphere 内置",
+        "storage": "store",
+        "store_id": "models/system/json-schema/draft-07"
+      }
+    },
+    {
+      "source": "system-models/context-control/external.json",
+      "metaModel": "json-schema/draft-07.json",
+      "registration": {
+        "modelRef": "memsphere/context_control/external.json",
+        "name": "外部资料",
+        "package": "memsphere.builtin",
+        "tags": [
+          "run"
+        ],
+        "description": "本次 Run 使用的一份外部材料，记录来源和实际内容。content 与 contentRef 二选一；被依赖后的材料内容保持不变。",
+        "package_name": "Memsphere 内置",
+        "storage": "store",
+        "store_id": "models/system/json-schema/draft-07"
+      }
+    },
+    {
+      "source": "system-models/context-control/review.json",
+      "metaModel": "json-schema/draft-07.json",
+      "registration": {
+        "modelRef": "memsphere/context_control/review.json",
+        "name": "评审",
+        "package": "memsphere.builtin",
+        "tags": [
+          "run"
+        ],
+        "description": "一位参与者在某轮中的独立评审实例，保存个人进度、评论、投票和执行记录；按 roundId 汇聚得到整轮评审视图。",
+        "package_name": "Memsphere 内置",
+        "storage": "store",
+        "store_id": "models/system/json-schema/draft-07"
+      }
     }
   ],
   "market_packages": [

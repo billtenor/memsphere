@@ -4,6 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { applyEmbeddedSystemMemoryRepair, prepareEmbeddedSystemMemoryRepair } from "../src/commands/project.js";
 import { alterDefinition, definitionPath, embeddedFixture, fixture, memoryPath } from "./helpers/project-upgrade.js";
+import { publishLegacyContextModel } from "./helpers/context-control.js";
 
 test("Embedded upgrade CLI isolates original user differences in a dedicated ChangeSet", async () => {
   const f = await fixture();
@@ -153,4 +154,24 @@ test("Embedded upgrade CLI rolls back Memory when dedicated record creation fail
     if (changesRoot) await chmod(changesRoot, 0o755);
     await f.cleanup();
   }
+});
+
+test("Embedded upgrade CLI from the upgrade worktree also takes over a previous context control model", async () => {
+  const f = await fixture();
+  try {
+    const { project } = await embeddedFixture(f);
+    const previous = await readFile(new URL("./fixtures/context-control-run-before-participants.json", import.meta.url), "utf8");
+    await publishLegacyContextModel(project, "memsphere/context_control/run.json", previous);
+    const stale = f.run(["--project", "embedded", "run", "start", "--name", "before upgrade", "--output", "json"]);
+    assert.notEqual(stale.status, 0, "precondition: a previous context model blocks Runs");
+    assert.match(stale.stderr, /MODEL_INCOMPATIBLE/);
+    const linked = join(f.root, "upgrade-worktree");
+    f.git(["worktree", "add", "-b", "upgrade/system", linked, "master"]);
+    const { result, value } = f.upgrade("embedded", [], linked);
+    assert.equal(result.status, 0, JSON.stringify(value));
+    assert.deepEqual(value.models.contextControl, { status: "upgraded", records: 0 });
+    const started = f.run(["--project", "embedded", "run", "start", "--name", "after upgrade", "--output", "json"]);
+    assert.equal(started.status, 0, `project upgrade alone must leave Runs startable: ${started.stderr}`);
+    assert.equal(JSON.parse(started.stdout).status, "running");
+  } finally { await f.cleanup(); }
 });

@@ -17,6 +17,8 @@ import { isGraphRun, type GraphRuntime } from "./graph-runtime.js";
 import type { Artifact, Review, Run, Snapshot, Step } from "./types.js";
 import { failure, runNotFound } from "./errors.js";
 import { effectiveStep } from "./graph-rewind.js";
+import { MEMSPHERE_SCHEMA_MODEL } from "../memory/schema-model.js";
+import { resolvedArtifact } from "./schema-contract.js";
 import type { ContextControl } from "./service.js";
 import { ExplorationReviews, explorationReviewHandle, explorationReviewIdentity, isModelReviewHandle, mutateModelReviewNode } from "./exploration-review.js";
 export * from "../run/store.js";
@@ -138,9 +140,16 @@ async function project(runsRoot: string, snapshot: Snapshot, selected?: string, 
     const dto: legacy.RunState = { contractVersion: 3, id: run.id, name: run.name, language: run.language, status: run.status, procedureName: run.memoryRef!.slice("procedures/".length), memoryRoot: "", createdAt: run.createdAt, updatedAt: run.endedAt ?? run.createdAt,
       assertTree: rules.procedure, frozenMemoryRunId: run.id, stack: [], events: [], artifactReviews: reviews,
       ...(run.permissionConfig ? { controlPlane: createControlPlaneSnapshot({ runner: run.permissionConfig.runner, actors: Object.fromEntries(Object.entries(run.permissionConfig.actors).map(([id, actor]) => [id, actor.kind === "agent" ? { ...actor, agent: { ...actor.agent, idleTimeoutMs: actor.agent.idleTimeoutMs ?? null, maxRuntimeMs: actor.agent.maxRuntimeMs ?? null } } : actor])), acpProviders: {} }) } : {}) };
-    if (step && a && sr) dto.stack = [{ type: "procedure", memoryName: dto.procedureName, assertTree: rules.procedure, index: 0, steps: [{ id: step.id, instruction: a.description, actor: a.actor, artifact: a.artifact?.name, type: reviews.find(review => review.stepId === step.id)?.submissions.at(-1)?.artifact.type ?? "string", format: graphFormat(a.artifact?.payload.contentType ?? "text/plain"), assertTree: sr.asserts, suggestTree: sr.suggests, details: [JSON.stringify(a.artifact?.model), JSON.stringify({ artifactAsserts: sr.artifactAsserts, artifactSuggests: sr.artifactSuggests })], reviewPolicy: step.reviewRounds?.at(-1)?.reviewConfig.policy.id }] }];
+    if (step && a && sr) dto.stack = [{ type: "procedure", memoryName: dto.procedureName, assertTree: rules.procedure, index: 0, steps: [{ id: step.id, instruction: a.description, actor: a.actor, artifact: a.artifact?.name, type: reviews.find(review => review.stepId === step.id)?.submissions.at(-1)?.artifact.type ?? "string", format: graphFormat(a.artifact?.payload.contentType ?? "text/plain"), assertTree: sr.asserts, suggestTree: sr.suggests, details: [JSON.stringify(a.artifact?.model), JSON.stringify({ artifactAsserts: sr.artifactAsserts, artifactSuggests: sr.artifactSuggests })], reviewPolicy: step.reviewRounds?.at(-1)?.reviewConfig.policy.id, ...frozenSchema(run, a) }] }];
     return dto;
   });
+}
+/** The Action's frozen Schema, checked and copied exactly as `run artifact contract show` does. */
+function frozenSchema(run: Run, action: ReturnType<GraphRuntime["action"]>): { frozenSchema?: unknown } {
+  if (action.artifact?.model.definedBy !== MEMSPHERE_SCHEMA_MODEL) return {};
+  // A broken frozen contract fails in contract show itself; review reads must stay available.
+  try { resolvedArtifact(run, action.id, action.artifact); } catch { return {}; }
+  return { frozenSchema: structuredClone(run.schemaContracts![action.id]) };
 }
 export async function readRun(runsRoot: string, id: string): Promise<legacy.RunState> {
   // A proven flow record keeps its original reader, including bare Run configurations.

@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { installSystemModels } from "./context-control.js";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
@@ -26,7 +27,7 @@ export const TARGET_STORE_SET = "legacy";
  */
 export async function legacyFlowProject(t: TestContext) {
   const f = await businessFixture(t, {});
-  await activateDefaultContextControl(f.root, { writer: "project-create" });
+  await installSystemModels(f.root); await activateDefaultContextControl(f.root, { writer: "project-create" });
   const config = await readProjectConfig(PROJECT, f.home);
   const p = await legacyProject(t, { projectRoot: f.root, roots: { memoryRoot: join(f.directory, "flow-memory"), runsRoot: config.runsRoot, archiveRoot: config.archiveRoot } });
   const memory = config.memoryRoot;
@@ -50,7 +51,7 @@ export async function legacyFlowProject(t: TestContext) {
   await exec("git", ["init", "-q", "-b", "master"], { cwd: targetRoot });
   await writeFile(join(targetRoot, "project.json"), JSON.stringify({ format_version: 1, name: TARGET, created_at: "2026-10-05T00:00:00.000Z" }));
   await writeFile(join(targetRoot, "config.json"), JSON.stringify({ store: { type: "embedded", repository_path: targetRoot, memory_path: "memory" } }));
-  await activateDefaultContextControl(targetRoot, { writer: "project-create" });
+  await installSystemModels(targetRoot); await activateDefaultContextControl(targetRoot, { writer: "project-create" });
   const targetConfigPath = join(targetRoot, "config.json"), targetConfig = JSON.parse(await readFile(targetConfigPath, "utf8"));
   targetConfig.storeSets = { ...(targetConfig.storeSets ?? {}), [TARGET_STORE_SET]: {
     template: { factory: "memsphere/filesystem-json", model: "memsphere/context_control/{{entity}}.json", config: { directory: `data/${TARGET_STORE_SET}/{{name}}` } },

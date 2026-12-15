@@ -1,5 +1,5 @@
 import { action, bool, integer, list, object, oneOf, text } from "./types.js";
-import { publicProjectListEntryItem, publicProjectModelsInitializeContextcontrol, publicProjectModelsInitializeSystem, publicProjectShowHealth, publicProjectUpgradeFailure, publicProjectUpgradeMemory, publicProjectUpgradeModels, projectedUpgradeModels, projectListItem } from "./fields.js";
+import { publicProjectListEntryItem, publicProjectModelsInitializeSystem, publicProjectShowHealth, publicProjectUpgradeFailure, publicProjectUpgradeMemory, publicProjectUpgradeModels, projectedUpgradeModels, projectListItem } from "./fields.js";
 import { receipt } from "./types.js";
 
 function upgradePhase(phase: Record<string, unknown>): Record<string, unknown> {
@@ -19,7 +19,6 @@ export const projectContracts = {
       retained: integer,
       diagnosticCount: integer,
       system: publicProjectModelsInitializeSystem,
-      contextControl: publicProjectModelsInitializeContextcontrol.optional(),
     }),
   ],
   "project create": [

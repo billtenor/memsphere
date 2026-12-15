@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { installSystemModels } from "./context-control.js";
 import { join } from "node:path";
 import { after } from "node:test";
 import { openContextControl } from "../../src/project/context-control.js";
@@ -16,7 +17,7 @@ let baseline: Promise<string> | undefined;
 function installedBaseline() {
   return baseline ??= (async () => {
     const f = await businessFixture({ signal: baselineController.signal, after: cleanup => { cleanups.push(cleanup); } }, {});
-    await activateDefaultContextControl(f.root, { writer: "project-create" });
+    await installSystemModels(f.root); await activateDefaultContextControl(f.root, { writer: "project-create" });
     await openContextControl(f.root, true);
     return f.root;
   })();

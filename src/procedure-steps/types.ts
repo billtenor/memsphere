@@ -41,6 +41,8 @@ export type RunStep = {
   type?: string;
   format?: ArtifactFormatSpec;
   schema?: RunSchemaContract;
+  /** Graph review projection only: the Action's frozen Schema contract, as `run artifact contract show` returns it. */
+  frozenSchema?: unknown;
   validationPlan?: ArtifactValidationPlan;
   final?: boolean;
   reviewSlots?: string[];

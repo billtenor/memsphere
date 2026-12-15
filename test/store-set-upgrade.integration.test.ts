@@ -1,10 +1,11 @@
 // Real filesystem and config locks: one-time conversion of pre-StoreSet Projects.
 import assert from "node:assert/strict";
+import { installSystemModels } from "./helpers/context-control.js";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { upgradeStoreBindings } from "../src/compat/context-control-store-set/index.js";
-import { initializeContextControl, openContextControl } from "../src/project/context-control.js";
+import { openContextControl } from "../src/project/context-control.js";
 import { createBusinessStore } from "../src/project/business-stores.js";
 import { inspectModelArtifactTarget } from "../src/project/model-artifact.js";
 import { businessFixture } from "./helpers/business-data.js";
@@ -20,7 +21,7 @@ const legacyEntry = (name: string, i: number, directory = `data/context_control/
 
 async function legacyProject(t: Parameters<typeof businessFixture>[0], entries: (name: string, i: number) => object | undefined) {
   const f = await businessFixture(t);
-  await initializeContextControl(f.root);
+  await installSystemModels(f.root);
   const config = await readConfig(f.root);
   config.dataStores = { ...config.dataStores };
   CC.forEach((name, i) => { const entry = entries(name, i); if (entry) config.dataStores[`context_control/${name}`] = entry; });
@@ -98,6 +99,7 @@ test("restoring a missing legacy entry is enough for the upgrade to succeed", as
 
 test("zero-binding projects activate local", async t => {
   const f = await businessFixture(t);
+  await installSystemModels(f.root); // the models stage of project upgrade runs first
   assert.deepEqual(await upgradeStoreBindings(f.root), { status: "upgraded", case: "zero-binding" });
   assert.ok(await openContextControl(f.root));
 });
@@ -119,7 +121,7 @@ test("business Store fingerprints are byte-identical before and after upgrade, w
 test("an unfinished Run from before the upgrade continues with its existing Artifacts after the upgrade", async t => {
   const f = await businessFixture(t);
   const { activateDefaultContextControl } = await import("../src/project/store-sets/bootstrap.js");
-  await activateDefaultContextControl(f.root, { writer: "project-create" });
+  await installSystemModels(f.root); await activateDefaultContextControl(f.root, { writer: "project-create" });
   const old = (await openContextControl(f.root))!;
   const before = await old.start("before upgrade");
   const requirement = await old.report(before.id, { name: "要求", content: textContent("离线可用") });
@@ -147,7 +149,7 @@ test("an unfinished Run from before the upgrade continues with its existing Arti
 test("zero-binding Projects with Runs in the default directories upgrade directly and keep their Runs", async t => {
   const f = await businessFixture(t);
   const { activateDefaultContextControl } = await import("../src/project/store-sets/bootstrap.js");
-  await activateDefaultContextControl(f.root, { writer: "project-create" });
+  await installSystemModels(f.root); await activateDefaultContextControl(f.root, { writer: "project-create" });
   const run = await (await openContextControl(f.root))!.start("kept");
   // A pre-StoreSet Project whose Runs sit in the default directories without any configuration entries.
   const config = await readConfig(f.root);

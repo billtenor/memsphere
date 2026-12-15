@@ -509,7 +509,7 @@ memsphere skill upgrade --global
 
 升级分为项目运行资源（project upgrade）、Agent Skill（skill upgrade，支持默认/global/directory 位置）和 CLI 本身（按实际 npm 或源码安装来源更新）。完整 Agent 协助指引集中在 `src/skills/memsphere/SKILL.md`；整体升级先更新 CLI 资源来源，再更新 Skill 和目标项目，按需要重启 View 或处理明确确认的旧格式迁移。
 
-`project upgrade` 的 `storeBindings` 阶段把旧版五条默认 context_control Store 配置转换为生效的 `context_control-local`（只改配置，不改写记录）；记录需升级时先执行 `project models initialize`，没有旧配置时直接生效 `context_control-local`，默认目录中已有的记录照常使用；受阻时先看回执 `storeBindings.recovery`（`fix_configuration_then_retry`、`move_records_then_retry` 或 `unsupported_backend`），再按 `storeBindings.blocked` 处理：`missing` 补回指向默认目录的条目、`modelMismatch` 改正 model 与 kind，二者都不动数据；`locationNotDefault` 表示记录在本地其他目录，把记录移入空的默认目录并改配置后重试；`otherFactory` 表示记录在另一种后端（例如 TOS），当前不支持转换，需另行处理，在此之前继续使用 StoreSet 之前的 CLI 版本。
+`project upgrade` 的 `storeBindings` 阶段把旧版五条默认 context_control Store 配置转换为生效的 `context_control-local`（只改配置，不改写记录）；`models` 阶段同时把五个上下文模型接管为只读系统模型并转换已知旧版记录，在本 Project 改过的定义报冲突并保留原文件，没有旧配置时直接生效 `context_control-local`，默认目录中已有的记录照常使用；受阻时先看回执 `storeBindings.recovery`（`fix_configuration_then_retry`、`move_records_then_retry` 或 `unsupported_backend`），再按 `storeBindings.blocked` 处理：`missing` 补回指向默认目录的条目、`modelMismatch` 改正 model 与 kind，二者都不动数据；`locationNotDefault` 表示记录在本地其他目录，把记录移入空的默认目录并改配置后重试；`otherFactory` 表示记录在另一种后端（例如 TOS），当前不支持转换，需另行处理，在此之前继续使用 StoreSet 之前的 CLI 版本。
 
 Managed 系统记忆升级使用专用 ChangeSet 校验并发布。Embedded 在基于 master 的独立升级分支/worktree 运行，生成仅含 System 升级目标的专用 ChangeSet；命令不 commit/push/merge。integrationStatus=pending 表示升级差异已准备，Agent 按授权形成系统记忆单独 commit，审阅并合入 master 后 ChangeSet 才完成。原用户差异和协作记录不复用，其他集成分支本轮暂不支持。project repair 和 project models initialize 保留原单项用途；模型升级不迁移冻结 Run 历史。
 
@@ -541,7 +541,7 @@ Linux 上可以为 Claude Code Runner 开启异步等待。登记任务和发送
 
 `memsphere daemon start/status/stop/restart` 管理 Home 后台进程。View 仍用 `view start/status/stop/restart` 管理；停止 View 不影响等待任务，daemon 重启恢复之前的 View 启停意图。不安装操作系统开机自启服务。
 
-Step 在依赖满足时提前创建，enter 幂等，Continue 固定同一 Step 至完成。正式评审还支持 `continue review resolve` 处置意见和 `continue review submit-for-human` 记录已明确授权的 Human 票，参数与权限沿用对应原生命令。入口 Action 负责准备业务材料，启动不接收结构化业务 input。graph 使用模型 Store；已有 Project 按提示显式 `project models initialize` 升级。完整语法、model/payload 契约与示例见 [graph 流程](docs/procedure-graph-syntax.md)。
+Step 在依赖满足时提前创建，enter 幂等，Continue 固定同一 Step 至完成。正式评审还支持 `continue review resolve` 处置意见和 `continue review submit-for-human` 记录已明确授权的 Human 票，参数与权限沿用对应原生命令。入口 Action 负责准备业务材料，启动不接收结构化业务 input。graph 使用模型 Store；上下文模型是只读系统模型，已有 Project 按提示执行 `project upgrade`。完整语法、model/payload 契约与示例见 [graph 流程](docs/procedure-graph-syntax.md)。
 
 新建流程默认推荐显式使用 `mode: graph`，敏捷需求开发流程已采用 graph；省略 mode 仍按 flow 解析。CLI 支持回溯上游步骤并保留历史产物和依赖：
 

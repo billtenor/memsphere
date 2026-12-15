@@ -40,7 +40,7 @@ test("Explicit initialization uses UUID records for slash IDs, preserves metadat
   assert.equal(initial.created, 1);
   const state = await readModelRegistrations({}, { root });
   assert.equal(state.records.filter(record => record.origin === "project").length, 1);
-  assert.equal(state.records.filter(record => record.origin === "system").length, 5);
+  assert.equal(state.records.filter(record => record.origin === "system").length, 10);
   assert.equal(state.records[0]!.registration.modelRef, "sales/order.json");
   assert.ok(!state.records[0]!.id.includes("/"));
   const store = await createModelRegistrationStore({}, "registry", join(root, "models/registrations/project"));
@@ -101,7 +101,7 @@ test("Existing examples retain all constraints and sources while unsupported mod
   const result = await initializeProjectModelRegistrations({}, { root });
   assert.equal(result.created, 8);
   const host = await createProjectModelHost({}, { root });
-  assert.equal((await host.list()).length, 13);
+  assert.equal((await host.list()).length, 18);
   assert.deepEqual((await host.list()).filter(m => m.status === "unavailable").map(m => m.id), ["examples/04-dictionaries-and-encodings.json", "examples/05-unions-and-conditions.json"]);
   assert.equal((await host.definition("examples/02-nested-order.json")).registration.package, "memsphere.examples.orders");
   for (const example of examples)

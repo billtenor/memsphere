@@ -15,8 +15,8 @@ export const placementHook = async (root: string, project: ProjectConfigFile) =>
 export const alreadyMigrated = () => serviceError("STORE_SETS_ALREADY_MIGRATED", "Another upgrade already converted this Project");
 
 export async function activateDefaultContextControl(root: string, options: { writer: BindingWriter; signal?: AbortSignal }) {
-  const { initializeContextControl } = await import("../context-control.js");
-  await initializeContextControl(root);
+  const { verifyContextControlModels } = await import("../context-control.js");
+  await verifyContextControlModels(root);
   const rendered = renderStoreSet(BUILTIN_STORE_SETS[DEFAULT_CONTEXT_CONTROL_STORE_SET]);
   for (const [id, member] of Object.entries(rendered.members))
     if (!member.ok) throw serviceError("STORE_SET_RENDER_FAILED", `Builtin StoreSet cannot render ${id}`);

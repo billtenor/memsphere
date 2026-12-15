@@ -2,12 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { businessFixture, publishFixtureDefinition } from "./helpers/business-data.js";
+import { businessFixture } from "./helpers/business-data.js";
 import { openContextControl } from "../src/project/context-control.js";
 import { textContent } from "../src/context_control/types.js";
-import { upgradeContextControlOutputs } from "../src/project/context-control-upgrade.js";
-import { withModelMaintenance } from "../src/project/model-operation.js";
-import { openNewContextControl } from "./helpers/context-control.js";
+import { openNewContextControl, publishLegacyContextModel, upgradeContextModels } from "./helpers/context-control.js";
 
 /** Reconstruct the fixed pre-business-write model before applying older version deltas. */
 function removeGraphBusinessFields(entity: string, model: any) {
@@ -49,9 +47,9 @@ test("adding archive metadata upgrades the known Run definition without rewritin
   const f = await businessFixture(t, {}), s = (await openNewContextControl(f.root)), run = await s.start("保留版本");
   const schemaPath = join(f.root, "models/json-schema/draft-07/memsphere/context_control/run.json");
   const old = JSON.parse(await readFile(new URL("./fixtures/context-control-run-before-graph.json", import.meta.url), "utf8")); delete old.properties.archived;
-  await publishFixtureDefinition(f.root, "memsphere/context_control/run.json", JSON.stringify(old));
+  await publishLegacyContextModel(f.root, "memsphere/context_control/run.json", JSON.stringify(old));
   const before = await s.stores.run.get({}, run.id);
-  assert.equal((await withModelMaintenance(f.root, () => upgradeContextControlOutputs(f.root)))?.records, 0);
+  assert.equal((await upgradeContextModels(f.root))?.records, 0);
   const reopened = (await openContextControl(f.root))!;
   assert.deepEqual(await reopened.stores.run.get({}, run.id), before);
   await reopened.finish(run.id); assert.ok((await reopened.archive(run.id)).archived);
@@ -68,7 +66,7 @@ async function oldFixture(t: test.TestContext) {
     row.value.finalArtifactIds = run.id === done.id ? [d.id] : []; delete row.value.outputOverrides; await writeFile(path, JSON.stringify(row, null, 2));
   }
   const oldSchema = await readFile(new URL("./fixtures/context-control-run-before-outputs.json", import.meta.url), "utf8");
-  const schema = join(f.root, "models/json-schema/draft-07/memsphere/context_control/run.json"); await publishFixtureDefinition(f.root, "memsphere/context_control/run.json", oldSchema);
+  const schema = join(f.root, "models/json-schema/draft-07/memsphere/context_control/run.json"); await publishLegacyContextModel(f.root, "memsphere/context_control/run.json", oldSchema);
   return { ...f, running, done, abandoned, a, b, d, schema, oldSchema };
 }
 
@@ -76,25 +74,25 @@ test("explicit upgrade preserves terminal roots and metadata, seeds running leav
   const f = await oldFixture(t);
   await assert.rejects(openContextControl(f.root), { code: "MODEL_INCOMPATIBLE" });
   const path = join(f.root, "data/context_control/runs", `${f.running.id}.json`); const before = JSON.parse(await readFile(path, "utf8"));
-  const result = await withModelMaintenance(f.root, () => upgradeContextControlOutputs(f.root)); assert.equal(result?.records, 3);
+  const result = await upgradeContextModels(f.root); assert.equal(result?.records, 3);
   const s = (await openContextControl(f.root))!; assert.deepEqual(await s.outputs(f.running.id), [f.b.id]); assert.deepEqual(await s.outputs(f.done.id), [f.d.id]); assert.deepEqual(await s.outputs(f.abandoned.id), []);
   const after = JSON.parse(await readFile(path, "utf8")); assert.equal(after.createdAt, before.createdAt); assert.equal(after.revision, before.revision + 1); assert.equal(after.value.finalArtifactIds, undefined);
   await s.updateOutputs(f.running.id, [], [f.b.id]);
-  const again = await withModelMaintenance(f.root, () => upgradeContextControlOutputs(f.root)); assert.equal(again?.changed, false); assert.deepEqual(await s.outputs(f.running.id), []);
+  const again = await upgradeContextModels(f.root); assert.equal(again?.changed, false); assert.deepEqual(await s.outputs(f.running.id), []);
 });
 
 test("interrupted model/data publication rolls back and the same explicit upgrade can redo", async t => {
   const f = await oldFixture(t); const path = join(f.root, "data/context_control/runs", `${f.running.id}.json`); const before = await readFile(path, "utf8");
-  await assert.rejects(withModelMaintenance(f.root, () => upgradeContextControlOutputs(f.root, { afterFile: async index => { if (index === 1) throw Error("migration interruption"); } })), /migration interruption/);
+  await assert.rejects(upgradeContextModels(f.root, async index => { if (index === 1) throw Error("migration interruption"); }), /migration interruption/);
   assert.equal(await readFile(f.schema, "utf8"), f.oldSchema); assert.equal(await readFile(path, "utf8"), before);
-  await withModelMaintenance(f.root, () => upgradeContextControlOutputs(f.root));
+  await upgradeContextModels(f.root);
   const s = (await openContextControl(f.root))!; assert.deepEqual(await s.outputs(f.running.id), [f.b.id]);
 });
 
 async function storedFixture(t: test.TestContext) {
   const f = await oldFixture(t);
   const schema = await readFile(new URL("./fixtures/context-control-run-stored-outputs.json", import.meta.url), "utf8");
-  await publishFixtureDefinition(f.root, "memsphere/context_control/run.json", schema);
+  await publishLegacyContextModel(f.root, "memsphere/context_control/run.json", schema);
   for (const run of [f.running, f.done, f.abandoned]) {
     const path = join(f.root, "data/context_control/runs", `${run.id}.json`), row = JSON.parse(await readFile(path, "utf8"));
     row.value.outputArtifactIds = run.id === f.running.id ? [f.a.id] : run.id === f.done.id ? [] : row.value.finalArtifactIds;
@@ -105,7 +103,7 @@ async function storedFixture(t: test.TestContext) {
 
 test("stored-output upgrade preserves manual older roots and empty terminal choices as differences only", async t => {
   const f = await storedFixture(t);
-  await withModelMaintenance(f.root, () => upgradeContextControlOutputs(f.root));
+  await upgradeContextModels(f.root);
   const s = (await openContextControl(f.root))!;
   assert.deepEqual(await s.outputs(f.running.id), [f.a.id]); assert.deepEqual(await s.outputs(f.done.id), []);
   assert.deepEqual((await s.findRun(f.running.id))!.outputOverrides, { addedArtifactIds: [f.a.id], removedArtifactIds: [f.b.id] });
@@ -113,7 +111,7 @@ test("stored-output upgrade preserves manual older roots and empty terminal choi
   const c = (await s.report(f.running.id, { name: "C", content: textContent("C") })).artifact;
   assert.deepEqual(new Set(await s.outputs(f.running.id)), new Set([f.a.id, c.id]));
   assert.deepEqual(await s.stores.run.get({}, f.running.id), before);
-  assert.equal((await withModelMaintenance(f.root, () => upgradeContextControlOutputs(f.root)))?.changed, false);
+  assert.equal((await upgradeContextModels(f.root))?.changed, false);
 });
 
 test("pending model publication rejects ordinary access until the explicit upgrade completes", async t => {
@@ -124,9 +122,9 @@ test("pending model publication rejects ordinary access until the explicit upgra
   const published = new Promise<void>(resolve => { entered = resolve; });
   const resume = new Promise<void>(resolve => { release = resolve; });
   const order: string[] = [];
-  const upgrade = withModelMaintenance(f.root, () => upgradeContextControlOutputs(f.root, { afterFile: async index => {
+  const upgrade = upgradeContextModels(f.root, async index => {
     if (index === 0) { order.push("upgrading"); entered(); await resume; }
-  } }));
+  });
   await published;
   const production = (async () => { const s = (await openContextControl(f.root))!; order.push("report"); return s.report(f.running.id, { name: "concurrent", content: textContent("C") }); })();
   const direct = withContextControlAccess(f.root, async () => {
@@ -155,7 +153,7 @@ test("upgrading an interrupted stored-output report completes its original roots
   const path = join(f.root, "data/context_control/steps", f.running.id, `${f.b.stepId}.json`);
   const step = JSON.parse(await readFile(path, "utf8")); step.value.status = "running"; delete step.value.endedAt;
   await writeFile(path, JSON.stringify(step, null, 2));
-  await withModelMaintenance(f.root, () => upgradeContextControlOutputs(f.root));
+  await upgradeContextModels(f.root);
   const service = (await openContextControl(f.root))!;
   assert.deepEqual(await service.outputs(f.running.id), [f.b.id]);
   assert.equal((await service.findRun(f.running.id))!.outputOverrides, undefined);
@@ -169,17 +167,17 @@ test("known archivedAt candidate converts only archived rows and preserves untou
   await writeFile(path, JSON.stringify(row));
   const activeBefore = await s.stores.run.get({}, active.id);
   const schema = join(f.root, "models/json-schema/draft-07/memsphere/context_control/run.json");
-  const oldSchema = await readFile(new URL("./fixtures/context-control-run-archived-at.json", import.meta.url), "utf8"); await publishFixtureDefinition(f.root, "memsphere/context_control/run.json", oldSchema);
-  await assert.rejects(withModelMaintenance(f.root, () => upgradeContextControlOutputs(f.root, { afterFile: async index => { if (index === 1) throw Error("interrupted candidate conversion"); } })), /interrupted/);
+  const oldSchema = await readFile(new URL("./fixtures/context-control-run-archived-at.json", import.meta.url), "utf8"); await publishLegacyContextModel(f.root, "memsphere/context_control/run.json", oldSchema);
+  await assert.rejects(upgradeContextModels(f.root, async index => { if (index === 1) throw Error("interrupted candidate conversion"); }), /interrupted/);
   assert.equal(await readFile(schema, "utf8"), oldSchema);
   assert.deepEqual(JSON.parse(await readFile(path, "utf8")), row);
-  const result = await withModelMaintenance(f.root, () => upgradeContextControlOutputs(f.root)); assert.equal(result?.records, 1);
+  const result = await upgradeContextModels(f.root); assert.equal(result?.records, 1);
   const reopened = (await openContextControl(f.root))!;
   assert.deepEqual(await reopened.stores.run.get({}, active.id), activeBefore);
   const migrated = await reopened.stores.run.get({}, ended.id);
   assert.equal(migrated!.value.archived, true); assert.equal(migrated!.value.archivedAt, undefined);
   assert.equal(migrated!.revision, String(row.revision + 1)); assert.equal(migrated!.createdAt, row.createdAt);
-  assert.equal((await withModelMaintenance(f.root, () => upgradeContextControlOutputs(f.root)))?.changed, false);
+  assert.equal((await upgradeContextModels(f.root))?.changed, false);
 });
 
 test("graph model upgrade preserves existing records and revisions", async t => {
@@ -188,8 +186,8 @@ test("graph model upgrade preserves existing records and revisions", async t => 
   const report = await service.report(run.id, { name: "Existing artifact", content: textContent("keep me") });
   const beforeRun = await service.stores.run.get({}, run.id);
   const beforeStep = await service.stores.step.get({}, `${run.id}/${report.step.id}`);
-  for (const entity of ["run", "step"]) await publishFixtureDefinition(f.root, `memsphere/context_control/${entity}.json`, await readFile(new URL(`./fixtures/context-control-${entity}-before-graph.json`, import.meta.url), "utf8"));
-  assert.equal((await withModelMaintenance(f.root, () => upgradeContextControlOutputs(f.root)))?.records, 0);
+  for (const entity of ["run", "step"]) await publishLegacyContextModel(f.root, `memsphere/context_control/${entity}.json`, await readFile(new URL(`./fixtures/context-control-${entity}-before-graph.json`, import.meta.url), "utf8"));
+  assert.equal((await upgradeContextModels(f.root))?.records, 0);
   const reopened = (await openContextControl(f.root))!;
   assert.deepEqual(await reopened.stores.run.get({}, run.id), beforeRun);
   assert.deepEqual(await reopened.stores.step.get({}, `${run.id}/${report.step.id}`), beforeStep);
@@ -205,9 +203,9 @@ test("making idle timeout optional upgrades the known definition without rewriti
   const agent = old.definitions.PermissionConfig.properties.actors.additionalProperties.properties.agent;
   agent.required.push("idleTimeoutMs");
   agent.properties.idleTimeoutMs.description = "空闲超时的毫秒数。";
-  await publishFixtureDefinition(f.root, "memsphere/context_control/run.json", JSON.stringify(old));
+  await publishLegacyContextModel(f.root, "memsphere/context_control/run.json", JSON.stringify(old));
   const before = await s.stores.run.get({}, run.id);
-  const result = await withModelMaintenance(f.root, () => upgradeContextControlOutputs(f.root));
+  const result = await upgradeContextModels(f.root);
   assert.equal(result?.records, 0);
   const reopened = (await openContextControl(f.root))!;
   assert.deepEqual(await reopened.stores.run.get({}, run.id), before);
@@ -220,9 +218,9 @@ for (const [entity, version] of [["run", "before-rewind"], ["review", "before-re
  const review={id:"historical-review",artifactId:artifact.id,reviewer:{role:"reviewer",source:"human"},status:"submitted",createdAt:new Date().toISOString(),comments:[{id:"historical-comment",body:"preserve this comment",createdAt:new Date().toISOString()}]};
  await s.stores.review.create({},`${run.id}/${review.id}`,review);
  const before = await s.stores.run.get({},run.id), beforeReview=await s.stores.review.get({},`${run.id}/${review.id}`);
- await publishFixtureDefinition(f.root,`memsphere/context_control/${entity}.json`, await readFile(new URL(`./fixtures/context-control-${entity}-${version}.json`,import.meta.url),"utf8"));
+ await publishLegacyContextModel(f.root,`memsphere/context_control/${entity}.json`, await readFile(new URL(`./fixtures/context-control-${entity}-${version}.json`,import.meta.url),"utf8"));
  await assert.rejects(openContextControl(f.root),{code:"MODEL_INCOMPATIBLE"});
- assert.equal((await withModelMaintenance(f.root,()=>upgradeContextControlOutputs(f.root)))?.records,0);
+ assert.equal((await upgradeContextModels(f.root))?.records,0);
  const reopened=(await openContextControl(f.root))!;
  assert.deepEqual(await reopened.stores.run.get({},run.id),before);
  assert.deepEqual(await reopened.stores.review.get({},`${run.id}/${review.id}`),beforeReview);
@@ -234,13 +232,13 @@ for (const fixtureName of ["context-control-review-before-job.json", "context-co
   const id = "review-history", key = `${run.id}/${id}`;
   await service.stores.review.create({}, key, { id, roundId: "historical-round", artifactId: artifact.id, reviewer: { role: "runner" }, status: "submitted", createdAt: new Date().toISOString(), endedAt: new Date().toISOString(), comments: [{ id: "comment-original", body: "Keep history", createdAt: new Date().toISOString(), severity: "suggestion" }], vote: { value: "approve" } });
   const before = await service.stores.review.get({}, key), path = join(f.root, "data/context_control/reviews", run.id, `${id}.json`), bytes = await readFile(path, "utf8");
-  await publishFixtureDefinition(f.root, "memsphere/context_control/review.json", await readFile(new URL(`./fixtures/${fixtureName}`, import.meta.url), "utf8"));
+  await publishLegacyContextModel(f.root, "memsphere/context_control/review.json", await readFile(new URL(`./fixtures/${fixtureName}`, import.meta.url), "utf8"));
   await assert.rejects(openContextControl(f.root), { code: "MODEL_INCOMPATIBLE" });
-  assert.equal((await withModelMaintenance(f.root, () => upgradeContextControlOutputs(f.root)))?.records, 0);
+  assert.equal((await upgradeContextModels(f.root))?.records, 0);
   const reopened = (await openContextControl(f.root))!;
   assert.deepEqual(await reopened.stores.review.get({}, key), before);
   assert.equal(await readFile(path, "utf8"), bytes);
-  assert.equal((await withModelMaintenance(f.root, () => upgradeContextControlOutputs(f.root)))?.changed, false);
+  assert.equal((await upgradeContextModels(f.root))?.changed, false);
 });
 
 
@@ -260,12 +258,11 @@ test("context continuity upgrade accepts the previous release definitions withou
     const model = structuredClone(asset.definition);
     removeContinuityFields(asset.entity, model);
     assert.equal(definitionHash(model), previousRelease[asset.entity as keyof typeof previousRelease]);
-    assert.equal(asset.baselineSha256, previousRelease[asset.entity as keyof typeof previousRelease]);
-    await publishFixtureDefinition(f.root, asset.id, JSON.stringify(model));
+    await publishLegacyContextModel(f.root, asset.id, JSON.stringify(model));
   }
   // An unbound previous release is refreshed by initialization; a bound one needs the explicit upgrade.
   await assert.rejects(openContextControl(f.root), { code: "MODEL_INCOMPATIBLE" });
-  assert.deepEqual(await withModelMaintenance(f.root, () => upgradeContextControlOutputs(f.root)), { changed: true, records: 0 });
+  assert.deepEqual(await upgradeContextModels(f.root), { changed: true, records: 0 });
   const reopened = (await openContextControl(f.root))!;
   assert.deepEqual(await reopened.snapshot(run.id), before);
   assert.equal((await reopened.readArtifact(run.id, reported.artifact.id)).bytes.toString(), "unchanged");
@@ -274,7 +271,7 @@ test("context continuity upgrade accepts the previous release definitions withou
 for(const entity of ["run","review"] as const)test(`Tracked Job name upgrade preserves ${entity} records from the preceding enrolled-Job schema`,async t=>{
  const f=await businessFixture(t,{}),service=(await openNewContextControl(f.root)),run=await service.start("enrolled job model");
  const before=await service.stores.run.get({},run.id),path=join(f.root,"data/context_control/runs",`${run.id}.json`),bytes=await readFile(path,"utf8");
- const model=JSON.parse(await readFile(new URL(`../reserved-models/context-control/${entity}.json`,import.meta.url),"utf8"));
+ const model=JSON.parse(await readFile(new URL(`../reserved-models/system-models/context-control/${entity}.json`,import.meta.url),"utf8"));
  removeGraphBusinessFields(entity, model);
  // Reconstruct the enrolled-Job release, which predates Schema contracts.
  if(entity==="run")delete model.properties.schemaContracts;
@@ -282,8 +279,8 @@ for(const entity of ["run","review"] as const)test(`Tracked Job name upgrade pre
  const restore=(v:any)=>{if(v&&typeof v==="object"){if(typeof v.pattern==="string"&&v.pattern.includes("Reviewer"))v.pattern="^(Global|Local)\\\\Memsphere\\.Reviewer\\.[0-9a-f-]{36}$";Object.values(v).forEach(restore);}};restore(model);
  const {definitionHash}=await import("../src/context_control/model-assets.js");
  assert.equal(definitionHash(model),entity==="run"?"edc72333e9994d3af34efb5c214c94cccaadf868bd25cc6fc243d3b7901696c3":"099b094d127fcfa7966ae78965c4f481fa1de837d2f888cbad4a8d7ea286173d");
- await publishFixtureDefinition(f.root,`memsphere/context_control/${entity}.json`,JSON.stringify(model));
- assert.equal((await withModelMaintenance(f.root,()=>upgradeContextControlOutputs(f.root)))?.records,0);
+ await publishLegacyContextModel(f.root,`memsphere/context_control/${entity}.json`,JSON.stringify(model));
+ assert.equal((await upgradeContextModels(f.root))?.records,0);
  const reopened=(await openContextControl(f.root))!;assert.deepEqual(await reopened.stores.run.get({},run.id),before);assert.equal(await readFile(path,"utf8"),bytes);
 });
 
@@ -302,10 +299,10 @@ test("explicit Schema model upgrade preserves existing records and rejects impli
     else if (asset.entity === "run") delete model.properties.schemaContracts;
     else { delete model.properties.writing; if (asset.entity === "step") { delete model.definitions.SubmissionFrame.properties.draft; delete model.definitions.Validation.properties.draftRevision; delete model.definitions.Validation.allOf; model.definitions.Validation.required.unshift("sha256"); model.definitions.Validation.properties.artifactId.description = "被检查的 Artifact 标识；sha256 对应本次实际检查的内容。"; } }
     assert.equal(definitionHash(model), previous[asset.entity as keyof typeof previous]);
-    await publishFixtureDefinition(f.root, asset.id, JSON.stringify(model));
+    await publishLegacyContextModel(f.root, asset.id, JSON.stringify(model));
   }
   await assert.rejects(openContextControl(f.root), { code: "MODEL_INCOMPATIBLE" });
-  assert.equal((await withModelMaintenance(f.root, () => upgradeContextControlOutputs(f.root)))?.records, 0);
+  assert.equal((await upgradeContextModels(f.root))?.records, 0);
   const reopened = (await openContextControl(f.root))!;
   assert.deepEqual(await reopened.stores.run.get({}, run.id), before.run);
   assert.deepEqual(await reopened.stores.step.get({}, `${run.id}/${reported.step.id}`), before.step);
@@ -321,9 +318,9 @@ test("known numeric draft revision is converted by the explicit context model up
   const persisted = JSON.parse(await readFile(path, "utf8"));
   persisted.value.validation = { checkedAt: new Date().toISOString(), status: "failed", issues: [], draftRevision: 7 };
   await writeFile(path, JSON.stringify(persisted));
-  await publishFixtureDefinition(f.root, "memsphere/context_control/step.json", await readFile(new URL("./fixtures/context-control-step-before-string-revision.json", import.meta.url), "utf8"));
+  await publishLegacyContextModel(f.root, "memsphere/context_control/step.json", await readFile(new URL("./fixtures/context-control-step-before-string-revision.json", import.meta.url), "utf8"));
   await assert.rejects(openContextControl(f.root), { code: "MODEL_INCOMPATIBLE" });
-  assert.equal((await upgradeContextControlOutputs(f.root))?.records, 1);
+  assert.equal((await upgradeContextModels(f.root))?.records, 1);
   const updated = JSON.parse(await readFile(path, "utf8"));
   assert.equal(updated.value.validation.draftRevision, "7");
   assert.equal(updated.revision, persisted.revision + 1);
@@ -347,10 +344,10 @@ test("explicit graph Store model upgrade accepts the previous shipped definition
     const model = structuredClone(asset.definition);
     removeGraphBusinessFields(asset.entity, model);
     assert.equal(definitionHash(model), expectedHashes[asset.entity as keyof typeof expectedHashes]);
-    await publishFixtureDefinition(f.root, asset.id, JSON.stringify(model));
+    await publishLegacyContextModel(f.root, asset.id, JSON.stringify(model));
   }
   await assert.rejects(openContextControl(f.root), { code: "MODEL_INCOMPATIBLE" });
-  const upgrade = await upgradeContextControlOutputs(f.root);
+  const upgrade = await upgradeContextModels(f.root);
   assert.deepEqual(upgrade, { changed: true, records: 0 });
   const reopened = (await openContextControl(f.root))!;
   assert.deepEqual(await reopened.snapshot(run.id), before);
@@ -374,10 +371,10 @@ test("exploration model upgrade keeps previous Steps, Artifacts and light Review
     const model = structuredClone(asset.definition);
     removeExplorationFields(asset.entity, model);
     assert.equal(definitionHash(model), prior[asset.entity as keyof typeof prior]);
-    await publishFixtureDefinition(f.root, asset.id, JSON.stringify(model));
+    await publishLegacyContextModel(f.root, asset.id, JSON.stringify(model));
   }
   await assert.rejects(openContextControl(f.root), { code: "MODEL_INCOMPATIBLE" });
-  assert.deepEqual(await upgradeContextControlOutputs(f.root), { changed: true, records: 0 });
+  assert.deepEqual(await upgradeContextModels(f.root), { changed: true, records: 0 });
   const reopened = (await openContextControl(f.root))!;
   assert.deepEqual(await reopened.inspect(run.id), before);
 });

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { installSystemModels } from "./helpers/context-control.js";
 import { spawnSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -33,7 +34,7 @@ test("both modes of one cut point become ordinary Runs of another Project, conti
     await runGit(["init", "-b", "master"], { cwd: dir });
     await writeFile(join(dir, "project.json"), JSON.stringify({ format_version: 1, name, created_at: new Date().toISOString() }) + "\n");
     await writeFile(join(dir, "config.json"), JSON.stringify({ store: { type: "embedded", repository_path: dir, memory_path: "memory" } }) + "\n");
-    await activateDefaultContextControl(dir, { writer: "project-create" });
+    await installSystemModels(dir); await activateDefaultContextControl(dir, { writer: "project-create" });
   }
   await writeFile(join(home, "registry.json"), JSON.stringify({ format_version: 1, projects: { source: { root: dirs.source }, consumer: { root: dirs.consumer } }, workspaces: {} }) + "\n");
   await writeFile(join(dirs.source, "memory", "procedures", "chain.yaml"), withCurrentMemorySyntax(`!procedure

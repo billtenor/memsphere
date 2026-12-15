@@ -6,12 +6,15 @@ import { readReservedModelCatalog } from "../src/reserved/models.js";
 
 test("Reserved model assets use canonical identities and retain eight examples with a self-contained recursive model", () => {
   const catalog = readReservedModelCatalog();
-  assert.equal(catalog.systemModels.length, 5);
+  assert.equal(catalog.systemModels.length, 10);
   assert.deepEqual(catalog.marketPackages.map(pack => [pack.id, pack.models.length]), [["memsphere.examples", 8]]);
   const registration = catalog.systemModels.find(model => model.registration.modelRef === "memsphere/model-registration.json")!;
   assert.equal(registration.metaModel, "json-schema/draft-07.json");
   assert.equal(registration.registration.store_id, "models/system/json-schema/draft-07");
-  for (const model of catalog.systemModels.filter(model => model !== registration)) {
+  const context = catalog.systemModels.filter(model => model.registration.modelRef.startsWith("memsphere/context_control/"));
+  assert.deepEqual(context.map(model => model.registration.modelRef), ["run", "step", "artifact", "external", "review"].map(entity => `memsphere/context_control/${entity}.json`));
+  for (const model of context) assert.deepEqual([model.metaModel, model.registration.store_id], ["json-schema/draft-07.json", "models/system/json-schema/draft-07"]);
+  for (const model of catalog.systemModels.filter(model => model !== registration && !context.includes(model))) {
     assert.equal(model.metaModel, "raw.json");
     assert.equal(model.registration.storage, "store");
     assert.equal(model.registration.store_id, "models/system/raw");

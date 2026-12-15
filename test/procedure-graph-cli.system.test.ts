@@ -1,4 +1,5 @@
 import { invokeCliModule } from "./helpers/cli-module.js";
+import { installSystemModels } from "./helpers/context-control.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { execFile } from "node:child_process";
@@ -24,7 +25,7 @@ const cli = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
 async function fixture(t: test.TestContext, multiple = false, prepared = true, processBoundary = false, embedded = false) {
   const f = prepared ? await initializedContextFixture(t) : await businessFixture(t, {});
   // An unprepared Project is still a created one: its default StoreSet is active.
-  if (!prepared) await activateDefaultContextControl(f.root, { writer: "project-create" });
+  if (!prepared) await installSystemModels(f.root); await activateDefaultContextControl(f.root, { writer: "project-create" });
   await writeFile(join(f.home, "config.json"), JSON.stringify({ runner_agents: { codex: { identity_enabled: true, async_enabled: false } } }));
   await exec("git", ["init", "-b", "master"], { cwd: f.root });
   const config = JSON.parse(await readFile(join(f.root, "config.json"), "utf8"));
