@@ -942,7 +942,7 @@ class RunApplication {
 
 }
 
-/** Shared review session for the routed Flow page and inline Graph panes. */
+/** Shared review session for the routed review dialog and inline Graph panes. */
 class ArtifactReviewSession {
   reviewContext: Json | null = null; reviewDialog: HTMLElement | null = null;
   reviewMediaCleanup: (()=>void) | null = null;
