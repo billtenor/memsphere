@@ -1,0 +1,303 @@
+{
+  "modelProjectRoot": "{{root}}",
+  "modelTargets": {
+    "records": {
+      "storeId": "records",
+      "modelRef": "record.json",
+      "fingerprint": "3a6523880366c78487aa271778be41571f0bfa530c59daefb5e71d84fb27646c"
+    }
+  },
+  "contractVersion": 3,
+  "language": "en",
+  "memorySyntax": "memsphere-20261027-stable",
+  "id": "run-20261214-091147z-bcbb1781",
+  "name": "stored run",
+  "status": "done",
+  "procedureName": "stored",
+  "memoryRoot": "{{memoryRoot}}",
+  "createdAt": "2026-12-14T09:11:47.163Z",
+  "updatedAt": "2026-12-14T09:11:47.388Z",
+  "plan": [
+    {
+      "store": "records",
+      "id": "flow[1]",
+      "kind": "action",
+      "instruction": "Produce a record.",
+      "actor": "agent",
+      "artifact": "result",
+      "type": "object",
+      "format": {
+        "name": "json",
+        "options": {}
+      },
+      "validationPlan": [
+        {
+          "id": "builtin.type.object",
+          "version": "1",
+          "stage": "type",
+          "target": "object",
+          "contractPath": "artifact"
+        },
+        {
+          "id": "builtin.format.json",
+          "version": "1",
+          "stage": "format",
+          "target": "json",
+          "contractPath": "artifact"
+        }
+      ],
+      "controlPlane": {
+        "revision": "sha256:3012bfc36948f413a0ef8b760e8080f6e70c9c49a82d4ce5ae5aa7d948f7038e",
+        "artifactScope": "stored#flow[1]",
+        "policyId": "",
+        "bindings": {},
+        "permissions": {
+          "runner": {
+            "base": [
+              "artifact.read",
+              "artifact.submit",
+              "decision.decide"
+            ],
+            "grants": [],
+            "effective": [
+              "artifact.read",
+              "artifact.submit",
+              "decision.decide"
+            ],
+            "authoritySource": "config:control_plane.runner"
+          },
+          "alice": {
+            "base": [
+              "artifact.read",
+              "decision.decide"
+            ],
+            "grants": [],
+            "effective": [
+              "artifact.read",
+              "decision.decide"
+            ],
+            "authoritySource": "config:control_plane.actors.alice"
+          },
+          "bob": {
+            "base": [
+              "artifact.read",
+              "decision.assess"
+            ],
+            "grants": [],
+            "effective": [
+              "artifact.read",
+              "decision.assess"
+            ],
+            "authoritySource": "config:control_plane.actors.bob"
+          }
+        }
+      }
+    }
+  ],
+  "stack": [],
+  "events": [
+    {
+      "at": "2026-12-14T09:11:47.388Z",
+      "frame": "procedure",
+      "stepId": "flow[1]",
+      "artifact": {
+        "modelTarget": {
+          "storeId": "records",
+          "modelRef": "record.json",
+          "fingerprint": "3a6523880366c78487aa271778be41571f0bfa530c59daefb5e71d84fb27646c",
+          "dataId": "run-20261214-091147z-bcbb1781--8f46d5b2-1572-4085-a7fc-fe646662d26e",
+          "stepExecutionId": "8f46d5b2-1572-4085-a7fc-fe646662d26e"
+        },
+        "name": "result",
+        "type": "object",
+        "format": {
+          "name": "json",
+          "options": {}
+        },
+        "validation": {
+          "status": "passed",
+          "correctable": false,
+          "issues": []
+        },
+        "authorization": {
+          "allowed": true,
+          "permission": "artifact.submit",
+          "subject": {
+            "kind": "runner"
+          },
+          "artifactScope": "stored#flow[1]",
+          "revision": "sha256:3012bfc36948f413a0ef8b760e8080f6e70c9c49a82d4ce5ae5aa7d948f7038e",
+          "actorId": "runner",
+          "authoritySource": "config:control_plane.runner",
+          "basePermissions": [
+            "artifact.read",
+            "artifact.submit",
+            "decision.decide"
+          ],
+          "grantedPermissions": [],
+          "effectivePermissions": [
+            "artifact.read",
+            "artifact.submit",
+            "decision.decide"
+          ],
+          "reason": "allowed"
+        },
+        "storage": "file",
+        "path": "run-20261214-091147z-bcbb1781/artifacts/001-result.json",
+        "fileName": "001-result.json",
+        "contentType": "application/json",
+        "modelData": {
+          "storeId": "records",
+          "modelRef": "record.json",
+          "fingerprint": "3a6523880366c78487aa271778be41571f0bfa530c59daefb5e71d84fb27646c",
+          "stepExecutionId": "8f46d5b2-1572-4085-a7fc-fe646662d26e",
+          "dataId": "run-20261214-091147z-bcbb1781--8f46d5b2-1572-4085-a7fc-fe646662d26e",
+          "digest": "sha256:bd2ea0c0077c1d37eb1cade6f8ae7f7cb8b4ebaa07f3778d6652d1d5ccfb3c06",
+          "committedAt": "2026-12-14T09:11:47.388Z",
+          "revision": "1"
+        }
+      }
+    }
+  ],
+  "controlPlane": {
+    "contractVersion": 1,
+    "revision": "sha256:3012bfc36948f413a0ef8b760e8080f6e70c9c49a82d4ce5ae5aa7d948f7038e",
+    "permissionCatalog": {
+      "version": "memsphere-permissions-20260721",
+      "definitions": [
+        {
+          "id": "artifact.read",
+          "version": "1",
+          "descriptions": {
+            "zh-CN": "你可以通过 Memsphere 读取当前 Artifact 及其 Review 上下文。",
+            "en": "You may read the current Artifact and its review context through Memsphere."
+          }
+        },
+        {
+          "id": "artifact.submit",
+          "version": "1",
+          "descriptions": {
+            "zh-CN": "你可以通过 run report 提交当前 Artifact。",
+            "en": "You may submit the current Artifact through run report."
+          }
+        },
+        {
+          "id": "artifact.write",
+          "version": "1",
+          "descriptions": {
+            "zh-CN": "你可以通过 Memsphere 写入当前 Artifact 的候选内容；这不代表任意操作系统文件写权限。",
+            "en": "You may write candidate content for the current Artifact through Memsphere; this does not grant arbitrary operating-system file access."
+          }
+        },
+        {
+          "id": "decision.assess",
+          "version": "1",
+          "descriptions": {
+            "zh-CN": "你可以对当前 Artifact 提交评估意见。",
+            "en": "You may submit an assessment of the current Artifact."
+          }
+        },
+        {
+          "id": "decision.challenge",
+          "version": "1",
+          "descriptions": {
+            "zh-CN": "你可以要求当前 Artifact 进入下一轮修改。",
+            "en": "You may require the current Artifact to enter another revision round."
+          }
+        },
+        {
+          "id": "decision.decide",
+          "version": "1",
+          "descriptions": {
+            "zh-CN": "你可以按当前 Review Policy 对 Artifact 作出正式决定。",
+            "en": "You may make a formal decision on the Artifact under the active review policy."
+          }
+        },
+        {
+          "id": "decision.override",
+          "version": "1",
+          "descriptions": {
+            "zh-CN": "你可以在 Review Policy 允许的入口覆盖既有决定。",
+            "en": "You may override an existing decision through an entry point allowed by the review policy."
+          }
+        }
+      ]
+    },
+    "decisionPolicyCatalog": {
+      "version": "memsphere-decision-policies-20260721",
+      "definitions": [
+        {
+          "id": "artifact_acceptance.unanimous",
+          "version": "1",
+          "kind": "artifact_acceptance",
+          "completion": "all_assigned",
+          "resolution": "unanimous"
+        }
+      ]
+    },
+    "runner": {
+      "permissions": [
+        "artifact.read",
+        "artifact.submit",
+        "decision.decide"
+      ]
+    },
+    "actors": {
+      "alice": {
+        "kind": "human",
+        "name": "Alice",
+        "permissions": [
+          "artifact.read",
+          "decision.decide"
+        ]
+      },
+      "bob": {
+        "kind": "human",
+        "name": "Bob",
+        "permissions": [
+          "artifact.read",
+          "decision.assess"
+        ]
+      }
+    }
+  },
+  "procedureSnapshots": {
+    "stored": {
+      "memoryName": "stored",
+      "defines": [
+        "A Store-bound delivery"
+      ],
+      "steps": [
+        {
+          "store": "records",
+          "id": "flow[1]",
+          "kind": "action",
+          "instruction": "Produce a record.",
+          "actor": "agent",
+          "artifact": "result",
+          "type": "object",
+          "format": {
+            "name": "json",
+            "options": {}
+          },
+          "validationPlan": [
+            {
+              "id": "builtin.type.object",
+              "version": "1",
+              "stage": "type",
+              "target": "object",
+              "contractPath": "artifact"
+            },
+            {
+              "id": "builtin.format.json",
+              "version": "1",
+              "stage": "format",
+              "target": "json",
+              "contractPath": "artifact"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

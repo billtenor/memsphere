@@ -1,136 +1,274 @@
 !procedure
-syntax: memsphere-20260721-stable
-names: [repair-release-candidate]
-defines: [围绕指定工单完成风险分支、方案批准、演练循环和交付。]
+syntax: memsphere-20261027-stable
+mode: graph
+names:
+  - repair-release-candidate
+defines:
+  - 围绕指定工单完成风险分支、方案批准、演练循环和交付。
+goals: []
 asserts:
   - 本次运行只处理指定工单，证据和决策不得混用其他工单。
   - 最终报告的遗留问题为空时必须说明依据。
   - 每个步骤都必须提供高风险缓解意见。
   - 风险解释的每项风险必须关联证据。
   - 所有步骤都必须列出证据引用。
-flow:
+actions:
   - !action
-    action: 收集并整理工单证据，使用 YAML 输出工单、影响对象和证据引用字段。
+    id: step_1
+    description: 收集并整理工单证据，使用 YAML 输出工单、影响对象和证据引用字段。
+    dependencies:
+      - !dependency
+        from: START
     asserts:
       - 证据产物必须使用 YAML。
-    artifact: !artifact
+    artifact:
       name: 工单证据
-      type: object
-      format: yaml
-      schema: !schema
-        type: object
-        fields: [工单, 影响对象, 证据引用]
-  - !if
-    condition: !action
-      action: 判断风险是否为高风险。
-      artifact: !artifact
-        name: 是否高风险
-        type: boolean
-    then:
-      - !action
-        action: 提供高风险缓解意见。
-        actor: human
-        artifact: !artifact
-          name: 缓解意见
-          format: markdown
+      model:
+        definedBy: memsphere/schema.json
+        definition: |
+          !schema
+          syntax: memsphere-20261027-stable
+          type: object
+          fields: [ 工单, 影响对象, 证据引用 ]
+      payload:
+        contentType: application/yaml
   - !action
-    action: 准备修复方案，风险解释必须标明未确认假设，建议按影响程度排序。
+    id: step_2
+    description: 判断风险是否为高风险。
+    dependencies:
+      - !dependency
+        from: step_1
+    artifact:
+      name: 是否高风险
+      model:
+        definedBy: json-schema/draft-07.json
+        definition: '{"type":"boolean"}'
+      payload:
+        contentType: application/json
+  - !action
+    id: step_2_then_1
+    description: 提供高风险缓解意见。
+    actor: human
+    dependencies:
+      - !dependency
+        from: step_2
+        when: artifacts.step_2 = true
+    artifact:
+      name: 缓解意见
+      model:
+        definedBy: json-schema/draft-07.json
+        definition: '{"type":"string"}'
+      payload:
+        contentType: text/markdown
+  - !action
+    id: step_3
+    description: 准备修复方案，风险解释必须标明未确认假设，建议按影响程度排序。
+    dependencies:
+      - !dependency
+        from: step_2_then_1
+      - !dependency
+        from: step_2
+        when: artifacts.step_2 = false
     asserts:
       - 方案必须包含修复动作、风险解释和验证计划。
       - !ref
         target: statements/repair-evidence-rules
     suggests:
       - 方案建议采用 Markdown 格式。
-    artifact: !artifact
+    artifact:
       name: 修复方案
-      type: object
-      format: {name: markdown, layout: outline}
-      schema: !schema
-        type: object
-        fields: [修复动作, 风险解释, 验证计划]
-  - !while
-    condition: !action
-      action: 判断 Human 是否尚未批准当前方案。
-      actor: human
-      artifact: !artifact
-        name: 是否需要重新批准
-        type: boolean
-    do:
-      - !action
-        action: 提供方案修改意见。
-        actor: human
-        artifact: !artifact
-          name: 方案修改意见
-          format: markdown
-      - !action
-        action: 根据意见修订方案。
-        artifact: !artifact
-          name: 已修订方案
-          format: markdown
-  - !while
-    condition: !action
-      action: 判断是否需要继续演练。
-      asserts:
-        - 首次返回 true；后续根据本轮验证结果判断，验证通过才返回 false。
-      artifact: !artifact
-        name: 是否继续演练
-        type: boolean
-    do:
-      - !action
-        action: 按已批准方案完成演练。
-        artifact: !artifact
-          name: 演练结果
+      model:
+        definedBy: memsphere/schema.json
+        definition: |
+          !schema
+          syntax: memsphere-20261027-stable
+          format:
+            name: markdown
+            layout: outline
           type: object
-          format: yaml
-      - !action
-        action: 对照指定影响对象的账目核查本轮演练结果。
-        asserts:
-          - 只有全部影响对象完成对账且不存在未解释偏差才能标记通过。
-        artifact: !artifact
-          name: 验证结果
-          type: object
-          format: yaml
-          schema: !schema
-            type: object
-            fields: [偏差项, 证据, 是否通过]
-      - !if
-        condition: !action
-          action: 判断验证是否未通过。
-          artifact: !artifact
-            name: 是否需要改进
-            type: boolean
-        then:
-          - !action
-            action: 分析失败原因并提出改进方案。
-            artifact: !artifact
-              name: 原因与改进方案
-              format: markdown
-          - !while
-            condition: !action
-              action: 判断 Human 是否尚未批准改进方案。
-              actor: human
-              artifact: !artifact
-                name: 是否仍待改进批准
-                type: boolean
-            do:
-              - !action
-                action: 根据 Human 意见调整改进方案。
-                artifact: !artifact
-                  name: 调整后的改进方案
-                  format: markdown
+          fields: [ 修复动作, 风险解释, 验证计划 ]
+      payload:
+        contentType: text/markdown
   - !action
-    action: 编写最终交付报告。
+    id: step_4
+    description: 判断 Human 是否尚未批准当前方案。
+    actor: human
+    dependencies:
+      - !dependency
+        from: step_3
+      - !dependency
+        from: step_4_do_2
+    artifact:
+      name: 是否需要重新批准
+      model:
+        definedBy: json-schema/draft-07.json
+        definition: '{"type":"boolean"}'
+      payload:
+        contentType: application/json
+  - !action
+    id: step_4_do_1
+    description: 提供方案修改意见。
+    actor: human
+    dependencies:
+      - !dependency
+        from: step_4
+        when: artifacts.step_4 = true
+    artifact:
+      name: 方案修改意见
+      model:
+        definedBy: json-schema/draft-07.json
+        definition: '{"type":"string"}'
+      payload:
+        contentType: text/markdown
+  - !action
+    id: step_4_do_2
+    description: 根据意见修订方案。
+    dependencies:
+      - !dependency
+        from: step_4_do_1
+    artifact:
+      name: 已修订方案
+      model:
+        definedBy: json-schema/draft-07.json
+        definition: '{"type":"string"}'
+      payload:
+        contentType: text/markdown
+  - !action
+    id: step_5
+    description: 判断是否需要继续演练。
+    dependencies:
+      - !dependency
+        from: step_4
+        when: artifacts.step_4 = false
+      - !dependency
+        from: step_5_do_3_then_2
+        when: artifacts.step_5_do_3_then_2 = false
+      - !dependency
+        from: step_5_do_3
+        when: artifacts.step_5_do_3 = false
+    asserts:
+      - 首次返回 true；后续根据本轮验证结果判断，验证通过才返回 false。
+    artifact:
+      name: 是否继续演练
+      model:
+        definedBy: json-schema/draft-07.json
+        definition: '{"type":"boolean"}'
+      payload:
+        contentType: application/json
+  - !action
+    id: step_5_do_1
+    description: 按已批准方案完成演练。
+    dependencies:
+      - !dependency
+        from: step_5
+        when: artifacts.step_5 = true
+    artifact:
+      name: 演练结果
+      model:
+        definedBy: json-schema/draft-07.json
+        definition: '{"type":"object"}'
+      payload:
+        contentType: application/yaml
+  - !action
+    id: step_5_do_2
+    description: 对照指定影响对象的账目核查本轮演练结果。
+    dependencies:
+      - !dependency
+        from: step_5_do_1
+    asserts:
+      - 只有全部影响对象完成对账且不存在未解释偏差才能标记通过。
+    artifact:
+      name: 验证结果
+      model:
+        definedBy: memsphere/schema.json
+        definition: |
+          !schema
+          syntax: memsphere-20261027-stable
+          type: object
+          fields: [ 偏差项, 证据, 是否通过 ]
+      payload:
+        contentType: application/yaml
+  - !action
+    id: step_5_do_3
+    description: 判断验证是否未通过。
+    dependencies:
+      - !dependency
+        from: step_5_do_2
+    artifact:
+      name: 是否需要改进
+      model:
+        definedBy: json-schema/draft-07.json
+        definition: '{"type":"boolean"}'
+      payload:
+        contentType: application/json
+  - !action
+    id: step_5_do_3_then_1
+    description: 分析失败原因并提出改进方案。
+    dependencies:
+      - !dependency
+        from: step_5_do_3
+        when: artifacts.step_5_do_3 = true
+    artifact:
+      name: 原因与改进方案
+      model:
+        definedBy: json-schema/draft-07.json
+        definition: '{"type":"string"}'
+      payload:
+        contentType: text/markdown
+  - !action
+    id: step_5_do_3_then_2
+    description: 判断 Human 是否尚未批准改进方案。
+    actor: human
+    dependencies:
+      - !dependency
+        from: step_5_do_3_then_1
+      - !dependency
+        from: step_5_do_3_then_2_do_1
+    artifact:
+      name: 是否仍待改进批准
+      model:
+        definedBy: json-schema/draft-07.json
+        definition: '{"type":"boolean"}'
+      payload:
+        contentType: application/json
+  - !action
+    id: step_5_do_3_then_2_do_1
+    description: 根据 Human 意见调整改进方案。
+    dependencies:
+      - !dependency
+        from: step_5_do_3_then_2
+        when: artifacts.step_5_do_3_then_2 = true
+    artifact:
+      name: 调整后的改进方案
+      model:
+        definedBy: json-schema/draft-07.json
+        definition: '{"type":"string"}'
+      payload:
+        contentType: text/markdown
+  - !action
+    id: step_6
+    description: 编写最终交付报告。
+    dependencies:
+      - !dependency
+        from: step_5
+        when: artifacts.step_5 = false
     asserts:
       - 报告必须包含结论，结论必须解释修复对账结果。
       - !ref
         target: statements/repair-evidence-rules
     suggests:
       - 结论优先使用简短句子。
-    artifact: !artifact
+    artifact:
       name: 交付报告
-      type: object
-      format: {name: markdown, layout: outline}
-      schema: !schema
-        type: object
-        fields: [结论, 证据引用, 遗留问题]
-      final: true
+      model:
+        definedBy: memsphere/schema.json
+        definition: |
+          !schema
+          syntax: memsphere-20261027-stable
+          format:
+            name: markdown
+            layout: outline
+          type: object
+          fields: [ 结论, 证据引用, 遗留问题 ]
+      payload:
+        contentType: text/markdown

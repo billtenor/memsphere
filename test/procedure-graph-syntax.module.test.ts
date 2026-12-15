@@ -8,6 +8,7 @@ import { serializeMemoryYaml } from "../src/memory/serializer.js";
 import { MemoryNavigation } from "../src/memory/navigation.js";
 import { collectMemoryReferenceTargets } from "../src/memory/references.js";
 import type { GraphProcedureMemory } from "../src/memory/ast.js";
+import { RetiredFlowMemoryError } from "../src/memory/retired-flow.js";
 
 const spec = { name: "Result", model: { definedBy: "json-schema/draft-07.json", definition: '{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}' }, payload: { contentType: "application/json" } };
 const action = (id = "produce", from: string | string[] = "START") => ({ tag: "!action", id, description: "Produce a result", dependencies: [{ tag: "!dependency", from }], artifact: structuredClone(spec) });
@@ -22,13 +23,12 @@ test("graph definitions round-trip tagged dependencies and keep artifact model/p
   assert.deepEqual(parse(parseMemoryYaml(yaml)), p);
 });
 
-test("existing syntax rejects graph fields while new implicit and explicit flow retain old actions", () => {
-  assert.throws(() => parse({ ...procedure(), syntax: controlPlaneMemorySyntax }));
+test("old-syntax Procedures and Procedures without mode: graph are refused as retired flow Memory", () => {
+  assert.throws(() => parse({ ...procedure(), syntax: controlPlaneMemorySyntax }), RetiredFlowMemoryError);
   const flow = { tag: "!procedure", syntax: graphMemorySyntax, names: ["old-flow"], defines: ["Flow"], flow: [{ tag: "!action", action: "Work", artifact: { tag: "!artifact", name: "Result" } }] };
-  const implicit = parseMemoryEntity("procedures", flow);
-  const explicit = parseMemoryEntity("procedures", { ...flow, mode: "flow" });
-  assert.deepEqual({ ...implicit, mode: "flow" }, explicit);
-  assert.throws(() => parseMemoryEntity("procedures", { ...flow, actions: [action()] }));
+  assert.throws(() => parseMemoryEntity("procedures", flow), RetiredFlowMemoryError);
+  assert.throws(() => parseMemoryEntity("procedures", { ...flow, mode: "flow" }), RetiredFlowMemoryError);
+  assert.throws(() => parseMemoryEntity("procedures", { ...flow, actions: [action()] }), RetiredFlowMemoryError);
 });
 
 for (const [name, invalid] of [

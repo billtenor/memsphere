@@ -7,13 +7,14 @@ import { memoryKinds, type MemoryKind } from "./memory/kinds.js";
 import type { ProviderMemoryDescriptor } from "./memory/provider.js";
 import { validateMemoryReferences, type MemoryReferenceIssue } from "./memory/references.js";
 import { listMemoryFiles, pathExists, readMemoryFile, type MemoryFile } from "./memory/store.js";
-import { currentMemorySyntax, readMemorySyntax } from "./memory/syntax.js";
+import { isRetiredFlowMemoryError, retiredFlowDescriptor, type RetiredFlowMemory } from "./memory/retired-flow.js";
+import { currentMemorySyntax, readMemorySyntax, startMemorySyntax } from "./memory/syntax.js";
 import { parseMemoryYaml } from "./memory/yaml.js";
 import { canMigrateMemorySyntax } from "./migration/memory-syntax-path.js";
 
 export type ValidationIssue = {
   path: string;
-  code?: MemoryReferenceIssue["code"];
+  code?: MemoryReferenceIssue["code"] | "FLOW_MEMORY_RETIRED" | "START_SYNTAX_RETIRED";
   message: string;
   migration?: "syntax";
   line?: number;
@@ -25,6 +26,8 @@ export type ValidationResult = {
   memoryRoot?: string;
   runsRoot?: string;
   issues: ValidationIssue[];
+  /** Retired flow Procedures: listed as needing migration, never counted as issues. */
+  retiredFlowMemories: RetiredFlowMemory[];
 };
 
 export async function ensureMemoryDirectories(memoryRoot: string): Promise<void> {
@@ -62,7 +65,8 @@ export async function validateMemoryStore(configPath?: string): Promise<Validati
   } catch (error) {
     return {
       configPath: resolvedConfigPath ?? "(Project Context)",
-      issues: [{ path: resolvedConfigPath ?? "(Project Context)", message: formatError(error) }]
+      issues: [{ path: resolvedConfigPath ?? "(Project Context)", message: formatError(error) }],
+      retiredFlowMemories: []
     };
   }
 
@@ -74,23 +78,33 @@ export async function validateMemoryStore(configPath?: string): Promise<Validati
     issues.push({ path: runsRoot, message: "runs root does not exist" });
   }
 
-  issues.push(...(await validateMemoryRoot(memoryRoot)).issues);
+  const root = await validateMemoryRoot(memoryRoot);
+  issues.push(...root.issues);
 
   return {
     configPath: resolvedConfigPath ?? config.configPath,
     memoryRoot,
     runsRoot,
-    issues
+    issues,
+    retiredFlowMemories: root.retiredFlowMemories
   };
 }
 
-export async function validateMemoryRoot(memoryRoot: string): Promise<{ memoryRoot: string; issues: ValidationIssue[] }> {
+export type MemoryRootValidation = { memoryRoot: string; issues: ValidationIssue[]; retiredFlowMemories: RetiredFlowMemory[] };
+
+/**
+ * Validates every Memory file. Retired flow Procedures are reported in `retiredFlowMemories` instead of `issues`,
+ * so they never fail validation by themselves; their names still take part in the duplicate-name check.
+ * A targeted write promotes the ones on its own targets with `retiredFlowTargetIssues`.
+ */
+export async function validateMemoryRoot(memoryRoot: string): Promise<MemoryRootValidation> {
   const issues: ValidationIssue[] = [];
   if (!(await pathExists(memoryRoot))) {
-    return { memoryRoot, issues: [{ path: memoryRoot, message: "memory root does not exist" }] };
+    return { memoryRoot, issues: [{ path: memoryRoot, message: "memory root does not exist" }], retiredFlowMemories: [] };
   }
   const descriptors: ProviderMemoryDescriptor[] = [];
   const validFiles: MemoryFile[] = [];
+  const retiredFlowMemories: RetiredFlowMemory[] = [];
   for (const kind of memoryKinds) {
     const dir = join(memoryRoot, kind);
 
@@ -102,6 +116,7 @@ export async function validateMemoryRoot(memoryRoot: string): Promise<{ memoryRo
     const result = await validateKindDirectory(memoryRoot, kind, issues);
     descriptors.push(...result.descriptors);
     validFiles.push(...result.files);
+    retiredFlowMemories.push(...result.retiredFlowMemories);
   }
 
   const catalogIssues = analyzeMemoryDescriptors(descriptors);
@@ -116,14 +131,14 @@ export async function validateMemoryRoot(memoryRoot: string): Promise<{ memoryRo
     issues.push(issue);
   }
 
-  return { memoryRoot, issues };
+  return { memoryRoot, issues, retiredFlowMemories };
 }
 
 async function validateKindDirectory(
   memoryRoot: string,
   kind: MemoryKind,
   issues: ValidationIssue[]
-): Promise<{ descriptors: ProviderMemoryDescriptor[]; files: MemoryFile[] }> {
+): Promise<{ descriptors: ProviderMemoryDescriptor[]; files: MemoryFile[]; retiredFlowMemories: RetiredFlowMemory[] }> {
   let filePaths: string[];
 
   try {
@@ -133,11 +148,12 @@ async function validateKindDirectory(
       path: join(memoryRoot, kind),
       message: formatError(error)
     });
-    return { descriptors: [], files: [] };
+    return { descriptors: [], files: [], retiredFlowMemories: [] };
   }
 
   const descriptors: ProviderMemoryDescriptor[] = [];
   const files: MemoryFile[] = [];
+  const retiredFlowMemories: RetiredFlowMemory[] = [];
   for (const filePath of filePaths) {
     try {
       const file = await readMemoryFile(kind, filePath);
@@ -149,16 +165,23 @@ async function validateKindDirectory(
         defines: structuredClone(file.entity.defines)
       });
     } catch (error) {
+      if (isRetiredFlowMemoryError(error)) {
+        retiredFlowMemories.push(error.memory);
+        descriptors.push(retiredFlowDescriptor(filePath, error.memory));
+        continue;
+      }
       const location = await errorLocation(filePath, error);
+      const syntax = await declaredSyntax(filePath);
       issues.push({
         path: filePath,
         message: formatError(error),
         ...location,
-        migration: await usesMigratableSyntax(filePath) ? "syntax" : undefined
+        ...(syntax === startMemorySyntax ? { code: "START_SYNTAX_RETIRED" as const }
+          : syntax !== undefined && canMigrateMemorySyntax(syntax, currentMemorySyntax) ? { migration: "syntax" as const } : {})
       });
     }
   }
-  return { descriptors, files };
+  return { descriptors, files, retiredFlowMemories };
 }
 
 async function errorLocation(
@@ -176,12 +199,11 @@ async function errorLocation(
   return { line: lines.length, column: (lines.at(-1)?.length ?? 0) + 1 };
 }
 
-async function usesMigratableSyntax(filePath: string): Promise<boolean> {
+/** The syntax a file declares (start when omitted); undefined when it cannot be read. */
+async function declaredSyntax(filePath: string): Promise<string | undefined> {
   try {
-    const entity = parseMemoryYaml(await readFile(filePath, "utf8"));
-    const syntax = readMemorySyntax(entity);
-    return canMigrateMemorySyntax(syntax, currentMemorySyntax);
+    return readMemorySyntax(parseMemoryYaml(await readFile(filePath, "utf8")));
   } catch {
-    return false;
+    return undefined;
   }
 }

@@ -228,5 +228,5 @@ sections:
         asserts:
           - 修改 Memory AST、YAML 语法、解析或序列化代码时，必须运行 memory-schema、memory-syntax、memory-serializer 中覆盖改动的测试；仅编辑 Memory 正文不触发这些代码测试。
           - 修改 Schema 或 Artifact 的契约编译、格式解析或校验代码时，必须运行覆盖改动的 artifact-validation、artifact-format-fixtures 测试；涉及迁移时另运行对应 migration 测试并覆盖合法、非法输入。
-          - 修改 Procedure Run、分支、循环、Call、Schema 写作或 Repeat 的执行代码时，必须运行 run-store、run-command 中覆盖改动的测试。
+          - 修改 graph Procedure Run 的执行代码（Step 推进、Action 条件、Store、Schema 写作、Repeat、Rewind）时，必须运行 procedure-graph-runtime、context-control-graph 中覆盖改动的测试。
           - 修改 Review、View 或归档代码行为时，必须运行覆盖改动的对应测试。

@@ -1,32 +1,26 @@
 import { reviewerCommand } from "./reviewer-invocation.js";
 import { currentReviewNode, reviewNodeView, reviewNodeProgress, nodeSubmitSchema, type NodeMutation, type ReviewNodeState } from "../review-nodes.js";
-import { requireRunContent } from "../project/run-data.js";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { isAbsolute, relative, resolve } from "node:path";
 import {
   artifactReviewAssignmentId,
-  type ArtifactReviewAgentAnchorInput,
-  type ArtifactReviewSeverity,
   type ArtifactReviewVoteValue
 } from "../artifact-review.js";
 import { readConfig } from "../config.js";
 import {
-  appendArtifactReviewAgentComment,
   mutateArtifactReviewNodes,
   markArtifactReviewAgentCliReady,
   readArtifactReviewForActor,
-  readRun,
-  submitArtifactReviewAgentAssignment,
-  type ArtifactReviewAgentContext,
-  type RunEvent
+  submitArtifactReviewAgentAssignment
 } from "../context_control/review-repository.js";
-import { buildAgentReviewContract } from "./review-contract.js";
+import { type ArtifactReviewAgentContext } from "../run/state.js";
 import { realpath } from "node:fs/promises";
 import { openContextControl } from "../project/context-control.js";
 import { dirname } from "node:path";
 import type { Review } from "../context_control/types.js";
 import { effectiveStep } from "../context_control/graph-rewind.js";
 import { graphReviewHandle } from "../context_control/review-repository.js";
-import { ExplorationReviews, explorationReviewHandle, isModelReviewHandle } from "../context_control/exploration-review.js";
+import { ExplorationReviews, explorationReviewHandle } from "../context_control/exploration-review.js";
+import { assertNotRetiredFlowRun, retiredFlowRoots } from "../run/retired-flow-run.js";
 
 type BoundAgentReviewSession = {
   // Reuse only the open Store handle within this binding operation. Each
@@ -40,41 +34,18 @@ type BoundAgentReviewSession = {
   attemptId: string;
 };
 
-export async function agentReviewArtifactPayload(): Promise<unknown> {
-  const binding = await boundAgentReviewSession();
-  const context = await readBoundContext(binding);
-  const submission = context.review.submissions.find((candidate) => candidate.id === context.round.submissionId);
-  if (!submission) throw new Error(`Artifact Review Submission not found: ${context.round.submissionId}`);
-  return {
-    artifact: await expandReviewArtifact(binding.runsRoot, submission.artifact),
-    contextArtifacts: await Promise.all(submission.contextArtifacts.map(async (item) => ({
-      stepId: item.stepId,
-      ...(item.artifactId ? { artifactId: item.artifactId } : {}),
-      artifact: await expandReviewArtifact(binding.runsRoot, item.artifact)
-    }))),
-    revisionSummary: submission.revisionSummary
-  };
-}
-
-export async function agentReviewArtifactContractPayload(): Promise<unknown> {
-  const binding = await boundAgentReviewSession();
-  return buildAgentReviewContract(await readBoundContext(binding));
-}
-
 export async function agentReviewAssignmentDetailPayload(): Promise<unknown> {
   const binding = await boundAgentReviewSession();
   const context = await readBoundContext(binding);
   const resources = await (await import("./reviewer-resources.js")).reviewerResources();
   return {
-    protocol: isModelReviewHandle(binding.reviewId) ? "graph" : "flow",
-    ...(resources ? {
-      artifactId: resources.candidate.id,
-      references: [
-        ...resources.artifacts.map(a => ({ kind: "artifact", id: a.id, stepId: a.stepId, confirmation: resources.confirmations.some(r => r.artifactId === a.id) ? "submitted-reviews" : a.id === resources.candidate.id ? "current-candidate" : "accepted-without-independent-review", readCommand: reviewerCommand(`run artifact show --run ${resources.run.id} --artifact ${a.id} --out ${a.id}.md`) })),
-        ...resources.externals.map(e => ({ kind: "external", id: e.id, source: e.source, viaArtifactIds: resources.artifacts.filter(a => a.dependencies.some(r => r.kind === "external" && r.id === e.id)).map(a => a.id), readCommand: reviewerCommand(`run external show --run ${resources.run.id} --external ${e.id} --out ${e.id}.txt`) })),
-        ...resources.confirmations.map(r => ({ kind: "review", id: r.id, artifactId: r.artifactId, roundId: r.roundId, readCommand: reviewerCommand(`run review show --review ${r.id} --output json`) }))
-      ]
-    } : {}),
+    protocol: "graph",
+    artifactId: resources.candidate.id,
+    references: [
+      ...resources.artifacts.map(a => ({ kind: "artifact", id: a.id, stepId: a.stepId, confirmation: resources.confirmations.some(r => r.artifactId === a.id) ? "submitted-reviews" : a.id === resources.candidate.id ? "current-candidate" : "accepted-without-independent-review", readCommand: reviewerCommand(`run artifact show --run ${resources.run.id} --artifact ${a.id} --out ${a.id}.md`) })),
+      ...resources.externals.map(e => ({ kind: "external", id: e.id, source: e.source, viaArtifactIds: resources.artifacts.filter(a => a.dependencies.some(r => r.kind === "external" && r.id === e.id)).map(a => a.id), readCommand: reviewerCommand(`run external show --run ${resources.run.id} --external ${e.id} --out ${e.id}.txt`) })),
+      ...resources.confirmations.map(r => ({ kind: "review", id: r.id, artifactId: r.artifactId, roundId: r.roundId, readCommand: reviewerCommand(`run review show --review ${r.id} --output json`) }))
+    ],
     memoryReads: { project: reviewerCommand("memory list --output json"), frozen: process.env.MEMSPHERE_REVIEW_MEMORY_RUN_ID ? reviewerCommand(`memory list --run ${context.run.id} --output json`) : undefined },
     status: context.assignment.status,
     reviewProgress: reviewNodeProgress(context.assignment, context.assignment.status),
@@ -85,17 +56,6 @@ export async function agentReviewAssignmentDetailPayload(): Promise<unknown> {
     vote: context.assignment.submitted?.vote,
     summary: context.assignment.submitted?.summary
   };
-}
-
-export async function addBoundAgentReviewComment(input: {
-  body: string;
-  severity: ArtifactReviewSeverity;
-  anchor?: ArtifactReviewAgentAnchorInput;
-}): Promise<unknown> {
-  const binding = await boundAgentReviewSession(true);
-  if ((await readBoundContext(binding)).assignment.nodeTree) throw new Error("review_node_artifact_protocol_required");
-  const context = await appendArtifactReviewAgentComment({ ...binding, ...input });
-  return agentAssignmentReceipt(context, "comment");
 }
 
 export async function submitBoundAgentReview(input: {
@@ -136,9 +96,14 @@ export async function boundAgentReviewSession(write = false): Promise<BoundAgent
     if (actor === "runner") throw new Error("review_assignment_not_bound");
     directed = await readArtifactReviewForActor({ service, runsRoot: config.runsRoot, reviewId: explorationReviewHandle(runId, row.value.id), roundId: round.id, actorId: actor });
   }
-  const run = directed?.run ?? await readRun(config.runsRoot, runId);
+  if (!directed) {
+    // A Session bound to a flow Run cannot continue: the historical flow Review protocol is retired.
+    await assertNotRetiredFlowRun(retiredFlowRoots(config.runsRoot, config.archiveRoot), runId);
+    throw new Error(`review_assignment_not_bound: ${assignmentId}`);
+  }
+  const run = directed.run;
   for (const review of run.artifactReviews ?? []) {
-    const selectedRound = directed?.round.id ?? process.env.MEMSPHERE_REVIEW_ROUND_ID;
+    const selectedRound = directed.round.id;
     const matches = review.rounds.filter(candidate => (!selectedRound || candidate.id === selectedRound) && candidate.assignments.some(a => artifactReviewAssignmentId(a) === assignmentId && a.attempts?.some(attempt => attempt.id === attemptId)));
     if (matches.length > 1) throw new Error("review_assignment_not_bound");
     const round = matches[0];
@@ -176,27 +141,6 @@ async function readBoundContext(binding: BoundAgentReviewSession): Promise<Artif
   const attempt = context.assignment.attempts?.find((candidate) => candidate.id === binding.attemptId);
   if (!attempt) throw new Error(`Agent Review attempt not found: ${binding.attemptId}`);
   return { ...context, attempt };
-}
-
-export async function expandReviewArtifact(runsRoot: string, artifact: RunEvent["artifact"]) {
-  const value = artifact.storage === "file" && artifact.path
-    ? (await requireRunContent(runsRoot, "artifact", artifact.path)).toString("utf8")
-    : artifact.value;
-  return {
-    name: artifact.name,
-    type: artifact.type,
-    format: artifact.format,
-    final: artifact.final,
-    storage: artifact.storage ?? (artifact.path ? "file" : "inline"),
-    value,
-    fields: artifact.fields,
-    fileName: artifact.fileName,
-    filePath: artifact.path ? resolve(runsRoot, artifact.path) : undefined,
-    contentType: artifact.contentType,
-    validation: artifact.validation,
-    modelTarget: artifact.modelTarget,
-    modelData: artifact.modelData
-  };
 }
 
 function agentAssignmentReceipt(context: ArtifactReviewAgentContext, operation: "comment" | "submit"): unknown {

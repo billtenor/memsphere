@@ -9,7 +9,7 @@ import { currentReviewNode } from "../../src/review-nodes.js";
 
 /** `externalSources`: Externals registered in this order and declared as candidate dependencies. */
 export async function reviewMaterialFixture(t: test.TestContext, options: { externalSources?: string[] } = {}) {
-  const base = await reviewNodeFixture(t, true);
+  const base = await reviewNodeFixture(t);
   const service = (await openContextControl(base.root))!;
   const procedure: GraphProcedureMemory = { tag: "!procedure", syntax: graphMemorySyntax, mode: "graph", names: ["materials"], defines: ["Frozen material anchors"], actions: [
     ...["inputA", "inputB", "unrelated"].map(id => ({ tag: "!action" as const, id, description: id, dependencies: [{ tag: "!dependency" as const, from: "START" }], artifact: { name: id, model: { definedBy: "raw.json", definition: "{}" }, payload: { contentType: "text/markdown" } } })),

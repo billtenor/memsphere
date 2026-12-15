@@ -5,8 +5,6 @@ import { stripRunnerEnvironment } from "../runner/agent-types.js";
 
 type AgentActor = Extract<ControlPlaneActor, { kind: "agent" }>;
 
-export const currentAgentReviewPromptVersion = "artifact-review-v2";
-
 /** Provider behaviour the ACP client consults; every launch must declare it, including test doubles. */
 export type AgentReviewProviderRuntime = Pick<AcpProviderAdapter, "permissionControl" | "chooseRejection" | "session">;
 
@@ -19,7 +17,6 @@ export type AgentReviewProviderLaunch = {
   startupTimeoutMs: number;
   idleTimeoutMs: number | null;
   maxRuntimeMs: number | null;
-  promptVersion: string;
   model?: string;
   runtime: AgentReviewProviderRuntime;
 };
@@ -66,7 +63,6 @@ export function buildProviderLaunch(
     startupTimeoutMs: agent.startupTimeoutMs,
     idleTimeoutMs: agent.idleTimeoutMs,
     maxRuntimeMs: agent.maxRuntimeMs,
-    promptVersion: currentAgentReviewPromptVersion,
     model: agent.model,
     runtime: {
       permissionControl: adapter.permissionControl,

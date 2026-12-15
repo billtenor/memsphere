@@ -16,9 +16,9 @@ export const runnerContinueContracts = {
   ],
   "continue step show": [
     inherit(runStateContracts["run step show"], "cli-run-step-show-1", "runner-continue-step-show-1",
-      { rule: "依次适用 graph、旧 flow、探索、受限 Reviewer；输入/规则只在当前授权范围。" }),
+      { rule: "依次适用 graph、探索、受限 Reviewer；输入/规则只在当前授权范围。" }),
     inherit(runStateContracts["run step show"], "cli-run-step-show-3", "runner-continue-step-show-2",
-      { rule: "依次适用 graph、旧 flow、探索、受限 Reviewer；输入/规则只在当前授权范围。" }),
+      { rule: "依次适用 graph、探索、受限 Reviewer；输入/规则只在当前授权范围。" }),
   ],
   "continue step configure": [
     inherit(runStateContracts["run step configure"], "cli-run-step-configure-1", "runner-continue-step-configure-1",
@@ -66,7 +66,7 @@ export const runnerContinueContracts = {
   ],
   "continue artifact export": [
     inherit(runWorkContracts["run artifact export"], "cli-run-artifact-export-1", "runner-continue-artifact-export-1",
-      { rule: "graph/探索给导出位置及适用提交动作；旧 flow 给 stepRef 和文件。" }),
+      { rule: "graph/探索给导出位置及适用提交动作。" }),
   ],
   "continue artifact tag": [
     inherit(runWorkContracts["run artifact tag"], "cli-run-artifact-tag-1", "runner-continue-artifact-tag-1",

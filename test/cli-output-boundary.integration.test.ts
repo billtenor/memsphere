@@ -28,7 +28,7 @@ const outputOwners: Record<string, string[]> = {
   withCliOutput: ["commands/cli-errors.ts"],
   renderCommandResult: ["commands/memory.ts"],
   renderCliResult: ["commands/business-output.ts"],
-  standaloneResult: ["commands/legacy-run-output.ts"]
+  standaloneResult: []
 };
 
 function outputViolations(file: string, code: string): string[] {

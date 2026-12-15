@@ -10,7 +10,7 @@ const facts = (result: ReturnType<typeof reviewReceipt>): any => (result.facts a
 
 // Runner receipts make a queued continuous session and an unresumable one visible with what to do next.
 test("the Runner sees a queued Attempt's session holder, and a failed resume offers retry or switching to round", async t => {
-  const f = await reviewNodeFixture(t, true, false, { reuseService: false });
+  const f = await reviewNodeFixture(t, false, { reuseService: false });
   // The fixture has claimed the Agent's Attempt: it is running.
   const claimed = f.claimed, attempt = f.bound;
   const holder = { stepId: "other-step", roundId: "other-round" };
@@ -49,7 +49,7 @@ test("the Runner sees a queued Attempt's session holder, and a failed resume off
 
 // Parallel Steps queue on each other: a holder outside the reviewed Step is read once to name it, only while one waits.
 test("a queued Attempt names a holder in an unrelated parallel Step; an unreadable holder keeps its IDs", async t => {
-  const f = await reviewNodeFixture(t, true, false, { reuseService: false, parallelStep: true });
+  const f = await reviewNodeFixture(t, false, { reuseService: false, parallelStep: true });
   const attempt = f.bound, runId = f.runId, other = f.parallel!;
   const holder = { stepId: other.id, roundId: other.reviewRounds![0].id };
   await reviews.recordArtifactReviewAgentSessionWait({ ...attempt, holder });

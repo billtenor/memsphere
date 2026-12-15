@@ -70,6 +70,7 @@ async function frozenMemoryReferences(
   const frozen = new Set(descriptors.filter((descriptor) => changedPaths.has(descriptor.id)).map(logicalReference));
   const dependencies = new Map<string, Set<string>>();
   for (const descriptor of descriptors) {
+    if (descriptor.retiredFlow) continue;
     const owner = logicalReference(descriptor);
     const entity = await provider.read(descriptor.id);
     for (const target of collectReferences(entity)) {

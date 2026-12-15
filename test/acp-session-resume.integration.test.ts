@@ -26,7 +26,7 @@ async function enter(root: string, input: { continuity?: AgentReviewContinuity; 
   const launch: AgentReviewProviderLaunch = {
     provider: "fake-test-provider", command: process.execPath, args: [fakeReviewer, "record-only"], cwd: root,
     env: launcherEnv({ FAKE_ACP_TRANSCRIPT: transcript, FAKE_ACP_SESSIONS: join(root, "sessions.json"), FAKE_ACP_SYSTEM_PROMPT: "1", ...input.env }),
-    startupTimeoutMs: 10_000, idleTimeoutMs: 10_000, maxRuntimeMs: null, promptVersion: "artifact-review-v3",
+    startupTimeoutMs: 10_000, idleTimeoutMs: 10_000, maxRuntimeMs: null,
     runtime: input.runtime ?? { permissionControl: "unrestricted" }
   };
   const outcome = await runAgentReviewAcpSession({

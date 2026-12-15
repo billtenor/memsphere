@@ -306,6 +306,19 @@ test("validate suggests syntax migration only for outdated Memory YAML", async (
       "!schema\nnames: [legacy]\nelement_types: [string]\n"
     );
 
+    const retired = await runCli(nested, ["validate"]);
+    assert.equal(retired.code, 1);
+    assert.match(retired.stdout, /START_SYNTAX_RETIRED/);
+    assert.doesNotMatch(retired.stdout, /MIGRATION_REQUIRED/);
+    // Memory without a declared syntax cannot be upgraded by this version: it is sent to the last supporting release, not to this version's migration check.
+    assert.doesNotMatch(retired.stdout, /memsphere migrate syntax --check/);
+    assert.match(retired.stdout, /0\.1\.5/);
+
+    await writeFile(
+      join(memoryRoot, "schemas", "legacy.yaml"),
+      "!schema\nsyntax: memsphere-20260719-stable\nnames: [legacy]\nunknown_key: true\n"
+    );
+
     const legacy = await runCli(nested, ["validate"]);
     assert.equal(legacy.code, 1);
     assert.match(legacy.stdout, /MIGRATION_REQUIRED/);
@@ -492,22 +505,26 @@ fields:
         fields: [Value]
 `));
     await writeFile(join(memoryRoot, "procedures", "workflow.yaml"), withCurrentMemorySyntax(`!procedure
-names: [workflow, Workflow]
-goals: [Finish.]
-flow:
-  - !if
-    condition: !action
-      action: Decide whether to continue.
-      artifact: !artifact
-        name: Continue
-        type: boolean
-    then:
-      - !action
-        action: Produce the result.
-        artifact: !artifact
-          name: Result
-          type: string
-          format: markdown
+mode: graph
+name: workflow
+defines: [A two-step Procedure.]
+actions:
+  - !action
+    id: decide
+    description: Decide whether to continue.
+    dependencies: [!dependency {from: START}]
+    artifact:
+      name: Continue
+      model: {definedBy: raw.json, definition: '{}'}
+      payload: {contentType: application/json}
+  - !action
+    id: produce
+    description: Produce the result.
+    dependencies: [!dependency {from: decide}]
+    artifact:
+      name: Result
+      model: {definedBy: raw.json, definition: '{}'}
+      payload: {contentType: text/markdown}
 `));
 
     const concept = await runCli(nested, ["memory", "list", "Memory", "--output", "json"]);
@@ -537,32 +554,33 @@ flow:
     assert.equal(schemaRead.code, 0, schemaRead.stderr);
     assert.equal(JSON.parse(schemaRead.stdout).context.ancestors[0].type, "Repeat");
 
-    const procedure = await runCli(nested, ["memory", "list", "Workflow", "--output", "text"]);
+    const procedure = await runCli(nested, ["memory", "list", "workflow", "--output", "text"]);
     assert.equal(procedure.code, 0, procedure.stderr);
-    assert.match(procedure.stdout, /node_ref=if:Continue/);
+    assert.match(procedure.stdout, /node_ref=action:decide/);
 
-    const branch = await runCli(nested, [
-      "memory", "list", "Workflow", "--node", "if:Continue", "--output", "json"
+    const action = await runCli(nested, [
+      "memory", "list", "workflow", "--node", "action:produce", "--output", "json"
     ]);
-    assert.equal(branch.code, 0, branch.stderr);
-    const branchNode = JSON.parse(branch.stdout).items[0];
-    assert.equal(branchNode.node_ref, "if:Continue/then/action:Result");
-    assert.equal(branchNode.artifact, "Result");
+    assert.equal(action.code, 0, action.stderr);
+    assert.deepEqual(JSON.parse(action.stdout).items.map((node: { node_ref: string }) => node.node_ref), [
+      "action:produce/dependency:1",
+      "action:produce/artifact"
+    ]);
 
     const procedureRead = await runCli(nested, [
-      "memory", "read", "Workflow", "--node", "if:Continue/then/action:Result", "--output", "json"
+      "memory", "read", "workflow", "--node", "action:produce/artifact", "--output", "json"
     ]);
     assert.equal(procedureRead.code, 0, procedureRead.stderr);
     const procedureResult = JSON.parse(procedureRead.stdout);
-    assert.equal(procedureResult.context.ancestors[0].relation, "then");
-    assert.equal(procedureResult.fragment.artifact.name, "Result");
+    assert.equal(procedureResult.context.ancestors[0].relation, "actions");
+    assert.equal(procedureResult.fragment.name, "Result");
 
-    const missing = await runCli(nested, ["memory", "read", "Workflow", "--node", "action:Missing"]);
+    const missing = await runCli(nested, ["memory", "read", "workflow", "--node", "action:Missing"]);
     assert.notEqual(missing.code, 0);
     assert.equal(missing.stdout, "");
     assert.match(missing.stderr, /NOT_FOUND/);
 
-    const invalidCombination = await runCli(nested, ["memory", "list", "Workflow", "--query", "Workflow"]);
+    const invalidCombination = await runCli(nested, ["memory", "list", "workflow", "--query", "workflow"]);
     assert.notEqual(invalidCombination.code, 0);
     assert.equal(invalidCombination.stdout, "");
     assert.match(invalidCombination.stderr, /INVALID_ARGUMENT/);

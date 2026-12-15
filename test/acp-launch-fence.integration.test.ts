@@ -18,7 +18,7 @@ test("ACP attributes a launcher error after stdout EOF to the original spawn fai
   lateErrorObserved=true;provider.emit("error",new Error("ENOENT controlled launcher failure"));provider.exitCode=-1;provider.emit("exit",-1,null);provider.emit("close",-1,null);
  }));
  await assert.rejects(runAgentReviewAcpSession({
-  launch:{provider:"test",command:"controlled-launcher",args:[],cwd:tmpdir(),env:process.env,startupTimeoutMs:1000,idleTimeoutMs:null,maxRuntimeMs:null,promptVersion:"artifact-review-v1", runtime: { permissionControl: "unrestricted" }},
+  launch:{provider:"test",command:"controlled-launcher",args:[],cwd:tmpdir(),env:process.env,startupTimeoutMs:1000,idleTimeoutMs:null,maxRuntimeMs:null,runtime: { permissionControl: "unrestricted" }},
   prompt:"review",reminder:"submit",workspaceRoot:tmpdir(),isSubmitted:async()=>false,onSession:async()=>assert.fail("failed launcher connected")
  },{spawn:()=>{queueMicrotask(()=>{provider.emit("spawn");provider.stdout.end();});return provider as unknown as ChildProcessWithoutNullStreams;}}),/agent_process_spawn: ENOENT controlled launcher failure/);
  assert.equal(lateErrorObserved,true);
@@ -32,7 +32,7 @@ test("ACP launch fence rejects invalidation at check 1 and leaves no provider", 
   await assert.rejects(runAgentReviewAcpSession({
     launch: { provider: "test", command: process.execPath, args: ["-e", "setInterval(()=>{},1000)"],
       cwd: tmpdir(), env: process.env, startupTimeoutMs: 5000, idleTimeoutMs: null,
-      maxRuntimeMs: null, promptVersion: "artifact-review-v1", runtime: { permissionControl: "unrestricted" } },
+      maxRuntimeMs: null, runtime: { permissionControl: "unrestricted" } },
     prompt: "review", reminder: "submit", workspaceRoot: tmpdir(),
     isSubmitted: async () => false, onSession: async () => assert.fail("stale provider connected"),
     assertLaunchValid: async () => {
@@ -63,7 +63,7 @@ process.stdin.on("data", function receive(chunk) {
   process.stderr.write("provider configuration rejected\n", () => process.exit(7));
 });`;
   await assert.rejects(runAgentReviewAcpSession({
-    launch:{provider:"test",command:process.execPath,args:["-e",exitAfterRequest],cwd:tmpdir(),env:process.env,startupTimeoutMs:5000,idleTimeoutMs:null,maxRuntimeMs:null,promptVersion:"artifact-review-v1", runtime: { permissionControl: "unrestricted" }},
+    launch:{provider:"test",command:process.execPath,args:["-e",exitAfterRequest],cwd:tmpdir(),env:process.env,startupTimeoutMs:5000,idleTimeoutMs:null,maxRuntimeMs:null,runtime: { permissionControl: "unrestricted" }},
     prompt:"review",reminder:"submit",workspaceRoot:tmpdir(),isSubmitted:async()=>false,onSession:async()=>assert.fail("failed provider connected"),
     onBeforeStop:async()=>{captured=true;throw Error("capture unavailable");}
   },{spawn:launch=>{
@@ -144,7 +144,7 @@ createInterface({ input: process.stdin }).on("line", line => {
     launch: {
       provider: "claude", command: process.execPath, args: ["-e", fixture, mode, version, tracePath(mode, version)], cwd: tmpdir(),
       env: process.env, startupTimeoutMs: 5000, idleTimeoutMs: 5000, maxRuntimeMs: null,
-      promptVersion: "artifact-review-v1", model: "fixture-claude-model", runtime: claude
+      model: "fixture-claude-model", runtime: claude
     },
     prompt: "review", reminder: "submit", workspaceRoot: tmpdir(),
     isSubmitted: async () => true, onSession: async () => undefined
@@ -217,7 +217,7 @@ createInterface({ input: process.stdin }).on("line", line => {
       launch: {
         provider: "codex", command: process.execPath, args: ["-e", fixture, mode, tracePath(mode)], cwd: tmpdir(),
         env: process.env, startupTimeoutMs: 5000, idleTimeoutMs: 5000, maxRuntimeMs: null,
-        promptVersion: "artifact-review-v1", runtime: codex
+        runtime: codex
       },
       prompt: "review",
       reminder: ({ permissionDenied }) => permissionDenied ? "submit-after-denial" : "submit",

@@ -1,16 +1,20 @@
 import { browserScope } from "./helpers/browser.js";
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import test from "node:test";
+import test, { after } from "node:test";
 import { createViewServer } from "../src/commands/view.js";
 import type { MemsphereConfig } from "../src/config.js";
 import { parseControlPlaneConfig } from "../src/control-plane/index.js";
-import { currentArtifactReview, readRun, reportRun, startRun, submitArtifactReviewAssignment, updateArtifactReviewDraft, submitArtifactReviewRunnerVote } from "../src/run/store.js";
-import { withCurrentMemorySyntax } from "./helpers/memory.js";
+import type { RunState } from "../src/run/state.js";
+import type { ControlPlaneConfig } from "../src/control-plane/index.js";
+import type { RunReviewConfiguration } from "../src/control-plane/index.js";
+import type { GraphProcedureMemory } from "../src/memory/ast.js";
+import { graphMemorySyntax } from "../src/memory/syntax.js";
+import { openContextControl } from "../src/project/context-control.js";
+import { initializedContextFixture } from "./helpers/initialized-context.js";
 import { artifactReviewAssignmentId } from "../src/artifact-review.js";
 import { runArtifactReviewAgentWorker } from "../src/acp/review-worker.js";
 import type { AgentReviewProvider } from "../src/acp/provider.js";
@@ -24,6 +28,46 @@ import { currentReviewNode } from "../src/review-nodes.js";
 const browserTestDirectory = dirname(fileURLToPath(import.meta.url));
 const browserFakeReviewer = join(browserTestDirectory, "fixtures", "fake-acp-reviewer.mjs");
 const browserFakeCli = join(browserTestDirectory, "fixtures", "fake-review-cli.mjs");
+
+const { readRun, updateArtifactReviewDraft, submitArtifactReviewAssignment, submitArtifactReviewRunnerVote } = graphReviews;
+const suiteAbort = new AbortController();
+after(() => suiteAbort.abort());
+/** An initialized Project for one graph Run; its folders are removed after the suite. */
+function graphProject() {
+  return initializedContextFixture({ signal: suiteAbort.signal, after: cleanup => { after(cleanup); } });
+}
+type GraphActionInput = { id: string; description: string; artifact: string; review?: string[]; from?: string | string[] };
+/** A graph Procedure of Markdown Actions; each Action depends on the previous one unless it names its sources. */
+function graphProcedure(name: string, actions: GraphActionInput[]): GraphProcedureMemory {
+  return { tag: "!procedure", syntax: graphMemorySyntax, mode: "graph", names: [name], defines: [`${name} fixture`], goals: [],
+    actions: actions.map((action, index) => ({ tag: "!action", id: action.id, description: action.description,
+      dependencies: [{ tag: "!dependency", from: action.from ?? (index ? actions[index - 1].id : "START") }],
+      artifact: { name: action.artifact, model: { definedBy: "raw.json", definition: "{}" }, payload: { contentType: "text/markdown" },
+        ...(action.review ? { review: action.review } : {}) } })) };
+}
+async function startRun(input: { root: string; name: string; procedure: GraphProcedureMemory; controlPlane: ControlPlaneConfig; reviewConfiguration: RunReviewConfiguration }) {
+  const service = (await openContextControl(input.root))!;
+  const start = await service.withGraph(g => g.start({ name: input.name, procedure: input.procedure, controlPlane: input.controlPlane, reviewConfiguration: input.reviewConfiguration }));
+  return { id: start.run.id };
+}
+/** Report the next open Step, or the open Step of `actionId`: Steps that are ready in parallel have no defined order,
+ * so a fixture with parallel Actions must name the one it reports. A pending Step is entered first; a Step sent back
+ * for revision is re-entered. */
+async function reportRun(input: { runsRoot: string; runId: string; artifact: { kind: "inline"; value: string }; revisionSummary?: string; actionId?: string }): Promise<RunState> {
+  const service = (await openContextControl(dirname(input.runsRoot)))!;
+  await service.withGraph(async g => {
+    const step = (await g.snapshot(input.runId)).steps.find(candidate => candidate.status !== "done" && (!input.actionId || candidate.source?.actionId === input.actionId));
+    assert(step, "graph Run has no open Step");
+    if (step.status !== "running") await g.enter(input.runId, step.id);
+    await g.report(input.runId, step.id, { text: input.artifact.value, ...(input.revisionSummary ? { revisionSummary: input.revisionSummary } : {}) });
+  });
+  return readRun(input.runsRoot, input.runId);
+}
+/** The Review still open in the Run, else the latest one. */
+function currentArtifactReview(run: RunState) {
+  const reviews = run.artifactReviews ?? [];
+  return reviews.filter(review => review.status !== "passed" && review.status !== "cancelled").at(-1) ?? reviews.at(-1);
+}
 
 // Both input materials share the candidate's Markdown location; one Review holds
 // a comment on each so locating must pick the anchored input, not the first input
@@ -291,10 +335,11 @@ test("Human Artifact Review completes once after a revised second round", async 
       await page.reload({ waitUntil: "domcontentloaded" });
       await page.locator("#artifact-review-modal").waitFor();
       await page.getByRole("button", { name: "关闭", exact: true }).click();
-      await page.getByText("已完成", { exact: true }).first().waitFor({ timeout: 6_000 });
-      const completed = await readRun(fixture.runsRoot, fixture.runId);
-      assert.equal(completed.status, "done");
-      assert.equal(completed.events.length, 1);
+      await page.locator("#artifact-review-modal").waitFor({ state: "detached" });
+      // The graph Step is accepted once, by the second round.
+      const completed = currentArtifactReview(await readRun(fixture.runsRoot, fixture.runId));
+      assert.equal(completed?.status, "passed");
+      assert.equal(completed?.rounds.length, 2);
     });
   } finally {
     await rm(fixture.dir, { recursive: true, force: true });
@@ -551,11 +596,11 @@ test("Artifact Review locates an anchored historical comment in its artifact", a
   }
 });
 
-test("material selection displays the earlier artifact review and preserves the current draft", async () => {
+test("material selection shows a preceding artifact read-only and preserves the current draft", async () => {
   const fixture = await createReviewFixture({
     procedureName: "material-review-switch",
     secondArtifact: true,
-    reviewSlots: "[Decider]",
+    reviewSlots: ["Decider"],
     actors: { alice: { kind: "human", name: "Decider", permissions: ["artifact.read", "decision.decide"] } },
     slots: { Decider: ["alice"] }
   });
@@ -574,10 +619,7 @@ test("material selection displays the earlier artifact review and preserves the 
       await (await openReviewComposer(modal)).fill("Keep second artifact draft");
       await chooser.selectOption("context:0");
       await panel.getByText("focused candidate", { exact: true }).waitFor();
-      await panel.getByText("前序产物评审记录 · 只读", { exact: true }).waitFor();
-      await panel.getByRole("button",{name:"评审详情",exact:true}).first().click();
-      await panel.getByText("First artifact accepted", { exact: true }).waitFor();
-      assert.match(await panel.locator(".artifact-review-progress-summary").innerText(), /1\/1.*评审已完成/);
+      // A graph Review does not link a preceding material to that material's own Review record.
       assert.equal(await panel.getByRole("button", { name: "提交评审", exact: true }).count(), 0);
       assert.equal(await panel.getByText("second candidate", { exact: true }).count(), 0);
       await chooser.selectOption("candidate");
@@ -599,76 +641,6 @@ test("material selection displays the earlier artifact review and preserves the 
     await rm(fixture.dir, { recursive: true, force: true });
   }
 });
-
-for (const ambiguous of [false, true]) {
-  test(ambiguous
-    ? "frozen material with ambiguous accepted reviews exposes no review record"
-    : "frozen material uses its accepted review despite later reviews of the same step", async () => {
-    const fixture = await createMaterialReviewApiFixture();
-    try {
-      const run = await readRun(fixture.runsRoot, fixture.runId);
-      const original = run.artifactReviews!.find(review => review.id === fixture.review.id)!;
-      const duplicate = structuredClone(original);
-      duplicate.id = "review-other-occurrence";
-      if (!ambiguous) duplicate.outcome!.completedAt = new Date(Date.parse(original.outcome!.completedAt) + 1000).toISOString();
-      run.artifactReviews!.unshift(duplicate);
-      await writeFile(join(fixture.runsRoot, fixture.runId, `${fixture.runId}.json`), JSON.stringify(run));
-      const response = await fetch(fixture.endpoint);
-      assert.equal(response.status, 200);
-      const payload = await response.json();
-      const prior = payload.submission.contextArtifacts[0].reviewContext;
-      if (ambiguous) assert.equal(prior, undefined);
-      else assert.equal(prior.review.id, original.id);
-    } finally {
-      await fixture.close();
-    }
-  });
-}
-
-test("preceding material review records contain submitted opinions without private drafts", async () => {
-  const fixture = await createMaterialReviewApiFixture();
-  try {
-    const run = await readRun(fixture.runsRoot, fixture.runId);
-    const previous = run.artifactReviews!.find(review => review.id === fixture.review.id)!;
-    const assignment = previous.rounds[0].assignments[0];
-    const now = new Date().toISOString();
-    assignment.draft.comments = [{ id: "private-previous-draft", body: "Private previous draft", createdAt: now, updatedAt: now }];
-    await writeFile(join(fixture.runsRoot, fixture.runId, `${fixture.runId}.json`), JSON.stringify(run));
-    const response = await fetch(fixture.endpoint);
-    assert.equal(response.status, 200);
-    const source = await response.text();
-    assert.match(source, /First artifact accepted/);
-    assert.doesNotMatch(source, /Private previous draft|private-previous-draft|"draft"\s*:|"authorization"\s*:/);
-  } finally {
-    await fixture.close();
-  }
-});
-
-async function createMaterialReviewApiFixture() {
-  const fixture = await createReviewFixture({
-    procedureName: "material-review-api", secondArtifact: true, reviewSlots: "[Decider]",
-    actors: { alice: { kind: "human", name: "Decider", permissions: ["artifact.read", "decision.decide"] } },
-    slots: { Decider: ["alice"] }
-  });
-  await approveSingleActorReview(fixture.runsRoot, fixture.runId, fixture.review.id, fixture.review.currentRoundId, [{ body: "First artifact accepted" }]);
-  const pending = await reportRun({ runsRoot: fixture.runsRoot, runId: fixture.runId,
-    artifact: { kind: "inline", value: "# Second candidate" } });
-  const current = currentArtifactReview(pending)!;
-  const server = createViewServer(fixture.config);
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const address = server.address();
-  assert(address && typeof address === "object");
-  return {
-    ...fixture,
-    endpoint: `http://127.0.0.1:${address.port}/api/projects/memsphere/runs/${fixture.runId}/artifact-reviews/${current.id}/rounds/${current.currentRoundId}`,
-    close: async () => {
-      server.close();
-      await once(server, "close");
-      await rm(fixture.dir, { recursive: true, force: true });
-    }
-  };
-}
 
 test("Artifact Review normalizes invalid Round and Material URLs and syncs material selection", async () => {
   const fixture = await createSingleActorReviewFixture();
@@ -701,30 +673,27 @@ test("completed Artifact Review isolates dialog scrolling without mutating Host 
   try {
     await approveSingleActorReview(fixture.runsRoot, fixture.runId, fixture.review.id, fixture.review.currentRoundId);
     await withReviewBrowser(fixture.config, { width: 1440, height: 900 }, async (page, origin) => {
-      await page.goto(`${origin}/tasks/${fixture.runId}`, { waitUntil: "domcontentloaded" });
+      const detailPath = `/tasks/${fixture.runId}`;
+      await page.goto(`${origin}${detailPath}`, { waitUntil: "domcontentloaded" });
       await page.getByText("已完成", { exact: true }).first().waitFor();
-      await page.locator("details.task-result > summary").first().click();
       await page.evaluate(() => document.fonts.ready);
       await waitForAnimationFrames(page, 2);
       await page.evaluate(() => {
-        const content = document.querySelector<HTMLElement>("#memsphere-view-root");
-        const button = document.querySelector<HTMLElement>(".task-result [data-artifact-review-id]");
         const workspace = document.querySelector<HTMLElement>(".run-workspace");
-        if (workspace) workspace.style.paddingTop = "1400px";
-        button?.scrollIntoView({ block: "center" });
+        if (workspace) workspace.style.paddingBottom = "2400px";
+        document.querySelector<HTMLElement>("#memsphere-view-root")!.scrollTop = 600;
       });
-      const reviewButton = page.locator(".task-result").getByRole("button", { name: "产物评审", exact: true });
-      // Status polling may replace the button while scrolling; a trial click
-      // retries locator resolution without opening the dialog before measurement.
-      await reviewButton.click({ trial: true });
       await waitForAnimationFrames(page, 2);
-      const beforeOpen = await reviewButton.evaluate((button) => ({
-        scrollY: document.querySelector<HTMLElement>("#memsphere-view-root")?.scrollTop ?? 0,
-        top: button.getBoundingClientRect().top
-      }));
+      const beforeOpen = await page.locator("#memsphere-view-root").evaluate(root => ({ scrollY: root.scrollTop }));
       assert(beforeOpen.scrollY > 0);
 
-      await reviewButton.click();
+      // A graph Run has no Run-header Review button (that entry belonged to flow Runs); its Review dialog
+      // is opened by the Review route, so navigate to it in place over the scrolled Run detail.
+      // The legacy /tasks path has been canonicalized to the Project route, so extend the current path.
+      await page.evaluate((suffix) => {
+        history.pushState(null, "", `${location.pathname}${suffix}`);
+        dispatchEvent(new PopStateEvent("popstate", { state: null }));
+      }, `/artifact-reviews/${fixture.review.id}?round=${fixture.review.currentRoundId}`);
       const reviewModal = page.locator("#artifact-review-modal");
       await reviewModal.waitFor();
       const artifactPane = reviewModal.locator("#artifact-review-artifact-pane");
@@ -738,7 +707,7 @@ test("completed Artifact Review isolates dialog scrolling without mutating Host 
 
       await page.getByRole("button", { name: "关闭", exact: true }).click();
       await reviewModal.waitFor({ state: "hidden" });
-      await reviewButton.waitFor({ state: "visible" });
+      await page.waitForURL(url => url.pathname.endsWith(detailPath));
       assert.equal(await page.locator("#memsphere-view-root").evaluate(root => root.scrollTop), beforeOpen.scrollY);
     });
   } finally {
@@ -796,22 +765,12 @@ test("Artifact Review uses desktop panes and mobile tabs without horizontal over
 });
 
 test("Artifact Review without a Human Assignment keeps the public workspace visible", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "memsphere-agent-only-review-browser-"));
+  const dir = (await graphProject()).root;
   const memoryRoot = join(dir, "memory");
   const runsRoot = join(dir, "runs");
-  const reviewsRoot = join(dir, "reviews");
-  await mkdir(join(memoryRoot, "procedures"), { recursive: true });
-  await mkdir(reviewsRoot, { recursive: true });
-  await writeFile(join(memoryRoot, "procedures", "agent-only.yaml"), withCurrentMemorySyntax(`!procedure
-name: agent-only-review-browser
-flow:
-  - !action
-    action: Produce an Agent-only reviewed Artifact.
-    artifact: !artifact
-      name: agent-only candidate
-      format: markdown
-      review: [Advisor]
-`));
+  const procedure = graphProcedure("agent-only-review-browser", [
+    { id: "candidate", description: "Produce an Agent-only reviewed Artifact.", artifact: "agent-only candidate", review: ["Advisor"] }
+  ]);
   const controlPlane = parseControlPlaneConfig({
     runner: { permissions: ["artifact.read", "artifact.submit", "decision.decide"] },
     actors: {
@@ -824,13 +783,13 @@ flow:
     }
   });
   const started = await startRun({
+    root: dir,
     name: "Test run",
-    memoryRoot,
-    runsRoot,
-    procedureName: "agent-only-review-browser",
+    procedure,
     controlPlane,
     reviewConfiguration: reviewConfiguration({
       procedure: "agent-only-review-browser",
+      actions: ["candidate"],
       slots: { Advisor: ["reviewer-agent"] }
     })
   });
@@ -846,10 +805,10 @@ flow:
     configPath: join(dir, "config.json"),
     scopeRoot: dir,
     memoryRoot,
-    reviewsRoot,
     runsRoot,
     archiveRoot: join(dir, "archives"),
     view: { host: "127.0.0.1", port: 0 },
+    project: { name: "test-project", mounted: [] },
     debug: { agentReview: true, root: join(dir, "debug") },
     controlPlane
   };
@@ -858,22 +817,20 @@ flow:
   await once(server, "listening");
   const address = server.address();
   assert(address && typeof address === "object");
-  const runsResponse = await fetch(`http://127.0.0.1:${address.port}/api/runs`);
-  const runsSource = await runsResponse.text();
-  assert.equal(runsResponse.status, 200, runsSource);
-  const runsPayload = JSON.parse(runsSource) as { runs: Array<{ artifactReview?: unknown; artifactReviewSummaries?: unknown[] }> };
-  assert.equal(runsPayload.runs[0]?.artifactReviewSummaries?.length, 1);
-  assert(runsPayload.runs[0]?.artifactReview);
   const browser = await browserScope();
   try {
+    const runsResponse = await fetch(`http://127.0.0.1:${address.port}/api/runs`);
+    const runsSource = await runsResponse.text();
+    assert.equal(runsResponse.status, 200, runsSource);
+    const runsPayload = JSON.parse(runsSource) as { runs: Array<{ id: string }> };
+    assert.deepEqual(runsPayload.runs.map(run => run.id), [started.id]);
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     await page.goto(`http://127.0.0.1:${address.port}`);
     await page.getByRole("button", { name: "运行", exact: true }).click();
     await page.locator(".mem-view-list-item").first().click();
-    const reviewToggle = page.getByRole("button", { name: /产物评审/ }).first();
-    await reviewToggle.waitFor();
-    assert.match(await reviewToggle.getAttribute("data-view-entry") ?? "", /run\.detail\.review/);
-    await reviewToggle.click();
+    await page.waitForURL(url => url.pathname.endsWith(`/tasks/${started.id}`));
+    // A graph Run opens its Review dialog by the Review route; the Run-header Review button belonged to flow Runs.
+    await page.goto(`http://127.0.0.1:${address.port}/tasks/${started.id}/artifact-reviews/${agentOnlyReview.id}?round=${agentOnlyReview.currentRoundId}`);
     const modal = page.locator("#artifact-review-modal");
     await modal.getByText("Public review material remains visible.", { exact: true }).waitFor();
     await modal.locator("#artifact-review-my-panel").getByText("无需评审", { exact: true }).waitFor();
@@ -890,115 +847,65 @@ flow:
 });
 
 test("Agent Activity expands in the participant row without disrupting Human review", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "memsphere-agent-activity-browser-"));
+  const f = await graphProject();
+  const dir = f.root;
   const previousHome = process.env.MEMSPHERE_HOME;
-  const home = join(dir, "home");
-  const scopeRoot = join(home, "projects", "activity-fixture");
+  const home = f.home;
+  const scopeRoot = f.root;
   const memoryRoot = join(scopeRoot, "memory");
   const runsRoot = join(scopeRoot, "runs");
-  const reviewsRoot = join(scopeRoot, "reviews");
   const configPath = join(scopeRoot, "config.json");
   process.env.MEMSPHERE_HOME = home;
   await mkdir(join(memoryRoot, "procedures"), { recursive: true });
   await runGit(["init", "-b", "master"], { cwd: scopeRoot });
-  await mkdir(reviewsRoot, { recursive: true });
-  await writeFile(join(memoryRoot, "procedures", "activity-review.yaml"), withCurrentMemorySyntax(`!procedure
-name: agent-activity-browser
-flow:
-  - !action
-    action: Record requirement evidence.
-    artifact: !artifact
-      name: current requirement
-      format: markdown
-  - !action
-    action: Record implementation evidence.
-    artifact: !artifact
-      name: implementation summary
-      format: markdown
-  - !action
-    action: Record validation evidence.
-    artifact: !artifact
-      name: validation report
-      format: markdown
-  - !action
-    action: Produce an Artifact with visible Agent activity.
-    artifact: !artifact
-      name: activity candidate
-      format: markdown
-      review: [Decider, Advisor]
-`));
+  // The candidate depends on all three inputs, so each is a preceding material of its Review.
+  const procedure = graphProcedure("agent-activity-browser", [
+    { id: "requirement", description: "Record requirement evidence.", artifact: "current requirement", from: "START" },
+    { id: "implementation", description: "Record implementation evidence.", artifact: "implementation summary", from: "START" },
+    { id: "validation", description: "Record validation evidence.", artifact: "validation report", from: "START" },
+    { id: "candidate", description: "Produce an Artifact with visible Agent activity.", artifact: "activity candidate", review: ["Decider", "Advisor"],
+      from: ["requirement", "implementation", "validation"] }
+  ]);
+  const actors = {
+    alice: { kind: "human", name: "Decider", permissions: ["artifact.read", "decision.decide"] },
+    bob: { kind: "human", name: "Second Decider", permissions: ["artifact.read", "decision.decide"] },
+    "reviewer-agent": { kind: "agent", name: "Advisor", permissions: ["artifact.read", "decision.assess"], agent: { provider: "traex" } }
+  };
   const controlPlane = parseControlPlaneConfig({
     runner: { permissions: ["artifact.read", "artifact.submit", "decision.decide"] },
-    actors: {
-      alice: {
-        kind: "human",
-        name: "Decider",
-        permissions: ["artifact.read", "decision.decide"]
-      },
-      bob: { kind: "human", name: "Second Decider", permissions: ["artifact.read", "decision.decide"] },
-      "reviewer-agent": {
-        kind: "agent",
-        name: "Advisor",
-        permissions: ["artifact.read", "decision.assess"],
-        agent: { provider: "traex" }
-      }
-    }
+    actors
   });
   const reviewer = controlPlane.actors["reviewer-agent"];
   if (!reviewer || reviewer.kind !== "agent") throw new Error("missing reviewer fixture");
   reviewer.agent.command = process.execPath;
   reviewer.agent.args = [browserFakeReviewer, "approve"];
-  await writeFile(join(scopeRoot, "project.json"), `${JSON.stringify({
-    format_version: 1,
-    name: "activity-fixture",
-    created_at: new Date().toISOString()
-  }, null, 2)}\n`);
-  await writeFile(join(home, "registry.json"), `${JSON.stringify({
-    format_version: 1,
-    projects: { "activity-fixture": { root: scopeRoot } },
-    workspaces: {}
-  }, null, 2)}\n`);
   await writeFile(join(home, "config.json"), `${JSON.stringify({
     acp_providers: { traex: {} }
   }, null, 2)}\n`);
+  const projectConfig = JSON.parse(await readFile(configPath, "utf8"));
   await writeFile(configPath, `${JSON.stringify({
+    ...projectConfig,
     store: { type: "embedded", repository_path: scopeRoot, memory_path: "memory" },
-    control_plane: {
-      runner: { permissions: ["artifact.read", "artifact.submit", "decision.decide"] },
-      actors: {
-        alice: {
-          kind: "human",
-          name: "Decider",
-          permissions: ["artifact.read", "decision.decide"]
-        },
-        bob: { kind: "human", name: "Second Decider", permissions: ["artifact.read", "decision.decide"] },
-      "reviewer-agent": {
-          kind: "agent",
-          name: "Advisor",
-          permissions: ["artifact.read", "decision.assess"],
-          agent: { provider: "traex" }
-        }
-      }
-    }
+    control_plane: { runner: { permissions: ["artifact.read", "artifact.submit", "decision.decide"] }, actors }
   }, null, 2)}\n`);
   const started = await startRun({
+    root: scopeRoot,
     name: "Test run",
-    memoryRoot,
-    runsRoot,
-    procedureName: "agent-activity-browser",
+    procedure,
     controlPlane,
     reviewConfiguration: reviewConfiguration({
       procedure: "agent-activity-browser",
-      flowIndexes: [4],
+      actions: ["candidate"],
       slots: { Decider: ["alice", "bob"], Advisor: ["reviewer-agent"] }
     })
   });
-  await reportRun({ runsRoot, runId: started.id, artifact: { kind: "inline", value: "# Current requirement\n\nKeep Activity visible.\n" } });
-  await reportRun({ runsRoot, runId: started.id, artifact: { kind: "inline", value: "# Implementation summary\n\nImplemented Activity projection.\n" } });
-  await reportRun({ runsRoot, runId: started.id, artifact: { kind: "inline", value: "# Validation report\n\nFocused tests passed.\n" } });
+  await reportRun({ runsRoot, runId: started.id, actionId: "requirement", artifact: { kind: "inline", value: "# Current requirement\n\nKeep Activity visible.\n" } });
+  await reportRun({ runsRoot, runId: started.id, actionId: "implementation", artifact: { kind: "inline", value: "# Implementation summary\n\nImplemented Activity projection.\n" } });
+  await reportRun({ runsRoot, runId: started.id, actionId: "validation", artifact: { kind: "inline", value: "# Validation report\n\nFocused tests passed.\n" } });
   const pending = await reportRun({
     runsRoot,
     runId: started.id,
+    actionId: "candidate",
     artifact: { kind: "inline", value: "# Activity candidate\n\nReview this implementation.\n" }
   });
   const review = currentArtifactReview(pending);
@@ -1020,7 +927,7 @@ flow:
         startupTimeoutMs: 30_000,
         idleTimeoutMs: 30_000,
         maxRuntimeMs: 60_000,
-        promptVersion: "artifact-review-v1", runtime: { permissionControl: "unrestricted" }
+        runtime: { permissionControl: "unrestricted" }
       };
     }
   };
@@ -1045,10 +952,10 @@ flow:
     configPath,
     scopeRoot,
     memoryRoot,
-    reviewsRoot,
     runsRoot,
     archiveRoot: join(scopeRoot, "archives"),
     view: { host: "127.0.0.1", port: 0 },
+    project: { name: "test-project", mounted: [] },
     controlPlane
   };
   const server = createViewServer(config);
@@ -1062,17 +969,24 @@ flow:
     await page.goto(`http://127.0.0.1:${address.port}`);
     await page.getByRole("button", { name: "运行", exact: true }).click();
     await page.locator(".mem-view-list-item").first().click();
-    await page.getByRole("button", { name: /^产物评审 1\/3$/ }).click();
+    await page.waitForURL(url => url.pathname.endsWith(`/tasks/${started.id}`));
+    // A graph Run opens its Review dialog by the Review route; the Run-header Review button belonged to flow Runs.
+    const activityReview = currentArtifactReview(completedAgentRun);
+    assert(activityReview);
+    await page.goto(`http://127.0.0.1:${address.port}/tasks/${started.id}/artifact-reviews/${activityReview.id}?round=${activityReview.currentRoundId}`);
     const modal = page.locator("#artifact-review-modal");
     await selectIdentity(page, modal.getByRole("combobox", { name: "评审身份" }), "alice");
     let materialChooser = modal.getByRole("combobox", { name: "选择评审材料" });
     await materialChooser.selectOption({ label: "前序产物 · current requirement" });
     await modal.getByText("Keep Activity visible.", { exact: true }).waitFor();
-    assert.equal(await modal.locator("#artifact-review-artifact-pane .artifact-review-target").count(), 0);
+    // A graph preceding material keeps locate anchors (.artifact-review-target) for comments anchored to it,
+    // but it is read-only: it offers no inline comment entry.
+    assert.equal(await modal.locator("#artifact-review-artifact-pane .inline-plus").count(), 0);
     materialChooser = modal.getByRole("combobox", { name: "选择评审材料" });
     await materialChooser.selectOption({ label: "待评审产物 · activity candidate" });
     await modal.getByText("Review this implementation.", { exact: true }).waitFor();
     assert((await modal.locator("#artifact-review-artifact-pane .artifact-review-target").count()) > 0);
+    assert((await modal.locator("#artifact-review-artifact-pane .inline-plus").count()) > 0);
     assert.equal(await modal.getByText("评审证据包", { exact: true }).count(), 0);
     const composer = await openReviewComposer(modal);
     await composer.fill("Human draft remains visible");
@@ -1317,7 +1231,7 @@ type BrowserReviewFixture = {
 async function createTwoActorReviewFixture(): Promise<BrowserReviewFixture> {
   return createReviewFixture({
     procedureName: "two-actor-review-browser",
-    reviewSlots: "[Decider, Advisor]",
+    reviewSlots: ["Decider", "Advisor"],
     actors: {
       alice: {
         kind: "human",
@@ -1337,7 +1251,7 @@ async function createTwoActorReviewFixture(): Promise<BrowserReviewFixture> {
 async function createSingleActorReviewFixture(): Promise<BrowserReviewFixture> {
   return createReviewFixture({
     procedureName: "focused-review-browser",
-    reviewSlots: "[Decider]",
+    reviewSlots: ["Decider"],
     actors: {
       alice: {
         kind: "human",
@@ -1352,7 +1266,7 @@ async function createSingleActorReviewFixture(): Promise<BrowserReviewFixture> {
 async function createReviewFixture(input: {
   procedureName: string;
   secondArtifact?: boolean;
-  reviewSlots: string;
+  reviewSlots: string[];
   actors: Record<string, {
     kind: "human";
     name: string;
@@ -1360,41 +1274,25 @@ async function createReviewFixture(input: {
   }>;
   slots: Record<string, string[]>;
 }): Promise<BrowserReviewFixture> {
-  const dir = await mkdtemp(join(tmpdir(), "memsphere-focused-review-browser-"));
-  const memoryRoot = join(dir, "memory");
+  const f = await graphProject();
+  const dir = f.root;
   const runsRoot = join(dir, "runs");
-  const reviewsRoot = join(dir, "reviews");
-  await mkdir(join(memoryRoot, "procedures"), { recursive: true });
-  await mkdir(reviewsRoot, { recursive: true });
-  await writeFile(join(memoryRoot, "procedures", "focused-review.yaml"), withCurrentMemorySyntax(`!procedure
-name: ${input.procedureName}
-flow:
-  - !action
-    action: Produce one reviewed Artifact.
-    artifact: !artifact
-      name: focused candidate
-      format: markdown
-      review: ${input.reviewSlots}
-${input.secondArtifact ? `  - !action
-    action: Produce a second reviewed Artifact.
-    artifact: !artifact
-      name: second candidate
-      format: markdown
-      review: ${input.reviewSlots}
-` : ""}`));
+  const procedure = graphProcedure(input.procedureName, [
+    { id: "focused", description: "Produce one reviewed Artifact.", artifact: "focused candidate", review: input.reviewSlots },
+    ...(input.secondArtifact ? [{ id: "second", description: "Produce a second reviewed Artifact.", artifact: "second candidate", review: input.reviewSlots }] : [])
+  ]);
   const controlPlane = parseControlPlaneConfig({
     runner: { permissions: ["artifact.read", "artifact.submit", "decision.decide"] },
     actors: input.actors
   });
   const started = await startRun({
+    root: dir,
     name: "Focused review",
-    memoryRoot,
-    runsRoot,
-    procedureName: input.procedureName,
+    procedure,
     controlPlane,
     reviewConfiguration: reviewConfiguration({
       procedure: input.procedureName,
-      flowIndexes: input.secondArtifact ? [1, 2] : [1],
+      actions: input.secondArtifact ? ["focused", "second"] : ["focused"],
       slots: input.slots
     })
   });
@@ -1413,11 +1311,11 @@ ${input.secondArtifact ? `  - !action
     config: {
       configPath: join(dir, "config.json"),
       scopeRoot: dir,
-      memoryRoot,
-      reviewsRoot,
+      memoryRoot: join(dir, "memory"),
       runsRoot,
       archiveRoot: join(dir, "archives"),
       view: { host: "127.0.0.1", port: 0 },
+      project: { name: "test-project", mounted: [] },
       controlPlane
     }
   };

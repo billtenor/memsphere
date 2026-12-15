@@ -189,7 +189,7 @@ export const publicCliListEntryItem: z.ZodTypeAny = object({
 });
 
 export const publicValidateIssuesItem: z.ZodTypeAny = object({
-  code: oneOf("INVALID_MEMORY", "MIGRATION_REQUIRED", "INVALID_STORE", "SCHEMA_OPTIONAL_INVALID", "REFERENCE_INVALID", "REFERENCE_KIND_MISMATCH", "REFERENCE_NOT_FOUND", "REFERENCE_RULES_MISSING", "REFERENCE_CYCLE"),
+  code: oneOf("INVALID_MEMORY", "MIGRATION_REQUIRED", "INVALID_STORE", "SCHEMA_OPTIONAL_INVALID", "REFERENCE_INVALID", "REFERENCE_KIND_MISMATCH", "REFERENCE_NOT_FOUND", "REFERENCE_RULES_MISSING", "REFERENCE_CYCLE", "FLOW_MEMORY_RETIRED", "START_SYNTAX_RETIRED"),
   path: text.optional(),
   line: integer.optional(),
   column: integer.optional()
@@ -207,7 +207,6 @@ export const publicMemoryListEntryItem: z.ZodTypeAny = object({
   name: text.optional(),
   field: text.optional(),
   artifact: text.optional(),
-  condition_artifact: text.optional(),
   target: text.optional(),
   summary: text.optional(),
   relation: text.optional(),
@@ -228,7 +227,8 @@ export const publicMemoryListEntryItem2: z.ZodTypeAny = object({
   summary: text.optional(),
   project_name: text.optional(),
   revision: text.optional(),
-  app: publicApp.optional()
+  app: publicApp.optional(),
+  retiredFlow: yes.optional()
 });
 
 export const publicMemoryReadMemory: z.ZodTypeAny = object({
@@ -273,7 +273,8 @@ export const publicMemoryChangeShowValidation: z.ZodTypeAny = object({
   baseRevision: text,
   createdAt: text,
   issueCount: integer,
-  issues: list(publicIssuesItem)
+  issues: list(publicIssuesItem),
+  retiredFlowCount: integer.optional()
 });
 
 export const publicMemoryChangeShowFilesItem2: z.ZodTypeAny = object({
@@ -314,10 +315,8 @@ const runActor = {
   kind: oneOf("human", "agent"),
   permissions: list(text)
 };
-export const publicRunStartActorsItem: z.ZodTypeAny = object(runActor);
-/** Graph preflight also lists the Runner as a Review binding candidate; flow binding output keeps Actor kinds. */
+/** Graph preflight also lists the Runner as a Review binding candidate. */
 export const publicRunStartCandidatesItem: z.ZodTypeAny = object({ ...runActor, kind: oneOf("human", "agent", "runner"), contextContinuity: oneOf("round", "review", "run", "unsupported").optional() });
-export const bindingActor = object({ ...runActor, name: runActor.name.optional() });
 
 export const publicReviewsValue: z.ZodTypeAny = object({
   policy: text
@@ -341,10 +340,6 @@ export const publicRunReportDependenciesItem: z.ZodTypeAny = object({
   id: text
 });
 
-export const publicRunReportReceipt: z.ZodTypeAny = object({
-  artifactName: text,
-  dataId: text.optional()
-});
 
 export const publicRunShowRun: z.ZodTypeAny = object({
   id: text,
@@ -390,42 +385,6 @@ export const publicRunBindingShowRoundsItem: z.ZodTypeAny = object({
   participants: map(publicParticipantContinuity)
 });
 
-export const publicBinding: z.ZodTypeAny = object({
-  actorIds: list(text)
-});
-
-export const publicActiveReviewsItem: z.ZodTypeAny = object({
-  reviewId: text,
-  artifactScope: text,
-  currentRoundId: text,
-  currentRoundSequence: integer,
-  currentBinding: either(publicBinding, publicSlotsValue2),
-  nextBinding: either(publicBinding, publicSlotsValue2),
-  effectiveFromRoundSequence: integer
-});
-
-export const publicRunBindingShowSlotsItem: z.ZodTypeAny = object({
-  key: text,
-  binding: either(publicBinding, publicSlotsValue2),
-  reviewScopes: list(text),
-  reviewIds: list(text),
-  activeReviews: list(publicActiveReviewsItem).optional()
-});
-
-export const publicRunBindingUpdateBindings: z.ZodTypeAny = object({
-  runId: text,
-  status: text,
-  readOnly: bool,
-  actors: list(publicRunStartActorsItem),
-  slots: list(publicRunBindingShowSlotsItem)
-});
-
-export const publicRunTryRunEntryItem: z.ZodTypeAny = object({
-  assignmentId: text,
-  promptPath: text,
-  launchPath: text
-});
-
 export const publicInputGroupsValueItem: z.ZodTypeAny = object({
   id: text,
   kind: oneOf("artifact", "external")
@@ -444,26 +403,6 @@ export const publicRunStepShowStep: z.ZodTypeAny = object({
 export const publicFormat: z.ZodTypeAny = object({
   name: text,
   options: map(content).optional()
-});
-
-export const publicArtifact: z.ZodTypeAny = object({
-  name: text,
-  type: text.optional(),
-  format: publicFormat.optional(),
-  schema: content.optional(),
-  final: bool,
-  review: text.optional()
-});
-
-export const publicRunStepShowStep2: z.ZodTypeAny = object({
-  id: text,
-  kind: text,
-  actor: oneOf("agent", "human"),
-  instruction: text,
-  asserts: list(content),
-  suggests: list(content),
-  details: list(text),
-  artifact: publicArtifact.optional()
 });
 
 export const publicInheritedFrom: z.ZodTypeAny = object({
@@ -493,16 +432,6 @@ const stepArtifact = {
 export const publicRunArtifactShowEntryItem: z.ZodTypeAny = object(stepArtifact);
 export const stepArtifactItem = object({ ...stepArtifact, dependencies: stepArtifact.dependencies.optional() });
 
-export const publicRunArtifactShowArtifact: z.ZodTypeAny = object({
-  name: text,
-  type: text.optional(),
-  format: publicFormat.optional(),
-  final: bool.optional(),
-  contentType: text.optional(),
-  fileName: text.optional(),
-  storage: oneOf("inline", "file").optional(),
-  value: content.optional()
-});
 
 export const publicRunArtifactShowRevisionsummary: z.ZodTypeAny = object({
   body: text,
@@ -511,11 +440,6 @@ export const publicRunArtifactShowRevisionsummary: z.ZodTypeAny = object({
   previousSubmissionId: text.optional()
 });
 
-export const publicRunArtifactShowContextartifactsItem: z.ZodTypeAny = object({
-  stepId: text,
-  artifactId: text.optional(),
-  artifact: publicRunArtifactShowArtifact
-});
 
 export const publicDestination: z.ZodTypeAny = object({
   storeId: text,
@@ -633,20 +557,13 @@ export const publicFormat2: z.ZodTypeAny = object({
   options: map(content)
 });
 
-export const publicModelTarget: z.ZodTypeAny = object({
-  storeId: text,
-  modelRef: text,
-  dataId: text.optional()
-});
-
 export const publicRunArtifactContractShowArtifact: z.ZodTypeAny = object({
   name: text,
   type: text.optional(),
   format: publicFormat2.optional(),
   schema: content.optional(),
   final: bool,
-  review: text.optional(),
-  modelTarget: publicModelTarget.optional()
+  review: text.optional()
 });
 
 const schemaField = {
@@ -816,7 +733,8 @@ export const publicRunReviewShowCommentsItem: z.ZodTypeAny = object({
 export const publicRunStatusRunsItem: z.ZodTypeAny = object({
   runId: text,
   name: text,
-  status: text
+  status: text,
+  retiredFlow: yes.optional()
 });
 
 export const publicMigrateSyntaxIssuesItem: z.ZodTypeAny = object({
@@ -828,7 +746,8 @@ export const publicMigrateSyntaxIssuesItem: z.ZodTypeAny = object({
 export const publicArchiveListEntryItem: z.ZodTypeAny = object({
   kind: oneOf("runs", "changes"),
   id: text,
-  archivedAt: text.optional()
+  archivedAt: text.optional(),
+  retiredFlow: yes.optional()
 });
 
 export const publicRunReviewListTree: z.ZodTypeAny = z.lazy(() => object({

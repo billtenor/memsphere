@@ -67,8 +67,8 @@ test("archives and restores abandoned runs without changing their terminal statu
     const archiveRoot = join(dir, "archives");
     await writeRunFixture(runsRoot, "run-abandoned", "abandoned");
     await archiveRun({ archiveRoot, runsRoot, id: "run-abandoned" });
-    const restored = await restoreRun({ archiveRoot, runsRoot, id: "run-abandoned" });
-    assert.equal(restored.status, "abandoned");
+    assert.deepEqual(await restoreRun({ archiveRoot, runsRoot, id: "run-abandoned" }), { kind: "runs", id: "run-abandoned" });
+    assert.equal(JSON.parse(await readFile(join(runsRoot, "run-abandoned", "run-abandoned.json"), "utf8")).status, "abandoned");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -94,11 +94,12 @@ test("refuses non-terminal runs and active restore conflicts", async () => {
     const runsRoot = join(dir, "runs");
     const archiveRoot = join(dir, "archives");
     await writeRunFixture(runsRoot, "run-running", "running");
-    await assert.rejects(archiveRun({ archiveRoot, runsRoot, id: "run-running" }), /only done or abandoned runs/);
+    const running = (state: string) => (error: { code?: string; details?: unknown }) => error.code === "FLOW_RUN_RETIRED" && JSON.stringify(error.details) === JSON.stringify({ runId: "run-running", state });
+    await assert.rejects(archiveRun({ archiveRoot, runsRoot, id: "run-running" }), running("running"));
     await writeRunFixture(runsRoot, "run-conflict", "done");
     await archiveRun({ archiveRoot, runsRoot, id: "run-conflict" });
     await writeRunFixture(runsRoot, "run-conflict", "running");
-    await assert.rejects(restoreRun({ archiveRoot, runsRoot, id: "run-conflict" }), /only done or abandoned runs/);
+    await assert.rejects(restoreRun({ archiveRoot, runsRoot, id: "run-conflict" }), (error: { code?: string }) => error.code === "FLOW_RUN_RETIRED");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

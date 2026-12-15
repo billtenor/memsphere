@@ -131,7 +131,7 @@ test("reference validation checks target kinds", () => {
   assert.match(issues[0].message, /has kind concepts; expected schemas/);
 });
 
-test("reference validation covers extends, call targets, and Artifact schemas", () => {
+test("reference validation covers extends, graph Action rules, and Artifact schema models", () => {
   const files: MemoryFile[] = [
     memoryFile("concept.yaml", "concepts", {
       tag: "!concept",
@@ -141,19 +141,21 @@ test("reference validation covers extends, call targets, and Artifact schemas", 
     }),
     memoryFile("procedure.yaml", "procedures", {
       tag: "!procedure",
+      mode: "graph",
       names: ["workflow"],
-      defines: [],
-      flow: [
-        { tag: "!call", target: "missing-procedure" },
+      defines: ["A workflow."],
+      goals: [],
+      actions: [
         {
           tag: "!action",
-          action: "Produce a result.",
+          id: "produce",
+          description: "Produce a result.",
+          dependencies: [{ tag: "!dependency", from: "START" }],
+          asserts: [{ tag: "!ref", target: "statements/missing-rule" }],
           artifact: {
-            tag: "!artifact",
             name: "result",
-            type: "object",
-            format: { name: "plain", options: {} },
-            schema: "missing-schema"
+            model: { definedBy: "memsphere/schema.json", ref: "schemas/missing-schema" },
+            payload: { contentType: "application/json" }
           }
         }
       ]
@@ -163,6 +165,6 @@ test("reference validation covers extends, call targets, and Artifact schemas", 
   const issues = validateMemoryReferences(files);
   assert.equal(issues.length, 3);
   assert(issues.some((issue) => issue.message.includes('Memory target "missing-parent"')));
-  assert(issues.some((issue) => issue.message.includes('Memory target "missing-procedure"')));
-  assert(issues.some((issue) => issue.message.includes('Memory target "missing-schema"')));
+  assert(issues.some((issue) => issue.message.includes('Memory target "statements/missing-rule"')));
+  assert(issues.some((issue) => issue.message.includes('Memory target "schemas/missing-schema"')));
 });

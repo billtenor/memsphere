@@ -1,0 +1,17 @@
+{
+  "runsRoot": "runs",
+  "runs": [
+    {
+      "id": "run-20261214-091144z-3d6b40f0",
+      "name": "run 0"
+    },
+    {
+      "id": "run-20261214-091144z-1e17c7cf",
+      "name": "run 1"
+    },
+    {
+      "id": "run-20261214-091144z-1be1e4cf",
+      "name": "run 2"
+    }
+  ]
+}

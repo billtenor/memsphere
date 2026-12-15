@@ -78,42 +78,30 @@ const entities: MemoryEntity[] = [
   {
     tag: "!procedure",
     syntax: currentMemorySyntax,
-    names: ["nested-procedure"],
-    defines: [],
+    mode: "graph",
+    names: ["graph-procedure"],
+    defines: ["A graph Procedure."],
     asserts: ["Global procedure contracts survive."],
-    goals: ["Exercise every flow tag."],
-    flow: [
+    goals: ["Exercise every graph tag."],
+    actions: [
       {
-        tag: "!if",
-        condition: {
-          tag: "!action",
-          action: "Decide.",
-          artifact: { tag: "!artifact", name: "decision", type: "boolean", format: { name: "plain", options: {} } }
-        },
-        then: [
-          {
-            tag: "!while",
-            condition: {
-              tag: "!action",
-              action: "Continue?",
-              artifact: { tag: "!artifact", name: "continue", type: "boolean", format: { name: "plain", options: {} } }
-            },
-            do: [{ tag: "!call", target: "child" }]
-          }
-        ],
-        else: [
-          {
-            tag: "!action",
-            action: "Write markdown.",
-            artifact: {
-              tag: "!artifact",
-              name: "note",
-              type: "string",
-              format: { name: "markdown", options: {} },
-              review: ["human_reviewer", "review_agent"]
-            }
-          }
-        ]
+        tag: "!action",
+        id: "write",
+        description: "Write markdown.",
+        dependencies: [{ tag: "!dependency", from: "START" }],
+        artifact: {
+          name: "note",
+          model: { definedBy: "raw.json", definition: "{}" },
+          payload: { contentType: "text/markdown" },
+          review: ["human_reviewer", "review_agent"]
+        }
+      },
+      {
+        tag: "!action",
+        id: "gather",
+        description: "Collect notes.",
+        dependencies: [{ tag: "!dependency", from: "write", when: "artifacts.write != null" }],
+        collect: ["write"]
       }
     ]
   }
@@ -175,42 +163,45 @@ test("every Memory list format exposes the next-page cursor without legacy field
 
 test("memory node serializers preserve tagged fragments and copyable text references", () => {
   const page = {
-    memory: { reference: "procedures/flow", kind: "procedures" as const, names: ["flow"] },
+    memory: { reference: "procedures/workflow", kind: "procedures" as const, names: ["workflow"] },
     items: [{
-      node_ref: "action:Result",
+      node_ref: "action:produce",
       type: "Action" as const,
+      name: "produce",
       artifact: "Result",
       summary: "Produce a result.",
-      relation: "flow",
+      relation: "actions",
       has_children: false
     }],
   };
   assert.deepEqual(parse(serializeMemoryNodeListYaml(page)), page);
   assert.deepEqual(JSON.parse(serializeMemoryNodeListJson(page)), page);
-  assert.equal(serializeMemoryNodeListText(page), "action:Result\n");
+  assert.equal(serializeMemoryNodeListText(page), "action:produce\n");
   assert.match(serializeMemoryNodeListYaml(page), /artifact: Result/);
 
   const result = {
     memory: page.memory,
-    node_ref: "action:Result",
+    node_ref: "action:produce",
     node_type: "Action" as const,
     context: {
       root: {
         tag: "!procedure",
-        names: ["flow"],
-        defines: [],
+        mode: "graph",
+        names: ["workflow"],
+        defines: ["A workflow."],
         goals: ["Finish."]
       },
       ancestors: []
     },
     fragment: {
       tag: "!action",
-      action: "Produce a result.",
+      id: "produce",
+      description: "Produce a result.",
+      dependencies: [{ tag: "!dependency", from: "START" }],
       artifact: {
-        tag: "!artifact",
         name: "Result",
-        type: "string",
-        format: { name: "markdown", options: {} },
+        model: { definedBy: "raw.json", definition: "{}" },
+        payload: { contentType: "text/markdown" },
         review: ["review_agent"]
       }
     }

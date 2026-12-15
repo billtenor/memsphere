@@ -1,10 +1,8 @@
 import type { ReviewNodes, reviewNodeProgress } from "./review-nodes.js";
-import { randomUUID } from "node:crypto";
 import {
   authorizeArtifactOperation,
   type ArtifactControlPlane,
-  type AuthorizationDecision,
-  type ControlPlaneSnapshot
+  type AuthorizationDecision
 } from "./control-plane/index.js";
 import type { PermissionId } from "./control-plane/catalog.js";
 
@@ -32,10 +30,6 @@ export type ArtifactReviewAnchor = {
   context?: string;
   /** Native graph material identity retained by the application projection. */
   targetRef?: { kind: "artifact" | "external"; id: string };
-};
-
-export type ArtifactReviewAgentAnchorInput = Omit<ArtifactReviewAnchor, "submissionId"> & {
-  submissionId?: string;
 };
 
 export type ArtifactReviewComment = {
@@ -112,7 +106,6 @@ export type ArtifactReviewAgentAttempt = {
   completedAt?: string;
   workerPid?: number;
   cliReadyAt?: string;
-  promptVersion?: string;
   sessionId?: string;
   protocolVersion?: number;
   agentName?: string;
@@ -286,86 +279,6 @@ export function repeatedArtifactReviewAdvisories<TArtifact>(
     .sort((left, right) => right.count - left.count || left.body.localeCompare(right.body));
 }
 
-export type ArtifactReviewAssignmentSet = {
-  assignments: ArtifactReviewAssignment[];
-  runnerCanDecide: boolean;
-};
-
-export function createArtifactReviewAssignments(input: {
-  snapshot: ControlPlaneSnapshot;
-  controlPlane: ArtifactControlPlane;
-  now: string;
-}): ArtifactReviewAssignmentSet {
-  const byActor = new Map<string, {
-    actorName: string;
-    slotIds: Set<string>;
-    permissions: Set<PermissionId>;
-  }>();
-
-  for (const [slotId, binding] of Object.entries(input.controlPlane.bindings)) {
-    if (binding.skipped) continue;
-    for (const actorId of binding.actorIds) {
-      const actor = input.snapshot.actors[actorId];
-      const actorPermissions = input.controlPlane.permissions[actorId];
-      if (!actor || !actorPermissions) continue;
-      const existing = byActor.get(actorId) ?? {
-        actorName: actor.name,
-        slotIds: new Set<string>(),
-        permissions: new Set<PermissionId>()
-      };
-      existing.slotIds.add(slotId);
-      for (const permission of actorPermissions.effective) existing.permissions.add(permission);
-      byActor.set(actorId, existing);
-    }
-  }
-
-  const assignments: ArtifactReviewAssignment[] = [];
-  for (const [actorId, merged] of [...byActor.entries()].sort(([left], [right]) => left.localeCompare(right))) {
-    if (!merged.permissions.has("artifact.read")) continue;
-    const canDecide = merged.permissions.has("decision.decide");
-    const canAssess = merged.permissions.has("decision.assess");
-    if (!canDecide && !canAssess) continue;
-    const actor = input.snapshot.actors[actorId];
-    const isAgent = actor?.kind === "agent";
-    assignments.push({
-      id: makeReviewEntityId("assignment", input.now),
-      actorId,
-      actorName: merged.actorName,
-      actorKind: actor?.kind ?? "human",
-      slotIds: [...merged.slotIds].sort(),
-      permissions: [...merged.permissions].sort(),
-      binding: canDecide ? "decision" : "advisory",
-      status: isAgent ? "queued" : "draft",
-      draft: { comments: [] },
-      attempts: isAgent ? [{
-        id: makeReviewEntityId("attempt", input.now),
-        sequence: 1,
-        status: "queued",
-        provider: actor.agent.provider ?? "unconfigured",
-        createdAt: input.now,
-        promptVersion: "artifact-review-v2",
-        model: actor.agent.model
-      }] : undefined
-    });
-  }
-
-  const runnerAuthorization = authorizeArtifactOperation({
-    controlPlane: input.controlPlane,
-    subject: { kind: "runner" },
-    permission: "decision.decide"
-  });
-  const runnerCanDecide = runnerAuthorization.allowed;
-
-  if (assignments.length === 0) {
-    throw new Error("Artifact Review requires at least one Reviewer assignment");
-  }
-  if (!runnerCanDecide && !assignments.some((assignment) => assignment.binding === "decision")) {
-    throw new Error("Artifact Review requires at least one decision.decide subject");
-  }
-
-  return { assignments, runnerCanDecide };
-}
-
 export function authorizeArtifactReviewActor(input: {
   controlPlane: ArtifactControlPlane;
   assignment: ArtifactReviewAssignment;
@@ -410,27 +323,7 @@ export function evaluateArtifactReviewRound(round: ArtifactReviewRound, now: str
   };
 }
 
-export function submittedAssignmentVote(
-  assignment: ArtifactReviewAssignment,
-  authorization: AuthorizationDecision
-): ArtifactReviewVote {
-  if (!assignment.submitted) throw new Error(`Artifact Review assignment is not submitted: ${assignment.actorId}`);
-  return {
-    id: makeReviewEntityId("vote", assignment.submitted.submittedAt),
-    subject: { kind: "actor", actorId: assignment.actorId },
-    binding: assignment.binding,
-    value: assignment.submitted.vote,
-    automatic: false,
-    authorization,
-    submittedAt: assignment.submitted.submittedAt
-  };
-}
-
 export function artifactReviewAssignmentId(assignment: ArtifactReviewAssignment): string {
   return assignment.id ?? assignment.actorId;
 }
 
-export function makeReviewEntityId(prefix: "review" | "submission" | "round" | "assignment" | "comment" | "vote" | "attempt", iso: string): string {
-  const stamp = iso.replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z").replace("T", "-").toLowerCase();
-  return `${prefix}-${stamp}-${randomUUID().slice(0, 8)}`;
-}

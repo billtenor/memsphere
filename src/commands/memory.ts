@@ -2,12 +2,12 @@ import { readMemorySyntax } from "../memory/syntax.js";
 import { writeCliChunk } from "../cli-transport.js";
 import { z } from "zod";
 import { standaloneCommand, savedResult, cliCommand, cliPageBudget, commandFacts, previewText, renderCommandResult, validateCommandResult } from "./output.js";
-import { nextAction } from "../prompts/cli-output.js";
+import { cliCommandSchema, nextAction } from "../prompts/cli-output.js";
 import { memoryDiagnostic, summarizeMemoryIssues } from "./validate.js";
 import type { MemoryCatalog, MemoryDescriptor } from "../memory/catalog.js";
 import type { RulePart, StatementNode } from "../memory/ast.js";
 import { join } from "node:path";
-import { createMemoryCatalog, createMemoryCatalogForConfig } from "../memory/factory.js";
+import { createMemoryCatalog } from "../memory/factory.js";
 import { isMemoryKind, memoryKinds, type MemoryKind } from "../memory/kinds.js";
 import {
   serializeMemoryJson,
@@ -36,8 +36,6 @@ import {
 } from "../memory/changeset.js";
 import { resolveProjectContext } from "../project/resolver.js";
 import { readConfig } from "../config.js";
-import { RunMemoryProvider } from "../memory/run-provider.js";
-import { readRun } from "../run/store.js";
 import { getViewServiceStatus, viewServiceUrl } from "../view/service.js";
 import { parseListLimit, type PaginationOptions } from "../pagination.js";
 
@@ -46,7 +44,8 @@ const memoryPage = z.object({
   project_name: z.string().optional(), revision: z.string().optional(),
   items: z.array(memoryIdentity.extend({
     summary: z.string().optional(), project_name: z.string().optional(), revision: z.string().optional(),
-    app: z.object({ id: z.string(), version: z.string(), assetKey: z.string(), enabled: z.boolean() }).strict().optional()
+    app: z.object({ id: z.string(), version: z.string(), assetKey: z.string(), enabled: z.boolean() }).strict().optional(),
+    retiredFlow: z.literal(true).optional()
   }).strict()),
   nextCursor: z.string().optional()
 }).strict();
@@ -55,7 +54,7 @@ const memoryNodePage = z.object({
   parent_node_ref: z.string().optional(),
   items: z.array(z.object({
     node_ref: z.string(), type: z.string(), name: z.string().optional(), field: z.string().optional(),
-    artifact: z.string().optional(), condition_artifact: z.string().optional(), target: z.string().optional(),
+    artifact: z.string().optional(), target: z.string().optional(),
     summary: z.string().optional(), relation: z.string().optional(), has_children: z.boolean()
   }).strict()),
   nextCursor: z.string().optional()
@@ -84,6 +83,8 @@ const changeValidation = z.object({
   completedChangeCount: z.number().int().nonnegative(),
   issueCount: z.number().int().nonnegative(),
   issues: z.array(memoryDiagnostic).max(10),
+  retiredFlowCount: z.number().int().nonnegative(),
+  retiredFlowInspect: cliCommandSchema.optional(),
   empty: z.boolean(),
   previewPath: z.string(),
   previewUrl: z.string().optional(),
@@ -177,10 +178,10 @@ export async function memoryListFacts(reference: string | undefined, options: Me
   }));
 }
 
-function summarizeMemoryNode({ summary, name, field, artifact, condition_artifact, target, type, relation, node_ref, has_children }: MemoryNodeDescriptor) {
+function summarizeMemoryNode({ summary, name, field, artifact, target, type, relation, node_ref, has_children }: MemoryNodeDescriptor) {
   const label = (value?: string) => value === undefined ? undefined : previewText(value, 160).text;
   return { node_ref, type, name: label(name), field: label(field), artifact: label(artifact),
-    condition_artifact: label(condition_artifact), target, relation, has_children,
+    target, relation, has_children,
     summary: summary === undefined ? undefined : previewText(summary, 256).text };
 }
 
@@ -188,7 +189,8 @@ function summarizeMemory(item: MemoryDescriptor) {
   return { ...summarizeMemoryIdentity(item),
     summary: item.defines.length > 0 ? previewText(item.defines[0], 256).text : undefined,
     project_name: item.project_name, revision: item.revision,
-    app: item.app ? { id: item.app.id, version: item.app.version, assetKey: item.app.assetKey, enabled: item.app.enabled } : undefined
+    app: item.app ? { id: item.app.id, version: item.app.version, assetKey: item.app.assetKey, enabled: item.app.enabled } : undefined,
+    retiredFlow: item.retiredFlow
   };
 }
 
@@ -289,14 +291,7 @@ export async function createMemoryCommandCatalog(runId?: string): Promise<Memory
   const service = await (await import("../project/context-control.js")).openContextControl(config.scopeRoot);
   const graph = service && await service.findRun(runId);
   if (graph && (await import("../context_control/graph-runtime.js")).isGraphRun(graph)) return (await import("../context_control/memory-provider.js")).graphMemoryCatalog(graph);
-  const run = await readRun(config.runsRoot, runId);
-  if (!run.memorySource || !run.memorySnapshot) {
-    throw new Error(`Run ${runId} does not have a frozen ChangeSet Memory snapshot`);
-  }
-  const memoryRoot = join(config.runsRoot, run.id, run.memorySnapshot.path);
-  const revision = run.memoryProjects?.primary.revision
-    ?? `changeset:${run.memorySource.changeId}@${run.memorySource.checkpointDigest}`;
-  return createMemoryCatalogForConfig(config, { memoryRoot, revision, runId: run.id, provider: new RunMemoryProvider(config.runsRoot, run) });
+  return (await import("./context-control.js")).refuseNonGraphRun(runId, config);
 }
 
 export async function memoryEditCommand(references: string[], options: { change?: string } = {}) {
@@ -402,6 +397,9 @@ export async function memoryChangeValidateCommand(
     baseRevision: result.baseRevision, checkpointDigest: result.checkpointDigest,
     completedChangeIds: result.completedChangeIds.slice(0, 20), completedChangeCount: result.completedChangeIds.length,
     issueCount: result.issues.length, issues: summarizeMemoryIssues(result.issues, result.memoryRoot, result.candidateRoot),
+    retiredFlowCount: result.retiredFlowCount,
+    // Only the count here; memsphere validate lists the locations.
+    retiredFlowInspect: result.retiredFlowCount ? cliCommand(["validate"]) : undefined,
     empty: result.empty ?? false, previewPath: preview.path, previewUrl: preview.url, nextAction: inspect
   }), { saved: { id: result.changeId, inspect } });
 }

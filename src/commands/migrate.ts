@@ -3,26 +3,20 @@ import { nextAction } from "../prompts/cli-output.js";
 import { savedResult, cliCommand, commandFacts } from "./output.js";
 import { readConfig } from "../config.js";
 import {
-  checkArtifactContractV2Migration,
-  writeArtifactContractV2Migration
-} from "../migration/artifact-contract-v2.js";
-import {
-  checkSchemaContractV2Migration,
-  writeSchemaContractV2Migration
-} from "../migration/schema-contract-v2.js";
-import {
   checkMemorySyntaxMigration,
   writeMemorySyntaxMigration
 } from "../migration/memory-syntax.js";
 
 const migrationResult = z.object({
   mode: z.enum(["check", "write"]),
-  migration: z.enum(["memory-syntax", "artifact-contract-v2", "schema-contract-v2"]),
+  migration: z.literal("memory-syntax"),
   status: z.enum(["ready", "blocked"]),
   target: z.string().optional(),
   affectedFiles: z.number().int().nonnegative(),
   issueCount: z.number().int().nonnegative(),
   issues: z.array(z.object({ code: z.string(), file: z.string(), path: z.string() }).strict()).max(10),
+  retiredFlowCount: z.number().int().nonnegative().optional(),
+  retiredFlowMemories: z.array(z.string()).max(10).optional(),
   backupPath: z.string().optional(),
   nextAction
 }).strict();
@@ -33,6 +27,7 @@ type Manifest = {
   target?: string;
   files: { changed: boolean }[];
   issues: { code: string; file: string; path: string }[];
+  retiredFlowMemories?: string[];
   backupRoot?: string;
 };
 
@@ -44,8 +39,20 @@ function requireMigrationMode(options: { check?: boolean; write?: boolean }): vo
   }
 }
 
+/**
+ * After a blocked migration the next step is a fresh check once the issues are fixed. Memory without a declared syntax
+ * can only be upgraded by an older release, so when it is the only issue a re-check changes nothing and the receipt
+ * explains that step instead.
+ */
+export function migrationNextAction(manifest: Pick<Manifest, "status" | "issues">, options: { write?: boolean; to?: string }) {
+  if (manifest.status === "blocked") {
+    if (manifest.issues.every(issue => issue.code === "migration.syntax.start_retired")) return undefined;
+    return cliCommand(["migrate", "syntax", "--check", ...(options.to ? ["--to", options.to] : [])]);
+  }
+  return options.write ? cliCommand(["validate"]) : undefined;
+}
+
 function emitMigration(manifest: Manifest, options: { write?: boolean; to?: string }) {
-  const command = manifest.migration === "memory-syntax" ? "syntax" : manifest.migration;
   const issues = manifest.issues.slice(0, 10).map(({ code, file, path }) => ({ code, file, path }));
   if (manifest.status === "blocked") process.exitCode = 1;
   return commandFacts(() => migrationResult.parse({
@@ -56,31 +63,11 @@ function emitMigration(manifest: Manifest, options: { write?: boolean; to?: stri
     affectedFiles: manifest.files.filter(file => file.changed).length,
     issueCount: manifest.issues.length,
     issues,
+    retiredFlowCount: manifest.retiredFlowMemories?.length,
+    retiredFlowMemories: manifest.retiredFlowMemories?.slice(0, 10),
     backupPath: manifest.backupRoot,
-    nextAction: manifest.status === "blocked"
-      ? cliCommand(["migrate", command, "--check", ...(options.to ? ["--to", options.to] : [])])
-      : options.write ? cliCommand(["validate"]) : undefined
+    nextAction: migrationNextAction(manifest, options)
   }), { saved: options.write && manifest.status === "ready" && manifest.files.some(file => file.changed) ? savedResult(manifest.target ?? manifest.migration) : undefined });
-}
-
-export async function migrateArtifactContractV2Command(options: { check?: boolean; write?: boolean }) {
-  requireMigrationMode(options);
-  const config = await readConfig();
-  assertMigrationWriteAllowed(config, options.write);
-  const manifest = options.write
-    ? await writeArtifactContractV2Migration(config)
-    : (await checkArtifactContractV2Migration(config)).manifest;
-  return emitMigration(manifest, options);
-}
-
-export async function migrateSchemaContractV2Command(options: { check?: boolean; write?: boolean }) {
-  requireMigrationMode(options);
-  const config = await readConfig();
-  assertMigrationWriteAllowed(config, options.write);
-  const manifest = options.write
-    ? await writeSchemaContractV2Migration(config)
-    : (await checkSchemaContractV2Migration(config)).manifest;
-  return emitMigration(manifest, options);
 }
 
 export async function migrateMemorySyntaxCommand(options: {

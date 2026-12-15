@@ -1,8 +1,5 @@
 import { MEMSPHERE_SCHEMA_MODEL, parseSchemaModel } from "./schema-model.js";
 import type {
-  ActionNode,
-  ArtifactNode,
-  FlowNode,
   MemoryEntity,
   MemoryRefNode,
   RepeatNode,
@@ -217,22 +214,20 @@ function collectReferenceEdges(entity: MemoryEntity, source: string, filePath: s
       break;
     case "!procedure":
       collectRuleRefs(entity.asserts ?? [], source, filePath, "asserts", "asserts", edges);
-      if (entity.mode === "graph") {
-        for (const [index, action] of entity.actions.entries()) {
-          const path = `actions[${index}]`;
-          collectRuleRefs(action.asserts ?? [], source, filePath, `${path}.asserts`, "asserts", edges);
-          collectRuleRefs(action.suggests ?? [], source, filePath, `${path}.suggests`, "suggests", edges);
-          if (action.artifact) {
-            const model = action.artifact.model;
-            if (model.definedBy === MEMSPHERE_SCHEMA_MODEL) {
-              if (model.ref) edges.push(referenceEdge(source, filePath, `${path}.artifact.model.ref`, { tag: "!ref", target: model.ref }, ["schemas"]));
-              else if (model.definition) collectSchemaRefs(parseSchemaModel(model.definition).node, source, filePath, `${path}.artifact.model.definition`, edges, false);
-            }
-            collectRuleRefs(action.artifact.asserts ?? [], source, filePath, `${path}.artifact.asserts`, "asserts", edges);
-            collectRuleRefs(action.artifact.suggests ?? [], source, filePath, `${path}.artifact.suggests`, "suggests", edges);
+      for (const [index, action] of entity.actions.entries()) {
+        const path = `actions[${index}]`;
+        collectRuleRefs(action.asserts ?? [], source, filePath, `${path}.asserts`, "asserts", edges);
+        collectRuleRefs(action.suggests ?? [], source, filePath, `${path}.suggests`, "suggests", edges);
+        if (action.artifact) {
+          const model = action.artifact.model;
+          if (model.definedBy === MEMSPHERE_SCHEMA_MODEL) {
+            if (model.ref) edges.push(referenceEdge(source, filePath, `${path}.artifact.model.ref`, { tag: "!ref", target: model.ref }, ["schemas"]));
+            else if (model.definition) collectSchemaRefs(parseSchemaModel(model.definition).node, source, filePath, `${path}.artifact.model.definition`, edges, false);
           }
+          collectRuleRefs(action.artifact.asserts ?? [], source, filePath, `${path}.artifact.asserts`, "asserts", edges);
+          collectRuleRefs(action.artifact.suggests ?? [], source, filePath, `${path}.artifact.suggests`, "suggests", edges);
         }
-      } else collectFlowRefs(entity.flow, source, filePath, "flow", edges);
+      }
       break;
   }
   return edges;
@@ -338,67 +333,6 @@ function collectRepeatRefs(
   for (const [index, field] of repeat.body.entries()) {
     collectStaticSchemaFieldRef(field, source, filePath, `${path}.body[${index}]`, edges);
   }
-}
-
-function collectFlowRefs(
-  flow: readonly FlowNode[],
-  source: string,
-  filePath: string,
-  path: string,
-  edges: ReferenceEdge[]
-): void {
-  for (const [index, node] of flow.entries()) {
-    const childPath = `${path}[${index}]`;
-    switch (node.tag) {
-      case "!action":
-        collectActionRefs(node, source, filePath, childPath, edges);
-        break;
-      case "!if":
-        collectActionRefs(node.condition, source, filePath, `${childPath}.condition`, edges);
-        collectFlowRefs(node.then, source, filePath, `${childPath}.then`, edges);
-        if (node.elseif) collectFlowRefs([node.elseif], source, filePath, `${childPath}.elseif`, edges);
-        collectFlowRefs(node.else ?? [], source, filePath, `${childPath}.else`, edges);
-        break;
-      case "!while":
-        collectActionRefs(node.condition, source, filePath, `${childPath}.condition`, edges);
-        collectFlowRefs(node.do, source, filePath, `${childPath}.do`, edges);
-        break;
-      case "!call":
-        edges.push(canonicalNameEdge(source, filePath, `${childPath}.target`, node.target, "procedures"));
-        break;
-    }
-  }
-}
-
-function collectActionRefs(
-  action: ActionNode,
-  source: string,
-  filePath: string,
-  path: string,
-  edges: ReferenceEdge[]
-): void {
-  collectRuleRefs(action.asserts ?? [], source, filePath, `${path}.asserts`, "asserts", edges);
-  collectRuleRefs(action.suggests ?? [], source, filePath, `${path}.suggests`, "suggests", edges);
-  collectArtifactRefs(action.artifact, source, filePath, `${path}.artifact`, edges);
-}
-
-function collectArtifactRefs(
-  artifact: ArtifactNode,
-  source: string,
-  filePath: string,
-  path: string,
-  edges: ReferenceEdge[]
-): void {
-  if (!artifact.schema) return;
-  if (typeof artifact.schema === "string") {
-    edges.push(canonicalNameEdge(source, filePath, `${path}.schema`, artifact.schema, "schemas"));
-    return;
-  }
-  if (artifact.schema.tag === "!ref") {
-    edges.push(referenceEdge(source, filePath, `${path}.schema`, artifact.schema, ["schemas"]));
-    return;
-  }
-  collectSchemaRefs(artifact.schema, source, filePath, `${path}.schema`, edges, false);
 }
 
 function referenceEdge(

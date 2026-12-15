@@ -24,7 +24,7 @@ async function preparedReview(t: TestContext) {
   template ??= reviewNodeFixture({
     signal: templateController.signal,
     after: cleanup => { cleanups.push(cleanup); }
-  }, true, false, { reuseService: true });
+  }, false, { reuseService: true });
   const base = await template;
   const f = await businessFixture(t, {});
   for (const entry of ["config.json", "models", "data"]) await cp(join(base.root, entry), join(f.root, entry), { recursive: true });
@@ -40,7 +40,7 @@ export async function reviewCliFixture(t: TestContext, project?: {
 }) {
   // Assertions read current persisted records through one validated service.
   // Each CLI invocation still opens its own service in a separate process.
-  const f = project ? await reviewNodeFixture(t, true, false, { reuseService: true, project }) : await preparedReview(t);
+  const f = project ? await reviewNodeFixture(t, false, { reuseService: true, project }) : await preparedReview(t);
   const runtime = await sharedAgentReviewCliRuntime(fileURLToPath(new URL("../../dist/cli.js", import.meta.url)));
   t.after(() => runtime.cleanup());
   const env = { ...process.env, MEMSPHERE_HOME: f.home, MEMSPHERE_CONFIG_PATH: join(f.root, "config.json"), MEMSPHERE_WORKSPACE_ROOT: f.cwd, MEMSPHERE_REVIEW_RUN_ID: f.runId, MEMSPHERE_REVIEW_ASSIGNMENT_ID: f.claimed.assignment.id!, MEMSPHERE_REVIEW_ATTEMPT_ID: f.bound.attemptId };

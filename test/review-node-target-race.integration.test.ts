@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { createCliProgram } from "../src/cli-program.js";
@@ -13,10 +12,10 @@ import { currentReviewNode, reviewCommentId, reviewNodeProgress } from "../src/r
 // Use the actual native and Continue routers with the bound Session and stores.
 // The controlled barrier inserts another valid report at the personal save
 // boundary, after the Session has already resolved its default target.
-for (const graph of [true, false]) for (const route of ["native", "continue"]) {
+for (const route of ["native", "continue"]) {
   for (const scenario of ["rule", "reason", "conflict"] as const) {
-    test(`${graph ? "graph" : "flow"} ${route}: default comment target survives concurrent report (${scenario})`, async t => {
-      const f = await reviewNodeFixture(t, graph), node = currentReviewNode(f.claimed.assignment)!;
+    test(`graph ${route}: default comment target survives concurrent report (${scenario})`, async t => {
+      const f = await reviewNodeFixture(t), node = currentReviewNode(f.claimed.assignment)!;
       const env = {
         MEMSPHERE_HOME: f.home,
         MEMSPHERE_CONFIG_PATH: join(f.root, "config.json"),
@@ -46,27 +45,16 @@ for (const graph of [true, false]) for (const route of ["native", "continue"]) {
         });
         afterReport = structuredClone((await reviews.readArtifactReviewForActor(f.input)).assignment);
       };
-      if (graph) {
-        // Pause at the actual personal save boundary, independent of how many
-        // async reads the scoped context selector performs or its stack depth.
-        const mutate = GraphRuntime.prototype.mutateReview;
-        let mutations = 0;
-        t.mock.method(GraphRuntime.prototype, "mutateReview", async function(...args: Parameters<typeof mutate>) {
-          // The first mutation is the mandatory CLI-ready handshake; the
-          // following mutation saves the edit whose default node is now fixed.
-          if (++mutations === 2 && !inserted) await insertReport();
-          return mutate.apply(this, args);
-        });
-      } else {
-        const readFile = fsPromises.readFile;
-        t.mock.method(fsPromises, "readFile", async function(...args: Parameters<typeof readFile>) {
-          const inMutation = new Error().stack?.includes("mutateArtifactReviewNodes");
-          const bytes = await readFile.apply(fsPromises, args);
-          if (!inserted && inMutation) await insertReport();
-          return bytes;
-        });
-        syncBuiltinESMExports();
-      }
+      // Pause at the actual personal save boundary, independent of how many
+      // async reads the scoped context selector performs or its stack depth.
+      const mutate = GraphRuntime.prototype.mutateReview;
+      let mutations = 0;
+      t.mock.method(GraphRuntime.prototype, "mutateReview", async function(...args: Parameters<typeof mutate>) {
+        // The first mutation is the mandatory CLI-ready handshake; the
+        // following mutation saves the edit whose default node is now fixed.
+        if (++mutations === 2 && !inserted) await insertReport();
+        return mutate.apply(this, args);
+      });
       const stdout = process.stdout.write.bind(process.stdout);
       t.mock.method(process.stdout, "write", (text: string | Uint8Array, ...args: unknown[]) => {
         const line = typeof text === "string" ? text : Buffer.from(text).toString("utf8");

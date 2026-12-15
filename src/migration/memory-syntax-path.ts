@@ -5,7 +5,6 @@ import {
   graphMemorySyntax,
   graphStoreMemorySyntax,
   firstStableMemorySyntax,
-  startMemorySyntax,
   type MemorySyntaxVersion
 } from "../memory/syntax.js";
 
@@ -54,11 +53,7 @@ export class MemorySyntaxMigrationRegistry {
 }
 
 export const memorySyntaxMigrationRegistry = new MemorySyntaxMigrationRegistry();
-memorySyntaxMigrationRegistry.register({
-  from: startMemorySyntax,
-  to: firstStableMemorySyntax,
-  migrate: () => undefined
-});
+// Memory without a declared syntax is no longer upgraded here: it needed the early contract migrations of memsphere 0.1.5.
 memorySyntaxMigrationRegistry.register({
   from: firstStableMemorySyntax,
   to: controlPlaneMemorySyntax,

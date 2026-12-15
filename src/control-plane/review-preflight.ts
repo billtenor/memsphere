@@ -1,8 +1,8 @@
 import { listDecisionPolicyDefinitions, type ControlPlaneActor, type ControlPlaneSnapshot, type RunReviewConfiguration } from "./index.js";
 import { CONTEXT_CONTINUITY_UNSUPPORTED, CONTEXT_CONTINUITY_UNSUPPORTED_DISPLAY, contextContinuityModes, contextContinuityUnsupportedReason, defaultContextContinuity, isContextContinuity, providerSupportsContextContinuity } from "./context-continuity.js";
-import type { RunProcedureTemplate, RunReviewPreflight, RunStep } from "../procedure-steps/types.js";
+import type { RunProcedureTemplate, RunReviewPreflight } from "../procedure-steps/types.js";
 
-/** Review configuration preflight shared by flow and graph Run start; it reads only compiled step templates. */
+/** Review configuration preflight for graph Run start; it reads only compiled step templates. */
 
 export class RunReviewConfigurationRequired extends Error {
   constructor(readonly preflight: RunReviewPreflight) {
@@ -14,12 +14,7 @@ export class RunReviewControlPlaneRequired extends Error {
   readonly code = "CONTROL_PLANE_REQUIRED";
 }
 
-/**
- * Graph Runs may bind the reserved `runner` id to a Review Slot; flow Runs keep Actor-only bindings.
- * `participants` (graph only) carries the live Project Actors, whose default context continuity is not part of the
- * frozen snapshot; flow Runs reject a configured `participants` section.
- */
-export type RunReviewBindingOptions = { runnerBinding?: boolean; participants?: { actors: Record<string, ControlPlaneActor> } };
+/** Runs may bind the reserved `runner` id to a Review Slot. */
 const RUNNER_BINDING_ID = "runner";
 const RUNNER_SELF_CHECK_PERMISSIONS = ["artifact.read", "decision.decide"];
 const runnerCanSelfCheck = (snapshot: ControlPlaneSnapshot | undefined) =>
@@ -28,7 +23,8 @@ const runnerCanSelfCheck = (snapshot: ControlPlaneSnapshot | undefined) =>
 export function buildRunReviewPreflight(
   procedureSnapshots: Record<string, RunProcedureTemplate>,
   snapshot: ControlPlaneSnapshot | undefined,
-  options: RunReviewBindingOptions = {}
+  /** The live Project Actors, whose default context continuity is not part of the frozen snapshot. */
+  projectActors: Record<string, ControlPlaneActor>
 ): RunReviewPreflight {
   const templates = [...new Map(
     Object.values(procedureSnapshots).map((template) => [template.memoryName, template])
@@ -38,7 +34,7 @@ export function buildRunReviewPreflight(
   const policies = (snapshot?.decisionPolicyCatalog.definitions ?? listDecisionPolicyDefinitions())
     .map((policy) => policy.id);
   for (const template of templates) {
-    for (const step of flattenRunSteps(template.steps)) {
+    for (const step of template.steps) {
       if (!step.artifact || !step.reviewSlots?.length) continue;
       const scope = `${template.memoryName}#${step.id}`;
       reviews.push({ scope, artifact: step.artifact, slots: [...step.reviewSlots], policies });
@@ -53,11 +49,11 @@ export function buildRunReviewPreflight(
     name: actor.name,
     kind: actor.kind,
     permissions: [...actor.permissions],
-    ...(options.participants && actor.kind === "agent" ? {
-      contextContinuity: providerSupportsContextContinuity(actor.agent.providerType) ? projectDefault(options.participants.actors[id]) : CONTEXT_CONTINUITY_UNSUPPORTED_DISPLAY
+    ...(actor.kind === "agent" ? {
+      contextContinuity: providerSupportsContextContinuity(actor.agent.providerType) ? projectDefault(projectActors[id]) : CONTEXT_CONTINUITY_UNSUPPORTED_DISPLAY
     } : {})
   }));
-  if (options.runnerBinding && runnerCanSelfCheck(snapshot)) {
+  if (runnerCanSelfCheck(snapshot)) {
     actors.push({ id: RUNNER_BINDING_ID, name: "Runner", kind: "runner", permissions: [...snapshot!.runner.permissions] });
   }
   const defaultPolicy = policies[0] ?? "artifact_acceptance.unanimous";
@@ -83,8 +79,7 @@ export function validateRunReviewConfiguration(
   preflight: RunReviewPreflight,
   configuration: RunReviewConfiguration | undefined,
   snapshot: ControlPlaneSnapshot | undefined,
-  actorErrors?: ReadonlyMap<string, string>,
-  options: RunReviewBindingOptions = {}
+  actorErrors?: ReadonlyMap<string, string>
 ): RunReviewConfiguration | undefined {
   if (!preflight.reviews.length) return undefined;
   if (!configuration) throw new RunReviewConfigurationRequired(preflight);
@@ -121,7 +116,7 @@ export function validateRunReviewConfiguration(
           continue;
         }
         seenActorIds.add(actorId);
-        if (options.runnerBinding && actorId === RUNNER_BINDING_ID) {
+        if (actorId === RUNNER_BINDING_ID) {
           // A Project Actor that also claims the reserved id keeps its conflict error instead of silently meaning the Runner.
           if (actorErrors?.has(actorId)) issues.push(`slots.${key}.actors: ${actorErrors.get(actorId)}`);
           else if (snapshot && !runnerCanSelfCheck(snapshot)) {
@@ -138,7 +133,7 @@ export function validateRunReviewConfiguration(
   for (const key of Object.keys(configuration.slots)) {
     if (!requiredSlots.has(key)) issues.push(`slots.${key}: unknown Review Slot`);
   }
-  issues.push(...participantIssues(configuration, snapshot, actorErrors, options));
+  issues.push(...participantIssues(configuration, snapshot, actorErrors));
   if (issues.length) {
     // A configuration whose only problem is a continuous mode for an unsupported Provider is reported as such.
     const unsupported = issues.every(issue => issue.includes(`: ${CONTEXT_CONTINUITY_UNSUPPORTED}:`));
@@ -152,11 +147,10 @@ export function validateRunReviewConfiguration(
 
 const projectDefault = (actor: ControlPlaneActor | undefined) => actor?.kind === "agent" ? actor.agent.contextContinuity ?? defaultContextContinuity(actor.agent.providerType) : "round";
 
-/** Run-level context continuity applies to the Agent participants of a graph Run only. */
-function participantIssues(configuration: RunReviewConfiguration, snapshot: ControlPlaneSnapshot | undefined, actorErrors: ReadonlyMap<string, string> | undefined, options: RunReviewBindingOptions): string[] {
+/** Run-level context continuity applies to Agent participants only. */
+function participantIssues(configuration: RunReviewConfiguration, snapshot: ControlPlaneSnapshot | undefined, actorErrors: ReadonlyMap<string, string> | undefined): string[] {
   const entries = Object.entries(configuration.participants ?? {});
   if (!entries.length) return [];
-  if (!options.participants) return ["participants: participant context continuity requires a graph Run"];
   const issues: string[] = [];
   for (const [actorId, entry] of entries) {
     const path = `participants.${actorId}`;
@@ -182,17 +176,4 @@ function participantIssues(configuration: RunReviewConfiguration, snapshot: Cont
     }
   }
   return issues;
-}
-
-export function flattenRunSteps(steps: readonly RunStep[]): RunStep[] {
-  const flattened: RunStep[] = [];
-  for (const step of steps) {
-    flattened.push(step);
-    if (step.branches) {
-      flattened.push(...flattenRunSteps(step.branches.truthy));
-      flattened.push(...flattenRunSteps(step.branches.falsy));
-    }
-    if (step.loop) flattened.push(...flattenRunSteps(step.loop.body));
-  }
-  return flattened;
 }

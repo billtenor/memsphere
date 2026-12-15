@@ -286,7 +286,7 @@ test("Slot bindings and Actor permissions produce default-deny authorization and
 });
 
 for (const name of [undefined, "", " \t\n"]) {
-  test(`Actors without a display name use their ID in snapshots and Review assignments (${JSON.stringify(name)})`, async () => {
+  test(`Actors without a display name use their ID in snapshots (${JSON.stringify(name)})`, async () => {
     const config = parseControlPlaneConfig({
       runner: { permissions: ["decision.decide"] },
       actors: {
@@ -295,15 +295,6 @@ for (const name of [undefined, "", " \t\n"]) {
       }
     });
     const snapshot = createControlPlaneSnapshot(config);
-    const controlPlane = resolveArtifactControlPlane({
-      snapshot,
-      slotBindings: { "fixture::reviewer": { actorIds: ["person", "reviewer"], source: "run:fixture" } },
-      artifactScope: "fixture#flow[1]",
-      policyId: "artifact_acceptance.unanimous"
-    });
-    const { createArtifactReviewAssignments } = await import("../src/artifact-review.js");
-    const result = createArtifactReviewAssignments({ snapshot, controlPlane, now: "2026-10-19T00:00:00.000Z" });
-    assert.deepEqual(result.assignments.map(actor => [actor.actorId, actor.actorName]), [["person", "person"], ["reviewer", "reviewer"]]);
     assert.equal(snapshot.actors.person.name, "person");
     assert.equal(snapshot.actors.reviewer.name, "reviewer");
   });

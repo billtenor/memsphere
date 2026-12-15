@@ -78,6 +78,16 @@ export function publicCommandError(error: unknown, project?: string): PublicCliE
     const runId = identifier(details.runId);
     if (runId) return { code, details: { runId }, nextAction: cliCommand([...scope, "data", "store-set", "list"]) };
   }
+  if (code === "FLOW_MEMORY_RETIRED") {
+    const text = (value: unknown, limit: number) => typeof value === "string" && new RegExp(`^[^\\x00-\\x1f\\x7f-\\x9f]{1,${limit}}$`, "u").test(value) ? value : undefined;
+    const kept = { reference: text(details.reference, 200), path: text(details.path, 4096), app: identifier(details.app) };
+    return { code, details: Object.values(kept).some(Boolean) ? kept : undefined };
+  }
+  if (code === "FLOW_RUN_RETIRED") {
+    const runId = identifier(details.runId);
+    const state = details.state === "running" || details.state === "finished" || details.state === "archived" ? details.state : undefined;
+    return { code, details: runId && state ? { runId, state } : undefined };
+  }
   if (code === "INPUT_UNREADABLE") {
     const cause = typeof details.cause === "string" && /^[A-Z][A-Z0-9_]{1,39}$/.test(details.cause) ? details.cause : undefined;
     return { code, details: cause ? { cause } : undefined };
@@ -124,7 +134,7 @@ export function publicCommandError(error: unknown, project?: string): PublicCliE
     return { code, details: { data } };
   }
   if (code === "INVALID_ARGUMENT") {
-    if (details.protocol === "flow" || details.protocol === "graph") return { code, details: { protocol: details.protocol } };
+    if (details.protocol === "graph") return { code, details: { protocol: details.protocol } };
     if (error instanceof Error && reviewNodeInputError.test(error.message)) return { code, details: { diagnostics: [{ code: error.message, path: [] }] } };
     const issues = Array.isArray(source.issues) ? source.issues : Array.isArray(source.details) ? source.details : [];
     if (issues.length) return { code, details: { diagnostics: diagnostics(issues) } };
