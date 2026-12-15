@@ -388,7 +388,6 @@ export async function runReviewRetryCommand(options: ReviewRetryOptions) {
     assignmentId: context.assignment.id ?? context.assignment.actorId });
 }
 
-export const runReviewSubmitForHumanCommand = standaloneCommand("run review submit-for-human", runReviewSubmitForHumanFacts);
 
 export async function runReviewSubmitForHumanFacts(options: ReviewSubmitForHumanOptions) {
   const runId = requireRunId(options.run);

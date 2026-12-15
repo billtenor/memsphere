@@ -333,7 +333,6 @@ const memoryStyles = `
   .schema-field-type { color:var(--muted); font-size:var(--memory-page-text-label); line-height:var(--memory-page-line-compact); }
   .memory-pill.strong { border-color:var(--mem-view-color-border-strong); background:var(--accent-soft); color:var(--mem-view-color-accent); font-weight:700; }
   .memory-pill.done { border-color:var(--mem-view-color-success); background:var(--mem-view-color-success-soft); color:var(--mem-view-color-success); }
-  .action-contracts { margin:0 13px 10px; padding:9px 12px; border:1px solid var(--line); border-radius:6px; background:var(--mem-view-color-subtle); }
   .memory-artifact-diff-card{margin:0;border:0;border-radius:0;box-shadow:none;background:transparent}.memory-artifact-diff-card+.memory-artifact-diff-card{border-top:1px solid var(--line)}
   .memory-artifact-diff-card .memory-section-header{padding:10px 8px;background:transparent;min-height:40px;width:auto;flex:0 1 auto}.memory-artifact-diff-card .memory-section-header:hover{background:var(--mem-view-color-subtle)}
   .memory-artifact-diff-card .memory-node-title{font-size:13px;line-height:1.55;font-weight:600}

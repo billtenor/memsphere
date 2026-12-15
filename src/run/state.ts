@@ -3,7 +3,6 @@
  */
 import type {
   ArtifactReview,
-  ArtifactReviewAgentAnchorInput,
   ArtifactReviewAgentFailure,
   ArtifactReviewDispositionValue,
   ArtifactReviewAgentAttempt,
@@ -188,53 +187,6 @@ export type RunState = {
   schemaDrafts?: Record<string, SchemaDraftState>;
 };
 
-export type RunListSummary = {
-  id: string;
-  name?: string;
-  status: RunStatus;
-  procedureName: string;
-  createdAt: string;
-  updatedAt: string;
-  readOnly: boolean;
-  eventCount: number;
-  reviewProgress?: {
-    id: string;
-    status: string;
-    currentRoundId: string;
-    updatedAt: string;
-    submitted: number;
-    total: number;
-  };
-};
-
-export type RunBindingSnapshot = {
-  runId: string;
-  status: RunStatus;
-  readOnly: boolean;
-  actors: Array<{
-    id: string;
-    name: string;
-    kind: "human" | "agent";
-    permissions: string[];
-  }>;
-  slots: Array<{
-    key: string;
-    binding: RunSlotBindingValue;
-    reviewScopes: string[];
-    reviewIds: string[];
-    activeReviews?: Array<{
-      reviewId: string;
-      artifactScope: string;
-      currentRoundId: string;
-      currentRoundSequence: number;
-      currentBinding: RunSlotBindingValue;
-      nextBinding: RunSlotBindingValue;
-      effectiveFromRoundSequence: number;
-    }>;
-  }>;
-  changes: RunBindingChange[];
-};
-
 export type ArtifactReviewDraftInput = {
   vote?: ArtifactReviewVoteValue;
   comments: Array<{
@@ -320,17 +272,6 @@ export function activeProcedureAssertTrees(run: RunState): EffectiveRuleTree[] {
 }
 
 /** Inputs of the Review application protocol; graph and exploration Reviews implement them. */
-export type AppendArtifactReviewAgentCommentInput = {
-  runsRoot: string;
-  reviewId: string;
-  roundId: string;
-  actorId: string;
-  attemptId: string;
-  body: string;
-  severity: (typeof artifactReviewSeverityValues)[number];
-  anchor?: ArtifactReviewAgentAnchorInput;
-};
-
 export type ClaimArtifactReviewAgentAssignmentInput = {
   runsRoot: string;
   reviewId: string;

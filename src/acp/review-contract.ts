@@ -2,8 +2,7 @@ import {
   activeProcedureAssertTrees,
   currentFrame,
   currentStep,
-  type ArtifactReviewContext,
-  type RunSchemaContract
+  type ArtifactReviewContext
 } from "../run/state.js";
 import { failure } from "../context_control/errors.js";
 import { explorationReviewIdentity } from "../context_control/exploration-review.js";
@@ -95,19 +94,6 @@ export function buildReviewContract(input: {
 
 function emptyRuleTree(channel: "asserts" | "suggests"): EffectiveRuleTree {
   return { channel, entries: [], sections: [] };
-}
-
-export function summarizeAgentReviewSchema(schema: RunSchemaContract | undefined): string {
-  if (!schema) return "None";
-  const node = schema.node;
-  const parts = [schema.kind === "external" ? `External (${schema.name})` : "Inline"];
-  if (node?.type) parts.push(`type ${node.type}`);
-  if (node?.format) parts.push(`format ${formatArtifactFormat(node.format)}`);
-  if (node?.fields) parts.push(`${node.fields.length} top-level field${node.fields.length === 1 ? "" : "s"}`);
-  if (node?.item) parts.push("one item contract");
-  if (node?.items) parts.push(`${node.items.length} allowed item contract${node.items.length === 1 ? "" : "s"}`);
-  if (!node) parts.push("definition unavailable in this Run snapshot");
-  return parts.join("; ");
 }
 
 export function formatArtifactFormat(

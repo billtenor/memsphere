@@ -33,11 +33,8 @@ export const defaultContentStyles = `
 .memory-module .memory-panel,
 .memory-module .memory-section,
 .memory-module .memory-schema-field,
-.memory-module .action-contracts,
 .run-module .run-head,
-.run-module .run-panel,
-.run-module .run-step,
-.run-module .run-artifact {
+.run-module .run-panel {
   border: 0;
   box-shadow: none;
 }
@@ -45,9 +42,7 @@ export const defaultContentStyles = `
 .memory-module .memory-panel,
 .memory-module .memory-section,
 .memory-module .memory-schema-field,
-.memory-module .action-contracts,
-.run-module .run-panel,
-.run-module .run-artifact {
+.run-module .run-panel {
   background: color-mix(in srgb, var(--soft) 55%, var(--surface));
 }
 
@@ -170,8 +165,7 @@ export const defaultContentStyles = `
   box-shadow: none;
 }
 
-:is(.memory-module, .run-module) .mem-content-document .mem-content-disclosure > .mem-content-disclosure-summary,
-:is(.memory-module, .run-module) .mem-content-document .mem-content-disclosure-host .mem-view-disclosure > button {
+:is(.memory-module, .run-module) .mem-content-document .mem-content-disclosure > .mem-content-disclosure-summary {
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -201,14 +195,12 @@ export const defaultContentStyles = `
   content: none;
 }
 
-:is(.memory-module, .run-module) .mem-content-document .mem-content-disclosure > .mem-content-disclosure-summary:hover,
-:is(.memory-module, .run-module) .mem-content-document .mem-content-disclosure-host .mem-view-disclosure > button:hover {
+:is(.memory-module, .run-module) .mem-content-document .mem-content-disclosure > .mem-content-disclosure-summary:hover {
   background: color-mix(in srgb, var(--soft) 70%, transparent);
   color: var(--text);
 }
 
-:is(.memory-module, .run-module) .mem-content-document .mem-content-disclosure-chevron,
-:is(.memory-module, .run-module) .mem-content-document .mem-content-disclosure-host .mem-view-disclosure-caret {
+:is(.memory-module, .run-module) .mem-content-document .mem-content-disclosure-chevron {
   order: -1;
   display: inline-flex;
   flex: 0 0 13px;
@@ -228,10 +220,6 @@ export const defaultContentStyles = `
   transform: rotate(90deg);
 }
 
-:is(.memory-module, .run-module) .mem-content-document .mem-content-disclosure-host .mem-view-disclosure > button[aria-expanded="false"] .mem-view-disclosure-caret {
-  transform: rotate(-90deg);
-}
-
 :is(.memory-module, .run-module) .mem-content-document .mem-content-disclosure[open] {
   width: auto;
   max-width: none;
@@ -245,8 +233,7 @@ export const defaultContentStyles = `
 
 :is(.memory-module, .run-module) .mem-content-document .mem-content-disclosure > .mem-content-disclosure-summary > .memory-block-title,
 :is(.memory-module, .run-module) .mem-content-document .mem-content-disclosure > .mem-content-disclosure-summary > h3,
-:is(.memory-module, .run-module) .mem-content-document .mem-content-disclosure-title,
-:is(.memory-module, .run-module) .mem-content-document .mem-content-disclosure-host .mem-view-disclosure-copy strong {
+:is(.memory-module, .run-module) .mem-content-document .mem-content-disclosure-title {
   min-width: 0;
   margin: 0;
   color: inherit;
@@ -345,81 +332,5 @@ export const defaultContentStyles = `
   margin-left: 8px;
   padding-left: 16px;
   border-left: 1px solid color-mix(in srgb, var(--accent) 20%, var(--line));
-}
-
-.run-module .run-meta-container,
-.run-module .run-meta-container .mem-view-card,
-.run-module .run-procedure-asserts,
-.run-module .run-bindings {
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-}
-
-.run-module .run-meta-container .mem-view-container-content {
-  padding: 0;
-}
-
-.run-module .run-meta-container .run-meta {
-  gap: 5px 11px;
-}
-
-.run-module .run-meta-container .mem-view-badge {
-  min-height: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.run-module .run-meta-container .mem-view-badge[data-tone="info"],
-.run-module .run-meta-container .mem-view-badge[data-tone="success"],
-.run-module .run-meta-container .mem-view-badge[data-tone="warning"] {
-  padding: 2px 7px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--mem-view-color-accent-soft) 72%, var(--surface));
-  color: color-mix(in srgb, var(--accent) 82%, var(--text));
-  font-weight: 650;
-}
-
-.run-module .run-procedure-asserts,
-.run-module .run-bindings {
-  margin-top: 7px;
-}
-
-.run-module .run-bindings > .mem-view-disclosure,
-.run-module .run-bindings .mem-view-disclosure > button {
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-}
-
-.run-module .run-bindings .mem-view-disclosure-copy {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-
-.run-module .run-bindings .mem-view-disclosure-copy small {
-  display: none;
-}
-
-.run-module .run-binding-body {
-  padding: 2px 0 12px;
-}
-
-.run-module .run-binding-row {
-  padding: 10px 0;
-  border-top-color: color-mix(in srgb, var(--line) 72%, transparent);
-}
-
-.run-module .run-step > .run-disclosure-body {
-  margin: 0;
 }
 `;

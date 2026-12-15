@@ -27,12 +27,6 @@ export function parseArtifactWriteOptions(value: unknown): ModelArtifactWriteOpt
   return result.data;
 }
 
-export function parseModelArtifactWriteOptions(value: unknown): ModelArtifactWriteOptions {
-  const options = parseArtifactWriteOptions(value);
-  if (options.data_id !== undefined) validateModelArtifactDataId(options.data_id);
-  return options;
-}
-
 export function validateModelArtifactDataId(id: string): void {
   if (typeof id !== "string" || id.trim().length === 0) throw serviceError("INVALID_ARGUMENT", "data_id must be a non-empty, non-whitespace string");
   validateFilename(id);
@@ -71,28 +65,4 @@ export async function inspectModelArtifactTarget(root: string, storeId: string, 
     metaModel: model.metaModel, definition: model.definition, metaDefinition
   })).digest("hex");
   return { opened, target: { storeId, modelRef: opened.binding.model, fingerprint } };
-}
-export async function freezeModelArtifactTargets(root: string, declarations: Array<{ store: string; model?: string }>) {
-  const targets: Record<string, ModelArtifactTarget> = {};
-  for (const declaration of declarations) {
-    const { target } = await inspectModelArtifactTarget(root, declaration.store, declaration.model);
-    targets[declaration.store] = target;
-  }
-  return targets;
-}
-/** Check the opened target, then finish using that Store/runtime snapshot. */
-export async function processModelArtifact(root: string, target: ModelArtifactTarget, value: unknown,
-  commit?: { runId: string; stepExecutionId: string; digest: string; dataId?: string }): Promise<ModelArtifactReceipt | undefined> {
-  const current = await inspectModelArtifactTarget(root, target.storeId, target.modelRef);
-  if (current.target.fingerprint !== target.fingerprint)
-    throw serviceError("MODEL_ARTIFACT_TARGET_CHANGED", `Model Artifact target changed: ${target.storeId}; restore the original binding and model before retrying`);
-  current.opened.runtime.reflect(value);
-  if (!commit) return undefined;
-  const dataId = commit.dataId ?? `${commit.runId}--${commit.stepExecutionId}`;
-  validateModelArtifactDataId(dataId);
-  const store = current.opened.store;
-  if (store.kind !== "ValueStore" || !store.upsert) throw serviceError("UNSUPPORTED_CAPABILITY", "Store has no atomic upsert");
-  const result = await store.upsert({}, dataId, value);
-  return { ...target, stepExecutionId: commit.stepExecutionId, dataId, digest: commit.digest,
-    committedAt: new Date().toISOString(), ...(result.revision === undefined ? {} : { revision: result.revision }) };
 }

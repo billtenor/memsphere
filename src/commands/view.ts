@@ -83,7 +83,7 @@ import { listMemoryFiles, readMemoryFile, readMemoryFileSummary } from "../memor
 import { memoryKinds, type MemoryKind } from "../memory/kinds.js";
 import { parseMemoryYaml } from "../memory/yaml.js";
 import { resolveRuleParts, RuleResolutionError, type RuleLookup } from "../memory/rules.js";
-import { toEffectiveRuleDisplayTree, toEffectiveRuleDisplayValue } from "../memory/serializer.js";
+import { toEffectiveRuleDisplayTree } from "../memory/serializer.js";
 import {
   abandonMemoryChange,
   addMemoryChangeScope,

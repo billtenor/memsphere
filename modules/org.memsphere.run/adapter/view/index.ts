@@ -110,9 +110,9 @@ const styles = `
   .run-module{--surface:var(--mem-view-color-surface);--soft:var(--mem-view-color-subtle);--line:var(--mem-view-color-border);--text:var(--mem-view-color-text);--muted:var(--mem-view-color-text-muted);--accent:var(--mem-view-color-accent);--danger:var(--mem-view-color-danger);color:var(--text);font:14px/1.45 ui-sans-serif,system-ui,sans-serif;min-width:0;max-width:100%;min-height:100%;overflow-x:hidden;background:var(--mem-view-color-canvas)}
   .run-module *{box-sizing:border-box}.run-module button,.run-module textarea,.run-module select{font:inherit}.run-module button{cursor:pointer}
   .run-layout{display:grid;grid-template-columns:300px minmax(0,1fr);min-height:100vh}.run-sidebar{position:sticky;top:0;height:100vh;overflow:auto;padding:16px;border-right:1px solid var(--line);background:var(--mem-view-color-subtle)}
-  .run-workspace,.run-workspace>*{min-width:0;max-width:100%}.run-head{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;margin:0 0 14px;padding:19px 20px;border:1px solid var(--line);border-radius:12px;background:var(--surface);box-shadow:0 1px 2px rgba(20,47,42,.025)}.run-title{margin:0;font-size:22px;min-width:0;overflow-wrap:anywhere}.run-subtitle{min-width:0;margin-top:5px;color:var(--muted);overflow-wrap:anywhere}.run-panel,.run-error,.run-artifact{min-width:0;max-width:100%;overflow-wrap:anywhere;margin:12px 0;padding:20px 22px;border:1px solid var(--line);border-radius:12px;background:var(--surface);box-shadow:0 1px 2px rgba(20,47,42,.025)}.run-error{border-left:4px solid var(--danger)}
-  .run-meta{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.run-pill{display:inline-flex;min-height:30px;align-items:center;border:1px solid var(--line);border-radius:999px;padding:0 11px;background:var(--soft);color:var(--muted);font-size:11px;line-height:1.2}.run-pill.running{color:var(--accent);border-color:var(--mem-view-color-border-strong);background:var(--mem-view-color-accent-soft)}.run-pill.abandoned{color:var(--mem-view-color-warning);background:var(--mem-view-color-warning-soft)}.run-pill.done{color:var(--mem-view-color-success);background:var(--mem-view-color-success-soft)}.run-meta-action{display:inline-flex;min-height:34px;align-items:center;border:1px solid var(--mem-view-color-border-strong);border-radius:8px;background:var(--surface);color:var(--mem-view-color-accent);padding:0 13px;font-size:12px;font-weight:650;box-shadow:0 1px 2px #00000012}.run-meta-action:hover{border-color:var(--mem-view-color-border-strong);background:var(--mem-view-color-subtle);color:var(--mem-view-color-accent)}.run-meta-action.primary{border-color:var(--accent);background:var(--accent);color:var(--mem-view-color-on-accent)}.run-meta-action.primary:hover{border-color:var(--mem-view-color-accent-hover);background:var(--mem-view-color-accent-hover);color:var(--mem-view-color-on-accent)}.run-meta-action:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-  .run-section-title{font-weight:750;margin:18px 0 7px}.run-artifact h3{min-width:0;margin:0 0 7px;font-size:15px;overflow-wrap:anywhere}.run-pre{max-width:100%;padding:11px;border-radius:6px;background:var(--mem-view-color-subtle);white-space:pre-wrap;overflow:auto;overflow-wrap:anywhere;font:12px/1.5 ui-monospace,monospace}.artifact-review-artifact-content{min-width:0;max-width:100%;overflow-wrap:anywhere}.artifact-review-artifact-content table{display:block;max-width:100%;overflow:auto}
+  .run-workspace,.run-workspace>*{min-width:0;max-width:100%}.run-head{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;margin:0 0 14px;padding:19px 20px;border:1px solid var(--line);border-radius:12px;background:var(--surface);box-shadow:0 1px 2px rgba(20,47,42,.025)}.run-title{margin:0;font-size:22px;min-width:0;overflow-wrap:anywhere}.run-subtitle{min-width:0;margin-top:5px;color:var(--muted);overflow-wrap:anywhere}.run-panel,.run-error{min-width:0;max-width:100%;overflow-wrap:anywhere;margin:12px 0;padding:20px 22px;border:1px solid var(--line);border-radius:12px;background:var(--surface);box-shadow:0 1px 2px rgba(20,47,42,.025)}.run-error{border-left:4px solid var(--danger)}
+  .run-pill{display:inline-flex;min-height:30px;align-items:center;border:1px solid var(--line);border-radius:999px;padding:0 11px;background:var(--soft);color:var(--muted);font-size:11px;line-height:1.2}.run-pill.running{color:var(--accent);border-color:var(--mem-view-color-border-strong);background:var(--mem-view-color-accent-soft)}.run-pill.abandoned{color:var(--mem-view-color-warning);background:var(--mem-view-color-warning-soft)}.run-pill.done{color:var(--mem-view-color-success);background:var(--mem-view-color-success-soft)}.run-meta-action{display:inline-flex;min-height:34px;align-items:center;border:1px solid var(--mem-view-color-border-strong);border-radius:8px;background:var(--surface);color:var(--mem-view-color-accent);padding:0 13px;font-size:12px;font-weight:650;box-shadow:0 1px 2px #00000012}.run-meta-action:hover{border-color:var(--mem-view-color-border-strong);background:var(--mem-view-color-subtle);color:var(--mem-view-color-accent)}.run-meta-action.primary{border-color:var(--accent);background:var(--accent);color:var(--mem-view-color-on-accent)}.run-meta-action.primary:hover{border-color:var(--mem-view-color-accent-hover);background:var(--mem-view-color-accent-hover);color:var(--mem-view-color-on-accent)}.run-meta-action:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .run-pre{max-width:100%;padding:11px;border-radius:6px;background:var(--mem-view-color-subtle);white-space:pre-wrap;overflow:auto;overflow-wrap:anywhere;font:12px/1.5 ui-monospace,monospace}.artifact-review-artifact-content{min-width:0;max-width:100%;overflow-wrap:anywhere}.artifact-review-artifact-content table{display:block;max-width:100%;overflow:auto}
   .artifact-review-modal{--surface:var(--mem-view-color-surface);--soft:var(--mem-view-color-subtle);--line:var(--mem-view-color-border);--text:var(--mem-view-color-text);--muted:var(--mem-view-color-text-muted);--accent:var(--mem-view-color-accent);--danger:var(--mem-view-color-danger);color:var(--text);background:var(--surface);font:14px/1.45 ui-sans-serif,system-ui,sans-serif}
   .artifact-review-modal *{box-sizing:border-box}
   .artifact-review-modal{width:100%;max-width:none;height:100%;max-height:none;margin:0;padding:0;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--text);box-shadow:0 24px 80px #191e233d;overflow:hidden}.run-review-loading{display:grid;width:100%;height:100%;min-height:0;place-items:center;border:0;border-radius:10px;background:var(--surface);color:var(--muted);box-shadow:none}.artifact-review-shell{display:grid;grid-template-rows:auto auto auto minmax(0,1fr);height:100%;background:var(--surface)}.artifact-review-head{display:flex;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:1px solid var(--line);background:var(--surface)}.artifact-review-head h2{margin:0;font-size:18px}.artifact-review-controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 18px;border-bottom:1px solid var(--line);background:var(--surface)}.artifact-review-mobile-tabs{display:none}.artifact-review-body{display:grid;grid-template-columns:minmax(0,var(--artifact-review-left,70%)) 7px minmax(0,1fr);min-height:0;background:var(--surface)}.artifact-review-modal-pane{min-width:0;overflow-x:hidden;overflow-y:auto;padding:18px;overscroll-behavior:contain;background:var(--surface)}#artifact-review-review-pane{background:var(--mem-view-color-subtle)}.artifact-review-divider{background:var(--line);cursor:col-resize}.artifact-review-operation-group{border-top:1px solid var(--line);padding:12px 0}.artifact-review-row{padding:9px 0;border-bottom:1px solid var(--line)}.artifact-review-row-main{display:grid;gap:3px}.artifact-review-comment textarea{width:100%;min-height:90px;padding:10px 11px;border:1px solid var(--mem-view-color-border-strong);border-radius:7px;background:var(--mem-view-color-surface);box-shadow:inset 0 1px 2px #17211f0a}.artifact-review-comment textarea:focus{border-color:var(--accent);outline:2px solid var(--mem-view-color-focus-ring);outline-offset:0}.artifact-review-actions,.artifact-review-vote{display:flex;flex-wrap:wrap;gap:7px;margin-top:9px}.artifact-review-submit-area{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}.artifact-review-vote label{display:inline-flex;gap:5px;align-items:center}.artifact-review-target{position:relative;padding:4px}.inline-plus{position:absolute;right:3px;top:3px}.artifact-review-target-located,.artifact-review-opinion-located{outline:3px solid var(--mem-view-color-warning);outline-offset:2px}.artifact-review-message.warn{color:var(--danger)}
@@ -172,8 +172,7 @@ export default defineViewPlugin<RunConfig>({
         return fallback();
       } }
     });
-    const renderArtifact = (input: unknown) => ctx.slots.render(portableSlots.runArtifactRenderer, "artifact", input);
-    const page = createRunPageMounts(config, routes, navigate, ctx.ui, runDetailCache, publishSecondary, renderArtifact, summaries);
+    const page = createRunPageMounts(config, routes, navigate, ctx.ui, runDetailCache, publishSecondary, summaries);
     ctx.lifecycle.own(page.dispose);
     ctx.slots.register(slots.navigationPrimary, {
       id: "run.navigation", order: 200,
@@ -213,7 +212,7 @@ export default defineViewPlugin<RunConfig>({
         label: { text: tr(config, "review") },
         presentation: "dialog",
         background: ctx.router.project({ from: routes.review, to: routes.detail, params: { runId: "runId" }, query: { status: "status" }, hash: "discard" }),
-        mount: createMount(config, routes, navigate, ctx.ui, runDetailCache, true, renderArtifact, summaries)
+        mount: createMount(config, routes, navigate, ctx.ui, runDetailCache, true, summaries)
       }
     });
     startRunHome(ctx, config, routes, summaries);
@@ -421,7 +420,6 @@ function createRunPageMounts(
     heading?: HeaderTitleDescriptor,
     actions?: readonly PublishedRunHeaderAction[]
   ) => void,
-  renderArtifact: (input: unknown) => HTMLElement,
   summaries: RunSummaryRequests
 ): RunPageMounts {
   const controller = new AbortController();
@@ -446,7 +444,7 @@ function createRunPageMounts(
     scratch ??= document.createElement("div");
     portal ??= document.createElement("div");
     if (!app) {
-      app = new RunApplication(scratch, portal, config, routes, route, controller, navigate, ui, runDetailCache, false, refreshList, renderArtifact, summaries);
+      app = new RunApplication(scratch, portal, config, routes, route, controller, navigate, ui, runDetailCache, false, refreshList, summaries);
       routeKey = `${route.pathname}${route.search}${route.hash}:${Boolean(route.projected)}`;
     }
     start ??= app.start();
@@ -472,7 +470,6 @@ function createRunPageMounts(
       element.classList.add("run-module", `run-${surface}-surface`);
       if (surface === "list") {
         await ensure(context.route);
-        app!.setRenderContext(context);
         listContext = context;
         const dispose = await listMount.mount({ element, portal: mountPortal }, context);
         await updateRoute(context.route);
@@ -488,7 +485,6 @@ function createRunPageMounts(
       style.textContent = styles + runDetailStyles + contentFlowStyles + defaultContentStyles + pageLayoutStyles;
       element.append(style);
       await ensure(context.route);
-      app!.setRenderContext(context);
       app!.attachDetail(element);
       await updateRoute(context.route);
       return () => {
@@ -499,7 +495,6 @@ function createRunPageMounts(
     },
     async update(context) {
       if (surface === "list") listContext = context;
-      app?.setRenderContext(context);
       await updateRoute(context.route);
       if (surface === "list") await listMount.update?.(context);
     },
@@ -527,20 +522,18 @@ function createRunPageMounts(
   };
 }
 
-function createMount(config: Readonly<RunConfig>, routes: RunRoutes,navigate:Navigate, ui: ViewUi, runDetailCache: Map<string, Json>, reviewOnly = false, renderArtifact: (input: unknown) => HTMLElement = input => (input as { defaultRender: () => HTMLElement }).defaultRender(), summaries?: RunSummaryRequests): RefreshableViewMount {
+function createMount(config: Readonly<RunConfig>, routes: RunRoutes,navigate:Navigate, ui: ViewUi, runDetailCache: Map<string, Json>, reviewOnly = false, summaries?: RunSummaryRequests): RefreshableViewMount {
   let app: RunApplication | undefined;
   return {
     async mount({ element, portal }, context) {
       const controller = new AbortController();
       element.classList.add("run-module");
       const style = document.createElement("style"); style.textContent = styles + runDetailStyles + contentFlowStyles + defaultContentStyles + pageLayoutStyles; element.append(style);
-      app = new RunApplication(element, portal, config, routes, context.route, controller,navigate,ui,runDetailCache,reviewOnly, () => undefined, renderArtifact, summaries);
-      app.setRenderContext(context);
+      app = new RunApplication(element, portal, config, routes, context.route, controller,navigate,ui,runDetailCache,reviewOnly, () => undefined, summaries);
       await app.start();
       return async () => { controller.abort(); await app?.dispose(); app = undefined; element.classList.remove("run-module"); element.replaceChildren(); portal.replaceChildren(); };
     },
     async update(context) {
-      app?.setRenderContext(context);
       await app?.updateRoute(context.route);
     },
     async refresh() {
@@ -582,7 +575,6 @@ class RunApplication {
   readonly #routes: RunRoutes; #route: RouteLocation; readonly #controller: AbortController;readonly #navigate:Navigate;
   readonly #ui: ViewUi;
   readonly #onListChange: () => void;
-  readonly #renderArtifact: (input: unknown) => HTMLElement;
   readonly #summaries: RunSummaryRequests | undefined;
   #loadGeneration = 0;
   #runs: Json[] = []; #detail: Json | null = null; #status = "running"; #tag = ""; #q = ""; #poll = 0; #busy = false;
@@ -594,9 +586,8 @@ class RunApplication {
   #disposed = false;
   #runListVersion = "";
   #lastLoadChanged = true;
-  #renderContext: ViewRenderContext | undefined;
-  constructor(root: HTMLElement, portal: HTMLElement, config: Readonly<RunConfig>, routes: RunRoutes, route: RouteLocation, controller: AbortController,navigate:Navigate,ui:ViewUi,runDetailCache:Map<string,Json>,reviewOnly=false,onListChange:()=>void=()=>undefined,renderArtifact:(input:unknown)=>HTMLElement=input=>(input as {defaultRender:()=>HTMLElement}).defaultRender(), summaries?: RunSummaryRequests) {
-    this.#root=root; this.#portal=portal; this.#config=config; this.#routes=routes; this.#route=route; this.#controller=controller;this.#navigate=navigate;this.#ui=ui;this.#runDetailCache=runDetailCache;this.#reviewOnly=reviewOnly;this.#onListChange=onListChange;this.#renderArtifact=renderArtifact;
+  constructor(root: HTMLElement, portal: HTMLElement, config: Readonly<RunConfig>, routes: RunRoutes, route: RouteLocation, controller: AbortController,navigate:Navigate,ui:ViewUi,runDetailCache:Map<string,Json>,reviewOnly=false,onListChange:()=>void=()=>undefined, summaries?: RunSummaryRequests) {
+    this.#root=root; this.#portal=portal; this.#config=config; this.#routes=routes; this.#route=route; this.#controller=controller;this.#navigate=navigate;this.#ui=ui;this.#runDetailCache=runDetailCache;this.#reviewOnly=reviewOnly;this.#onListChange=onListChange;
     this.#reviewSession=new ArtifactReviewSession({config,ui,controller,root,request:path=>this.#request(path),detail:()=>this.#detail,route:()=>this.#route});
     this.#status = normalizedRunStatus(route.query.status);
     this.#tag = route.query.tag?.trim() ?? ""; this.#q = route.query.q ?? "";
@@ -604,7 +595,6 @@ class RunApplication {
   }
   get status(): string { return this.#status; }
   get location(): RouteLocation { return this.#route; }
-  setRenderContext(context: ViewRenderContext): void { this.#renderContext = context; }
   secondaryBadges(): Readonly<Record<string, number>> {
     if(this.#listCursor)return {};
     return Object.fromEntries(["running", "done", "abandoned", "archived"].map(status => [status, this.#runs.filter(run => status === "archived" ? run.archived : !run.archived && run.status === status).length]));
@@ -1403,7 +1393,4 @@ function chooser(ui:ViewUi,className:string,label:string,current:string,items:Ar
   return field.root;
 }
 function reviewSummary(run:Json|null):Json|null{return run?.artifactReview||run?.artifactReviews?.[0]||null;}
-function currentStep(run:Json):Json|null{if(run.status!=="running")return null;const frame=run.stack?.at?.(-1)||run.stack?.[run.stack.length-1];return frame?.steps?.[frame.index]||null;}
-function flattenSteps(steps:Json[]):Json[]{const out:Json[]=[];for(const step of steps){out.push(step);out.push(...flattenSteps(step.branches?.truthy||[]),...flattenSteps(step.branches?.falsy||[]),...flattenSteps(step.loop?.body||[]));}return out;}
-function renderArtifact(event:Json):HTMLElement{const card=document.createElement("article");card.className="run-artifact task-result";const h=document.createElement("h3");h.textContent=event.artifact?.name||event.stepId||"Artifact";card.append(h,renderArtifactValue(event.artifact));return card;}
 function renderArtifactValue(artifact:Json):HTMLElement{const wrap=document.createElement("div");wrap.className="artifact-review-artifact-content";if(typeof artifact?.renderedContent==="string"){wrap.classList.add("markdown-body");wrap.innerHTML=artifact.renderedContent;}else{const pre=document.createElement("pre");pre.className="run-pre";const value=artifact?.value??artifact?.content??artifact;pre.textContent=typeof value==="string"?value:JSON.stringify(value,null,2);wrap.append(pre);}return wrap;}

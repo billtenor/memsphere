@@ -22,18 +22,6 @@ export function createContentList(): HTMLUListElement {
   return list;
 }
 
-export function renderContentListDisclosure(title: string, values: readonly Node[], className = "", ui?: ViewUi): HTMLDetailsElement {
-  const { block, body } = createContentListDisclosure(title, values.length, className, ui);
-  const list = createContentList();
-  for (const value of values) {
-    const item = document.createElement("li");
-    item.append(value);
-    list.append(item);
-  }
-  body.append(list);
-  return block;
-}
-
 export function createContentListDisclosure(title: string, count: number, className = "", ui?: ViewUi): { block: HTMLDetailsElement; body: HTMLDivElement } {
   const block = document.createElement("details");
   block.className = `memory-collapsible-list mem-content-disclosure memory-list-block ${className}`.trim();

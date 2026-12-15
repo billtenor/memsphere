@@ -381,14 +381,6 @@ export const publicRunBindingShowRoundsItem: z.ZodTypeAny = object({
   bindings: map(publicRunBindingShowNextroundValue)
 });
 
-export const publicBinding: z.ZodTypeAny = object({
-  actorIds: list(text)
-});
-
-
-
-
-
 export const publicInputGroupsValueItem: z.ZodTypeAny = object({
   id: text,
   kind: oneOf("artifact", "external")

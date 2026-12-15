@@ -11,7 +11,7 @@ import { emitReviewNodeResult } from "./review-node-output.js";
 import { contextOnlyCommand, type ContextCommandScope, type Options } from "./context-control.js";
 import { readConfig } from "../config.js";
 import { openContextControl } from "../project/context-control.js";
-import { ExplorationReviews, explorationReviewIdentity, isModelReviewHandle, mutateModelReviewNode } from "../context_control/exploration-review.js";
+import { ExplorationReviews, explorationReviewIdentity, mutateModelReviewNode } from "../context_control/exploration-review.js";
 import { explorationReviewView, graphSelfCheckView, mutateGraphSelfCheck, readArtifactReviewForRunner, submitGraphSelfCheck } from "../context_control/review-repository.js";
 import { printGraphReviewOutput } from "./procedure-graph.js";
 import { invalidCliOptions } from "./cli-errors.js";

@@ -32,10 +32,6 @@ export type ArtifactReviewAnchor = {
   targetRef?: { kind: "artifact" | "external"; id: string };
 };
 
-export type ArtifactReviewAgentAnchorInput = Omit<ArtifactReviewAnchor, "submissionId"> & {
-  submissionId?: string;
-};
-
 export type ArtifactReviewComment = {
   commentId?: string;
   id?: string;

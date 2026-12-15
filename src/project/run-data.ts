@@ -170,6 +170,3 @@ export async function saveRunContent(root: string, kind: RunDataKind, id: string
   else await store.update({}, data);
 }
 
-export async function deleteRunContent(root: string, kind: RunDataKind, id: string): Promise<void> {
-  await (await runDataStore(root, kind)).delete({}, id);
-}

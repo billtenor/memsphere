@@ -7,7 +7,7 @@ import { memoryDiagnostic, summarizeMemoryIssues } from "./validate.js";
 import type { MemoryCatalog, MemoryDescriptor } from "../memory/catalog.js";
 import type { RulePart, StatementNode } from "../memory/ast.js";
 import { join } from "node:path";
-import { createMemoryCatalog, createMemoryCatalogForConfig } from "../memory/factory.js";
+import { createMemoryCatalog } from "../memory/factory.js";
 import { isMemoryKind, memoryKinds, type MemoryKind } from "../memory/kinds.js";
 import {
   serializeMemoryJson,
