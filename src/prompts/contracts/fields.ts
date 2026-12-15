@@ -401,16 +401,6 @@ export const publicFormat: z.ZodTypeAny = object({
   options: map(content).optional()
 });
 
-export const publicArtifact: z.ZodTypeAny = object({
-  name: text,
-  type: text.optional(),
-  format: publicFormat.optional(),
-  schema: content.optional(),
-  final: bool,
-  review: text.optional()
-});
-
-
 export const publicInheritedFrom: z.ZodTypeAny = object({
   stepId: text,
   artifactId: text
@@ -553,20 +543,13 @@ export const publicFormat2: z.ZodTypeAny = object({
   options: map(content)
 });
 
-export const publicModelTarget: z.ZodTypeAny = object({
-  storeId: text,
-  modelRef: text,
-  dataId: text.optional()
-});
-
 export const publicRunArtifactContractShowArtifact: z.ZodTypeAny = object({
   name: text,
   type: text.optional(),
   format: publicFormat2.optional(),
   schema: content.optional(),
   final: bool,
-  review: text.optional(),
-  modelTarget: publicModelTarget.optional()
+  review: text.optional()
 });
 
 const schemaField = {

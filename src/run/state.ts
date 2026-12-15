@@ -236,14 +236,6 @@ export class ArtifactReviewConflictError extends Error {
   }
 }
 
-export class ArtifactReviewSubmissionConflictError extends Error {
-  readonly code = "artifact_review_submission_conflict";
-
-  constructor(readonly assignmentId: string, detail: string) {
-    super(`Artifact Review submission conflict for ${assignmentId}: ${detail}`);
-    this.name = "ArtifactReviewSubmissionConflictError";
-  }
-}
 
 export function currentStep(run: RunState): RunStep | undefined {
   if (run.status !== "running") return undefined;

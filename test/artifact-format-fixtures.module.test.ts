@@ -3,9 +3,10 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { compileArtifactContract, createBuiltInArtifactValidatorRegistry, prepareArtifactCandidate, type ArtifactValidationContext } from "../src/artifact-validation.js";
-import { schemaNodeFromMemory, type SchemaNode } from "../src/memory/ast.js";
-import { artifactNodeSchema, schemaMemorySchema } from "../src/memory/schema.js";
+import type { SchemaNode } from "../src/memory/ast.js";
+import { schemaMemorySchema } from "../src/memory/schema.js";
 import { parseMemoryYaml } from "../src/memory/yaml.js";
+import { artifactNode } from "./support/artifact-node.js";
 
 const fixtureRoot = join(process.cwd(), "test", "fixtures", "artifact-format-validation");
 const registry = createBuiltInArtifactValidatorRegistry();
@@ -42,7 +43,7 @@ for (const fixture of cases) {
   test(`Artifact format fixture ${fixture.id} produces the expected validation result`, async () => {
     const directory = join(fixtureRoot, fixture.id);
     const schema = await readFixtureSchema(join(directory, "memory.yaml"));
-    const contract = compileArtifactContract(artifactNodeSchema.parse({
+    const contract = compileArtifactContract(artifactNode({
       tag: "!artifact",
       name: fixture.id,
       type: "object",
@@ -74,7 +75,8 @@ function expectedHeading(fieldPath: string): { code: string; fieldPath: string }
 async function readFixtureSchema(path: string): Promise<SchemaNode> {
   const parsed = parseMemoryYaml(await readFile(path, "utf8"));
   if (parsed && typeof parsed === "object" && (parsed as { tag?: unknown }).tag === "!schema") {
-    return schemaNodeFromMemory(schemaMemorySchema.parse(parsed));
+    const { syntax: _syntax, ...node } = schemaMemorySchema.parse(parsed);
+    return node;
   }
   assert.fail(`fixture ${path} must contain a top-level Schema`);
 }

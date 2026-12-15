@@ -39,8 +39,7 @@ export const fixedReviewContract = z.object({
   artifact: z.object({
     name: str, type: optional, format: z.object({ name: str, options: z.record(z.unknown()) }).strict().optional(),
     // The requested frozen Schema definition and its authorized rules are authored review material.
-    schema: z.unknown().optional(), final: z.boolean(), review: optional,
-    modelTarget: z.object({ storeId: str, modelRef: str, dataId: optional }).strict().optional()
+    schema: z.unknown().optional(), final: z.boolean(), review: optional
   }).strict()
 }).strict();
 

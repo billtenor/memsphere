@@ -53,7 +53,7 @@ export type ReviewerRuleLine = { indent: string; kind: "rule" | "suggest" | "ref
 export type ReviewerContractPromptModel = {
   procedure?: string; procedureRules: ReviewerRuleLine[]; instruction: string; asserts: ReviewerRuleLine[]; suggests: ReviewerRuleLine[];
   notes: string[]; model?: { definedBy: string; reference?: string; definition?: string };
-  artifact: { name: string; type?: string; format?: string; final: boolean; review?: string; target?: string };
+  artifact: { name: string; type?: string; format?: string; final: boolean; review?: string };
   artifactRules: ReviewerRuleLine[]; schema?: string;
 };
 /** Session-level Reviewer instructions: the Actor's role prompts and the fixed review boundaries. */

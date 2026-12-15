@@ -29,7 +29,6 @@ export type AgentReviewContract = {
     type?: string;
     format?: { name: string; options: Readonly<Record<string, unknown>> };
     schema?: unknown;
-    modelTarget?: { storeId: string; modelRef: string; dataId?: string };
     final: boolean;
     review?: string;
   };
@@ -49,18 +48,11 @@ export function buildAgentReviewContract(context: ArtifactReviewContext): AgentR
   if (!step || step.id !== context.review.stepId) {
     throw failure("REVIEW_CONTEXT_INVALID", `Artifact Review frozen Step is unavailable: ${scope}`);
   }
-  const submission = step.store
-    ? context.review.submissions.find(item => item.id === context.round.submissionId)
-    : undefined;
-  const contract = buildReviewContract({
+  return buildReviewContract({
     procedureName: frame?.memoryName ?? context.run.procedureName,
     procedureRules: activeProcedureAssertTrees(context.run), step,
     artifactName: context.review.artifactName
   });
-  contract.artifact.modelTarget = step.store && context.run.modelTargets?.[step.store]
-    ? { storeId: step.store, modelRef: context.run.modelTargets[step.store].modelRef, dataId: submission?.artifact.modelTarget?.dataId ?? `${context.run.id}--${step.stepExecutionId}` }
-    : undefined;
-  return contract;
 }
 
 /** The same frozen contract shape is used for candidates and accepted inputs. */

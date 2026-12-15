@@ -29,9 +29,6 @@
 {{/if}}
 
 产物：{{artifact.name}}{{#if artifact.type}}，类型 {{artifact.type}}{{/if}}{{#if artifact.format}}，格式 {{artifact.format}}{{/if}}，{{#if artifact.final}}最终产物{{else}}非最终产物{{/if}}{{#if artifact.review}}，评审策略 {{artifact.review}}{{/if}}
-{{#if artifact.target}}
-业务写入目标：{{artifact.target}}
-{{/if}}
 {{#if model}}
 产物模型：{{model.definedBy}}{{#if model.reference}}，引用 {{model.reference}}{{/if}}
 {{#if model.definition}}

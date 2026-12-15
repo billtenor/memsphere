@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  artifactNodeSchema,
   conceptMemorySchema,
   inferSchemaType,
   procedureMemorySchema,
@@ -326,39 +325,6 @@ flow: []
 `), /graph/);
 });
 
-test("Artifact supports inline Schema and final metadata", () => {
-  const artifact = artifactNodeSchema.parse({
-    tag: "!artifact",
-    name: "delivery",
-    type: "object",
-    format: { name: "markdown", layout: "outline" },
-    final: true,
-    schema: { tag: "!schema", asserts: ["Keep the structure auditable."], fields: ["summary"] }
-  });
-  assert.equal(artifact.final, true);
-  assert.equal(typeof artifact.schema, "object");
-
-  assert.throws(() => artifactNodeSchema.parse({
-    tag: "!artifact",
-    name: "result",
-    type: "string",
-    schema: { tag: "!schema", fields: ["summary"] }
-  }), /does not support schema/);
-});
-
-test("Artifact defaults omitted type to string", () => {
-  const artifact = artifactNodeSchema.parse({ tag: "!artifact", name: "note", format: "markdown" });
-  assert.equal(artifact.type, "string");
-});
-
-test("rejects untagged Artifact", () => {
-  assert.throws(() => artifactNodeSchema.parse({ name: "result", type: "string" }), /tag/);
-});
-
-test("rejects empty artifact format", () => {
-  assert.throws(() => artifactNodeSchema.parse({ tag: "!artifact", name: "result", type: "string", format: {} }), /name/);
-});
-
 test("requires names for top-level and field Schema", () => {
   assert.throws(() => parseSchema(`!schema
 defines: [value]
@@ -530,25 +496,6 @@ test("format is rejected on memory types without format implementations", () => 
 names: [invalid]
 format: outline
 `))), /format/);
-});
-
-test("table layout belongs to an array markdown Artifact", () => {
-  const artifact = artifactNodeSchema.parse({
-    tag: "!artifact",
-    name: "requirements",
-    type: "array",
-    format: { name: "markdown", layout: "table" },
-    schema: { tag: "!schema", type: "array", item: { tag: "!schema", type: "object", fields: ["id", "description"] } }
-  });
-  assert.equal(artifact.format.options.layout, "table");
-
-  assert.throws(() => artifactNodeSchema.parse({
-    tag: "!artifact",
-    name: "requirements",
-    type: "object",
-    format: { name: "markdown", layout: "table" },
-    schema: { tag: "!schema", fields: ["id"] }
-  }), /requires layout: outline/);
 });
 
 test("Schema preserves custom format targets for registered validators", () => {

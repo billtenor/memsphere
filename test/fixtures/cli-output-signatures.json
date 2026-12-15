@@ -2461,7 +2461,7 @@
     "reviewer-run-artifact-contract-show-1": {
       "procedure": "{asserts:[content],name:string}",
       "action": "{asserts:[content],details:[string],instruction:string,suggests:[content]}",
-      "artifact": "{final:boolean,format?:{name:string,options:map<content>},modelTarget?:{dataId?:string,modelRef:string,storeId:string},name:string,review?:string,schema?:content,type?:string}"
+      "artifact": "{final:boolean,format?:{name:string,options:map<content>},name:string,review?:string,schema?:content,type?:string}"
     },
     "cli-run-artifact-export-1": {
       "runId": "string",

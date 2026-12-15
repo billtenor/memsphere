@@ -1,12 +1,10 @@
 import { z } from "zod";
 import { graphProcedureSchema } from "./graph-schema.js";
-import { assertModelRef } from "../project/model-registration-contract.js";
 import type { MemoryKind } from "./kinds.js";
 import {
   builtInArtifactFormats,
   builtInArtifactTypes,
   type ArtifactFormatSpec,
-  type ArtifactNode,
   type ConceptNode,
   type ConceptMemory,
   type DefinitionPart,
@@ -139,7 +137,6 @@ const formatInputSchema = z.union([
   })
 ]);
 
-const artifactFormatInputSchema = formatInputSchema.optional().transform((value) => value ?? { name: "plain", options: {} });
 const schemaFormatInputSchema = z.preprocess(value => {
   // A layout alone constrains Markdown presentation; the payload still owns its MIME.
   if (value && typeof value === "object" && !Array.isArray(value) && !("name" in value) && "layout" in value) {
@@ -392,10 +389,6 @@ function validateSchemaLocalContract(node: SchemaNode, context: z.RefinementCtx)
   }
 }
 
-function sameFormat(left: ArtifactFormatSpec, right: ArtifactFormatSpec): boolean {
-  return left.name === right.name && JSON.stringify(left.options) === JSON.stringify(right.options);
-}
-
 const repeatBodyFieldSchema = z.lazy(() => staticSchemaFieldSchema.superRefine((field, context) => {
   if (typeof field === "object" && field.tag === "!schema" && schemaContainsRepeat(field)) {
     context.addIssue({
@@ -412,128 +405,6 @@ const repeatNodeSchema: z.ZodType<RepeatNode, z.ZodTypeDef, unknown> = z.object(
 }).strict();
 
 schemaFieldSchema = z.lazy(() => z.union([staticSchemaFieldSchema, repeatNodeSchema]));
-
-const baseArtifactNodeSchema: z.ZodType<ArtifactNode, z.ZodTypeDef, unknown> = z.object({
-  tag: z.literal("!artifact"),
-  name: nonEmptyString,
-  type: nonEmptyString.default("string"),
-  format: artifactFormatInputSchema,
-  schema: z.lazy(() => z.union([canonicalMemoryNameSchema, schemaNodeSchema, memoryRefNodeSchema])).optional(),
-  final: z.boolean().optional(),
-  store: nonEmptyString.optional(),
-  model: nonEmptyString.optional()
-}).strict().superRefine((artifact, context) => {
-  if (artifact.model) {
-    try {
-      if (!artifact.store) throw new TypeError("model requires store");
-      assertModelRef(artifact.model);
-    } catch (error) {
-      context.addIssue({ code: z.ZodIssueCode.custom, path: ["model"], message: error instanceof Error ? error.message : String(error) });
-    }
-  }
-  if (artifact.store && (artifact.schema || artifact.store === "__proto__" || artifact.store.includes("\0") ||
-      !["json", "yaml", "plain"].includes(artifact.format.name)))
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ["store"], message: "Model Artifact requires a business Store, no schema, and json/yaml or scalar plain format" });
-  const formatName = artifact.format.name;
-  const layout = (artifact.format.options as Record<string, unknown>).layout;
-  const knownType = builtInArtifactTypes.includes(artifact.type as (typeof builtInArtifactTypes)[number]);
-  const knownFormat = builtInArtifactFormats.includes(formatName as (typeof builtInArtifactFormats)[number]);
-
-  if (!knownType || !knownFormat) return;
-
-  if (formatName !== "markdown" && layout !== undefined) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["format", "layout"],
-      message: "layout is only allowed for markdown Artifact format"
-    });
-  }
-
-  if (formatName === "markdown" && layout !== undefined && layout !== "outline" && layout !== "table") {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["format", "layout"],
-      message: "markdown layout must be outline or table"
-    });
-  }
-
-  const validCombination =
-    (["boolean", "number", "string"].includes(artifact.type) && formatName === "plain") ||
-    (artifact.type === "string" && formatName === "markdown") ||
-    (["object", "array"].includes(artifact.type) && ["json", "yaml", "markdown"].includes(formatName));
-  const modelCombination = artifact.store !== undefined && ["boolean", "number", "string"].includes(artifact.type) && ["json", "yaml"].includes(formatName);
-  if (!validCombination && !modelCombination) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["format"],
-      message: `Artifact type ${artifact.type} does not support format ${formatName}`
-    });
-  }
-
-  if (artifact.type === "string" && formatName === "markdown" && layout !== undefined) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["format", "layout"],
-      message: "string markdown Artifact must not declare layout"
-    });
-  }
-
-  if (formatName === "markdown" && artifact.type === "object" && layout !== "outline") {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["format", "layout"],
-      message: "object markdown Artifact requires layout: outline"
-    });
-  }
-
-  if (formatName === "markdown" && artifact.type === "array" && layout !== "table") {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["format", "layout"],
-      message: "array markdown Artifact requires layout: table"
-    });
-  }
-
-  if (formatName === "markdown" && ["object", "array"].includes(artifact.type) && !artifact.schema) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["schema"],
-      message: "structured markdown Artifact requires schema"
-    });
-  }
-
-  if (["boolean", "number", "string"].includes(artifact.type) && artifact.schema) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["schema"],
-      message: `Artifact type ${artifact.type} does not support schema`
-    });
-  }
-
-  if (typeof artifact.schema === "object" && artifact.schema.tag === "!schema") {
-    const rootContract = resolveSchemaContract(artifact.schema, artifact.format);
-    if (rootContract.type !== artifact.type || !sameFormat(rootContract.format, artifact.format)) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["schema"],
-        message: "root Schema inferred type and effective format must match its Artifact contract"
-      });
-    }
-  }
-
-  if (
-    typeof artifact.schema === "object" &&
-    artifact.schema.tag === "!schema" &&
-    schemaContainsRepeat(artifact.schema) &&
-    !(artifact.type === "object" && formatName === "markdown" && layout === "outline")
-  ) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["schema", "fields"],
-      message: "Schema Repeat is only supported by object markdown Artifacts with layout: outline"
-    });
-  }
-});
 
 function requireTopLevelName<T extends { names: string[] }>(schema: z.ZodType<T, z.ZodTypeDef, unknown>): z.ZodType<T, z.ZodTypeDef, unknown> {
   return schema.superRefine((node, context) => {
@@ -578,45 +449,6 @@ const conceptNodeSchema: z.ZodType<ConceptNode, z.ZodTypeDef, unknown> = require
 export const conceptMemorySchema: z.ZodType<ConceptMemory, z.ZodTypeDef, unknown> = withRootSyntax(conceptNodeSchema);
 export const statementMemorySchema: z.ZodType<StatementMemory, z.ZodTypeDef, unknown> = withRootSyntax(requireTopLevelName(statementNodeSchema));
 export const schemaMemorySchema: z.ZodType<SchemaMemory, z.ZodTypeDef, unknown> = withRootSyntax(requireTopLevelName(schemaNodeSchema));
-
-const uniqueNonEmptyStringArray = z.array(nonEmptyString).min(1).superRefine((values, context) => {
-  const seen = new Map<string, number>();
-  for (const [index, value] of values.entries()) {
-    const previous = seen.get(value);
-    if (previous !== undefined) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: [index],
-        message: `value must be unique; first used at index ${previous}`
-      });
-    } else {
-      seen.set(value, index);
-    }
-  }
-});
-
-export const artifactNodeSchema: z.ZodType<ArtifactNode, z.ZodTypeDef, unknown> = z.unknown().transform((value, context) => {
-  const source = value && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined;
-  const baseInput = source ? { ...source } : value;
-  if (source) {
-    delete (baseInput as Record<string, unknown>).review;
-  }
-  const base = baseArtifactNodeSchema.safeParse(baseInput);
-  const review = uniqueNonEmptyStringArray.optional().safeParse(source?.review);
-  if (!base.success) {
-    for (const issue of base.error.issues) context.addIssue(issue);
-  }
-  if (!review.success) {
-    for (const issue of review.error.issues) context.addIssue({ ...issue, path: ["review", ...issue.path] });
-  }
-  if (!base.success || !review.success) return z.NEVER;
-  return {
-    ...base.data,
-    ...(review.data ? { review: [...review.data] } : {})
-  };
-});
 
 const graphNodeSchema = (allowStore: boolean) => graphProcedureSchema({ names: namesSchema, rule: rulePartSchema, normalize: normalizeNameShorthand, allowStore });
 const rejectRetiredFlowSchema: z.ZodType<ProcedureNode, z.ZodTypeDef, unknown> = z.unknown().superRefine((_value, context) => {

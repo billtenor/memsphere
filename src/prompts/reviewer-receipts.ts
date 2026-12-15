@@ -109,7 +109,6 @@ function contract(data: Data): ReviewerContractPromptModel {
       for (const tree of [record.artifactAsserts, record.artifactSuggests]) if (tree) ruleLines(toEffectiveRuleDisplayEntries(tree), tree.channel === "suggests", 0, artifactRules);
     } else notes.push(detail);
   }
-  const target = data.artifact.modelTarget;
   return {
     ...(data.procedure.name ? { procedure: data.procedure.name } : {}), procedureRules: ruleLines(data.procedure.asserts),
     instruction: data.action.instruction, asserts: ruleLines(data.action.asserts), suggests: ruleLines(data.action.suggests),
@@ -117,8 +116,7 @@ function contract(data: Data): ReviewerContractPromptModel {
     artifact: {
       name: data.artifact.name, ...(data.artifact.type ? { type: data.artifact.type } : {}),
       ...(data.artifact.format ? { format: data.artifact.format.name } : {}), final: data.artifact.final === true,
-      ...(data.artifact.review ? { review: data.artifact.review } : {}),
-      ...(target ? { target: `${target.storeId}${target.dataId ? `/${target.dataId}` : ""} (${target.modelRef})` } : {})
+      ...(data.artifact.review ? { review: data.artifact.review } : {})
     },
     artifactRules, ...(data.artifact.schema !== undefined ? { schema: JSON.stringify(data.artifact.schema, null, 2) } : {})
   };

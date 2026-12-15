@@ -92,7 +92,7 @@ const reviewerContractPromptSchema = z.object({
   procedure: z.string().optional(), procedureRules: z.array(reviewerRuleLine), instruction: z.string(),
   asserts: z.array(reviewerRuleLine), suggests: z.array(reviewerRuleLine), notes: z.array(z.string()),
   model: z.object({ definedBy: z.string(), reference: z.string().optional(), definition: z.string().optional() }).strict().optional(),
-  artifact: z.object({ name: z.string(), type: z.string().optional(), format: z.string().optional(), final: z.boolean(), review: z.string().optional(), target: z.string().optional() }).strict(),
+  artifact: z.object({ name: z.string(), type: z.string().optional(), format: z.string().optional(), final: z.boolean(), review: z.string().optional() }).strict(),
   artifactRules: z.array(reviewerRuleLine), schema: z.string().optional()
 }).strict();
 const reviewerMaterialPromptSchema = z.object({

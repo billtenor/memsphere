@@ -164,7 +164,7 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
         MEMSPHERE_REVIEW_HANDLE: reviewId,
         MEMSPHERE_REVIEW_ROUND_ID: roundId,
         MEMSPHERE_REVIEW_RUN_ID: claimed.run.id,
-        ...((claimed.run.memorySnapshot || claimed.run.frozenMemoryRunId) ? { MEMSPHERE_REVIEW_MEMORY_RUN_ID: claimed.run.id } : {}),
+        ...(claimed.run.frozenMemoryRunId ? { MEMSPHERE_REVIEW_MEMORY_RUN_ID: claimed.run.id } : {}),
         MEMSPHERE_REVIEW_ASSIGNMENT_ID: artifactReviewAssignmentId(claimed.assignment),
         MEMSPHERE_REVIEW_ATTEMPT_ID: claimed.attempt.id,
         MEMSPHERE_CONFIG_PATH: config.configPath,

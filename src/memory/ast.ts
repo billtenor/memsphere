@@ -124,8 +124,3 @@ export type StatementMemory = StatementNode & VersionedMemory;
 export type SchemaMemory = SchemaNode & VersionedMemory;
 export type ProcedureMemory = ProcedureNode & VersionedMemory;
 export type MemoryEntity = ConceptMemory | StatementMemory | SchemaMemory | ProcedureMemory;
-
-export function schemaNodeFromMemory(memory: SchemaMemory): SchemaNode {
-  const { syntax: _syntax, ...node } = memory;
-  return node;
-}

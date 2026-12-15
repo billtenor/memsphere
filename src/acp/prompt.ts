@@ -61,7 +61,7 @@ export async function buildArtifactReviewerPrompt(input: {
       revisionCommand: reviewerCommand(`run artifact show ${assignmentOption}`)
     },
     premises: { present, command: reviewerCommand(`run review assignment show ${assignmentOption}`) },
-    ...((run.memorySnapshot || run.frozenMemoryRunId) ? { memoryRunId: run.id } : {})
+    ...(run.frozenMemoryRunId ? { memoryRunId: run.id } : {})
   });
   const systemPrompt = renderPrompt("acp.review-v3.system", locale, { rolePrompts, unrestricted });
   return { systemPrompt, firstMessage };

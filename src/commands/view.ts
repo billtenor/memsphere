@@ -120,7 +120,6 @@ import {
 import {
   ArtifactAuthorizationFailure,
   ArtifactReviewConflictError,
-  ArtifactReviewSubmissionConflictError,
   artifactReviewForActor,
   type ArtifactReviewDraftInput,
   type ArtifactReviewContext,
@@ -2553,26 +2552,10 @@ async function artifactReviewContextPayload(
       }
     }
   };
-  const contextArtifacts = structuredClone(submission.contextArtifacts).map((item, index) => {
-    // Associate snapshots with the accepted review that existed when they were frozen.
-    const event = context.run.events[index];
-    const reviews = (context.run.artifactReviews ?? []).filter((candidate) =>
-      event?.stepId === item.stepId && candidate.stepId === item.stepId &&
-      candidate.outcome?.status === "passed" && candidate.outcome.completedAt === event.at &&
-      candidate.outcome.completedAt <= submission.createdAt
-    );
-    const review = reviews.length === 1 ? reviews[0] : undefined;
-    return {
-      ...item,
-      reviewContext: review&&(!compact||material===`context:${index}`) ? {
-        review: artifactReviewSummary(review, context.run.controlPlane, context.run.language),
-        rounds: publicArtifactReviewRounds(review,compact?review.outcome?.roundId:undefined,opinionActor)
-      } : undefined
-    };
-  });
+  const contextArtifacts = structuredClone(submission.contextArtifacts);
   for (const [index,item] of contextArtifacts.entries()) {
     if(!compact||material===`context:${index}`)await hydrateArtifactContent(runsRoot, context.run.id, item.artifact);
-    else{const {value,content,renderedContent,...metadata}=item.artifact as typeof item.artifact & {renderedContent?:string;content?:string};item.artifact={...metadata,deferred:true} as typeof item.artifact;delete item.reviewContext; }
+    else{const {value,content,renderedContent,...metadata}=item.artifact as typeof item.artifact & {renderedContent?:string;content?:string};item.artifact={...metadata,deferred:true} as typeof item.artifact; }
     const { authorization: _authorization, ...publicContextArtifact } = item.artifact;
     item.artifact = publicContextArtifact as typeof item.artifact;
   }
@@ -2640,8 +2623,7 @@ function publicArtifactReviewRounds(review: ArtifactReviewContext["review"],sele
 }
 
 function findReviewStep(run: RunState, stepId: string): RunStep | undefined {
-  const visit = (steps: readonly RunStep[]) => steps.find(step => step.id === stepId);
-  return visit(run.plan ?? []) ?? [...run.stack].reverse().map((frame) => visit(frame.steps)).find(Boolean);
+  return [...run.stack].reverse().map((frame) => frame.steps.find(step => step.id === stepId)).find(Boolean);
 }
 
 function publicArtifactReviewAttempt(attempt: ArtifactReviewAgentAttempt | undefined): unknown {
@@ -3194,14 +3176,6 @@ function sendArtifactReviewError(response: ServerResponse, error: unknown): void
   if (error instanceof Error && "code" in error && ["REVIEW_CONFLICT", "PERMISSION_DENIED", "RUN_FINISHED", "NOT_FOUND"].includes(String(error.code))) {
     const status = error.code === "REVIEW_CONFLICT" ? 409 : error.code === "NOT_FOUND" ? 404 : 403;
     sendJson(response, status, { error: error.message, code: error.code }); return;
-  }
-  if (error instanceof ArtifactReviewSubmissionConflictError) {
-    sendJson(response, 409, {
-      error: error.message,
-      code: error.code,
-      assignmentId: error.assignmentId
-    });
-    return;
   }
   if (error instanceof ArtifactReviewConflictError) {
     sendJson(response, 409, {
