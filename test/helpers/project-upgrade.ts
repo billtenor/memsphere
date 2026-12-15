@@ -20,7 +20,8 @@ after(async () => {
 });
 function copyInstalledBaseline(source: string, destination: string, memory = join(source, "memory")) {
   mkdirSync(destination, { recursive: true });
-  for (const entry of ["config.json", "project.json", "models"]) {
+  // The installed baseline includes the context control Store directories under data/.
+  for (const entry of ["config.json", "project.json", "models", "data"]) {
     cpSync(join(source, entry), join(destination, entry), { recursive: true });
   }
   cpSync(memory, join(destination, "memory"), { recursive: true });
