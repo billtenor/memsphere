@@ -87,6 +87,8 @@ function allowed(scope: OutputScope, entry: ReceiptCase, value: Record<string, u
   }
   if (key === "run review show") {
     const restricted = scope.role.startsWith("reviewer");
+    // A Reviewer's own earlier round: --round without a fixed confirmation target.
+    if (restricted && is(5)) return Boolean(options.round) && !options.review && !options.artifact;
     const allNodes = options.all || !explicit && value.nodes !== undefined &&
       value.comments === undefined && (value.progress as { phase?: string } | undefined)?.phase === "reviewing";
     if (is(3)) return Boolean(allNodes);

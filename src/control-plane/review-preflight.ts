@@ -1,4 +1,5 @@
-import { listDecisionPolicyDefinitions, type ControlPlaneSnapshot, type RunReviewConfiguration } from "./index.js";
+import { listDecisionPolicyDefinitions, type ControlPlaneActor, type ControlPlaneSnapshot, type RunReviewConfiguration } from "./index.js";
+import { CONTEXT_CONTINUITY_UNSUPPORTED, CONTEXT_CONTINUITY_UNSUPPORTED_DISPLAY, contextContinuityModes, contextContinuityUnsupportedReason, defaultContextContinuity, isContextContinuity, providerSupportsContextContinuity } from "./context-continuity.js";
 import type { RunProcedureTemplate, RunReviewPreflight } from "../procedure-steps/types.js";
 
 /** Review configuration preflight for graph Run start; it reads only compiled step templates. */
@@ -21,7 +22,9 @@ const runnerCanSelfCheck = (snapshot: ControlPlaneSnapshot | undefined) =>
 
 export function buildRunReviewPreflight(
   procedureSnapshots: Record<string, RunProcedureTemplate>,
-  snapshot: ControlPlaneSnapshot | undefined
+  snapshot: ControlPlaneSnapshot | undefined,
+  /** The live Project Actors, whose default context continuity is not part of the frozen snapshot. */
+  projectActors: Record<string, ControlPlaneActor>
 ): RunReviewPreflight {
   const templates = [...new Map(
     Object.values(procedureSnapshots).map((template) => [template.memoryName, template])
@@ -45,7 +48,10 @@ export function buildRunReviewPreflight(
     id,
     name: actor.name,
     kind: actor.kind,
-    permissions: [...actor.permissions]
+    permissions: [...actor.permissions],
+    ...(actor.kind === "agent" ? {
+      contextContinuity: providerSupportsContextContinuity(actor.agent.providerType) ? projectDefault(projectActors[id]) : CONTEXT_CONTINUITY_UNSUPPORTED_DISPLAY
+    } : {})
   }));
   if (runnerCanSelfCheck(snapshot)) {
     actors.push({ id: RUNNER_BINDING_ID, name: "Runner", kind: "runner", permissions: [...snapshot!.runner.permissions] });
@@ -127,10 +133,47 @@ export function validateRunReviewConfiguration(
   for (const key of Object.keys(configuration.slots)) {
     if (!requiredSlots.has(key)) issues.push(`slots.${key}: unknown Review Slot`);
   }
-  if (issues.length) throw Object.assign(new Error(`Invalid Review configuration:\n- ${issues.join("\n- ")}`), { code: "INVALID_ARGUMENT" });
+  issues.push(...participantIssues(configuration, snapshot, actorErrors));
+  if (issues.length) {
+    // A configuration whose only problem is a continuous mode for an unsupported Provider is reported as such.
+    const unsupported = issues.every(issue => issue.includes(`: ${CONTEXT_CONTINUITY_UNSUPPORTED}:`));
+    throw Object.assign(new Error(`Invalid Review configuration:\n- ${issues.join("\n- ")}`), { code: unsupported ? CONTEXT_CONTINUITY_UNSUPPORTED : "INVALID_ARGUMENT" });
+  }
   if (!snapshot && actorBoundSlots.length) {
     throw new RunReviewControlPlaneRequired(`control_plane config is required for Actor-bound Review Slots:\n- ${actorBoundSlots.join("\n- ")}`);
   }
   return structuredClone(configuration);
 }
 
+const projectDefault = (actor: ControlPlaneActor | undefined) => actor?.kind === "agent" ? actor.agent.contextContinuity ?? defaultContextContinuity(actor.agent.providerType) : "round";
+
+/** Run-level context continuity applies to Agent participants only. */
+function participantIssues(configuration: RunReviewConfiguration, snapshot: ControlPlaneSnapshot | undefined, actorErrors: ReadonlyMap<string, string> | undefined): string[] {
+  const entries = Object.entries(configuration.participants ?? {});
+  if (!entries.length) return [];
+  const issues: string[] = [];
+  for (const [actorId, entry] of entries) {
+    const path = `participants.${actorId}`;
+    if (!isContextContinuity(entry.contextContinuity)) {
+      issues.push(`${path}.context_continuity: expected one of ${contextContinuityModes.join(", ")}`);
+      continue;
+    }
+    if (actorId === RUNNER_BINDING_ID) {
+      issues.push(`${path}: the Runner has no context continuity`);
+      continue;
+    }
+    const actor = snapshot?.actors[actorId];
+    if (!actor) {
+      issues.push(`${path}: ${actorErrors?.get(actorId) ?? `unknown Actor id ${actorId}`}`);
+      continue;
+    }
+    if (actor.kind !== "agent") {
+      issues.push(`${path}: Human Actor ${actorId} has no context continuity`);
+      continue;
+    }
+    if (entry.contextContinuity !== "round" && !providerSupportsContextContinuity(actor.agent.providerType)) {
+      issues.push(`${path}.context_continuity: ${contextContinuityUnsupportedReason(actorId, actor.agent.providerType)}`);
+    }
+  }
+  return issues;
+}

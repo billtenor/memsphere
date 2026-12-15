@@ -733,6 +733,15 @@
                   "description": "实际授予的权限 ID。"
                 },
                 "uniqueItems": true
+              },
+              "contextContinuity": {
+                "type": "string",
+                "title": "上下文连续性",
+                "description": "本轮开启时冻结的连续模式：review 或 run；省略表示 round。",
+                "enum": [
+                  "review",
+                  "run"
+                ]
               }
             },
             "required": [

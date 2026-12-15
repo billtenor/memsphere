@@ -1,0 +1,1 @@
+{{#ifEq code "agent_session_resume_failed"}}连续会话无法恢复（{{code}}），没有改用新会话；修复 Provider 后重试，或把该参与者改为 round 后重试会新开会话{{else}}{{#ifEq code "agent_session_resume_unsupported"}}Provider 未声明会话恢复能力（{{code}}），连续模式无法使用；把该参与者改为 round 后重试{{/ifEq}}{{/ifEq}}

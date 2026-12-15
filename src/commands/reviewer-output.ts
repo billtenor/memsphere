@@ -49,6 +49,11 @@ const confirmation = z.object({
   comments: z.array(reviewComment)
 }).strict();
 export const fixedConfirmation = confirmation;
+export const ownEarlierRound = z.object({
+  roundId: str, sequence: z.number().int(),
+  comments: z.array(z.object({ commentId: optional, body: str, severity: optional, disposition: optional, note: optional, validationSummary: optional }).strict()),
+  requestChanges: ids, vote: optional, summary: optional, runnerDecision: optional
+}).strict();
 export const fixedConfirmationList = z.object({ items: z.array(confirmation) }).strict();
 
 export function publicConfirmation(review: Review): z.input<typeof confirmation> {

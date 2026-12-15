@@ -20,6 +20,7 @@ const scenes: Record<string, PromptTemplateId> = {
   "reviewer-run-review-show-3": "acp.review-v3.results",
   "reviewer-continue-continue-show-2": "acp.review-v3.results",
   "reviewer-run-review-show-4": "acp.review-v3.summary",
+  "reviewer-run-review-show-5": "acp.review-v3.round",
   "reviewer-continue-continue-show-3": "acp.review-v3.summary",
   "reviewer-run-review-list-2": "acp.review-v3.list",
   "reviewer-continue-continue-list-1": "acp.review-v3.list",
@@ -139,6 +140,16 @@ function model(receiptId: string, template: PromptTemplateId, data: Data, action
     ...(data.vote ? { vote: data.vote } : {}), ...(data.summary ? { summary: data.summary } : {})
   };
   if (template === "acp.review-v3.contract") return contract(data);
+  if (template === "acp.review-v3.round") return {
+    roundId: data.roundId, sequence: data.sequence, requestChanges: data.requestChanges,
+    ...(data.vote ? { vote: data.vote } : {}), ...(data.summary ? { summary: data.summary } : {}),
+    ...(data.runnerDecision ? { runnerDecision: data.runnerDecision } : {}),
+    comments: (data.comments as Data[]).map(item => ({
+      ...(item.commentId ? { id: item.commentId } : {}), body: text(item.body)!, ...(item.severity ? { severity: item.severity } : {}),
+      ...(item.disposition ? { disposition: item.disposition } : {}), ...(item.note ? { note: item.note } : {}),
+      ...(item.validationSummary ? { validation: item.validationSummary } : {})
+    }))
+  };
   if (template === "acp.review-v3.candidate") return {
     candidate: artifact(data.artifact, data.artifactId),
     // Premises are listed with their read commands by run review assignment show; only the count is repeated here.

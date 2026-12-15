@@ -1,0 +1,15 @@
+// A review worker in its own process, as the real dispatcher starts one: the input file names the review and the fake
+// ACP Provider launch (script, mode, extra arguments and environment). Exits non-zero when the worker throws.
+import { readFile } from 'node:fs/promises';
+import { runArtifactReviewAgentWorker } from '../../dist/acp/review-worker.js';
+
+const input = JSON.parse(await readFile(process.argv[2], 'utf8'));
+await runArtifactReviewAgentWorker({
+  config: input.config, review: input.review, round: input.round, assignment: input.assignment, workspaceRoot: input.workspaceRoot,
+  nodeExecutable: process.execPath, cliEntrypoint: input.cliEntrypoint,
+  providerResolver: () => ({ id: 'claude', buildLaunch: ({ workspaceRoot, sessionEnv }) => ({
+    provider: 'fake-test-provider', command: process.execPath, args: input.providerArgs, cwd: workspaceRoot,
+    env: { ...process.env, ...sessionEnv, ...input.providerEnv },
+    startupTimeoutMs: 10000, idleTimeoutMs: input.idleTimeoutMs, maxRuntimeMs: null, runtime: { permissionControl: 'unrestricted' }
+  }) })
+});

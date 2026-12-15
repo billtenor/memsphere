@@ -1,0 +1,5 @@
+{{#if retry}}
+The assignment of this round has not changed and keeps the same identifier; this attempt uses the newly injected `{{cli}}`, so do not reuse the command launcher from the earlier attempt. The progress made before the interruption is saved; run `{{cli}} continue show` for the current progress and next step.
+{{else}}
+Assignment identifiers, commands and progress hints that appeared earlier in this session are no longer valid. From now on, use only the `{{cli}}` injected for this review, and run `{{cli}} continue show` for the current progress and next step.
+{{/if}}

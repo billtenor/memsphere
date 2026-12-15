@@ -228,7 +228,7 @@ const fakeAgentReviewProvider: AgentReviewProvider = {
       startupTimeoutMs: actor.agent.startupTimeoutMs,
       idleTimeoutMs: actor.agent.idleTimeoutMs,
       maxRuntimeMs: actor.agent.maxRuntimeMs,
-      promptVersion: "artifact-review-v1", runtime: { permissionControl: "unrestricted" },
+      runtime: { permissionControl: "unrestricted" },
       model: actor.agent.model
     };
   }

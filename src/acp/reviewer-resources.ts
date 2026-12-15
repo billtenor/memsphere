@@ -2,7 +2,7 @@ import { z } from "zod";
 import { cliCommand, commandFacts, previewText } from "../commands/output.js";
 import { authoredArtifact } from "../commands/reviewer-output.js";
 import { destination, fixedCandidate, fixedConfirmation, fixedConfirmationList, fixedMaterial,
-  fixedReviewContract, fixedRunSummary, publicConfirmation } from "../commands/reviewer-output.js";
+  fixedReviewContract, fixedRunSummary, ownEarlierRound, publicConfirmation } from "../commands/reviewer-output.js";
 import { createHash } from "node:crypto";
 import { explorationArtifactDto, graphArtifactDto } from "../context_control/review-repository.js";
 import { buildReviewContract } from "./review-contract.js";
@@ -196,6 +196,13 @@ export async function tryReviewerResource(operation: string, o: Options) {
         id: s.id, actionId: s.source?.actionId, status: s.status, artifactIds: artifacts.filter(a => a.stepId === s.id).map(a => a.id)
       }))
     }), display);
+  } else if (operation === "review-show" && o.round && !o.review && !o.artifact && !own.exploration) {
+    // The participant's own earlier round of this review (same Step, earlier than the bound round), with dispositions.
+    const actorId = own.reviewer.actorId, boundRound = own.roundId;
+    if (!actorId || !boundRound) throw denied(o.round);
+    const earlier = await service.withGraph(g => g.ownEarlierRound(run.id, candidate.stepId, o.round!, actorId, boundRound));
+    const { current: _current, ...visible } = earlier;
+    return commandFacts(() => ownEarlierRound.parse(visible), display);
   } else if (operation === "review-show" || operation === "review-list") {
     if (!o.review && !o.artifact) return false;
     if (o.artifact && !artifacts.some(a => a.id === o.artifact && a.id !== candidate.id)) throw denied(String(o.artifact));

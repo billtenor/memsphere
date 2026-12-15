@@ -49,7 +49,7 @@ const rawActivityRecordSchema = z.object({
   update: z.unknown().optional(),
   lifecycle: z.object({ status: z.string(), title: z.string() }).strict().optional(),
   prompt: z.object({
-    kind: z.enum(["system", "initial", "reminder"]),
+    kind: z.enum(["system", "initial", "follow-up", "reminder"]),
     text: z.string()
   }).strict().optional()
 }).strict().refine((record) => (

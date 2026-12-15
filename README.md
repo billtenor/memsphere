@@ -356,6 +356,8 @@ Review 已开始后，可以用 `memsphere run binding show/update` 或 View 调
 
 graph Procedure Run 的 Review Slot 可以绑定 Runner（保留 id `runner`），单独绑定或与其他 Actor 混合均可，例如 `memsphere run binding update --run R --slot S --actor runner`，或在启动预检中给 `{"actors":["runner"]}`。Runner 需要 `artifact.read` 与 `decision.decide`。绑定 Runner 的轮次不派发外部评审，Runner 用与 Agent Reviewer 相同的节点树逐项自检：`memsphere run review show/report/update/comment/submit --run R --review graph-review-R__S`（绑定当前 Step 时也可用 `memsphere continue review ...`）。节点判断可以随时记录，`submit` 需等全部 Agent 意见提交；自检提交的投票就是本轮 Runner 决定票，本轮 `run review vote` 会以 `RUNNER_VOTE_IN_SELF_CHECK` 拒绝。改绑只影响下一轮；旧 flow Run 不支持绑定 Runner。View 展示 Runner 自检的进度、意见、投票和总结。
 
+graph Procedure Run 中，Agent 参与者可以在多轮评审之间保留上下文。项目配置 `control_plane.actors.<id>.agent.context_continuity` 设默认值：`round` 每轮新开会话；`review`（默认）让同一步骤评审的各轮沿用一个会话；`run` 让该参与者在整个 Run 中的评审沿用一个会话。启动时可在 review-config 顶层用 `"participants": {"<actor>": {"context_continuity": "review"}}` 覆盖，运行中用 `run binding show` 查看、用 `memsphere run binding continuity --run R --actor A --mode review` 或 View 调整，自下一轮生效；改为 `round` 时，本轮重试也会新开会话。连续会话中，Reviewer 进入新的一轮、同一轮重试或新的评审时，先收到说明变化的消息，每轮仍独立重新审查和投票；需要回看本人较早一轮的意见及处置时用 `run review show --round <roundId>`。同一会话同一时刻只处理一个评审，其余排队，`run review wait`、`run status` 和 View 显示排队及占用会话的评审。会话的默认目录在会话开始时为空并随会话保留，评审通过、被取代、Run 结束或改为其他模式时清理。会话只能在启动它的机器上恢复；恢复失败时 Attempt 以 `agent_session_resume_failed` 或 `agent_session_resume_unsupported` 失败，不会改用新会话，修复后 `run review retry`，或先改为 `round` 再重试。Traex 不支持恢复会话，只能使用 `round`。走默认值的参与者，如果 ACP 适配器没有声明会话恢复，该次评审自动改用 `round`；显式设置的 `review` 或 `run` 则直接失败。在这项配置出现之前启动的 Run 保持 `round`。
+
 也可以直接在一个新的 Agent 会话中输入：
 
 ```text
@@ -528,7 +530,7 @@ Continue 使用当前 Agent 会话：先在“设置 → Runner Agent”探测 C
 
 使用 Claude Code Reviewer 时，请另行安装 `@agentclientprotocol/claude-agent-acp` 并认证 Claude Code。Reviewer 要求适配器的 ACP 协议版本兼容，且会话以 `auto` 权限模式运行；所选模型须支持 auto 模式（Claude 设置也不能禁用它），否则启动失败并说明原因。参与者配置的模型在 ACP 会话中生效。
 
-评审人权限：每次评审有一个独立的空目录作为默认目录，评审人可在其中随意读写、执行命令，需要代码时自行检出；Memsphere 不复制代码。目录外的操作按 Provider 分两类：
+评审人权限：评审人有一个默认目录，round 模式下每轮评审各用一个新的空目录；连续模式下目录在会话开始时为空，随会话保留到会话结束。评审人可在其中随意读写、执行命令，需要代码时自行检出；Memsphere 不复制代码。目录外的操作按 Provider 分两类：
 
 - Provider 控制（Claude Code、Codex、Traex）：Claude Code 以 `auto` 模式由其自动审批判断；Codex 以 `agent`（Auto review）模式运行，越出工作区或联网由其自动审查判断；Traex 使用 workspace-write 沙箱、不请求审批并开放网络。仍需要人工确认的请求一律被拒绝，评审人收到拒绝后继续评审，下一轮提醒会说明。会话无法进入所需模式时启动失败。
 - 全部放行（Kimi、Qwen）：沿用自动批准全部操作，不受目录限制。

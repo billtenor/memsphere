@@ -927,7 +927,7 @@ test("Agent Activity expands in the participant row without disrupting Human rev
         startupTimeoutMs: 30_000,
         idleTimeoutMs: 30_000,
         maxRuntimeMs: 60_000,
-        promptVersion: "artifact-review-v1", runtime: { permissionControl: "unrestricted" }
+        runtime: { permissionControl: "unrestricted" }
       };
     }
   };

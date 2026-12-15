@@ -49,7 +49,7 @@ test('generated Artifact and External read commands execute inside the restricte
   const previousShell = process.env.MSYSTEM;
   process.env.MSYSTEM = "MINGW64";
   t.after(() => { if (previousShell === undefined) delete process.env.MSYSTEM; else process.env.MSYSTEM = previousShell; });
-  const generatedPrompt=(await buildArtifactReviewerPrompt({context:await reviews.readArtifactReviewForActor(f.input),locale:"zh-CN",promptVersion:"artifact-review-v3",permissionControl:"provider_enforced"})).firstMessage;
+  const generatedPrompt=(await buildArtifactReviewerPrompt({context:await reviews.readArtifactReviewForActor(f.input),locale:"zh-CN",permissionControl:"provider_enforced"})).firstMessage;
   // The first message reads the candidate and its frozen contract; premises are listed with read commands by assignment show.
   const candidateReads=[...generatedPrompt.matchAll(/^- (?:导出全文|冻结契约)：(.+)$/gm)].map(m=>m[1]);
   assert.equal(candidateReads.length,2,"the candidate and its frozen contract have read commands");

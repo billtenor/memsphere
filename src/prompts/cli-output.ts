@@ -27,6 +27,8 @@ export const cliResultPromptSchema = z.object({
   startSyntaxRetired: z.string().optional(),
   /** The result is blocked by flow Memories it changes (FLOW_MEMORY_RETIRED issues). */
   flowMemoryBlocked: z.boolean().optional(),
+  /** Failed assignments, each rendered with what its failure code means. */
+  failures: z.array(z.object({ actorId: z.string(), code: z.string() }).strict()).optional(),
   action: z.object({
     kind: z.enum(["command", "choose", "wait", "human_confirmation"]),
     commands: z.array(z.string())
@@ -42,6 +44,14 @@ export const cliErrorPromptSchema = z.object({
 }).strict();
 
 export type CliResultPrompt = z.infer<typeof cliResultPromptSchema>;
+
+/** Run binding receipts: participants' context continuity is worded, so an unsupported Provider reads as such. */
+const continuityEntries = z.array(z.object({ actorId: z.string(), mode: z.string() }).strict());
+export const cliRunBindingPromptSchema = cliResultPromptSchema.omit({ items: true, content: true }).extend({
+  rounds: z.array(z.object({ stepId: z.string(), roundId: z.string(), bindings: z.string(), participants: continuityEntries }).strict()),
+  participants: continuityEntries
+}).strict();
+export type CliRunBindingPrompt = z.infer<typeof cliRunBindingPromptSchema>;
 export type CliErrorPrompt = z.infer<typeof cliErrorPromptSchema>;
 
 export const cliNotificationSchema = z.object({ command: z.string() }).strict();

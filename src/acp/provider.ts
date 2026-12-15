@@ -17,7 +17,6 @@ export type AgentReviewProviderLaunch = {
   startupTimeoutMs: number;
   idleTimeoutMs: number | null;
   maxRuntimeMs: number | null;
-  promptVersion: string;
   model?: string;
   runtime: AgentReviewProviderRuntime;
 };
@@ -64,7 +63,6 @@ export function buildProviderLaunch(
     startupTimeoutMs: agent.startupTimeoutMs,
     idleTimeoutMs: agent.idleTimeoutMs,
     maxRuntimeMs: agent.maxRuntimeMs,
-    promptVersion: "artifact-review-v3",
     model: agent.model,
     runtime: {
       permissionControl: adapter.permissionControl,

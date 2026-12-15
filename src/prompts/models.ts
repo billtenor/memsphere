@@ -57,7 +57,30 @@ export type ReviewerContractPromptModel = {
   artifactRules: ReviewerRuleLine[]; schema?: string;
 };
 /** Session-level Reviewer instructions: the Actor's role prompts and the fixed review boundaries. */
-export type ReviewerSystemPromptModel = { rolePrompts: string[]; unrestricted: boolean };
+/** `continuous`: a new continuous session, whose directory is kept for the session's later reviews. */
+export type ReviewerSystemPromptModel = { rolePrompts: string[]; unrestricted: boolean; continuous?: boolean };
+/** 5a: a resumed session enters a later round of a review it saw before. */
+export type ReviewerFollowUpRoundPromptModel = {
+  round: { sequence: number; version: number };
+  subject: { name: string; format: string; readCommand: string; contractCommand: string };
+  revision?: string;
+  previous: {
+    sequence: number;
+    vote?: string; summary?: string;
+    /** Display names of the participants who requested changes; never their comments. */
+    requestChanges: string[];
+    runnerDecision?: string;
+    /** Up to the listing limit every comment is listed; above it only counts and the read command. */
+    comments: { total: number; listed: Array<{ summary: string; disposition?: string; note?: string; validation?: string }>; counts: Array<{ disposition: string; count: number }>; readCommand: string };
+  };
+};
+/** `run review show --round`: the Reviewer's own earlier round of this review, with each comment's disposition. */
+export type ReviewerEarlierRoundPromptModel = {
+  roundId: string; sequence: number; vote?: string; summary?: string; requestChanges: string[]; runnerDecision?: string;
+  comments: Array<{ id?: string; body: string; severity?: string; disposition?: string; note?: string; validation?: string }>;
+};
+/** 5b: the same round enters its session again after an interrupted Attempt. */
+export type ReviewerFollowUpRetryPromptModel = { progress: { phase: string; processed: number; total: number } };
 /** First message: task and method, the item under review, its premises, then the current node. */
 export type ReviewerInitialPromptModel = ReviewNodePromptModel & {
   permissions: Array<{ id: string; description: string }>;
@@ -72,6 +95,7 @@ export type PromptInputMap = {
   "cli.data.read.metadata": DataReadPrompt;
   "cli.data.read.content": DataReadPrompt & { body: string };
   "cli.result": CliResultPrompt;
+  "cli.run-binding": import("./cli-output.js").CliRunBindingPrompt;
   "cli.error": CliErrorPrompt;
   "cli.help": CliHelpPrompt;
   "cli.continue": CliContinuePrompt;
@@ -90,6 +114,10 @@ export type PromptInputMap = {
   "acp.review-v3.material": ReviewerFixedMaterialPromptModel;
   "acp.review-v3.contract": ReviewerContractPromptModel;
   "acp.review-v3.reminder": Pick<ReviewerPermissionPromptModel, "permissionDenied">;
+  "acp.review-v3.follow-up-round": ReviewerFollowUpRoundPromptModel;
+  "acp.review-v3.follow-up-retry": ReviewerFollowUpRetryPromptModel;
+  "acp.review-v3.follow-up-step": ReviewerInitialPromptModel;
+  "acp.review-v3.round": ReviewerEarlierRoundPromptModel;
 
   "run.async-wait": { taskId: string };
   "run.graph-selection": { runId: string; steps: Array<{ id: string; description: string; actor: string; artifact: string }>; command: string };

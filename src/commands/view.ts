@@ -16,7 +16,7 @@ import { findRetiredFlowRun, listRetiredFlowRuns, RetiredFlowRunError, retiredFl
 import { isGraphRun } from "../context_control/graph-runtime.js";
 import { isModelReviewHandle } from "../context_control/exploration-review.js";
 import { openContextControl } from "../project/context-control.js";
-import { contextRunDetailPayload, contextRunPayload, contextRunSummaries, contextRunSummary, assertUniqueRunSources } from "../context_control/view.js";
+import { contextRunDetailPayload, lazyRunPayload, contextRunPayload, contextRunSummaries, contextRunSummary, assertUniqueRunSources } from "../context_control/view.js";
 import { createContextRunReader } from "../project/context-run-summaries.js";
 import { closeRunCommandStates } from "../home/command-state-store.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -1602,7 +1602,15 @@ async function handleRequest(
           sendJson(response, 403, { code: "request_origin_rejected", error: rejection });
           return;
         }
-        const body = await readJsonBody<{ slot?: unknown; actorIds?: unknown; skip?: unknown }>(request);
+        const body = await readJsonBody<{ slot?: unknown; actorIds?: unknown; skip?: unknown; participant?: unknown; contextContinuity?: unknown }>(request);
+        if (body.participant !== undefined || body.contextContinuity !== undefined) {
+          // A participant's context continuity for later rounds; graph Runs only.
+          if (!contextLocation || !isGraphRun(contextLocation.run)) throw new Error("Context continuity applies to graph Runs only");
+          if (typeof body.participant !== "string" || typeof body.contextContinuity !== "string") throw new Error("participant and contextContinuity are required");
+          const participant = body.participant, mode = body.contextContinuity;
+          const snapshot = await contextLocation.service.withGraph(g => g.updateContinuity(runId, participant, mode as never));
+          sendJson(response, 200, { bindings: snapshot }); return;
+        }
         const slot = typeof body.slot === "string" ? body.slot : "";
         const actorIds = Array.isArray(body.actorIds) && body.actorIds.every((actor) => typeof actor === "string")
           ? body.actorIds as string[]
@@ -1833,9 +1841,7 @@ async function handleRequest(
         const projection=await withContextControlViewRead(config.scopeRoot,()=>contextLocation.service.viewProjection(runId,representation as "overview"|"artifacts"|"action",url.searchParams.get("action")??undefined));
         if(projection){
           const payload=await contextRunDetailPayload(projection,true,{surface:representation as "overview"|"artifacts"|"action",actionId:url.searchParams.get("action")??undefined});
-          const {memorySnapshot,permissionConfig,reviewConfig,...base}=payload;
-          const {memorySnapshot:_memory,permissionConfig:_permissions,reviewConfig:_reviews,...run}=payload.context.run;
-          sendJson(response,200,{run:{...base,context:{...payload.context,run,lazy:true}}});return;
+          sendJson(response,200,{run:lazyRunPayload(payload)});return;
         }
       }
       const action = representation === "action" ? { surface: "action" as const, actionId: url.searchParams.get("action") ?? undefined } : undefined;
@@ -2632,6 +2638,7 @@ function publicArtifactReviewAttempt(attempt: ArtifactReviewAgentAttempt | undef
     sequence: attempt.sequence,
     status: attempt.status,
     provider: attempt.provider,
+    waitingForSession: attempt.waitingForSession,
     failure: attempt.failure ? {
       stage: attempt.failure.stage,
       code: attempt.failure.code,

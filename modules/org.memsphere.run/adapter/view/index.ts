@@ -1,4 +1,5 @@
 import { createContextGraph, type InlineReview, type InlineReviewNote } from "./context-control.js";
+import { sessionHolderName } from "./session-holder.js";
 import { RunSummaryRequests } from "./summary-requests.js";
 import {
   defineViewPlugin,
@@ -55,7 +56,7 @@ const zh: Readonly<Record<string, string>> = Object.freeze({
   activity: "运行记录", selectAttempt: "选择尝试", attempt: "尝试",
   message: "消息", tool: "工具调用", plan: "执行计划", lifecycle: "运行状态",
   submitted: "已提交", failed: "执行失败", pending: "等待启动",
-  materialTitle: "评审材料", reviewTime: "评审时间", myReview: "我的评审", delegatedByRunner: "Runner 受托提交", authorizationNote: "授权说明",
+  materialTitle: "评审材料", reviewTime: "评审时间", myReview: "我的评审", delegatedByRunner: "Runner 受托提交", waitingForSession: "排队等待会话 · 占用者：{holder}", sessionHolderRound: "{step} 第 {round} 轮", authorizationNote: "授权说明",
   participationProgress: "评审结果", reviewRecord: "评审记录", submittedOpinions: "已提交意见",
   nodeProgress: "节点进度", waitingSubmission: "待提交", finalReview: "待汇总提交",
   runner: "执行者", decision: "决策票", advisory: "建议票", agent: "Agent",
@@ -95,7 +96,7 @@ const en: Readonly<Record<string, string>> = Object.freeze({
   activity: "Activity", selectAttempt: "Select attempt", attempt: "Attempt",
   message: "Message", tool: "Tool call", plan: "Plan", lifecycle: "Lifecycle",
   submitted: "Submitted", failed: "Failed", pending: "Queued",
-  materialTitle: "Review material", reviewTime: "Review time", myReview: "My review", delegatedByRunner: "Runner delegated", authorizationNote: "Authorization note",
+  materialTitle: "Review material", reviewTime: "Review time", myReview: "My review", delegatedByRunner: "Runner delegated", waitingForSession: "Waiting for its session · held by {holder}", sessionHolderRound: "{step}, round {round}", authorizationNote: "Authorization note",
   participationProgress: "Review results", reviewRecord: "Review record", submittedOpinions: "Submitted opinions",
   nodeProgress: "Node progress", waitingSubmission: "Ready to submit", finalReview: "Final review",
   runner: "Runner", decision: "Decision", advisory: "Advisory", agent: "Agent",
@@ -1140,8 +1141,13 @@ class ArtifactReviewSession {
   }
   #submitAssignment(context:Json):Promise<Response>{return fetch(projectApiUrl(this.#config,this.#assignmentUrl(context,"submit")),{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({expectedRevision:context.review.round.revision}),signal:this.#controller.signal});}
   async #responseError(response:Response):Promise<string>{const text=await response.text();try{const payload=JSON.parse(text);return typeof payload?.error==="string"?payload.error:text;}catch{return text||tr(this.#config,"conflict");}}
+  /** The review holding a session, named by the server (or else the Run on this page), with its round when known; IDs otherwise. */
+  #sessionHolder(holder:{stepId:string;roundId:string;stepName?:string;roundNumber?:number}):string{
+    const name=sessionHolderName(this.#detail?.context?.graph?.work,holder);
+    return name.round?tr(this.#config,"sessionHolderRound").replace("{step}",name.step).replace("{round}",String(name.round)):name.step;
+  }
   #participant(context:Json,round:Json,assignment:Json):HTMLElement{
-    const row=document.createElement("article");row.className="artifact-review-row artifact-review-participant";row.id=`artifact-review-participant-${safeId(assignment.actorId)}`;const head=document.createElement("div");head.className="artifact-review-participant-head";const main=document.createElement("div");main.className="artifact-review-row-main";const name=document.createElement("b");name.textContent=assignmentName(assignment);const meta=document.createElement("div");meta.className="artifact-review-participant-meta";meta.append(pill(`${assignment.binding==="decision"?tr(this.#config,"decision"):tr(this.#config,"advisory")} · ${assignment.actorKind==="agent"?tr(this.#config,"agent"):assignment.actorKind||"Human"}`),...(assignment.status==="failed"||assignment.status==="running"||assignment.status==="queued"?[pill(assignmentStatus(this.#config,assignment))]:[]),pill(voteLabel(this.#config,assignment.vote||assignment.submitted?.vote)));if(assignment.reviewProgress){const p=assignment.reviewProgress;meta.append(pill(reviewProgressLabel(this.#config,p)));}if(assignment.submitted?.delegation?.kind==="runner")meta.append(pill(tr(this.#config,"delegatedByRunner")));main.append(name,meta);head.append(main);row.append(head);
+    const row=document.createElement("article");row.className="artifact-review-row artifact-review-participant";row.id=`artifact-review-participant-${safeId(assignment.actorId)}`;const head=document.createElement("div");head.className="artifact-review-participant-head";const main=document.createElement("div");main.className="artifact-review-row-main";const name=document.createElement("b");name.textContent=assignmentName(assignment);const meta=document.createElement("div");meta.className="artifact-review-participant-meta";meta.append(pill(`${assignment.binding==="decision"?tr(this.#config,"decision"):tr(this.#config,"advisory")} · ${assignment.actorKind==="agent"?tr(this.#config,"agent"):assignment.actorKind||"Human"}`),...(assignment.status==="failed"||assignment.status==="running"||assignment.status==="queued"?[pill(assignmentStatus(this.#config,assignment))]:[]),pill(voteLabel(this.#config,assignment.vote||assignment.submitted?.vote)));if(assignment.reviewProgress){const p=assignment.reviewProgress;meta.append(pill(reviewProgressLabel(this.#config,p)));}if(assignment.submitted?.delegation?.kind==="runner")meta.append(pill(tr(this.#config,"delegatedByRunner")));const sessionWait=(assignment.attempts||[]).at(-1)?.waitingForSession;if(sessionWait)meta.append(pill(tr(this.#config,"waitingForSession").replace("{holder}",this.#sessionHolder(sessionWait.holder))));main.append(name,meta);head.append(main);row.append(head);
     const attempts = assignment.attempts || (assignment.attempt ? [assignment.attempt] : []);
     if (assignment.actorKind === "agent" && attempts.length) {
       const activityKey = JSON.stringify([this.#config.projectApiBase || "", this.#detail?.id || this.#route.params.runId,
