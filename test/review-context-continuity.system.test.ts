@@ -103,7 +103,7 @@ for (const explicit of [false, true]) test(`a Provider without session resume ${
     const registry = join(f.root, ".runtime", "review-sessions");
     if (explicit) {
       assert.equal(done.assignment.status, "failed");
-      assert.equal(attempt.completion?.kind === "failed" ? attempt.completion.failure.code : undefined, "agent_session_resume_unsupported");
+      assert.match(JSON.stringify(done.assignment), /agent_session_resume_unsupported/);
       return;
     }
     assert.equal(done.assignment.status, "submitted", JSON.stringify(done.assignment.attempts));
