@@ -37,7 +37,14 @@ test("project upgrade takes over current Project context models as read-only sys
   await service.start("after takeover");
   for (const operation of ["update", "delete"] as const)
     await assert.rejects(mutateModel({}, f.root, operation, ids[0]!, { source: '{"type":"object"}' }), { code: "SYSTEM_MODEL_READ_ONLY" });
+});
+
+test("a repeated project upgrade after the takeover changes nothing", async t => {
+  const f = await legacyLayout(t);
+  assert.deepEqual(await upgradeContextModels(f.root), { changed: true, records: 0 });
+  const registrations = await originOf(f.root, "system");
   assert.deepEqual(await upgradeContextModels(f.root), { changed: false, records: 0 });
+  assert.deepEqual(await originOf(f.root, "system"), registrations);
 });
 
 test("before project upgrade, current definitions in the earlier layout keep Runs working", async t => {

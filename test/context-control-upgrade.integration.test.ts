@@ -260,7 +260,7 @@ test("context continuity upgrade accepts the previous release definitions withou
     assert.equal(definitionHash(model), previousRelease[asset.entity as keyof typeof previousRelease]);
     await publishLegacyContextModel(f.root, asset.id, JSON.stringify(model));
   }
-  // An unbound previous release is refreshed by initialization; a bound one needs the explicit upgrade.
+  // A previous release blocks the service until the explicit project upgrade; Runtime never rewrites models.
   await assert.rejects(openContextControl(f.root), { code: "MODEL_INCOMPATIBLE" });
   assert.deepEqual(await upgradeContextModels(f.root), { changed: true, records: 0 });
   const reopened = (await openContextControl(f.root))!;

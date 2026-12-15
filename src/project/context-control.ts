@@ -16,9 +16,9 @@ import { contextControlCoverage, resolveEffectiveBindings } from "./store-sets/e
 import { checkModelDefinition } from "./model-validation.js";
 import { createProjectModelHost } from "./models.js";
 
-export async function openContextControl(root: string, initialize = false, legacyUpgrade = false): Promise<ContextControl | undefined> {
-  if (initialize) {
-    await verifyContextControlModels(root);
+/** Open the context_control service. With requireActive, a missing active StoreSet is an error instead of undefined. */
+export async function openContextControl(root: string, requireActive = false, legacyUpgrade = false): Promise<ContextControl | undefined> {
+  if (requireActive) {
     const service = await openContextControl(root, false, legacyUpgrade);
     if (!service) throw failure("CONTEXT_STORE_SET_INACTIVE", "No active StoreSet provides context_control; activate one, for example: memsphere data store-set activate context_control-local --dry-run");
     return service;
@@ -69,11 +69,7 @@ async function openContextControlSnapshot(root: string, legacyUpgrade: boolean):
   // One operation-local host reads the same model catalog for all five Stores.
   // It is discarded after opening, and the operation stamp fences the snapshot.
   const host = await createProjectModelHost({}, { root, ...config });
-  if (!legacyUpgrade) {
-    for (const asset of readContextControlModels()) {
-      if (!await host.has(asset.id) || !isDeepStrictEqual((await host.definition(asset.id)).definition, asset.definition)) throw failure("MODEL_INCOMPATIBLE", `Context control models are missing or not current; run memsphere project upgrade (${asset.id})`);
-    }
-  }
+  if (!legacyUpgrade) await assertCurrentContextModels(host);
   const runtimes = new Map<string, Awaited<ReturnType<typeof host.runtime>>>();
   for (const entity of ENTITIES) {
     const oldSource = legacyUpgrade ? (await host.source(modelId(entity))).source : undefined;
@@ -103,7 +99,10 @@ async function openContextControlSnapshot(root: string, legacyUpgrade: boolean):
 
 /** Verify the context_control system models. Installation and upgrades belong to project create/upgrade; bindings come from StoreSets. */
 export async function verifyContextControlModels(root: string) {
-  const host = await createProjectModelHost({}, { root, ...await readBusinessProject(root) });
+  await assertCurrentContextModels(await createProjectModelHost({}, { root, ...await readBusinessProject(root) }));
+}
+
+async function assertCurrentContextModels(host: Awaited<ReturnType<typeof createProjectModelHost>>) {
   for (const asset of readContextControlModels()) {
     if (!await host.has(asset.id) || !isDeepStrictEqual((await host.definition(asset.id)).definition, asset.definition))
       throw failure("MODEL_INCOMPATIBLE", `Context control models are missing or not current; run memsphere project upgrade (${asset.id})`);
