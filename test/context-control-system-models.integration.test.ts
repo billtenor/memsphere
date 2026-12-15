@@ -2,7 +2,7 @@
 // layout of earlier releases, where they were Project models.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { businessFixture, snapshotTree } from "./helpers/business-data.js";
 import { openNewContextControl, publishLegacyContextModel, upgradeContextModels } from "./helpers/context-control.js";
@@ -67,5 +67,16 @@ test("records outside filesystem-json are not converted; the definitions are sti
     credentials: { source: "env", accessKeyIdEnv: "FIXTURE_TOS_AK", accessKeySecretEnv: "FIXTURE_TOS_SK" } } } };
   await writeFile(configPath, JSON.stringify(config, null, 2));
   assert.deepEqual(await upgradeContextModels(f.root), { changed: true, records: 0, recordConversion: "not_applicable" });
+  assert.deepEqual(await originOf(f.root, "system"), [...ids].sort());
+});
+
+test("a known previous version is taken over when no Run has created the record directories yet", async t => {
+  const f = await legacyLayout(t);
+  const run = readContextControlModels().find(asset => asset.entity === "run")!;
+  const previous = structuredClone(run.definition) as { definitions: { ReviewConfig: { properties: Record<string, unknown> } } };
+  delete previous.definitions.ReviewConfig.properties.participants;
+  await publishLegacyContextModel(f.root, run.id, JSON.stringify(previous));
+  await rm(join(f.root, "data/context_control"), { recursive: true, force: true });
+  assert.deepEqual(await upgradeContextModels(f.root), { changed: true, records: 0 });
   assert.deepEqual(await originOf(f.root, "system"), [...ids].sort());
 });

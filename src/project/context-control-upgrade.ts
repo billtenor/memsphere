@@ -1,6 +1,7 @@
 import { deriveBindings } from "./store-sets/effective.js";
 import { automaticOutputs, outputOverrides } from "../context_control/outputs.js";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { stat } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import { readBusinessProject, openBusinessStore, getBusinessBinding } from "./business-stores.js";
 import { optionalFileBytes, type ModelFileChange } from "./model-operation.js";
@@ -103,7 +104,15 @@ export function planContextControlModelUpgrade(root: string, records: InstalledR
 async function convertRecords(root: string, config: Awaited<ReturnType<typeof readBusinessProject>>, assets: ReturnType<typeof readContextControlModels>,
   additive: Array<ReturnType<typeof readContextControlModels>[number] & { oldSource: string }>, oldRun: boolean, oldArchive: boolean, changes: ModelFileChange[]) {
   let count = 0;
+  // A Store directory that was never created (no Run started yet) holds no records to convert.
+  const created = async (entity: string) => {
+    const directory = (deriveBindings(config).get(storeId(entity as typeof assets[number]["entity"]))?.binding.config as { directory?: string } | undefined)?.directory;
+    if (directory === undefined) return false;
+    try { return (await stat(resolve(root, directory))).isDirectory(); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; }
+  };
   for (const asset of additive) {
+    if (!await created(asset.entity)) continue;
     const oldModel = await checkModelDefinition({}, { modelRef: asset.id, source: asset.oldSource, definition: JSON.parse(asset.oldSource.replace(/^\uFEFF/, "")) });
     const opened = await openBusinessStore({}, root, storeId(asset.entity), { runtime: oldModel.runtime! });
     if (opened.store.kind !== "ValueStore") throw failure("STORE_INCOMPATIBLE", `Expected ValueStore: ${asset.id}`);
@@ -131,7 +140,7 @@ async function convertRecords(root: string, config: Awaited<ReturnType<typeof re
       cursor = page.nextCursor;
     } while (cursor);
   }
-  if (oldRun || oldArchive) {
+  if ((oldRun || oldArchive) && await created("run")) {
     // Redo only completes pending Steps, without mutating old or new Run records.
     const service = await openContextControl(root, false, true);
     if (!service) throw failure("INITIALIZATION_INCOMPLETE", "Context control Stores missing");
