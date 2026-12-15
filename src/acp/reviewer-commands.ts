@@ -18,7 +18,7 @@ export function installReviewerCommands(program: Command) {
   if (!inReviewerSession()) return;
   const identities: ReviewerIdentityOption[] = [];
   const helpCommands = process.env.MEMSPHERE_REVIEW_HANDLE
-    ? reviewerCapabilities(isModelReviewHandle(process.env.MEMSPHERE_REVIEW_HANDLE) ? "graph" : "flow").commands
+    ? reviewerCapabilities().commands
     : reviewerCommands;
   if (!process.env.MEMSPHERE_REVIEW_HANDLE) program.addHelpText("afterAll", () => cliHelpNote("reviewer-protocol"));
   const visit = (command: Command) => {
@@ -43,8 +43,8 @@ export function installReviewerCommands(program: Command) {
     const expected = { project: config.project?.name, run: process.env.MEMSPHERE_REVIEW_RUN_ID, assignment: process.env.MEMSPHERE_REVIEW_ASSIGNMENT_ID };
     validateReviewerIdentities(p, identities, expected, Boolean(process.env.MEMSPHERE_REVIEW_MEMORY_RUN_ID));
     process.env.MEMSPHERE_PROJECT = expected.project;
-    const binding = await boundAgentReviewSession();
-    const capabilities = reviewerCapabilities(isModelReviewHandle(binding.reviewId) ? "graph" : "flow");
+    await boundAgentReviewSession();
+    const capabilities = reviewerCapabilities();
     setReviewerOutputProtocol(capabilities.protocol);
     if (p !== "continue" && !capabilities.commands.includes(p as typeof reviewerCommands[number])) throw Object.assign(failure("INVALID_ARGUMENT", `Command is unsupported in this ${capabilities.protocol} Review protocol: ${p}. ${capabilities.targets}`),
       { details: { protocol: capabilities.protocol } });
@@ -52,4 +52,3 @@ export function installReviewerCommands(program: Command) {
       action.setOptionValue(key, value);
   });
 }
-import { isModelReviewHandle } from "../context_control/exploration-review.js";

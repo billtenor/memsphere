@@ -26,7 +26,7 @@ import { buildArtifactReviewerFollowUp, buildArtifactReviewerPrompt, buildArtifa
 import { effectiveContinuity, followUpKind } from "../context_control/review-continuity.js";
 import { ReviewSessionRegistry, reviewSessionKey, type RegisteredSession, type ReviewSessionKey } from "./review-session-registry.js";
 import { endOverlappingSessions, enterReviewSession, leaveReviewSession, recordSessionEntry, type EnteredSession } from "./review-session-entry.js";
-import type { ArtifactReviewAgentContext } from "../run/store.js";
+import type { ArtifactReviewAgentContext } from "../run/state.js";
 import type { PromptLocale } from "../prompts/index.js";
 import { getAgentReviewProvider, type AgentReviewProvider } from "./provider.js";
 import { AcpProviderConfigurationError } from "./validation.js";
@@ -159,7 +159,7 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
       if (caller.kind !== "git" || caller.key !== canonical.key) sourceWorkspace = canonical.path;
     }
     const actor = claimed.run.controlPlane?.actors[actorId];
-    // Context continuity applies to graph Reviews only; flow and free exploration Reviews always run as round.
+    // Context continuity applies to graph Reviews only; free exploration Reviews always run as round.
     const facts = await readReviewContinuityFacts(common);
     const mode = facts ? effectiveContinuity(facts) : "round";
     if (facts) {
@@ -211,7 +211,7 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
           MEMSPHERE_REVIEW_HANDLE: reviewId,
           MEMSPHERE_REVIEW_ROUND_ID: roundId,
           MEMSPHERE_REVIEW_RUN_ID: claimed.run.id,
-          ...((claimed.run.memorySnapshot || claimed.run.frozenMemoryRunId) ? { MEMSPHERE_REVIEW_MEMORY_RUN_ID: claimed.run.id } : {}),
+          ...(claimed.run.frozenMemoryRunId ? { MEMSPHERE_REVIEW_MEMORY_RUN_ID: claimed.run.id } : {}),
           MEMSPHERE_REVIEW_ASSIGNMENT_ID: artifactReviewAssignmentId(claimed.assignment),
           MEMSPHERE_REVIEW_ATTEMPT_ID: claimed.attempt.id,
           MEMSPHERE_CONFIG_PATH: config.configPath,
@@ -220,11 +220,11 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
         }
       });
       const permissionControl = launch.runtime.permissionControl;
-      const promptVersion = claimed.assignment.nodeTree ? "artifact-review-v3" : claimed.attempt.promptVersion ?? launch.promptVersion;
       const locale = resolvePromptLocale(claimed.run.language);
-      const prompt = entered?.resume
+      // A resumed session already holds its system prompt, so only the follow-up message is sent.
+      const prompt: { firstMessage: string; systemPrompt?: string } = entered?.resume
         ? { firstMessage: await followUpMessage(entered, claimed, locale, { ...common, stepId: facts!.stepId }) }
-        : await buildArtifactReviewerPrompt({ context: claimed, promptVersion, locale, permissionControl, ...(entered ? { continuous: true } : {}) });
+        : await buildArtifactReviewerPrompt({ context: claimed, locale, permissionControl, ...(entered ? { continuous: true } : {}) });
       return (options.runSession ?? runAgentReviewAcpSession)({
         launch,
         signal: sessionSignal,
@@ -233,7 +233,7 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
         prompt: prompt.firstMessage,
         systemPrompt: prompt.systemPrompt,
         ...(entered ? { continuity: { mode: entered.session.mode, ...(entered.resume ? { resume: { sessionId: entered.resume } } : {}) } } : {}),
-        reminder: ({ permissionDenied }) => buildArtifactReviewerReminder(locale, promptVersion, { permissionControl, permissionDenied }),
+        reminder: ({ permissionDenied }) => buildArtifactReviewerReminder(locale, { permissionControl, permissionDenied }),
         workspaceRoot,
         isSubmitted,
         onSession: async (metadata) => {

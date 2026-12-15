@@ -292,7 +292,7 @@ test("final: an Artifact that was final in flow can be added to the Run outputs 
 
 test("structured Markdown: release-candidate's outline plan accepts a full document, rejects a missing section and supports stepwise writing", async t => {
   const root = "evals/procedure-writing-quality/cases/002-seeded-review/fixtures/memories";
-  const procedure = converted(await readFile(join(root, "procedures/release-candidate.yaml"), "utf8"));
+  const procedure = converted(await readFile("test/fixtures/procedure-flow-corpus/release-candidate.yaml", "utf8"));
   const memorySnapshot = { memories: {
     "procedures/repair-release-candidate": { memoryRef: "procedures/repair-release-candidate", payload: { contentType: "application/yaml", content: serializeMemoryYaml(procedure) } },
     "statements/repair-evidence-rules": { memoryRef: "statements/repair-evidence-rules", payload: { contentType: "application/yaml", content: await readFile(join(root, "statements/repair-evidence-rules.yaml"), "utf8") } }

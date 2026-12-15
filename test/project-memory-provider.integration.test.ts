@@ -6,7 +6,11 @@ import test from "node:test";
 import { DefaultMemoryCatalog, MemoryAmbiguityError } from "../src/memory/catalog.js";
 import { ProjectMemoryProvider } from "../src/memory/project-provider.js";
 import { runGit } from "../src/git.js";
-import { currentStep, startRun } from "../src/run/store.js";
+import { startGraphRun } from "../src/commands/procedure-graph.js";
+import { graphMemorySyntax } from "../src/memory/syntax.js";
+import { MEMSPHERE_SCHEMA_MODEL } from "../src/memory/schema-model.js";
+import { openContextControl } from "../src/project/context-control.js";
+import { initializedContextFixture } from "./helpers/initialized-context.js";
 import { withCurrentMemorySyntax } from "./helpers/memory.js";
 
 const memory = (name: string) => withCurrentMemorySyntax(`!concept\nnames: [${name}]\ndefines: [${name} definition]\n`);
@@ -40,12 +44,12 @@ test("Project Memory provider annotates sources and rejects cross-Project ambigu
   }
 });
 
-test("Run freezes the selected Project and resolves dependencies inside that Project", async () => {
+test("Run freezes the selected Project and resolves dependencies inside that Project", async t => {
+  const f = await initializedContextFixture(t);
   const root = await mkdtemp(join(tmpdir(), "memsphere-project-run-"));
   try {
     const primary = join(root, "primary");
     const mounted = join(root, "mounted");
-    const runsRoot = join(root, "runs");
     for (const memoryRoot of [primary, mounted]) {
       await mkdir(join(memoryRoot, "procedures"), { recursive: true });
       await mkdir(join(memoryRoot, "schemas"), { recursive: true });
@@ -58,19 +62,21 @@ fields: [primary-only]
 names: [delivery]
 fields: [mounted-only]
 `));
-    await writeFile(join(mounted, "procedures", "deliver.yaml"), withCurrentMemorySyntax(`!procedure
+    await writeFile(join(mounted, "procedures", "deliver.yaml"), `!procedure
+syntax: ${graphMemorySyntax}
 names: [deliver]
-flow:
+defines: [Deliver]
+mode: graph
+actions:
   - !action
-    action: Deliver from mounted memory.
-    artifact: !artifact
+    id: result
+    description: Deliver from mounted memory.
+    dependencies: [!dependency {from: START}]
+    artifact:
       name: result
-      type: object
-      format:
-        name: markdown
-        layout: outline
-      schema: delivery
-`));
+      model: {definedBy: ${MEMSPHERE_SCHEMA_MODEL}, ref: schemas/delivery}
+      payload: {contentType: text/markdown}
+`);
     const sources = [
       { name: "primary", memoryRoot: primary, revision: "aaa" },
       { name: "career", memoryRoot: mounted, revision: "bbb" }
@@ -80,26 +86,18 @@ flow:
       source.name,
       new DefaultMemoryCatalog(new ProjectMemoryProvider([source]))
     ]));
-    const run = await startRun({
-      name: "Project-scoped delivery",
-      memoryRoot: primary,
-      runsRoot,
-      procedureName: "deliver",
-      memoryCatalog: combined,
-      projectMemoryCatalogs: scoped,
-      memoryProjects: {
-        primary: { name: "primary", revision: "aaa" },
-        mounted: [{ name: "career", revision: "bbb" }]
-      }
+    const { run } = await startGraphRun({
+      name: "Project-scoped delivery", memoryRoot: primary, root: f.root, language: "en",
+      procedure: "deliver", catalog: combined, projectCatalogs: scoped
     });
-    const fields = currentStep(run)?.schema?.node?.fields;
-    assert.deepEqual(fields, ["mounted-only"]);
+    const frozen = () => run.memorySnapshot?.memories["schemas/delivery"]?.payload.content as string;
+    assert.match(frozen(), /mounted-only/);
     await writeFile(join(mounted, "schemas", "delivery.yaml"), withCurrentMemorySyntax(`!schema
 names: [delivery]
 fields: [changed-after-start]
 `));
-    assert.deepEqual(currentStep(run)?.schema?.node?.fields, ["mounted-only"]);
-    assert.deepEqual(run.memoryProjects?.mounted, [{ name: "career", revision: "bbb" }]);
+    const stored = (await (await openContextControl(f.root))!.findRun(run.id))!;
+    assert.match(stored.memorySnapshot?.memories["schemas/delivery"]?.payload.content as string, /mounted-only/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

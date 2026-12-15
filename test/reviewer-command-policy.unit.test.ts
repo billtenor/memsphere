@@ -61,21 +61,19 @@ test('native Review mutations bind Assignment; submitted confirmation reads keep
     assert.deepEqual(reviewerCommandDefaults(command, {}, bound), {});
 });
 
-test('protocol capabilities expose fixed External reads only for graph and never expose Runner production commands', () => {
-  for (const protocol of ['graph', 'flow'] as const) {
-    const capabilities = reviewerCapabilities(protocol);
-    assert.equal(capabilities.protocol, protocol);
-    assert.equal(capabilities.commands.includes('run external show'), protocol === 'graph');
-    assert.ok(capabilities.commands.includes('run artifact show'));
-    assert.ok(capabilities.commands.includes('memory read'));
-    for (const write of ['run report', 'run external add', 'memory edit', 'run review vote'])
-      assert.ok(!capabilities.commands.some(command => command === write));
-  }
+test('graph capabilities expose fixed External reads and never expose Runner production commands', () => {
+  const capabilities = reviewerCapabilities();
+  assert.equal(capabilities.protocol, 'graph');
+  assert.ok(capabilities.commands.includes('run external show'));
+  assert.ok(capabilities.commands.includes('run artifact show'));
+  assert.ok(capabilities.commands.includes('memory read'));
+  for (const write of ['run report', 'run external add', 'memory edit', 'run review vote'])
+    assert.ok(!capabilities.commands.some(command => command === write));
 });
 
 test('memory change exposes only the pinned material read to Review Sessions', () => {
   assert.ok(reviewerCommands.includes('memory change show'));
-  for (const protocol of ['graph', 'flow'] as const) assert.ok(reviewerCapabilities(protocol).commands.includes('memory change show'));
+  assert.ok(reviewerCapabilities().commands.includes('memory change show'));
   for (const operation of ['validate', 'claim', 'resume', 'complete', 'finish', 'publish', 'discard'])
     assert.ok(!reviewerCommands.some(command => command === `memory change ${operation}`), operation);
 });

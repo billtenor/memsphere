@@ -310,7 +310,7 @@ test("validating an existing record identifies the checked record and preserves 
   assert.deepEqual(await snapshotTree(f.root), before);
 });
 
-for (const command of ["syntax", "artifact-contract-v2", "schema-contract-v2"]) {
+for (const command of ["syntax"]) {
   test("migrate " + command + " publishes a check receipt and rejects conflicting options before writing", async t => {
     const f = await businessFixture(t, {});
     const args = ["migrate", command];
@@ -322,7 +322,7 @@ for (const command of ["syntax", "artifact-contract-v2", "schema-contract-v2"]) 
         const value = JSON.parse(checked.stdout);
         assert.equal(value.mode, "check");
         assert.equal(value.status, "ready");
-        assert.equal(value.migration, command === "syntax" ? "memory-syntax" : command);
+        assert.equal(value.migration, "memory-syntax");
       } else assert.match(checked.stdout, /check/);
     }
     // Both conflicting mode combinations are exhausted by migrate-command unit

@@ -33,7 +33,7 @@ const previous = (comments: number, extra: Partial<OwnEarlierRound> = {}): OwnEa
 
 for (const locale of ["en", "zh-CN"] as const) {
   test(`${locale}: a new round's follow-up lists own comments up to the limit, then counts and a read command`, async t => {
-    const f = await reviewNodeFixture(t, true);
+    const f = await reviewNodeFixture(t);
     const context = await reviews.readArtifactReviewForActor(f.input);
     const listed = buildArtifactReviewerFollowUp({ context, locale, kind: "round", previous: previous(FOLLOW_UP_COMMENT_LIST_LIMIT, { runnerDecision: "rejected" }) });
     assert.equal(listed.split("\n").filter(line => line.startsWith("- ") && /Comment \d/.test(line)).length, FOLLOW_UP_COMMENT_LIST_LIMIT);
@@ -64,7 +64,7 @@ for (const locale of ["en", "zh-CN"] as const) {
   });
 
   test(`${locale}: a retry continues from saved progress and a new step gets the full task without the boundaries`, async t => {
-    const f = await reviewNodeFixture(t, true);
+    const f = await reviewNodeFixture(t);
     const context = await reviews.readArtifactReviewForActor(f.input);
     const retry = buildArtifactReviewerFollowUp({ context, locale, kind: "retry" });
     assert.ok(retry.indexOf(retryIdentity[locale]) > 0);
@@ -72,7 +72,7 @@ for (const locale of ["en", "zh-CN"] as const) {
     assert.equal(retry.includes(identity[locale]), false);
     assert.doesNotMatch(retry, internals);
     const step = buildArtifactReviewerFollowUp({ context, locale, kind: "step" });
-    const { firstMessage } = await buildArtifactReviewerPrompt({ context, locale, promptVersion: "artifact-review-v3", permissionControl: "provider_enforced", continuous: true });
+    const { firstMessage } = await buildArtifactReviewerPrompt({ context, locale, permissionControl: "provider_enforced", continuous: true });
     // 5c carries the same task as a first message, after an independence note and before the identity paragraph;
     // only its export lands in a file of its own, since the session directory keeps earlier exports.
     const task = firstMessage.trim().replace(/--out candidate\.(md|txt)/, `--out candidate-${context.round.id}.$1`);
@@ -84,10 +84,10 @@ for (const locale of ["en", "zh-CN"] as const) {
   });
 
   test(`${locale}: a continuous session's system prompt says the directory is kept for the session`, async t => {
-    const f = await reviewNodeFixture(t, true);
+    const f = await reviewNodeFixture(t);
     const context = await reviews.readArtifactReviewForActor(f.input);
-    const round = await buildArtifactReviewerPrompt({ context, locale, promptVersion: "artifact-review-v3", permissionControl: "provider_enforced" });
-    const continuous = await buildArtifactReviewerPrompt({ context, locale, promptVersion: "artifact-review-v3", permissionControl: "provider_enforced", continuous: true });
+    const round = await buildArtifactReviewerPrompt({ context, locale, permissionControl: "provider_enforced" });
+    const continuous = await buildArtifactReviewerPrompt({ context, locale, permissionControl: "provider_enforced", continuous: true });
     const kept = locale === "en" ? "kept for the later reviews of this session" : "在本会话后续的评审中保留";
     assert.ok(continuous.systemPrompt!.includes(kept));
     assert.equal(round.systemPrompt!.includes(kept), false);

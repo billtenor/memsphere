@@ -133,7 +133,7 @@ actions:
       - Memory 精简写入要求：每条 asserts 必须同时满足“当前工程或 Memsphere 特有”与“会改变执行、判断、控制流或验收结果”；不满足的条目必须删除，不得平移到 suggests。
       - defines 只用非空字符串说明流程的含义、用途和边界，不得写入 !ref 或匿名 Statement/Schema。
       - 复用外部规则时必须按强制程度投影到 Statement、Schema、Action 或 Procedure 的 asserts/suggests；无法确定投影通道时必须由 human 选择。
-      - "新建 Procedure 使用 mode: graph；更新既有 flow Procedure 时先转换为 graph 再修改，不再新写 flow。"
+      - "Procedure 必须声明 mode: graph；当前版本不再支持 flow，遇到 flow Procedure 先转换为 graph 再修改。"
       - actions 只保留必要步骤；每个 Action 必须职责单一，并产出后续步骤或 human 实际使用的 Artifact。
       - !ref
         target: statements/memsphere-procedure-writing-rules

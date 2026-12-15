@@ -38,7 +38,7 @@ test("a review-mode retry resumes its session, continues from saved progress, an
       nodeExecutable: process.execPath, cliEntrypoint: fileURLToPath(new URL("../dist/cli.js", import.meta.url)),
       providerResolver: () => ({ id: "claude", buildLaunch: ({ workspaceRoot, sessionEnv }) => ({ provider: "fake-test-provider", command: process.execPath, args: [fake, mode], cwd: workspaceRoot,
         env: { ...process.env, MEMSPHERE_HOME: f.home, ...sessionEnv, FAKE_ACP_RESUME: "1", FAKE_ACP_SESSIONS: sessions, FAKE_ACP_TRANSCRIPT: transcript },
-        startupTimeoutMs: 10000, idleTimeoutMs: 10000, maxRuntimeMs: null, promptVersion: "artifact-review-v3", runtime: { permissionControl: "unrestricted" } }) }) });
+        startupTimeoutMs: 10000, idleTimeoutMs: 10000, maxRuntimeMs: null, runtime: { permissionControl: "unrestricted" } }) }) });
   };
   const oldHome = process.env.MEMSPHERE_HOME; process.env.MEMSPHERE_HOME = f.home;
   try {
@@ -97,7 +97,7 @@ for (const explicit of [false, true]) test(`a Provider without session resume ${
       // No FAKE_ACP_RESUME: the fake Agent does not declare session resume.
       providerResolver: () => ({ id: "claude", buildLaunch: ({ workspaceRoot, sessionEnv }) => ({ provider: "fake-test-provider", command: process.execPath, args: [fake, "approve"], cwd: workspaceRoot,
         env: { ...process.env, MEMSPHERE_HOME: f.home, ...sessionEnv, FAKE_ACP_TRANSCRIPT: transcript },
-        startupTimeoutMs: 10000, idleTimeoutMs: 10000, maxRuntimeMs: null, promptVersion: "artifact-review-v3", runtime: { permissionControl: "unrestricted" } }) }) });
+        startupTimeoutMs: 10000, idleTimeoutMs: 10000, maxRuntimeMs: null, runtime: { permissionControl: "unrestricted" } }) }) });
     const done = await reviews.readArtifactReviewForActor(input);
     const attempt = done.assignment.attempts!.at(-1)!;
     const registry = join(f.root, ".runtime", "review-sessions");
@@ -152,7 +152,7 @@ async function harness(t: test.TestContext, input: { actions: string[]; continui
       nodeExecutable: process.execPath, cliEntrypoint: cli,
       providerResolver: () => ({ id: "claude", buildLaunch: ({ workspaceRoot, sessionEnv }) => ({ provider: "fake-test-provider", command: process.execPath, args: [fake, mode, marker], cwd: workspaceRoot,
         env: { ...process.env, MEMSPHERE_HOME: f.home, ...sessionEnv, FAKE_ACP_RESUME: "1", FAKE_ACP_SESSIONS: sessions, FAKE_ACP_TRANSCRIPT: transcript, ...env },
-        startupTimeoutMs: 10000, idleTimeoutMs, maxRuntimeMs: null, promptVersion: "artifact-review-v3", runtime: { permissionControl: "unrestricted" } }) }) });
+        startupTimeoutMs: 10000, idleTimeoutMs, maxRuntimeMs: null, runtime: { permissionControl: "unrestricted" } }) }) });
     return reviews.readArtifactReviewForActor(input);
   };
   // The worker in its own detached process group, as the real dispatcher starts it: a rewind may then stop the

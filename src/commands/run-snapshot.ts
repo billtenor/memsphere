@@ -6,6 +6,7 @@ import { openContextControl } from "../project/context-control.js";
 import { withContextControlAccess } from "../project/context-control-access.js";
 import { createSnapshot, parseSnapshotAt, parseSnapshotCreateRequest, summarizeClaim } from "../snapshot/service.js";
 import { cliCommand, commandFacts } from "./output.js";
+import { assertNotRetiredFlowRun, retiredFlowRoots } from "../run/retired-flow-run.js";
 
 export type SnapshotCreateOptions = {
   fromProject?: string; fromStoreSet?: string; toProject?: string; toStoreSet?: string;
@@ -30,6 +31,8 @@ export async function snapshotCreateFacts(options: SnapshotCreateOptions) {
     sourceRunId: required(options.sourceRun, "--source-run"), at: parseSnapshotAt(options.snapshotAt), mode: required(options.mode, "--mode"), requestId: required(options.requestId, "--request-id"),
     ...(options.name !== undefined ? { name: options.name } : {}), ...(options.tag !== undefined ? { tags: options.tag } : {})
   });
+  // Flow Runs live only in the current Project's file storage; they cannot be a snapshot source.
+  if (request.from.project === config.project?.name) await assertNotRetiredFlowRun(retiredFlowRoots(config.runsRoot, config.archiveRoot), request.sourceRunId);
   const result = await createSnapshot({ home: config.homeRoot, currentProject: config.project?.name, now: new Date().toISOString(), ...request });
   const summary = summarizeClaim(result.claim);
   return commandFacts(() => snapshotCreateSchema.parse({ runId: result.runId, project: result.project, storeSet: result.storeSet, reused: result.reused, mode: summary.mode,
@@ -45,8 +48,10 @@ async function runStores() {
 }
 
 export async function runExportFacts(options: RunExportOptions) {
-  const { config, stores } = await runStores();
   const runId = required(options.run, "--run"), out = required(options.out, "--out");
+  const config = await readConfig();
+  await assertNotRetiredFlowRun(retiredFlowRoots(config.runsRoot, config.archiveRoot), runId);
+  const { stores } = await runStores();
   const result = await withContextControlAccess(config.scopeRoot, () => exportRun(stores, runId, out));
   return commandFacts(() => runExportSchema.parse({ runId: result.runId, digest: result.digest, materialCount: result.materialCount }), { locale: config.language });
 }

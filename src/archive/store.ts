@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
-import { readRun, type RunState } from "../run/store.js";
+import { RetiredFlowRunError } from "../run/retired-flow-run.js";
 import { ensureRunWorkersExited } from "./worker-guard.js";
-import { runContentManifest, type RunContentRef } from "../run/content-manifest.js";
+import { parseFlowRunRecord, runContentManifest, type FlowRunRecord, type RunContentRef } from "../run/content-manifest.js";
 import { prepareRunData, runDataStore } from "../project/run-data.js";
 import type { ProjectModelInput } from "../project/model-registration.js";
 import { consumeContent } from "../data/extensions/shared/payload.js";
@@ -87,9 +87,10 @@ export async function archiveChangeDirectory(
   }
 }
 
-export async function restoreRun(input: RunArchiveInput): Promise<RunState> {
+/** Archives hold only retired flow Runs; a restored Run is listed again as needing migration. */
+export async function restoreRun(input: RunArchiveInput): Promise<{ kind: "runs"; id: string }> {
   await transferRun(input, "restore");
-  return readRun(input.runsRoot, input.id);
+  return { kind: "runs", id: input.id };
 }
 
 async function transferRun(input: RunArchiveInput, direction: "archive" | "restore"): Promise<void> {
@@ -165,9 +166,9 @@ async function contentDigest(content: PayloadContent): Promise<string> {
   return hash.digest("hex");
 }
 
-async function findRunState(root: string, id: string): Promise<{ path: string; layout: ArchiveLayout; run: RunState } | undefined> {
+async function findRunState(root: string, id: string): Promise<{ path: string; layout: ArchiveLayout; run: FlowRunRecord } | undefined> {
   for (const [layout, path] of [["directory", join(root, id, `${id}.json`)], ["legacy-file", join(root, `${id}.json`)]] as const) {
-    if (await pathExists(path)) return { path, layout, run: await readRun(root, id) };
+    if (await pathExists(path)) return { path, layout, run: parseFlowRunRecord(JSON.parse(await readFile(path, "utf8")), id) };
   }
   return undefined;
 }
@@ -196,10 +197,9 @@ function archiveItemPath(archiveRoot: string, kind: ArchiveKind, id: string): st
   return join(archiveKindRoot(archiveRoot, kind), id);
 }
 
-function ensureTerminalRun(run: Pick<RunState, "id" | "status">): void {
-  if (run.status !== "done" && run.status !== "abandoned") {
-    throw new Error(`only done or abandoned runs can be archived: ${run.id}`);
-  }
+/** A flow Run that is still running must be finished or abandoned with the old version first. */
+function ensureTerminalRun(run: Pick<FlowRunRecord, "id" | "status">): void {
+  if (run.status !== "done" && run.status !== "abandoned") throw new RetiredFlowRunError({ id: run.id, state: "running" });
 }
 
 async function ensureCanMove(source: string, target: string): Promise<void> {

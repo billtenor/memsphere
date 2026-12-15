@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
 
-import { Readable } from "node:stream";
 
 
 
 import test from "node:test";
 
-import { parseRunReviewConfiguration, runStartCommand, resolveReviewCommentBody, validateInlineReviewCommentBody } from "../src/commands/run.js";
+import { parseRunReviewConfiguration, runStartCommand } from "../src/commands/run.js";
 
 
 
@@ -63,24 +62,3 @@ test("run start command parses skipped and Actor-bound Review Slots without requ
   );
 });
 
-test("inline Artifact Review comments reject escaped multiline Markdown", () => {
-  assert.doesNotThrow(() => validateInlineReviewCommentBody("A short comment about `\\n`."));
-  assert.throws(
-    () => validateInlineReviewCommentBody("First paragraph\\n\\nSecond paragraph"),
-    /multiline Markdown must use --body-stdin/
-  );
-});
-
-test("Artifact Review comments accept multiline Markdown from standard input", async () => {
-  assert.equal(
-    await resolveReviewCommentBody(
-      { bodyStdin: true },
-      Readable.from(["First paragraph\n", "\nSecond paragraph\n"])
-    ),
-    "First paragraph\n\nSecond paragraph\n"
-  );
-  await assert.rejects(
-    resolveReviewCommentBody({ body: "inline", bodyStdin: true }, Readable.from([])),
-    /use only one of --body, --body-file, or --body-stdin/
-  );
-});

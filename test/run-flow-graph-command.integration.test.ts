@@ -26,9 +26,7 @@ async function exportable(t: TestContext) {
   const fixture = await legacyFlowProject(t);
   await fixture.p.write("procedures", "simple", FLOW);
   await fixture.publishGraph("simple", FLOW);
-  const run = await fixture.p.start("simple", { name: "legacy run" });
-  await fixture.p.report(run.id, "a draft");
-  await fixture.p.report(run.id, "the result");
+  const [run] = await fixture.p.restore("project-simple-final");
   const previous = { home: process.env.MEMSPHERE_HOME, project: process.env.MEMSPHERE_PROJECT, exitCode: process.exitCode };
   process.env.MEMSPHERE_HOME = fixture.f.home; process.env.MEMSPHERE_PROJECT = PROJECT;
   t.after(() => {

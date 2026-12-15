@@ -1,5 +1,5 @@
 import { action, bool, content, either, integer, list, nil, object, oneOf, text } from "./types.js";
-import { publicCommentsItem, publicMemoryChangeShowFilesItem, publicMemoryChangeShowFilesItem2, publicMemoryChangeShowValidation, publicMemoryListEntryItem, publicMemoryListEntryItem2, publicMemoryListMemory, publicMemoryReadContext, publicMemoryReadMemory, publicRunArtifactContractShowAction, publicRunArtifactContractShowArtifact, publicRunArtifactContractShowProcedure, publicRunArtifactShowArtifact, publicRunArtifactShowArtifact2, publicRunArtifactShowBusiness, publicRunArtifactShowConfirmationsItem, publicRunArtifactShowContextartifactsItem, publicRunArtifactShowContextartifactsItem2, publicRunArtifactShowContextexternalsItem, publicRunArtifactShowRevisionsummary, publicRunReportDependenciesItem, publicRunReviewAssignmentShowMemoryreads, publicRunReviewAssignmentShowReferencesItem, publicRunReviewAssignmentShowReviewprogress, publicRunReviewListTree, publicRunReviewShowNode, reviewNodeProjection, publicRunShowStepsItem2, publicVote, publicOwnEarlierComment } from "./fields.js";
+import { publicCommentsItem, publicMemoryChangeShowFilesItem, publicMemoryChangeShowFilesItem2, publicMemoryChangeShowValidation, publicMemoryListEntryItem, publicMemoryListEntryItem2, publicMemoryListMemory, publicMemoryReadContext, publicMemoryReadMemory, publicRunArtifactContractShowAction, publicRunArtifactContractShowArtifact, publicRunArtifactContractShowProcedure,  publicRunArtifactShowArtifact2, publicRunArtifactShowBusiness, publicRunArtifactShowConfirmationsItem,  publicRunArtifactShowContextartifactsItem2, publicRunArtifactShowContextexternalsItem, publicRunArtifactShowRevisionsummary, publicRunReportDependenciesItem, publicRunReviewAssignmentShowMemoryreads, publicRunReviewAssignmentShowReferencesItem, publicRunReviewAssignmentShowReviewprogress, publicRunReviewListTree, publicRunReviewShowNode, reviewNodeProjection, publicRunShowStepsItem2, publicVote, publicOwnEarlierComment } from "./fields.js";
 import { receipt } from "./types.js";
 
 export const reviewerContracts = {
@@ -11,13 +11,6 @@ export const reviewerContracts = {
       status: text,
       steps: list(publicRunShowStepsItem2),
     }),
-    receipt("reviewer-run-show-2", "flow · 本轮冻结可见步骤",
-      { rule: "只列固定候选与上下文关联步骤。" }, {
-      id: text,
-      name: text,
-      status: text,
-      stepIds: list(text),
-    }),
   ],
   "run step show": [
     receipt("reviewer-run-step-show-1", "graph · 本轮冻结可见步骤",
@@ -27,23 +20,10 @@ export const reviewerContracts = {
       status: text,
       steps: list(publicRunShowStepsItem2),
     }),
-    receipt("reviewer-run-step-show-2", "flow · 本轮冻结可见步骤",
-      { rule: "只列固定候选与上下文关联步骤。" }, {
-      id: text,
-      name: text,
-      status: text,
-      stepIds: list(text),
-    }),
   ],
   "run artifact show": [
-    receipt("reviewer-run-artifact-show-1", "Reviewer flow · 冻结候选",
-      { rule: "按 Step 列 graph 产物；按 ID 给预览/导出；旧 flow 查已上报材料；Reviewer 按协议取固定候选或明确选择的材料。" }, {
-      artifact: publicRunArtifactShowArtifact,
-      contextArtifacts: list(publicRunArtifactShowContextartifactsItem).optional(),
-      revisionSummary: publicRunArtifactShowRevisionsummary.optional(),
-    }),
     receipt("reviewer-run-artifact-show-2", "Reviewer graph · 当前冻结候选及其固定上下文",
-      { rule: "按 Step 列 graph 产物；按 ID 给预览/导出；旧 flow 查已上报材料；Reviewer 按协议取固定候选或明确选择的材料。" }, {
+      { rule: "按 Step 列 graph 产物；按 ID 给预览/导出；Reviewer 按协议取固定候选或明确选择的材料。" }, {
       artifactId: text,
       artifact: publicRunArtifactShowArtifact2,
       contextArtifacts: list(publicRunArtifactShowContextartifactsItem2),
@@ -80,7 +60,7 @@ export const reviewerContracts = {
       dependencies: list(publicRunReportDependenciesItem).optional(),
     }),
     receipt("reviewer-run-artifact-show-6", "冻结候选文件导出",
-      { rule: "按 Step 列 graph 产物；按 ID 给预览/导出；旧 flow 查已上报材料；Reviewer 按协议取固定候选或明确选择的材料。" }, {
+      { rule: "按 Step 列 graph 产物；按 ID 给预览/导出；Reviewer 按协议取固定候选或明确选择的材料。" }, {
       out: text,
     }),
   ],
@@ -95,7 +75,7 @@ export const reviewerContracts = {
   "run review assignment show": [
     receipt("reviewer-run-review-assignment-show-1", "成功",
       { omitEmpty: ["comments"], rule: "本人 assignment 的协议、权限、候选引用和受限读取方式。禁止同伴草稿或全部分派状态。" }, {
-      protocol: oneOf("flow", "graph"),
+      protocol: oneOf("graph"),
       memoryReads: publicRunReviewAssignmentShowMemoryreads,
       status: text,
       binding: text,
@@ -109,28 +89,7 @@ export const reviewerContracts = {
       summary: text.optional(),
     }),
   ],
-  "run review comment": [
-    receipt("reviewer-run-review-comment-1", "旧协议 · 本人提交回执",
-      { rule: "旧协议提交本人意见的回执，只给任务、轮次、意见数量和完成状态。" }, {
-      reviewId: text,
-      roundId: text,
-      assignmentId: text,
-      status: text,
-      commentCount: integer,
-      completed: bool,
-    }),
-  ],
   "run review submit": [
-    receipt("reviewer-run-review-submit-1", "旧协议 · 本人提交回执",
-      { rule: "旧 flow 返回提交回执；节点协议只给本人提交状态、vote 及必要 ID。" }, {
-      reviewId: text,
-      roundId: text,
-      assignmentId: text,
-      status: text,
-      commentCount: integer,
-      completed: bool,
-      vote: text,
-    }),
     receipt("reviewer-run-review-submit-2", "本人最终提交",
       { remove: ["operation"], rule: "只回本人提交状态；不再给写动作。 绑定身份隐式确定目标；动作使用 Session launcher。", omit: ["nextAction", "tree", "nodes", "comments"] }, {
       status: text,
@@ -285,17 +244,6 @@ export const reviewerContracts = {
       fields: content.optional(),
       item: content.optional(),
       items: content.optional(),
-    }),
-    receipt("reviewer-memory-read-4", "完整 procedure flow",
-      { rule: "完整 JSON 的 tag 在 YAML 中呈现为类型标签。--run 只读冻结版本。 使用本身份授权的 Project 或显式冻结范围。" }, {
-      syntax: text,
-      tag: text,
-      names: list(text),
-      defines: list(text),
-      goals: list(text),
-      flow: content,
-      mode: text.optional(),
-      asserts: content.optional(),
     }),
     receipt("reviewer-memory-read-5", "完整 procedure graph",
       { rule: "完整 JSON 的 tag 在 YAML 中呈现为类型标签。--run 只读冻结版本。 使用本身份授权的 Project 或显式冻结范围。" }, {

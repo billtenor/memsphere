@@ -1,18 +1,25 @@
 #!/usr/bin/env bash
 cat > .memsphere/memory/procedures/eval-quick-procedure.yaml <<'YAML'
 !procedure
-syntax: memsphere-20260721-stable
+syntax: memsphere-20261027-stable
+mode: graph
 names:
   - eval-quick-procedure
 defines:
   - 用于在本评测中生成一条短的每周复盘提醒。
-flow:
+actions:
   - !action
-    action: 写一条具体的每周复盘提醒。
+    id: reminder
+    description: 写一条具体的每周复盘提醒。
     actor: agent
-    artifact: !artifact
+    dependencies:
+      - !dependency
+        from: START
+    artifact:
       name: 复盘提醒
-      type: string
-      format: { name: markdown }
-      final: true
+      model:
+        definedBy: raw.json
+        definition: "{}"
+      payload:
+        contentType: text/markdown
 YAML

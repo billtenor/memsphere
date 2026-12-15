@@ -163,7 +163,7 @@ graph 原有的 Human Action、评审授权和 Step 回溯继续生效：Human �
 - 后续修改 Schema 或其引用内容，不改变已启动 Run。
 - 查看历史产物时，可以识别当时引用的 Schema 来源与实际要求。
 
-旧 Run 和历史快照不自动迁移。现有 JSON Schema、raw 以及原有 flow 的使用行为保持兼容。
+旧 Run 和历史快照不自动迁移。现有 JSON Schema、raw 的使用行为保持兼容。
 
 ## 9. 验收标准
 
@@ -183,7 +183,7 @@ graph 原有的 Human Action、评审授权和 Step 回溯继续生效：Human �
 | Schema 含多组内容要求 | 逐组记录结果，最后完成整体检查 |
 | 没有配置内容评审 | 仅报告已完成的结构检查 |
 | Run 启动后修改原记忆 | 既有 Run 与历史产物要求不变 |
-| 旧模型和流程 | JSON Schema、raw 和原有 flow 行为不退化 |
+| 旧模型 | JSON Schema、raw 行为不退化 |
 | 调用 Schema Runtime 反射能力 | 明确报不支持反射，正常产物校验不受影响 |
 
 ### 本轮补充验收
@@ -205,7 +205,7 @@ graph 原有的 Human Action、评审授权和 Step 回溯继续生效：Human �
 
 **下表为本次交付的命令变更清单。**`R` 为 Run，`S` 为 graph Step，`F` 为文件，`T` 为当前撰写位置 token；过期 token 明确拒绝，避免旧字段内容写到下一项。
 
-新增专门的“保存当前撰写项”入口：schema report。普通 report 继续表示提交完整产物；不让同一命令随撰写位置静默改变含义。原 flow 的 report 行为保持兼容。
+新增专门的“保存当前撰写项”入口：schema report。普通 report 继续表示提交完整产物；不让同一命令随撰写位置静默改变含义。
 
 | 用户操作 | 原生命令（省略 memsphere 前缀） | Continue 入口 | 变更类型及产品行为 |
 | --- | --- | --- | --- |

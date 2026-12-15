@@ -1,9 +1,5 @@
 import type {
-  ActionNode,
-  CallNode,
-  FlowNode,
   GraphAction,
-  IfNode,
   MemoryRefNode,
   MemoryEntity,
   ProcedureMemory,
@@ -12,12 +8,11 @@ import type {
   SchemaNode,
   RulePart,
   StatementNode,
-  WhileNode
 } from "./ast.js";
 import type { MemoryKind } from "./kinds.js";
 import { paginateItems, type Page, type PaginationOptions, type PaginationBudget } from "../pagination.js";
 
-export const memoryNodeTypes = ["Statement", "String", "Schema", "Ref", "Action", "If", "While", "Call", "Dependency", "Artifact"] as const;
+export const memoryNodeTypes = ["Statement", "String", "Schema", "Ref", "Action", "Dependency", "Artifact"] as const;
 export type MemoryNodeType = (typeof memoryNodeTypes)[number];
 
 export type MemoryIdentity = {
@@ -32,7 +27,6 @@ export type MemoryNodeDescriptor = {
   name?: string;
   field?: string;
   artifact?: string;
-  condition_artifact?: string;
   target?: string;
   summary?: string;
   relation?: string;
@@ -130,7 +124,7 @@ function buildRootNodes(entity: MemoryEntity): InternalMemoryNode[] {
     case "!schema":
       return buildSchemaChildren(entity, "", []);
     case "!procedure":
-      return entity.mode === "graph" ? entity.actions.map(buildGraphActionNode) : buildFlowNodes(entity.flow, "", [], "flow");
+      return entity.actions.map(buildGraphActionNode);
   }
 }
 
@@ -301,17 +295,6 @@ function buildSchemaFieldNode(
   });
 }
 
-function buildFlowNodes(
-  flow: FlowNode[],
-  prefix: string,
-  contexts: MemoryNodeContextEntry[],
-  relation: string
-): InternalMemoryNode[] {
-  return buildUniqueSiblings(flow, flowNodeSegment, (node, segment) =>
-    buildFlowNode(node, joinReference(prefix, segment), contexts, relation)
-  );
-}
-
 function buildGraphActionNode(action: GraphAction): InternalMemoryNode {
   const nodeRef = `action:${escapeReferenceValue(action.id)}`;
   const { dependencies: _dependencies, artifact: _artifact, ...parent } = action;
@@ -327,154 +310,6 @@ function buildGraphActionNode(action: GraphAction): InternalMemoryNode {
   }));
   return createNode({ nodeRef, type: "Action", relation: "actions", name: action.id,
     artifact: action.artifact?.name, summary: action.description, value: action, contexts: [], children });
-}
-
-function buildFlowNode(
-  node: FlowNode,
-  nodeRef: string,
-  contexts: MemoryNodeContextEntry[],
-  relation: string
-): InternalMemoryNode {
-  switch (node.tag) {
-    case "!action":
-      return createActionNode(node, nodeRef, contexts, relation);
-    case "!if":
-      return createIfNode(node, nodeRef, contexts, relation);
-    case "!while":
-      return createWhileNode(node, nodeRef, contexts, relation);
-    case "!call":
-      return createCallNode(node, nodeRef, contexts, relation);
-  }
-}
-
-function createActionNode(
-  node: ActionNode,
-  nodeRef: string,
-  contexts: MemoryNodeContextEntry[],
-  relation: string
-): InternalMemoryNode {
-  return createNode({
-    nodeRef,
-    type: "Action",
-    artifact: node.artifact.name,
-    summary: node.action,
-    relation,
-    value: node,
-    contexts,
-    children: []
-  });
-}
-
-function createIfNode(
-  node: IfNode,
-  nodeRef: string,
-  contexts: MemoryNodeContextEntry[],
-  relation: string
-): InternalMemoryNode {
-  const thenContexts = contexts.concat(controlContext(nodeRef, "If", "then", node.condition));
-  const elseifContexts = contexts.concat(controlContext(nodeRef, "If", "elseif", node.condition));
-  const elseContexts = appendElseContexts(node, nodeRef, contexts);
-  const children = buildFlowNodes(node.then, joinReference(nodeRef, "then"), thenContexts, "then")
-    .concat(node.elseif
-      ? buildFlowNodes([node.elseif], joinReference(nodeRef, "elseif"), elseifContexts, "elseif")
-      : [])
-    .concat(buildFlowNodes(node.else ?? [], joinReference(nodeRef, "else"), elseContexts, "else"));
-  return createNode({
-    nodeRef,
-    type: "If",
-    conditionArtifact: node.condition.artifact.name,
-    summary: node.condition.action,
-    relation,
-    value: node,
-    contexts,
-    children
-  });
-}
-
-function appendElseContexts(
-  node: IfNode,
-  nodeRef: string,
-  contexts: MemoryNodeContextEntry[]
-): MemoryNodeContextEntry[] {
-  const result = contexts.concat(controlContext(nodeRef, "If", "else", node.condition));
-  let elseif = node.elseif;
-  let parentRef = nodeRef;
-  while (elseif) {
-    const elseifRef = joinReference(joinReference(parentRef, "elseif"), flowNodeSegment(elseif));
-    result.push(controlContext(elseifRef, "If", "else", elseif.condition));
-    parentRef = elseifRef;
-    elseif = elseif.elseif;
-  }
-  return result;
-}
-
-function createWhileNode(
-  node: WhileNode,
-  nodeRef: string,
-  contexts: MemoryNodeContextEntry[],
-  relation: string
-): InternalMemoryNode {
-  const children = buildFlowNodes(
-    node.do,
-    joinReference(nodeRef, "do"),
-    contexts.concat(controlContext(nodeRef, "While", "do", node.condition)),
-    "do"
-  );
-  return createNode({
-    nodeRef,
-    type: "While",
-    conditionArtifact: node.condition.artifact.name,
-    summary: node.condition.action,
-    relation,
-    value: node,
-    contexts,
-    children
-  });
-}
-
-function createCallNode(
-  node: CallNode,
-  nodeRef: string,
-  contexts: MemoryNodeContextEntry[],
-  relation: string
-): InternalMemoryNode {
-  return createNode({
-    nodeRef,
-    type: "Call",
-    target: node.target,
-    summary: `Call ${node.target}`,
-    relation,
-    value: node,
-    contexts,
-    children: []
-  });
-}
-
-function controlContext(
-  nodeRef: string,
-  type: "If" | "While",
-  relation: string,
-  condition: ActionNode
-): MemoryNodeContextEntry {
-  return {
-    node_ref: nodeRef,
-    type,
-    relation,
-    value: { condition }
-  };
-}
-
-function flowNodeSegment(node: FlowNode): string {
-  switch (node.tag) {
-    case "!action":
-      return `action:${escapeReferenceValue(node.artifact.name)}`;
-    case "!if":
-      return `if:${escapeReferenceValue(node.condition.artifact.name)}`;
-    case "!while":
-      return `while:${escapeReferenceValue(node.condition.artifact.name)}`;
-    case "!call":
-      return `call:${escapeReferenceValue(node.target)}`;
-  }
 }
 
 function schemaFieldSegment(field: Exclude<SchemaField, RepeatNode>): string {
@@ -508,7 +343,6 @@ function createNode(input: {
   name?: string;
   field?: string;
   artifact?: string;
-  conditionArtifact?: string;
   target?: string;
   summary?: string;
   relation?: string;
@@ -522,7 +356,6 @@ function createNode(input: {
     name: input.name,
     field: input.field,
     artifact: input.artifact,
-    condition_artifact: input.conditionArtifact,
     target: input.target,
     summary: input.summary,
     relation: input.relation,
@@ -556,7 +389,7 @@ function rootContext(entity: MemoryEntity): unknown {
     case "!schema":
       return stripSchemaChildren(entity);
     case "!procedure":
-      return stripProcedureFlow(entity);
+      return stripProcedureActions(entity);
   }
 }
 
@@ -570,8 +403,8 @@ function stripSchemaChildren(schema: SchemaNode): Omit<SchemaNode, "fields" | "i
   return context;
 }
 
-function stripProcedureFlow(procedure: ProcedureMemory): Omit<ProcedureMemory, "flow"> {
-  const { flow: _flow, actions: _actions, ...context } = procedure;
+function stripProcedureActions(procedure: ProcedureMemory): Omit<ProcedureMemory, "actions"> {
+  const { actions: _actions, ...context } = procedure;
   return context;
 }
 
@@ -607,7 +440,6 @@ function toDescriptor(node: InternalMemoryNode): MemoryNodeDescriptor {
     ...(node.name === undefined ? {} : { name: node.name }),
     ...(node.field === undefined ? {} : { field: node.field }),
     ...(node.artifact === undefined ? {} : { artifact: node.artifact }),
-    ...(node.condition_artifact === undefined ? {} : { condition_artifact: node.condition_artifact }),
     ...(node.target === undefined ? {} : { target: node.target }),
     ...(node.summary === undefined ? {} : { summary: node.summary }),
     ...(node.relation === undefined ? {} : { relation: node.relation }),

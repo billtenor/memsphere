@@ -23,17 +23,17 @@ test("Production model browser styles consume public tokens within the model Fea
   assert.doesNotThrow(() => validateModuleStyleBoundary(source, "models", { scope: ["[data-models]", "[data-models-list]"] }));
 });
 
-test("Memory, Run and shared flow styles respect the public style boundary", async () => {
+test("Memory, Run and shared content styles respect the public style boundary", async () => {
   const paths = [
     "../modules/org.memsphere.memory/adapter/view/index.ts",
     "../modules/org.memsphere.run/adapter/view/index.ts",
-    "../modules/org.memsphere.run/adapter/view/run-detail.ts",
+    "../modules/org.memsphere.run/adapter/view/artifact-value.ts",
     "../modules/org.memsphere.run/adapter/view/run-styles.ts",
   ];
   const sources = await Promise.all(paths.map(path => readFile(new URL(path, import.meta.url), "utf8")));
   sources.forEach((source, index) => assert.doesNotThrow(() => validateModuleStyleBoundary(source, paths[index])));
   const shared = await readFile(new URL("../modules/shared/view/content-flow.ts", import.meta.url), "utf8");
-  assert.doesNotThrow(() => validateModuleStyleBoundary(shared, "shared Procedure flow", { scope: ["[data-mem-content-flow]", "[data-mem-content-canvas]", "[data-mem-content-list]"] }));
+  assert.doesNotThrow(() => validateModuleStyleBoundary(shared, "shared content", { scope: ["[data-mem-content-canvas]", "[data-mem-content-list]"] }));
 });
 
 test("Module style boundary rejects public token declarations and Host internals", () => {

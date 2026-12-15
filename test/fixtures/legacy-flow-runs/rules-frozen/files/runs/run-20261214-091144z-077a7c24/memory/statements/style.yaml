@@ -1,0 +1,5 @@
+!statement
+syntax: memsphere-20261027-stable
+name: style
+defines: [House style]
+asserts: [Be concise.]

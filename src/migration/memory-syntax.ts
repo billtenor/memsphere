@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { copyFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative } from "node:path";
 import { isMap, type Document, type ParsedNode, type Scalar } from "yaml";
 import type { MemsphereConfig } from "../config.js";
@@ -12,11 +11,11 @@ import {
   currentMemorySyntax,
   readMemorySyntax,
   startMemorySyntax,
+  startSyntaxRetiredMessage,
   type MemorySyntaxVersion
 } from "../memory/syntax.js";
 import { parseMemoryYaml, parseMemoryYamlDocument } from "../memory/yaml.js";
-import { checkArtifactContractV2Migration } from "./artifact-contract-v2.js";
-import { checkSchemaContractV2Migration } from "./schema-contract-v2.js";
+import { isRetiredFlowProcedure } from "../memory/retired-flow.js";
 import { memorySyntaxMigrationRegistry } from "./memory-syntax-path.js";
 import { assertMigrationSourcesUnchanged, withMemoryStoreMigrationLock } from "./store-write.js";
 
@@ -49,6 +48,8 @@ export type MemorySyntaxMigrationManifest = {
   memoryRoot: string;
   files: MemorySyntaxMigrationFile[];
   issues: MemorySyntaxMigrationIssue[];
+  /** Flow Procedures left unchanged: they need migrate procedure-flow-graph, not a syntax upgrade. */
+  retiredFlowMemories: string[];
   generatedAt: string;
   backupRoot?: string;
 };
@@ -71,103 +72,75 @@ export async function checkMemorySyntaxMigration(
 ): Promise<{ manifest: MemorySyntaxMigrationManifest; prepared: PreparedFile[] }> {
   assertMemorySyntaxIdentifier(target);
   memorySyntaxRegistry.require(target);
-  memorySyntaxMigrationRegistry.path(startMemorySyntax, target);
   const issues: MemorySyntaxMigrationIssue[] = [];
   const prepared: PreparedFile[] = [];
+  const retiredFlowMemories: string[] = [];
   const sourceFiles = await readMigrationSourceFiles(config.memoryRoot);
-  const staged = target === currentMemorySyntax
-    ? await stageLegacyContractMigrations(config, sourceFiles)
-    : undefined;
+  const unchanged = (file: SourceFile, from: MemorySyntaxVersion): PreparedFile => ({
+    path: file.path, absolutePath: file.absolutePath, from, to: from, changed: false,
+    sha256: sha256(file.source), outputSha256: sha256(file.source), output: file.source
+  });
 
-  if (staged?.issues.length) {
-    issues.push(...staged.issues);
-    for (const file of sourceFiles) {
-      let from = startMemorySyntax;
-      try {
-        from = readMemorySyntax(parseMemoryYaml(file.source));
-      } catch {
-        // The contract migration issue is the actionable diagnostic for this file.
+  for (const file of sourceFiles) {
+    const { kind, path, absolutePath, source } = file;
+    let from = startMemorySyntax;
+    let output = source;
+
+    try {
+      const parsedSource = parseMemoryYaml(source);
+      from = readMemorySyntax(parsedSource);
+      if (from === startMemorySyntax) {
+        // Upgrading from no declared syntax needs the early contract migrations, which only old memsphere has.
+        issues.push({ code: "migration.syntax.start_retired", file: path, path: "syntax", message: startSyntaxRetiredMessage });
+        prepared.push(unchanged(file, from));
+        continue;
       }
-      prepared.push({
-        path: file.path,
-        absolutePath: file.absolutePath,
-        from,
-        to: target,
-        changed: false,
-        sha256: sha256(file.source),
-        outputSha256: sha256(file.source),
-        output: file.source
+      if (isRetiredFlowProcedure(kind, parsedSource)) {
+        // A flow Procedure has no graph syntax to upgrade to; it is converted with migrate procedure-flow-graph instead.
+        retiredFlowMemories.push(path);
+        prepared.push(unchanged(file, from));
+        continue;
+      }
+      if (from === target || (target === currentMemorySyntax && memorySyntaxMigrationRegistry.canMigrate(target, from))) {
+        parseMemoryEntity(kind, parsedSource);
+        prepared.push(unchanged(file, from));
+        continue;
+      }
+      const document = parseMemoryYamlDocument(source);
+      const steps = memorySyntaxMigrationRegistry.path(from, target);
+      for (const step of steps) {
+        step.migrate(document);
+        setDocumentSyntax(document, step.to);
+      }
+      setDocumentSyntax(document, target);
+      output = document.toString({ lineWidth: 0 });
+      const parsed = parseMemoryYaml(output);
+      const entity = parseMemoryEntity(kind, parsed);
+      if (entity.syntax !== target) {
+        throw new Error(`migration produced syntax ${entity.syntax}, expected ${target}`);
+      }
+    } catch (error) {
+      issues.push({
+        code: "migration.syntax.invalid",
+        file: path,
+        path: "syntax",
+        message: error instanceof Error ? error.message : String(error)
       });
     }
-    await rm(staged.root, { recursive: true, force: true });
-    return migrationResult(config, target, prepared, issues);
+
+    prepared.push({
+      path,
+      absolutePath,
+      from,
+      to: target,
+      changed: output !== source,
+      sha256: sha256(source),
+      outputSha256: sha256(output),
+      output
+    });
   }
 
-  try {
-    for (const file of sourceFiles) {
-      const { kind, path, absolutePath, source } = file;
-      let from = startMemorySyntax;
-      let output = source;
-
-      try {
-        const contractOutput = staged?.paths.has(path)
-          ? await readFile(join(staged.memoryRoot, path), "utf8")
-          : source;
-        const parsedSource = parseMemoryYaml(source);
-        from = readMemorySyntax(parsedSource);
-        if (from === target || (target === currentMemorySyntax && memorySyntaxMigrationRegistry.canMigrate(target, from))) {
-          parseMemoryEntity(kind, parsedSource);
-          output = source;
-          prepared.push({
-            path,
-            absolutePath,
-            from,
-            to: from,
-            changed: false,
-            sha256: sha256(source),
-            outputSha256: sha256(source),
-            output: source
-          });
-          continue;
-        }
-        const document = parseMemoryYamlDocument(contractOutput);
-        const steps = memorySyntaxMigrationRegistry.path(from, target);
-        for (const step of steps) {
-          step.migrate(document);
-          setDocumentSyntax(document, step.to);
-        }
-        setDocumentSyntax(document, target);
-        output = document.toString({ lineWidth: 0 });
-        const parsed = parseMemoryYaml(output);
-        const entity = parseMemoryEntity(kind, parsed);
-        if (entity.syntax !== target) {
-          throw new Error(`migration produced syntax ${entity.syntax}, expected ${target}`);
-        }
-      } catch (error) {
-        issues.push({
-          code: "migration.syntax.invalid",
-          file: path,
-          path: "syntax",
-          message: error instanceof Error ? error.message : String(error)
-        });
-      }
-
-      prepared.push({
-        path,
-        absolutePath,
-        from,
-        to: target,
-        changed: output !== source,
-        sha256: sha256(source),
-        outputSha256: sha256(output),
-        output
-      });
-    }
-  } finally {
-    if (staged) await rm(staged.root, { recursive: true, force: true });
-  }
-
-  return migrationResult(config, target, prepared, issues);
+  return migrationResult(config, target, prepared, issues, retiredFlowMemories);
 }
 
 export async function writeMemorySyntaxMigration(
@@ -240,75 +213,12 @@ async function readMigrationSourceFiles(memoryRoot: string): Promise<SourceFile[
   return files;
 }
 
-async function stageLegacyContractMigrations(
-  config: MemsphereConfig,
-  sourceFiles: readonly SourceFile[]
-): Promise<{ root: string; memoryRoot: string; paths: ReadonlySet<string>; issues: MemorySyntaxMigrationIssue[] }> {
-  const root = await mkdtemp(join(tmpdir(), "memsphere-syntax-migration-"));
-  const memoryRoot = join(root, "memory");
-  const stagedConfig: MemsphereConfig = {
-    ...config,
-    configPath: join(root, "config.json"),
-    scopeRoot: root,
-    memoryRoot,
-    runsRoot: join(root, "runs"),
-    archiveRoot: join(root, "archives")
-  };
-
-  const legacyFiles = sourceFiles.filter((file) => {
-    try {
-      return readMemorySyntax(parseMemoryYaml(file.source)) === startMemorySyntax;
-    } catch {
-      return false;
-    }
-  });
-  const paths = new Set(legacyFiles.map((file) => file.path));
-
-  for (const kind of memoryKinds) await mkdir(join(memoryRoot, kind), { recursive: true });
-  for (const file of legacyFiles) {
-    const target = join(memoryRoot, file.path);
-    await mkdir(dirname(target), { recursive: true });
-    await writeFile(target, file.source, "utf8");
-  }
-
-  const artifact = await checkArtifactContractV2Migration(stagedConfig, {
-    includeRuns: false,
-    validateOutputs: false
-  });
-  if (artifact.manifest.issues.length) {
-    return { root, memoryRoot, paths, issues: contractIssues("artifact", artifact.manifest.issues) };
-  }
-  await writePreparedOutputs(artifact.prepared);
-
-  const schema = await checkSchemaContractV2Migration(stagedConfig);
-  if (schema.manifest.issues.length) {
-    return { root, memoryRoot, paths, issues: contractIssues("schema", schema.manifest.issues) };
-  }
-  await writePreparedOutputs(schema.prepared);
-  return { root, memoryRoot, paths, issues: [] };
-}
-
-async function writePreparedOutputs(files: readonly { absolutePath: string; output: string }[]): Promise<void> {
-  for (const file of files) await writeFile(file.absolutePath, file.output, "utf8");
-}
-
-function contractIssues(
-  contract: "artifact" | "schema",
-  issues: readonly { code: string; file: string; path: string; message: string }[]
-): MemorySyntaxMigrationIssue[] {
-  return issues.map((issue) => ({
-    code: `migration.syntax.${contract}.${issue.code}`,
-    file: issue.file,
-    path: issue.path,
-    message: issue.message
-  }));
-}
-
 function migrationResult(
   config: MemsphereConfig,
   target: MemorySyntaxVersion,
   prepared: PreparedFile[],
-  issues: MemorySyntaxMigrationIssue[]
+  issues: MemorySyntaxMigrationIssue[],
+  retiredFlowMemories: string[]
 ): { manifest: MemorySyntaxMigrationManifest; prepared: PreparedFile[] } {
   return {
     manifest: {
@@ -318,6 +228,7 @@ function migrationResult(
       memoryRoot: config.memoryRoot,
       files: prepared.map(({ absolutePath: _absolutePath, output: _output, ...file }) => file),
       issues,
+      retiredFlowMemories,
       generatedAt: new Date().toISOString()
     },
     prepared
@@ -335,6 +246,7 @@ function setDocumentSyntax(document: Document.Parsed, syntax: MemorySyntaxVersio
   if (index > 0) root.items.unshift(...root.items.splice(index, 1));
 }
 
+/** Retired flow Procedures stay on their old syntax; the read layer skips them, so only the rest is checked. */
 async function assertMemoryRootSyntax(memoryRoot: string, syntax: MemorySyntaxVersion): Promise<void> {
   for (const file of await readAllMemoryFiles(memoryRoot)) {
     if (file.entity.syntax !== syntax) {

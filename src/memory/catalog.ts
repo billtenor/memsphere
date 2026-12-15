@@ -10,6 +10,7 @@ import {
   parseLogicalMemoryReference
 } from "./logical-reference.js";
 import type { MemoryProvider, ProviderMemoryDescriptor } from "./provider.js";
+import { isRetiredFlowMemoryError, RetiredFlowMemoryError } from "./retired-flow.js";
 
 export type MemoryDescriptor = {
   reference: string;
@@ -20,6 +21,8 @@ export type MemoryDescriptor = {
   revision?: string;
   frozen?: string;
   app?: ProviderMemoryDescriptor["app"];
+  /** A retired flow Procedure: listed as needing migration; resolving or reading it throws RetiredFlowMemoryError. */
+  retiredFlow?: true;
 };
 
 export type MemoryListQuery = PaginationOptions & {
@@ -111,13 +114,18 @@ export class DefaultMemoryCatalog implements MemoryCatalog {
 
   async snapshot(): Promise<MemoryCatalog> {
     const descriptors = structuredClone(await this.#provider.list());
-    const entities = new Map<string, MemoryEntity>();
-    for (const descriptor of descriptors) entities.set(descriptor.id, structuredClone(await this.#provider.read(descriptor.id)));
+    const entities = new Map<string, MemoryEntity | RetiredFlowMemoryError>();
+    for (const descriptor of descriptors) {
+      entities.set(descriptor.id, descriptor.retiredFlow
+        ? await this.#retiredFlowError(descriptor.id, descriptor)
+        : structuredClone(await this.#provider.read(descriptor.id)));
+    }
     return new DefaultMemoryCatalog({
       async list(query = {}) { return descriptors.filter(d => !query.kind || d.kind === query.kind); },
       async read(id) {
         const entity = entities.get(id);
         if (!entity) throw new MemoryCatalogDataError("Memory is absent from the snapshot");
+        if (entity instanceof RetiredFlowMemoryError) throw entity;
         return structuredClone(entity);
       }
     }, this.paginationScope);
@@ -139,18 +147,30 @@ export class DefaultMemoryCatalog implements MemoryCatalog {
 
   async resolve(referenceOrName: string, query: MemoryResolveQuery = {}): Promise<MemoryDescriptor> {
     const index = await this.#loadIndex(query.kind);
-    return resolveEntry(index.entries, referenceOrName, query).descriptor;
+    const entry = resolveEntry(index.entries, referenceOrName, query);
+    if (entry.descriptor.retiredFlow) throw await this.#retiredFlowError(entry.providerId, entry.descriptor);
+    return entry.descriptor;
   }
 
   async read(referenceOrName: string, query: MemoryResolveQuery = {}): Promise<MemoryEntity> {
     const index = await this.#loadIndex(query.kind);
     const entry = resolveEntry(index.entries, referenceOrName, query);
+    if (entry.descriptor.retiredFlow) throw await this.#retiredFlowError(entry.providerId, entry.descriptor);
     if (entry.descriptor.frozen) throw new MemoryFrozenError(entry.descriptor.reference, entry.descriptor.frozen);
     try {
       return await this.#provider.read(entry.providerId);
     } catch {
       throw new MemoryCatalogDataError("memory body could not be read from the configured provider");
     }
+  }
+
+  /** The provider's own error carries the file location; the descriptor adds the owning App. */
+  async #retiredFlowError(providerId: string, descriptor: Pick<MemoryDescriptor, "kind" | "names" | "app">): Promise<RetiredFlowMemoryError> {
+    const error = await this.#provider.read(providerId).then(
+      () => new RetiredFlowMemoryError({ kind: descriptor.kind, names: descriptor.names }),
+      (cause: unknown) => isRetiredFlowMemoryError(cause) ? cause : new RetiredFlowMemoryError({ kind: descriptor.kind, names: descriptor.names })
+    );
+    return descriptor.app && !error.memory.app ? error.at({ app: descriptor.app.id }) : error;
   }
 
   async #loadIndex(kind?: MemoryKind): Promise<CatalogIndex> {
@@ -238,7 +258,8 @@ function buildCatalogIndex(descriptors: ProviderMemoryDescriptor[]): CatalogInde
         ...(source.project_name ? { project_name: source.project_name } : {}),
         ...(source.revision ? { revision: source.revision } : {}),
         ...(source.frozen ? { frozen: source.frozen } : {}),
-        ...(source.app ? { app: source.app } : {})
+        ...(source.app ? { app: source.app } : {}),
+        ...(source.retiredFlow ? { retiredFlow: true as const } : {})
       }
     });
   }

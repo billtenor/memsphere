@@ -27,15 +27,6 @@ actions:
           fields: [summary]
       payload: {contentType: application/json}
 `;
-const flowProcedure = `!procedure
-syntax: memsphere-20261027-stable
-name: flow-output-audit
-flow:
-  - !action
-    action: Produce a sample Artifact.
-    artifact: !artifact
-      name: sample result
-`;
 
 function stableSample(stdout: string, temporary: string) {
   return stdout.replaceAll(temporary, "<FIXTURE>")
@@ -54,7 +45,6 @@ for (const language of ["zh-CN", "en"]) {
     const home = join(root, "home");
     await mkdir(workspace);
     await writeFile(join(workspace, "graph.yaml"), graphProcedure);
-    await writeFile(join(workspace, "flow.yaml"), flowProcedure);
     const env = { ...process.env };
     for (const key of Object.keys(env)) {
       if (key.startsWith("MEMSPHERE_") || key.startsWith("GIT_CONFIG_KEY_") || key.startsWith("GIT_CONFIG_VALUE_") ||
@@ -79,7 +69,6 @@ for (const language of ["zh-CN", "en"]) {
     const exploration = JSON.parse(await run("start", "--name", "fixture-json", "--output", "json")).runId;
     await run("report", "--run", exploration, "--name", "example", "--artifact", "hello", "--output", "json");
     const graph = JSON.parse(await run("start", "--file", "graph.yaml", "--name", "graph-schema", "--output", "json"));
-    const flow = JSON.parse(await run("start", "--file", "flow.yaml", "--name", "flow audit", "--output", "json"));
     async function measure(label: string, args: string[], bytes: number, tokens: number) {
       const stdout = await run(...args);
       const length = Buffer.byteLength(stdout);
@@ -91,7 +80,7 @@ for (const language of ["zh-CN", "en"]) {
     await t.test("Run list", async () => {
       const listText = await measure("run list text", ["status"], 350, 125);
       const list = JSON.parse(await measure("run list JSON", ["status", "--output", "json"], 700, 200));
-      assert.equal(list.runs.length, 4);
+      assert.equal(list.runs.length, 3);
       for (const row of list.runs) assert.ok(listText.includes(row.runId));
     });
     await t.test("graph Schema status", async () => {
@@ -113,9 +102,6 @@ for (const language of ["zh-CN", "en"]) {
       assert.equal(exploreStatus.runId, exploration);
       assert.equal(exploreStatus.completedSteps, 1);
       assert.doesNotMatch(exploreText + exploreJSON, /hello/);
-    });
-    await t.test("historical flow status", async () => {
-      assert.equal(JSON.parse(await run("status", "--run", flow.runId, "--output", "json")).runId, flow.runId);
     });
   });
 }

@@ -26,7 +26,7 @@ export const deepseek = {
     }
     // The ACP profile accepts no app options; the only user-facing launcher
     // option is --patch, which layers extra dsh profile configuration. Relative
-    // paths are rejected because dispatch and try-run use different cwds.
+    // paths are rejected because each Attempt runs in a fresh working directory.
     const normalized: string[] = [];
     for (let index = 0; index < args.length; index += 1) {
       const arg = args[index]!;

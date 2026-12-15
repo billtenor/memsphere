@@ -21,6 +21,12 @@ export const cliResultPromptSchema = z.object({
   facts: z.array(z.object({ label: z.string(), value: z.string() }).strict()),
   items: z.array(z.string()),
   content: z.string().optional(),
+  /** The result lists Memories or Runs that still use the retired flow mode. */
+  retiredFlow: z.boolean().optional(),
+  /** The issue code of Memory without a declared syntax, when the result lists such issues. */
+  startSyntaxRetired: z.string().optional(),
+  /** The result is blocked by flow Memories it changes (FLOW_MEMORY_RETIRED issues). */
+  flowMemoryBlocked: z.boolean().optional(),
   /** Failed assignments, each rendered with what its failure code means. */
   failures: z.array(z.object({ actorId: z.string(), code: z.string() }).strict()).optional(),
   action: z.object({
@@ -32,6 +38,8 @@ export const cliResultPromptSchema = z.object({
 export const cliErrorPromptSchema = z.object({
   code: z.string(),
   facts: z.array(z.object({ label: z.string(), value: z.string() }).strict()),
+  /** Selects one remediation text of a code whose next step depends on its details. */
+  variant: z.string().optional(),
   action: z.string().optional()
 }).strict();
 

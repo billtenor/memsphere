@@ -13,7 +13,7 @@ import { createViewServer } from "../src/commands/view.js";
 import { readProjectConfig } from "../src/config.js";
 import { currentMemorySyntax } from "../src/memory/syntax.js";
 import { builtinModuleCatalog } from "../src/module/builtin-catalog.js";
-import { startRun } from "../src/run/store.js";
+import { legacyProject } from "./helpers/legacy-flow-runs.js";
 import { renderViewHostHtml, viewRuntimeBundlePath, viewSdkBundlePath, type ViewHostBootInstance } from "../src/view/host.js";
 
 const memoryBundlePath = "/assets/builtin/org.memsphere.memory.js";
@@ -60,7 +60,7 @@ test("Memory uses the system content style by default", async () => {
   });
 });
 
-test("Run uses the system content style by default", async () => {
+test("Run shows a flow Run as needing migration instead of rendering its detail", async () => {
   const [bundle, sdk, runtime] = await Promise.all([
     buildBuiltinBundle("../modules/org.memsphere.run/adapter/view/index.ts"),
     browserModule("../src/view/view-sdk.ts"),
@@ -72,55 +72,33 @@ test("Run uses the system content style by default", async () => {
     routeGrants: catalog.routes,
     module: { projectId: "demo", moduleId: catalog.moduleId, moduleVersion: "0.1.2", instanceId: catalog.instanceId }
   }];
-  const run = {
-    id: "run-default-style", name: "Default style", procedureName: "default-style", status: "running", readOnly: true,
-    updatedAt: "2026-09-07T00:00:00.000Z",
-    stack: [{ type: "procedure", index: 0, steps: [{ id: "step-1", instruction: "Inspect default style", artifact: "report" }] }],
-    assertTree: { entries: [], sections: [] },
-    plan: [{
-      id: "step-1", kind: "action", instruction: "Inspect default style",
-      artifact: { name: "report", type: "object", format: { name: "markdown", options: {} }, final: true, review: "artifact_acceptance.unanimous" }
-    }],
-    events: [],
-    reviewConfiguration: { slots: { "default-style::reviewer": { actorIds: ["human"] } } },
-    controlPlane: { actors: { human: { kind: "human", name: "Human" } } }
+  // The list row and the 409 body are what the server sends for a finished flow Run.
+  const row = {
+    id: "run-default-style", name: "Default style", procedureName: "default-style", status: "done",
+    createdAt: "2026-09-07T00:00:00.000Z", updatedAt: "2026-09-07T00:00:00.000Z", archived: false, readOnly: true, retiredFlow: true
   };
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://localhost");
     if (url.pathname === runBundlePath) return send(response, "text/javascript", bundle);
     if (url.pathname === viewSdkBundlePath) return send(response, "text/javascript", sdk);
     if (url.pathname === viewRuntimeBundlePath) return send(response, "text/javascript", runtime);
-    if (url.pathname === "/api/runs") return json(response, { runs: [{ ...run, eventCount: 0 }] });
-    if (url.pathname === "/api/runs/run-default-style") return json(response, { run });
+    if (url.pathname === "/api/runs") return json(response, { runs: [row] });
+    if (url.pathname === "/api/runs/run-default-style") return json(response, {
+      code: "FLOW_RUN_RETIRED", error: "flow Run needs migration", details: { runId: row.id, state: "finished" }
+    }, 409);
     return send(response, "text/html", renderViewHostHtml("en", instances));
   });
 
   await withBrowserPage(server, async (origin, page) => {
     await page.goto(`${origin}/tasks/run-default-style`, { waitUntil: "networkidle" });
-    await page.getByRole("heading", { name: "Default style", exact: true, level: 1 }).waitFor();
-    assert.deepEqual(await page.locator(".run-step").first().evaluate(node => {
-      const style = getComputedStyle(node);
-      return { border: style.borderStyle, shadow: style.boxShadow };
-    }), { border: "none", shadow: "none" });
-    const artifactSummary = page.locator(".run-detail-content .mem-content-artifact-summary").first();
-    const artifactDetails = artifactSummary.locator(":scope > .mem-content-artifact-details");
-    assert.equal(await artifactDetails.evaluate(node => getComputedStyle(node).visibility), "hidden");
-    assert.equal(await artifactSummary.evaluate(node => {
-      (node as HTMLElement).focus();
-      return document.activeElement === node;
-    }), true);
-    await artifactDetails.waitFor({ state: "visible" });
-    assert.equal(await artifactDetails.evaluate(node => getComputedStyle(node).visibility), "visible");
-    const reviewSummary = page.locator(".run-detail-content .mem-content-review-summary").first();
-    const reviewDetails = reviewSummary.locator(":scope > .mem-content-review-details");
-    assert.equal(await reviewDetails.evaluate(node => getComputedStyle(node).visibility), "hidden");
-    await reviewSummary.hover();
-    await reviewDetails.waitFor({ state: "visible" });
-    assert.equal(await reviewDetails.evaluate(node => getComputedStyle(node).visibility), "visible");
+    const error = page.locator(".run-module .run-error").first();
+    await error.waitFor().catch(async () => assert.fail(await page.locator("body").innerText()));
+    assert.match(await error.innerText(), /Needs migration · This is a finished flow Run/);
+    assert.equal(await page.locator(".run-module .run-detail-content").count(), 0);
   });
 });
 
-test("a selected global View Package overrides Memory and Run defaults after route remounts", async () => {
+test("a selected global View Package overrides Memory and Run defaults after route remounts", async t => {
   const temporary = await mkdtemp(join(tmpdir(), "memsphere-default-style-package-"));
   const home = join(temporary, "home");
   const projectRoot = join(home, "projects", "demo");
@@ -142,23 +120,15 @@ sections:
     names: [Nested section]
     asserts: [Nested rule]
 `);
-  await writeFile(join(memoryRoot, "procedures", "style-procedure.yaml"), `!procedure
-syntax: ${currentMemorySyntax}
-names: [style-procedure, Style procedure]
-flow:
-  - !action
-    action: Inspect global style.
-    artifact: !artifact
-      name: report
-      format: markdown
-`);
-  const run = await startRun({ name: "Style run", memoryRoot, runsRoot, procedureName: "style-procedure" });
+  // The Run page shows a recorded flow Run, which the retired flow runtime left on disk, as needing migration.
+  const legacy = await legacyProject(t, { projectRoot, roots: { memoryRoot: join(temporary, "flow-memory"), runsRoot, archiveRoot: join(projectRoot, "archives") } });
+  await legacy.restore("paths-running");
   await writeFile(join(packageRoot, "index.js"), `import { defineViewPlugin } from "@memsphere/view-sdk";
 export default defineViewPlugin({ name: "default-style-override", apiVersion: 1, inject: [], apply() {} });
 `);
   await writeFile(join(packageRoot, "override.css"), `
 .memory-module .memory-section.memory-node.memory-statement-document { border-left: 7px solid rgb(201, 75, 64); }
-.run-module .mem-content-document .run-step { border: 7px solid rgb(201, 75, 64); }
+.run-module .run-error { border: 7px solid rgb(201, 75, 64); }
 `);
   await writeFile(join(packageRoot, "module.json"), JSON.stringify({
     schemaVersion: 1, id: packageId, version: "1.0.0",
@@ -208,9 +178,9 @@ export default defineViewPlugin({ name: "default-style-override", apiVersion: 1,
       assert.equal(await page.locator('style[data-view-package-scope="global"]').evaluate(node => node.parentElement?.tagName), "BODY");
 
       await page.getByRole("button", { name: "Runs", exact: true }).click();
-      await page.getByRole("button", { name: /Style run/ }).first().click();
-      await page.locator(".run-step").waitFor().catch(async () => assert.fail(await page.locator("body").innerText()));
-      await expectOverride(".run-step");
+      await page.getByRole("button", { name: /paths run/ }).first().click();
+      await page.locator(".run-error").waitFor().catch(async () => assert.fail(await page.locator("body").innerText()));
+      await expectOverride(".run-error");
 
       await page.getByRole("button", { name: "Memory", exact: true }).click();
       await page.getByRole("button", { name: /Default style/ }).first().click();
@@ -259,8 +229,9 @@ function send(response: ServerResponse, contentType: string, body: string): void
   response.end(body);
 }
 
-function json(response: ServerResponse, body: unknown): void {
-  send(response, "application/json", JSON.stringify(body));
+function json(response: ServerResponse, body: unknown, status = 200): void {
+  response.writeHead(status, { "content-type": "application/json; charset=utf-8" });
+  response.end(JSON.stringify(body));
 }
 
 async function listen(server: Server): Promise<string> {

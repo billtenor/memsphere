@@ -5,7 +5,7 @@ import { flattenEffectiveRules } from "../memory/rules.js";
 import { inheritSchemaFormat, resolveSchemaContract } from "../memory/schema.js";
 import type { RunSchemaNode, RunStep, SchemaConstraintSource, SchemaStepContext } from "../procedure-steps/types.js";
 
-/** Schema writing step compilation shared by flow and graph; the validator registry is the single shared instance. */
+/** Schema writing step compilation for graph; the validator registry is the single shared instance. */
 
 export const artifactValidatorRegistry = createBuiltInArtifactValidatorRegistry();
 

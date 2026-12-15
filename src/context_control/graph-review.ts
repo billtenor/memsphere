@@ -155,7 +155,7 @@ export function projectGraphRound(run: Run, step: Step, round: ReviewRound, revi
         // Queued behind the review that holds this participant's continuous session; shown only while running.
         ...(status === "running" && attempt.sessionWait ? { waitingForSession: sessionWaitView(run.id, attempt.sessionWait, holderNames) } : {}),
         provider: run.permissionConfig!.actors[actorId].kind === "agent" ? (run.permissionConfig!.actors[actorId] as Extract<NonNullable<Run["permissionConfig"]>["actors"][string], { kind: "agent" }>).agent.provider : "",
-        createdAt: attempt.createdAt, startedAt: attempt.startedAt, workerPid: attempt.workerPid, cliReadyAt: attempt.cliReadyAt, promptVersion: attempt.promptVersion,
+        createdAt: attempt.createdAt, startedAt: attempt.startedAt, workerPid: attempt.workerPid, cliReadyAt: attempt.cliReadyAt,
         sessionId: attempt.session?.id, protocolVersion: attempt.session?.protocolVersion, agentName: attempt.session?.agentName, agentVersion: attempt.session?.agentVersion, model: attempt.session?.model,
         completedAt: attempt.completion?.at, stopReason: attempt.completion?.stopReason,
         failure: attempt.completion?.failure as import("../artifact-review.js").ArtifactReviewAgentFailure | undefined }; })

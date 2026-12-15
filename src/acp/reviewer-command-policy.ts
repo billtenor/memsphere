@@ -4,16 +4,16 @@ import { failure } from "../context_control/errors.js";
 export const reviewerCommands = [
   "memory list", "memory read", "memory change show", "run show", "run step show",
   "run artifact show", "run artifact contract show", "run external show",
-  "run review assignment show", "run review show", "run review list", "run review comment",
+  "run review assignment show", "run review show", "run review list",
   "run review comment add", "run review comment update", "run review comment delete",
   "run review report", "run review update", "run review submit"
 ] as const;
-export type ReviewerProtocol = "graph" | "flow";
-export function reviewerCapabilities(protocol: ReviewerProtocol) {
+export type ReviewerProtocol = "graph";
+export function reviewerCapabilities() {
   return {
-    protocol,
-    commands: reviewerCommands.filter(command => protocol === "graph" || command !== "run external show"),
-    targets: protocol === "graph" ? "candidate, fixed Artifact/External and submitted upstream confirmations" : "candidate and pinned context via assignment/step; contract reads target the candidate only; fixed Artifact/External/confirmation targets are unsupported"
+    protocol: "graph" as ReviewerProtocol,
+    commands: reviewerCommands,
+    targets: "candidate, fixed Artifact/External and submitted upstream confirmations"
   };
 }
 export type ReviewerIdentities = { project?: string; run?: string; assignment?: string };

@@ -211,34 +211,21 @@ async function completeReview(vote, client, sessionId, graphAlreadyRead = false)
     }
     return receipt;
   };
-  let graph = graphAlreadyRead;
-  if (!graph) {
+  if (!graphAlreadyRead) {
     await invokeReviewCli(["run", "artifact", "show", "--assignment", assignment, "--output", "json"]);
     await invokeReviewCli(["run", "artifact", "contract", "show", "--assignment", assignment, "--output", "json"]);
-    const detail = JSON.parse(await invokeReviewCli(["run", "review", "assignment", "show", "--assignment", assignment, "--output", "json"]));
-    graph = Boolean(detail.reviewProgress);
+    await invokeReviewCli(["run", "review", "assignment", "show", "--assignment", assignment, "--output", "json"]);
   }
-  if (graph) {
-    const reportNode = () => invokeReviewCli(["continue", "report", "--artifact", JSON.stringify({applicable:true}), "--output", "json"]);
-    let view = JSON.parse(await invokeReviewCli(["continue", "show", "--output", "json"]));
-    while (view.progress.phase === "reviewing") {
-      if (vote === "request_changes" && view.node?.kind === "open_review") await invokeReviewCli(["continue", "comment", "add", "--artifact", JSON.stringify({body:"Fake blocking finding",severity:"blocking"}), "--output", "json"]);
-      const saved = JSON.parse(await reportNode());
-      if (saved.progress.phase !== "reviewing") break;
-      // Only a reviewer adding comments needs the next node's body.
-      view = vote === "request_changes" ? JSON.parse(await invokeReviewCli([...saved.nextAction.args, "--output", "json"])) : saved;
-    }
-    await invokeReviewCli(["continue", "submit", "--artifact", JSON.stringify({vote:vote === "request_changes" ? "request_changes" : "approve",summary:"Fake ACP review completed"}), "--output", "json"]);
-    return;
+  const reportNode = () => invokeReviewCli(["continue", "report", "--artifact", JSON.stringify({applicable:true}), "--output", "json"]);
+  let view = JSON.parse(await invokeReviewCli(["continue", "show", "--output", "json"]));
+  while (view.progress.phase === "reviewing") {
+    if (vote === "request_changes" && view.node?.kind === "open_review") await invokeReviewCli(["continue", "comment", "add", "--artifact", JSON.stringify({body:"Fake blocking finding",severity:"blocking"}), "--output", "json"]);
+    const saved = JSON.parse(await reportNode());
+    if (saved.progress.phase !== "reviewing") break;
+    // Only a reviewer adding comments needs the next node's body.
+    view = vote === "request_changes" ? JSON.parse(await invokeReviewCli([...saved.nextAction.args, "--output", "json"])) : saved;
   }
-  if (vote === "request_changes") {
-    await invokeReviewCli(["run", "review", "comment", "--assignment", assignment, "--severity", "blocking", "--body", "Fake blocking finding", "--output", "json"]);
-  }
-  await invokeReviewCli([
-    "run", "review", "submit", "--assignment", assignment,
-    "--vote", vote === "request_changes" ? "request_changes" : "approve",
-    "--summary", "Fake ACP review completed", "--output", "json"
-  ]);
+  await invokeReviewCli(["continue", "submit", "--artifact", JSON.stringify({vote:vote === "request_changes" ? "request_changes" : "approve",summary:"Fake ACP review completed"}), "--output", "json"]);
 }
 
 async function invoke(command, args) {

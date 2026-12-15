@@ -81,7 +81,7 @@ function allowed(scope: OutputScope, entry: ReceiptCase, value: Record<string, u
       case "!concept": return is(1);
       case "!statement": return is(2);
       case "!schema": return is(3);
-      case "!procedure": return is(value.mode === "graph" ? 5 : 4);
+      case "!procedure": return is(5);
       default: return false;
     }
   }

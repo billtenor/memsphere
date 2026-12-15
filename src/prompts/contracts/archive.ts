@@ -5,7 +5,7 @@ import { receipt } from "./types.js";
 export const archiveContracts = {
   "archive list": [
     receipt("cli-archive-list-1", "成功",
-      { rule: "只给本页归档对象 kind、id、archivedAt? 和 nextCursor?。" }, {
+      { rule: "只给本页归档对象 kind、id、archivedAt?、retiredFlow?（flow Run 需迁移）和 nextCursor?。" }, {
       items: list(publicArchiveListEntryItem),
       nextCursor: text.optional(),
     }),

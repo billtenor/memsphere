@@ -14,14 +14,14 @@ const archiveListResult = z.object({
   items: z.array(z.object({
     kind: z.enum(["runs", "changes"]),
     id: z.string(),
-    archivedAt: z.string().optional()
+    archivedAt: z.string().optional(),
+    retiredFlow: z.literal(true).optional()
   }).strict()),
   nextCursor: z.string().optional()
 }).strict();
 
 const archiveRunResult = z.object({ runId: z.string(), archived: z.boolean() }).strict();
-import { join } from "node:path";
-import { readRun } from "../run/store.js";
+import { findRetiredFlowRun, retiredFlowRoots } from "../run/retired-flow-run.js";
 import { openContextControl } from "../project/context-control.js";
 import type { MemsphereConfig } from "../config.js";
 
@@ -29,11 +29,7 @@ async function contextArchiveRun(config: MemsphereConfig, id: string) {
   const service = config.project && await openContextControl(config.scopeRoot);
   const run = service && await service.findRun(id);
   if (!run) return undefined;
-  for (const root of [config.runsRoot, join(config.archiveRoot, "runs")]) {
-    try { await readRun(root, id); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") continue; throw error; }
-    throw new Error("Run ID exists in both legacy and model Stores");
-  }
+  if (await findRetiredFlowRun(retiredFlowRoots(config.runsRoot, config.archiveRoot), id)) throw new Error("Run ID exists in both storage sources");
   return { service: service!, run };
 }
 
@@ -41,10 +37,11 @@ export async function archiveListCommand(kind?: string, options: PaginationOptio
   parseListLimit(options.limit);
   const normalizedKind = normalizeArchiveKind(kind);
   const config = await readConfig();
-  const entries = await listArchived({
+  // File archives hold only retired flow Runs, listed as needing migration.
+  const entries: Array<Awaited<ReturnType<typeof listArchived>>[number] & { retiredFlow?: true }> = (await listArchived({
     archiveRoot: config.archiveRoot,
     kind: normalizedKind
-  });
+  })).map(entry => entry.kind === "runs" ? { ...entry, retiredFlow: true as const } : entry);
   if (!normalizedKind || normalizedKind === "runs") {
     const service = config.project && await openContextControl(config.scopeRoot);
     if (service) for (const run of await service.listRuns()) {
@@ -57,7 +54,7 @@ export async function archiveListCommand(kind?: string, options: PaginationOptio
     command: "archive list", scope: { archiveRoot: resolve(config.archiveRoot) }, filters: { kind: normalizedKind }
   }, "established");
   return commandFacts(() => archiveListResult.parse({
-    items: page.items.map(({ kind, id, archivedAt }) => ({ kind, id, archivedAt })),
+    items: page.items.map(({ kind, id, archivedAt, retiredFlow }) => ({ kind, id, archivedAt, ...(retiredFlow ? { retiredFlow } : {}) })),
     nextCursor: page.nextCursor
   }));
 }
@@ -75,7 +72,8 @@ export async function archiveRestoreRunCommand(id: string) {
   const context = await contextArchiveRun(config, id);
   if (context) await context.service.archive(id, false);
   else await restoreRun({ archiveRoot: config.archiveRoot, runsRoot: config.runsRoot, id });
-  return commandFacts(() => archiveRunResult.parse({ runId: id, archived: false }), { saved: savedResult(id, ["run", "show", "--run", id]) });
+  // A restored flow Run cannot be shown; it is listed again as needing migration.
+  return commandFacts(() => archiveRunResult.parse({ runId: id, archived: false }), { saved: savedResult(id, context ? ["run", "show", "--run", id] : ["run", "status"]) });
 }
 
 function normalizeArchiveKind(kind: string | undefined): ArchiveKind | undefined {

@@ -334,7 +334,7 @@ test("Claude Provider disables background tasks so review work stays inside the 
 test("ACP launch without a declared permission control fails before spawning", async () => {
   let spawned = false;
   const launch = { provider: "test", command: "provider", args: [], cwd: "/workspace", env: {}, startupTimeoutMs: 1000,
-    idleTimeoutMs: null, maxRuntimeMs: null, promptVersion: "artifact-review-v1" } as unknown as Parameters<typeof runAgentReviewAcpSession>[0]["launch"];
+    idleTimeoutMs: null, maxRuntimeMs: null } as unknown as Parameters<typeof runAgentReviewAcpSession>[0]["launch"];
   await assert.rejects(runAgentReviewAcpSession({
     launch, prompt: "Review", reminder: "Submit", workspaceRoot: "/workspace",
     isSubmitted: async () => false, onSession: async () => assert.fail("undeclared provider connected")

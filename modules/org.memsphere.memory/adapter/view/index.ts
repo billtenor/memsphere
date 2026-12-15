@@ -23,9 +23,6 @@ import {
   createContentCanvas,
   createContentList,
   createContentListDisclosure,
-  renderContentFlow,
-  type ContentFlowHooks,
-  type ContentFlowNode
 } from "../../../shared/view/content-flow.js";
 import { createPageLayout, pageLayoutStyles } from "../../../shared/view/page-layout.js";
 import { defaultContentStyles } from "../../../shared/view/default-content-styles.js";
@@ -92,6 +89,7 @@ const fallbackMessages: Readonly<Record<string, string>> = Object.freeze({
   "memory.active": "已生效",
   "memory.editConfirm": "创建一个记忆变更来修改这条记忆？",
   "memory.invalidYaml": "记忆 YAML 无效",
+  "memory.retiredFlow": "flow Procedure 需迁移",
   "memory.hideSystem": "隐藏系统记忆",
   "memory.relatedChangeSets": "修改中（{count}）",
   "market.empty": "记忆市场中没有可用内容。",
@@ -171,15 +169,10 @@ const fallbackMessages: Readonly<Record<string, string>> = Object.freeze({
   "asserts": "必须遵守",
   "suggests": "建议遵守",
   "goals": "目标",
-  "flow": "执行流程",
   "format": "格式",
   "repeat": "重复结构",
   "unbounded": "不限",
   "sections": "章节",
-  "call": "调用",
-  "if": "如果",
-  "while": "循环",
-  "else": "否则",
   "step": "步骤",
   "executor": "执行者",
   "human": "Human",
@@ -200,7 +193,7 @@ const englishFallbackMessages: Readonly<Record<string, string>> = Object.freeze(
   layout: "Layout", min: "Minimum", max: "Maximum", string: "Short text", boolean: "Boolean",
   number: "Number", markdown: "Document", effectiveRuleCount: "effective rules",
   referenceNotFound: "Reference not found", "change.sourceUnavailable": "Source workspace unavailable",
-  "memory.invalidYaml": "Invalid Memory YAML", "change.draftPreview": "Draft preview",
+  "memory.invalidYaml": "Invalid Memory YAML", "memory.retiredFlow": "Flow Procedure needs migration", "change.draftPreview": "Draft preview",
   "memory.recentSearch": "Search recently used", "memory.recentEmpty": "No recently used Memory yet. Open one and it will appear here.",
   "market.search": "Search Memory Market", "change.search": "Search ChangeSets",
   "change.diff": "Diff", "change.candidateContent": "Full content", "change.before": "Before", "change.after": "After",
@@ -218,8 +211,8 @@ const englishFallbackMessages: Readonly<Record<string, string>> = Object.freeze(
   "change.beforeFullContent": "Full content before deletion",
   "change.store": "Store: {value}", "change.validationFailed": "Validation failed",
   names: "Aliases", defines: "Defines", asserts: "Required rules", suggests: "Suggested rules",
-  goals: "Goals", flow: "Flow", format: "Format", repeat: "Repeat", unbounded: "Unbounded",
-  sections: "Sections", call: "Call", if: "If", while: "While", else: "Else", step: "Step",
+  goals: "Goals", format: "Format", repeat: "Repeat", unbounded: "Unbounded",
+  sections: "Sections", step: "Step",
   executor: "Executor", human: "Human",
   artifact: "Artifact", final: "Final", inlineSchema: "Artifact format & structure", review: "Review",
   reviewerCount: "Reviewers: {count}", expandAll: "Expand all", collapseAll: "Collapse all"
@@ -265,7 +258,7 @@ const memoryStyles = `
   .memory-module textarea { min-height:88px; resize:vertical; }
   .memory-count,.memory-muted,.memory-subtitle { color:var(--muted); }
   .memory-count { margin:0 9px 8px; color:var(--mem-view-color-text-muted); font-size:10px; }
-  .memory-comment-list,.memory-flow { display:grid; gap:2px; }
+  .memory-comment-list { display:grid; gap:2px; }
   .memory-list-accessory { flex:0 0 auto; border-top:1px solid var(--line); }
   .memory-list-accessory-content { display:grid; gap:10px; padding:12px 14px; }
   .memory-related-actions { display:grid; justify-items:start; gap:4px; }
@@ -291,10 +284,6 @@ const memoryStyles = `
   .memory-panel p,.memory-panel li { font-size:var(--memory-page-text-body); line-height:var(--memory-page-line-body); }
   .memory-meta { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0 12px; }
   .memory-pill { display:inline-flex; min-width:0; max-width:100%; overflow-wrap:anywhere; border:1px solid var(--line); border-radius:999px; background:var(--soft); color:var(--muted); padding:2px 8px; font-size:var(--memory-page-text-label); line-height:var(--memory-page-line-compact); }
-  .memory-flow-actor { display:inline-flex; flex:none; align-items:center; gap:5px; padding-top:2px; white-space:nowrap; }
-  .memory-flow-meta { display:flex; align-items:baseline; flex-wrap:wrap; gap:12px; min-width:0; margin-left:auto; }
-  .memory-flow-meta .memory-artifact-row { margin-left:0; }
-  @media(max-width:820px){.memory-flow-meta{grid-column:2;margin-left:0}.memory-flow-actor{padding-top:0}}
   .memory-market-row { align-items:start; }
   .memory-market-status { border:1px solid var(--line); border-radius:999px; background:var(--surface); color:var(--muted); padding:1px 6px; font-size:11px; white-space:nowrap; }
   .memory-market-status[data-status=consistent],.memory-market-status[data-status=importing] { border-color:var(--mem-view-color-border-strong); color:var(--accent); }
@@ -344,8 +333,6 @@ const memoryStyles = `
   .schema-field-type { color:var(--muted); font-size:var(--memory-page-text-label); line-height:var(--memory-page-line-compact); }
   .memory-pill.strong { border-color:var(--mem-view-color-border-strong); background:var(--accent-soft); color:var(--mem-view-color-accent); font-weight:700; }
   .memory-pill.done { border-color:var(--mem-view-color-success); background:var(--mem-view-color-success-soft); color:var(--mem-view-color-success); }
-  .action-contracts { margin:0 13px 10px; padding:9px 12px; border:1px solid var(--line); border-radius:6px; background:var(--mem-view-color-subtle); }
-  .memory-flow-item>.memory-artifact-schema { margin:0 13px 10px; }
   .memory-artifact-diff-card{margin:0;border:0;border-radius:0;box-shadow:none;background:transparent}.memory-artifact-diff-card+.memory-artifact-diff-card{border-top:1px solid var(--line)}
   .memory-artifact-diff-card .memory-section-header{padding:10px 8px;background:transparent;min-height:40px;width:auto;flex:0 1 auto}.memory-artifact-diff-card .memory-section-header:hover{background:var(--mem-view-color-subtle)}
   .memory-artifact-diff-card .memory-node-title{font-size:13px;line-height:1.55;font-weight:600}
@@ -375,10 +362,8 @@ const memoryStyles = `
   .memory-section.memory-commentable:hover>.memory-inline-plus { display:none; }
   .memory-section.memory-commentable>.memory-section-header:hover~.memory-inline-plus,.memory-section.memory-commentable>.memory-inline-plus:hover,.memory-section.memory-commentable>.memory-inline-plus:focus { display:grid; }
   .text-list>li>.memory-commentable,.memory-inline-diff-content>span.memory-commentable { display:inline; width:auto; }
-  .text-list>li>.memory-commentable>.memory-inline-plus,.memory-inline-diff-content>span.memory-commentable>.memory-inline-plus,.memory-artifact-row.memory-commentable>.memory-inline-plus,.memory-flow-action.memory-commentable>.memory-inline-plus { position:static; display:inline-grid; place-items:center; vertical-align:middle; margin:-2px 0 0 8px; opacity:0; pointer-events:none; }
-  .memory-commentable:hover>.memory-inline-plus,.memory-commentable>.memory-inline-plus:focus,.text-list>li:not(.memory-inline-diff-item):hover>.memory-commentable>.memory-inline-plus,.memory-inline-diff-line:hover .memory-inline-diff-content>span.memory-commentable>.memory-inline-plus,.memory-inline-diff-line:hover .memory-artifact-row.memory-commentable>.memory-inline-plus { opacity:1; pointer-events:auto; }
-  .memory-flow-action.memory-commentable { display:inline; }
-  .memory-artifact-row.memory-commentable { padding-left:3px; }
+  .text-list>li>.memory-commentable>.memory-inline-plus,.memory-inline-diff-content>span.memory-commentable>.memory-inline-plus { position:static; display:inline-grid; place-items:center; vertical-align:middle; margin:-2px 0 0 8px; opacity:0; pointer-events:none; }
+  .memory-commentable:hover>.memory-inline-plus,.memory-commentable>.memory-inline-plus:focus,.text-list>li:not(.memory-inline-diff-item):hover>.memory-commentable>.memory-inline-plus,.memory-inline-diff-line:hover .memory-inline-diff-content>span.memory-commentable>.memory-inline-plus { opacity:1; pointer-events:auto; }
   .memory-inline-comments { display:grid; gap:8px; margin:8px 0; padding:0 8px; min-width:0; color:var(--text); white-space:normal; }
   .memory-inline-comments .memory-comment { margin:0; }
   .memory-schema-field>.memory-inline-comments,.memory-schema-field>.memory-inline-comment-editor { grid-column:1 / -1; }
@@ -417,8 +402,6 @@ const memoryStyles = `
   .memory-inline-diff-list-row { display:grid; grid-template-columns:42px minmax(0,1fr); align-items:start; gap:7px; }
   .memory-inline-diff-label { padding-top:1px; color:inherit; font-size:var(--memory-page-text-label); font-weight:650; line-height:var(--memory-page-line-compact); letter-spacing:0; opacity:.78; }
   .memory-inline-diff-content { min-width:0; font-size:var(--memory-page-text-body); line-height:var(--memory-page-line-body); white-space:pre-wrap; overflow-wrap:anywhere; }
-  .memory-inline-diff-content>.memory-artifact-row { flex-wrap:nowrap; margin-left:0; overflow-x:auto; }
-  .memory-inline-diff-content>.memory-artifact-row>* { flex:none; white-space:nowrap; }
   .memory-inline-old { background:var(--mem-view-color-danger-soft); color:var(--mem-view-color-danger); }
   .memory-inline-new { background:var(--mem-view-color-accent-soft); color:var(--mem-view-color-accent); }
   li.memory-inline-marker-old::marker { color:var(--mem-view-color-danger); }
@@ -438,10 +421,6 @@ const memoryStyles = `
   .memory-artifact-diff-card>.memory-section-body{padding:0 12px 16px}
   .memory-artifact-rule-list>.memory-collapsible-body{padding:0}
 
-  .memory-module .memory-diff-view .memory-inline-diff-line .memory-artifact-details,.memory-module .memory-diff-view .memory-inline-diff-line .memory-review-details { position:static; display:inline-flex; visibility:visible; opacity:1; pointer-events:auto; transform:none; width:auto; max-width:100%; box-shadow:none; border:0; padding:0; background:transparent; }
-  .memory-inline-diff-line .memory-artifact-row { flex-wrap:wrap; }
-  .memory-module .memory-diff-view .memory-inline-diff-line :is(.memory-artifact-summary,.memory-artifact-details,.memory-review-summary,.memory-review-details,.memory-pill) { min-width:0; max-width:100%; white-space:normal; overflow-wrap:anywhere; flex-wrap:wrap; }
-  @media(max-width:820px){.memory-module .memory-change-workspace .memory-flow-head>.memory-inline-diff-pair,.memory-module .memory-change-workspace .memory-flow-head>.memory-inline-diff-line{grid-column:2;max-width:100%;min-width:0}}
   .memory-diff-empty { padding:18px 14px; color:var(--muted); font-size:var(--memory-page-text-body); line-height:var(--memory-page-line-body); text-align:center; }
   .memory-deleted-candidate { display:grid; gap:4px; margin:0 0 14px; border:1px dashed var(--mem-view-color-danger); border-radius:var(--memory-page-radius-section); background:var(--mem-view-color-danger-soft); padding:14px; color:var(--mem-view-color-danger); }
   .memory-deleted-candidate strong { font-size:var(--memory-page-text-section-title); line-height:var(--memory-page-line-compact); }
@@ -475,7 +454,7 @@ const memoryStyles = `
   .memory-comment-target:hover { color:var(--accent); text-decoration:underline; text-underline-offset:2px; }
   .memory-comment-body { margin:8px 0 0; color:var(--text); font-size:var(--memory-page-text-body); line-height:var(--memory-page-line-body); white-space:pre-wrap; overflow-wrap:anywhere; }
   .memory-comment-actions { display:flex; justify-content:flex-end; gap:6px; margin-top:9px; padding-top:8px; border-top:1px solid var(--mem-view-color-border); }
-  @media(max-width:820px){.memory-layout{display:block}.memory-sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line)}.memory-change-layout{display:block}.memory-change-main{width:auto}.memory-change-viewbar{align-items:stretch;flex-direction:column}.memory-comments{position:static;top:auto;height:auto;max-height:none;margin:14px 0 0;border:1px solid var(--line);border-radius:var(--memory-page-radius-section)}.memory-section-body{padding:4px 12px 14px}.memory-flow-head{display:grid}.memory-artifact-row{margin-left:0}}
+  @media(max-width:820px){.memory-layout{display:block}.memory-sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line)}.memory-change-layout{display:block}.memory-change-main{width:auto}.memory-change-viewbar{align-items:stretch;flex-direction:column}.memory-comments{position:static;top:auto;height:auto;max-height:none;margin:14px 0 0;border:1px solid var(--line);border-radius:var(--memory-page-radius-section)}.memory-section-body{padding:4px 12px 14px}}
   @container mem-page-layout (max-width:560px) {
     .memory-change-layout { display:block; }
     .memory-panel { padding:12px; }
@@ -1797,7 +1776,9 @@ class MemoryApplication {
     const context = this.renderChangePreviewContext();
     if (detail.error) {
       const diagnostic = [detail.path, errorMessage(detail.error)].filter(Boolean).join(": ");
-      const error = errorWorkspace(this.t("memory.invalidYaml"), diagnostic);
+      // A flow Procedure is refused with its own error and the one step that migrates it.
+      const retired = (detail.error as JsonRecord).code === "FLOW_MEMORY_RETIRED";
+      const error = errorWorkspace(this.t(retired ? "memory.retiredFlow" : "memory.invalidYaml"), retired ? [detail.path, String((detail.error as JsonRecord).message ?? "")].filter(Boolean).join(": ") : diagnostic);
       const wrap = el("div"); if (context) wrap.append(context); wrap.append(error); return wrap;
     }
     const entity = (detail.entity ?? detail) as JsonRecord;
@@ -2007,12 +1988,11 @@ class MemoryApplication {
   }
 
   private inlineCommentHost(anchor: HTMLElement): HTMLElement {
-    return anchor.closest<HTMLElement>("li, .memory-schema-field, .memory-flow-head") ?? anchor;
+    return anchor.closest<HTMLElement>("li, .memory-schema-field") ?? anchor;
   }
 
   private insertInlineComment(host: HTMLElement, content: HTMLElement): void {
     if (host.matches(".memory-section")) sectionBody(host).prepend(content);
-    else if (host.matches(".memory-flow-head, .memory-artifact-row")) host.after(content);
     else host.append(content);
   }
 
@@ -2856,127 +2836,7 @@ function renderProcedure(node: JsonRecord, path: string, t: (key: string) => str
     }
     return document;
   }
-  const steps = array(node.flow);
-  if (steps.length) {
-    const flowTitle = blockTitle(t("flow")); flowTitle.classList.add("mem-content-flow-title"); document.append(flowTitle);
-    const models = steps.map((step, index) => normalizeMemoryFlowNode(step, `${path}.flow[${index + 1}]`));
-    const flow = renderContentFlow(models, memoryFlowHooks(t, comment, options));
-    flow.dataset.diffPath = `${path}.flow`;
-    for (const item of flow.querySelectorAll<HTMLElement>("[data-flow-node-path]")) {
-      item.dataset.diffPath = item.dataset.flowNodePath;
-      for (const branch of item.querySelectorAll<HTMLElement>(":scope > [data-flow-branch]")) {
-        const children = branch.querySelector<HTMLElement>(":scope > .memory-flow-children");
-        if (children) children.dataset.diffPath = `${item.dataset.flowNodePath}.${branch.dataset.flowBranch}`;
-      }
-    }
-    document.append(flow);
-  }
   return document;
-}
-
-function normalizeMemoryFlowNode(value: unknown, path: string): ContentFlowNode<JsonRecord> {
-  const node = value && typeof value === "object" ? value as JsonRecord : { action: String(value ?? "") };
-  const tag = String(node.tag ?? "!action");
-  const control = node.condition && typeof node.condition === "object" ? node.condition as JsonRecord : node;
-  const action = String(control.action ?? node.action ?? node.condition ?? "");
-  const kind = tag === "!call" ? "call" : tag === "!if" ? "branch" : tag === "!while" ? "loop" : "action";
-  const branches = (["then", "do", "else"] as const).flatMap(key => {
-    const values = array(node[key]);
-    return values.length ? [{ kind: key, nodes: values.map((child, index) => normalizeMemoryFlowNode(child, `${path}.${key}[${index + 1}]`)) }] : [];
-  });
-  return {
-    id: path,
-    path,
-    kind,
-    action,
-    target: String(node.target ?? ""),
-    source: node,
-    content: control,
-    branches
-  };
-}
-
-function flowContentPath(node: ContentFlowNode<JsonRecord>): string { return `${node.path}${node.content === node.source ? "" : ".condition"}`; }
-
-function memoryFlowHooks(t: (key: string) => string, comment?: CommentCallback, options: RenderOptions = {}): ContentFlowHooks<JsonRecord> {
-  return {
-    ui: options.ui,
-    labels: { step: t("step"), if: t("if"), while: t("while"), call: t("call"), else: t("else") },
-    renderAction: node => commentable(el("span", "memory-flow-action mem-content-flow-action", node.action), `${flowContentPath(node)}.action`, node.action, comment),
-    renderCallTarget: node => renderMemoryReference({ tag: "!ref", target: node.target ?? "" }, options, t),
-    renderMeta: node => renderArtifactMeta(node.content, flowContentPath(node), t, comment),
-    decorateHead: (head, node) => {
-      if (node.kind === "call") commentable(head, node.path, node.source, comment);
-      else if (node.content.actor === "human") {
-        const path = `${node.path}${node.content === node.source ? "" : ".condition"}.actor`;
-        const actor = el("span", "memory-flow-actor");
-        actor.append(el("span", "memory-flow-actor-label memory-artifact-label mem-content-artifact-label", t("executor")), " ", el("span", "memory-flow-actor-value memory-pill strong mem-content-artifact-name", t("human")));
-        commentable(actor, path, "human", comment);
-        const meta = el("div", "memory-flow-meta");
-        const artifact = head.querySelector(".memory-artifact-row");
-        meta.append(actor);
-        if (artifact) meta.append(artifact);
-        head.append(meta);
-      }
-    },
-    renderBody: node => {
-      const holder = el("div");
-      for (const key of ["asserts", "suggests"] as const) appendRuleList(holder, key, array(node.content[key]), node.content.effectiveRules as JsonRecord | undefined, flowContentPath(node), t, comment, options, "action-contracts");
-      const artifact = artifactContract(node.content);
-      if (artifact.schema && typeof artifact.schema === "object") {
-        if (isReference(artifact.schema)) holder.append(renderMemoryReference(artifact.schema, options, t));
-        else {
-          const schema = renderSchema(artifact.schema as JsonRecord, 1, t("inlineSchema"), `${flowContentPath(node)}.artifact.schema`, t, comment, options, 2);
-          schema.classList.remove("open");
-          schema.classList.add("memory-artifact-schema");
-          holder.append(schema);
-        }
-      }
-      return [...holder.childNodes];
-    }
-  };
-}
-
-function renderArtifactMeta(step: JsonRecord, path: string, t: (key: string) => string, comment?: CommentCallback): HTMLElement {
-  const row = el("div", "memory-artifact-row mem-content-artifact-contract");
-  row.dataset.diffGroup = `${path}.artifact`; row.dataset.diffPath = `${path}.artifact`;
-  const artifact = artifactContract(step);
-  const name = String(artifact.name ?? "");
-  const artifactSummary = el("span", "memory-artifact-summary mem-content-artifact-summary");
-  artifactSummary.append(el("span", "memory-artifact-label mem-content-artifact-label", t("artifact")));
-  if (name) artifactSummary.append(anchored(el("span", "memory-pill strong mem-content-artifact-name", name), `${path}.artifact.name`));
-  const artifactDetails = el("span", "memory-artifact-details mem-content-artifact-details");
-  if (artifact.type) artifactDetails.append(anchored(el("span", "memory-pill", String(artifact.type)), `${path}.artifact.type`));
-  if (artifact.format) artifactDetails.append(anchored(el("span", "memory-pill", formatLabel(artifact.format)), `${path}.artifact.format`));
-  if (artifact.final) artifactDetails.append(anchored(el("span", "memory-pill done", t("final")), `${path}.artifact.final`));
-  if (artifactDetails.childElementCount) {
-    artifactSummary.tabIndex = 0;
-    artifactSummary.append(artifactDetails);
-  }
-  row.append(artifactSummary);
-  const reviewers = Array.isArray(artifact.review) ? artifact.review : typeof artifact.review === "string" ? [artifact.review] : [];
-  if (reviewers.length) {
-    const reviewSummary = el("span", "memory-review-summary mem-content-review-summary");
-    reviewSummary.tabIndex = 0;
-    reviewSummary.append(el("span", "memory-review-count mem-content-review-count", t("reviewerCount").replace("{count}", String(reviewers.length))));
-    const reviewDetails = el("span", "memory-review-details mem-content-review-details");
-    reviewers.forEach((value, index) => reviewDetails.append(anchored(el("span", "memory-pill", String(value)), `${path}.artifact.review[${index + 1}]`)));
-    reviewSummary.append(reviewDetails);
-    row.append(reviewSummary);
-  }
-  if (comment) {
-    const target = `${path}.artifact`;
-    row.classList.add("memory-commentable");
-    row.dataset.anchor = target;
-    row.append(plusButton(() => comment(target, scalar(artifact), { anchor: target })));
-  }
-  return row;
-}
-
-function artifactContract(step: JsonRecord): JsonRecord {
-  return step.artifact && typeof step.artifact === "object"
-    ? step.artifact as JsonRecord
-    : { name: step.artifact, type: step.type, format: step.format, schema: step.schema, final: step.final, review: step.reviewPolicy };
 }
 
 function renderGeneric(node: JsonRecord, path: string, t: (key: string) => string, comment?: CommentCallback, options: RenderOptions = {}): HTMLElement {
@@ -3038,7 +2898,6 @@ function commentable(node: HTMLElement, target: string, snapshot: unknown, comme
   if (!comment) return node;
   node.classList.add("memory-commentable"); node.append(plusButton(() => comment(target, scalar(snapshot), { anchor: target }))); return node;
 }
-function anchored(node: HTMLElement, target: string): HTMLElement { node.dataset.anchor = target; return node; }
 function plusButton(run: () => void): HTMLButtonElement {
   const plus=button("","memory-inline-plus",run);plus.title="添加评论";plus.setAttribute("aria-label","添加评论");
   const svg=globalThis.document.createElementNS("http://www.w3.org/2000/svg","svg");svg.setAttribute("viewBox","0 0 12 12");svg.setAttribute("width","12");svg.setAttribute("height","12");svg.setAttribute("aria-hidden","true");svg.style.display="block";

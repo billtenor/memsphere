@@ -10,6 +10,8 @@ export type ProviderMemoryDescriptor = {
   revision?: string;
   frozen?: string;
   app?: { id: string; version: string; assetKey: string; enabled: boolean; packageDigest: string };
+  /** A retired flow Procedure: listed and name-checked, but reading it throws RetiredFlowMemoryError. */
+  retiredFlow?: true;
 };
 
 export type MemoryProviderQuery = {

@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { cliCommandSchema, nextAction } from "../prompts/cli-output.js";
-import { flowArtifact } from "./flow-output.js";
 import { reviewComment } from "./review-node-output.js";
 import type { Review } from "../context_control/types.js";
 
@@ -8,6 +7,31 @@ const str = z.string();
 const optional = str.optional();
 const ids = z.array(str);
 const ref = z.object({ kind: z.enum(["artifact", "external"]), id: str }).strict();
+const count = z.number().int().nonnegative();
+const format = z.object({ name: str, options: z.record(z.unknown()).optional() }).strict();
+
+export const reviewerArtifact = z.object({
+  name: str, type: optional, format: format.optional(), final: z.boolean().optional(),
+  contentType: optional, fileName: optional, storage: z.enum(["inline", "file"]).optional(), value: z.unknown().optional()
+}).strict();
+
+export function authoredArtifact(value: z.input<typeof reviewerArtifact> | null): z.input<typeof reviewerArtifact> | null {
+  if (!value) return null;
+  const { name, type, format, final, contentType, fileName, storage } = value;
+  return { name, type, format, final, contentType, fileName, storage, value: value.value };
+}
+
+export const reviewerAssignment = z.object({
+  protocol: z.literal("graph"),
+  artifactId: optional,
+  references: z.array(z.object({
+    kind: z.enum(["artifact", "external", "review"]), id: str, stepId: optional, confirmation: optional,
+    source: optional, viaArtifactIds: ids.optional(), artifactId: optional, roundId: optional, readCommand: optional
+  }).strict()).optional(),
+  memoryReads: z.object({ project: str, frozen: optional }).strict(),
+  status: str, reviewProgress: z.object({ phase: str, processed: count, total: count }).strict().optional(),
+  binding: str, slots: ids, permissions: ids, comments: z.array(reviewComment), vote: optional, summary: optional
+}).strict();
 
 export const fixedReviewContract = z.object({
   procedure: z.object({ name: str, asserts: z.array(z.unknown()) }).strict(),
@@ -15,8 +39,7 @@ export const fixedReviewContract = z.object({
   artifact: z.object({
     name: str, type: optional, format: z.object({ name: str, options: z.record(z.unknown()) }).strict().optional(),
     // The requested frozen Schema definition and its authorized rules are authored review material.
-    schema: z.unknown().optional(), final: z.boolean(), review: optional,
-    modelTarget: z.object({ storeId: str, modelRef: str, dataId: optional }).strict().optional()
+    schema: z.unknown().optional(), final: z.boolean(), review: optional
   }).strict()
 }).strict();
 
@@ -44,7 +67,7 @@ export function publicConfirmation(review: Review): z.input<typeof confirmation>
 export const destination = z.object({
   storeId: str, modelRef: str, dataId: str, operation: z.enum(["upsert", "create"])
 }).strict();
-const fixedArtifact = flowArtifact.extend({
+const fixedArtifact = reviewerArtifact.extend({
   dependencies: z.array(ref),
   business: z.object({ destination, value: z.unknown().optional() }).strict().optional()
 }).strict();

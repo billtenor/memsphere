@@ -15,6 +15,28 @@ function parseProcedure(source: string) {
   return procedureMemorySchema.parse(parseMemoryYaml(withCurrentMemorySyntax(source)));
 }
 
+function graphProcedure(name: string, extra = ""): string {
+  return `!procedure
+mode: graph
+names: [${name}]
+defines: [A sample Procedure.]
+${extra}actions:
+  - !action
+    id: produce
+    description: Produce the result.
+    dependencies:
+      - !dependency
+        from: START
+    artifact:
+      name: Result
+      model:
+        definedBy: raw.json
+        definition: "{}"
+      payload:
+        contentType: text/markdown
+`;
+}
+
 function parseSchema(source: string) {
   return schemaMemorySchema.parse(parseMemoryYaml(withCurrentMemorySyntax(source)));
 }
@@ -42,9 +64,7 @@ fields:
   - !schema
     name: title
 `);
-  const procedure = parseProcedure(`!procedure
-name: workflow
-`);
+  const procedure = parseProcedure(graphProcedure("workflow").replace("names: [workflow]", "name: workflow"));
 
   assert.deepEqual(concept.names, ["work-item"]);
   assert.deepEqual(statement.sections?.[0].names, ["Nested rule"]);
@@ -288,297 +308,21 @@ sections:
 });
 
 test("Procedure supports optional global assertions", () => {
-  const entity = parseProcedure(`!procedure
-names: [guarded-procedure]
-asserts:
+  const entity = parseProcedure(graphProcedure("guarded-procedure", `asserts:
   - A more specific Procedure must take precedence.
-flow: []
-`);
+`));
 
   assert.deepEqual(entity.asserts, ["A more specific Procedure must take precedence."]);
 
+  assert.throws(() => parseProcedure(graphProcedure("invalid", "asserts: []\n")), /asserts/);
+  assert.throws(() => parseProcedure(graphProcedure("invalid", "asserts: [1]\n")), /asserts/);
+});
+
+test("Procedure without mode: graph is rejected", () => {
   assert.throws(() => parseProcedure(`!procedure
-names: [invalid]
-asserts: []
+names: [old-flow]
 flow: []
-`), /asserts/);
-  assert.throws(() => parseProcedure(`!procedure
-names: [invalid]
-asserts: [1]
-flow: []
-`), /asserts/);
-});
-
-test("Action supports contracts and Artifact supports inline Schema and final metadata", () => {
-  const entity = parseProcedure(`!procedure
-names: [contracts]
-flow:
-  - !action
-    action: Produce a private delivery.
-    asserts: [The result is complete.]
-    suggests: [Prefer concise wording.]
-    artifact: !artifact
-      name: delivery
-      type: object
-      format:
-        name: markdown
-        layout: outline
-      final: true
-      schema: !schema
-        asserts: [Keep the structure auditable.]
-        fields: [summary]
-`);
-  const step = entity.flow[0];
-  assert.equal(step.tag, "!action");
-  if (step.tag === "!action") {
-    assert.deepEqual(step.asserts, ["The result is complete."]);
-    assert.deepEqual(step.suggests, ["Prefer concise wording."]);
-    assert.equal(step.artifact.final, true);
-    assert.equal(typeof step.artifact.schema, "object");
-  }
-
-  assert.throws(() => parseProcedure(`!procedure
-names: [invalid-contract]
-flow:
-  - !action
-    action: Invalid.
-    asserts: []
-    artifact: !artifact
-      name: result
-      type: string
-`), /asserts/);
-  assert.throws(() => parseProcedure(`!procedure
-names: [invalid-boolean]
-flow:
-  - !action
-    action: Invalid.
-    artifact: !artifact
-      name: result
-      type: boolean
-`), /boolean Artifact/);
-  assert.throws(() => parseProcedure(`!procedure
-names: [invalid-inline]
-flow:
-  - !action
-    action: Invalid.
-    artifact: !artifact
-      name: result
-      type: string
-      schema: !schema
-        fields: [summary]
-`), /does not support schema/);
-});
-
-test("recursive elseif uses a single nested If and keeps else on the root", () => {
-  const entity = parseProcedure(`!procedure
-names: [branching]
-flow:
-  - !if
-    condition: !action
-      action: Check A.
-      artifact: !artifact
-        name: A
-        type: boolean
-    then:
-      - !action
-        action: Handle A.
-        artifact: !artifact
-          name: A result
-          type: string
-    elseif: !if
-      condition: !action
-        action: Check B.
-        artifact: !artifact
-          name: B
-          type: boolean
-      then:
-        - !action
-          action: Handle B.
-          artifact: !artifact
-            name: B result
-            type: string
-    else:
-      - !action
-        action: Handle fallback.
-        artifact: !artifact
-          name: fallback
-          type: string
-`);
-
-  const node = entity.flow[0];
-  assert.equal(node.tag, "!if");
-  if (node.tag !== "!if") return;
-  assert.equal(node.elseif?.condition.artifact.name, "B");
-  assert.equal(node.else?.[0].tag, "!action");
-});
-
-test("Artifact defaults omitted type to string while conditions still require boolean", () => {
-  const entity = parseProcedure(`!procedure
-names: [default-string]
-flow:
-  - !action
-    action: Write a note.
-    artifact: !artifact
-      name: note
-      format: markdown
-`);
-  const step = entity.flow[0];
-  assert.equal(step.tag === "!action" ? step.artifact.type : undefined, "string");
-
-  assert.throws(() => parseProcedure(`!procedure
-names: [default-string-condition]
-flow:
-  - !while
-    condition: !action
-      action: Continue?
-      artifact: !artifact
-        name: decision
-    do:
-      - !action
-        action: Record progress.
-        artifact: !artifact
-          name: progress
-`), /boolean/);
-});
-
-const invalidProcedures: Array<[string, string, RegExp]> = [
-  ["untagged Action", `!procedure
-names: [invalid]
-flow:
-  - action: Old action.
-    artifact: !artifact
-      name: result
-      type: string
-`, /flow/],
-  ["untagged Artifact", `!procedure
-names: [invalid]
-flow:
-  - !action
-    action: Old artifact.
-    artifact:
-      name: result
-      type: string
-`, /artifact/],
-  ["empty artifact format", `!procedure
-names: [invalid]
-flow:
-  - !action
-    action: Old number.
-    artifact: !artifact
-      name: result
-      type: string
-      format: {}
-`, /name/],
-  ["elseif array", `!procedure
-names: [invalid]
-flow:
-  - !if
-    condition: !action
-      action: Check A.
-      artifact: !artifact
-        name: A
-        type: boolean
-    then:
-      - !action
-        action: Handle A.
-        artifact: !artifact
-          name: A result
-          type: string
-    elseif:
-      - !if
-        condition: !action
-          action: Check B.
-          artifact: !artifact
-            name: B
-            type: boolean
-        then:
-          - !action
-            action: Handle B.
-            artifact: !artifact
-              name: B result
-              type: string
-`, /elseif/],
-  ["else on nested elseif", `!procedure
-names: [invalid]
-flow:
-  - !if
-    condition: !action
-      action: Check A.
-      artifact: !artifact
-        name: A
-        type: boolean
-    then:
-      - !action
-        action: Handle A.
-        artifact: !artifact
-          name: A result
-          type: string
-    elseif: !if
-      condition: !action
-        action: Check B.
-        artifact: !artifact
-          name: B
-          type: boolean
-      then:
-        - !action
-          action: Handle B.
-          artifact: !artifact
-            name: B result
-            type: string
-      else:
-        - !action
-          action: Nested fallback.
-          artifact: !artifact
-            name: fallback
-            type: string
-`, /else is only allowed/],
-  ["non-boolean condition", `!procedure
-names: [invalid]
-flow:
-  - !while
-    condition: !action
-      action: Check.
-      artifact: !artifact
-        name: result
-        type: string
-    do:
-      - !action
-        action: Repeat.
-        artifact: !artifact
-          name: repeated
-          type: string
-`, /boolean/],
-  ["empty branch", `!procedure
-names: [invalid]
-flow:
-  - !if
-    condition: !action
-      action: Check.
-      artifact: !artifact
-        name: result
-        type: boolean
-    then: []
-`, /then/]
-];
-
-for (const [name, source, expected] of invalidProcedures) {
-  test(`rejects ${name}`, () => {
-    assert.throws(() => parseProcedure(source), expected);
-  });
-}
-
-test("rejects scalar call and unregistered control tags at YAML parsing", () => {
-  assert.throws(() => parseProcedure(`!procedure
-names: [invalid]
-flow:
-  - !call child
-`));
-  assert.throws(() => parseProcedure(`!procedure
-names: [invalid]
-flow:
-  - !elseif
-    condition: value
-`));
+`), /graph/);
 });
 
 test("requires names for top-level and field Schema", () => {
@@ -752,43 +496,6 @@ test("format is rejected on memory types without format implementations", () => 
 names: [invalid]
 format: outline
 `))), /format/);
-});
-
-test("table layout belongs to an array markdown Artifact", () => {
-  const procedure = parseProcedure(`!procedure
-names: [table]
-flow:
-  - !action
-    action: Write rows.
-    artifact: !artifact
-      name: requirements
-      type: array
-      format:
-        name: markdown
-        layout: table
-      schema: !schema
-        type: array
-        item: !schema
-          type: object
-          fields: [id, description]
-`);
-  const step = procedure.flow[0];
-  assert.equal(step.tag === "!action" ? step.artifact.format.options.layout : undefined, "table");
-
-  assert.throws(() => parseProcedure(`!procedure
-names: [invalid-table]
-flow:
-  - !action
-    action: Write rows.
-    artifact: !artifact
-      name: requirements
-      type: object
-      format:
-        name: markdown
-        layout: table
-      schema: !schema
-        fields: [id]
-`), /requires layout: outline/);
 });
 
 test("Schema preserves custom format targets for registered validators", () => {

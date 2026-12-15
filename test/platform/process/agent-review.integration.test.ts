@@ -36,7 +36,7 @@ test("ACP Client reports a missing Provider executable as a process startup fail
       startupTimeoutMs: 2_000,
       idleTimeoutMs: 2_000,
       maxRuntimeMs: 2_000,
-      promptVersion: "artifact-review-v1", runtime: { permissionControl: "unrestricted" }
+      runtime: { permissionControl: "unrestricted" }
     },
     prompt: "Review",
     reminder: "Submit",
@@ -87,7 +87,7 @@ function fakeClientLaunch(
     args: [fakeReviewer, mode],
     cwd: tmpdir(),
     env: launcherEnv(),
-    promptVersion: "artifact-review-v1", runtime: { permissionControl: "unrestricted" },
+    runtime: { permissionControl: "unrestricted" },
     ...timeouts
   };
 }
@@ -175,8 +175,8 @@ test("Windows PowerShell, CMD, and Git Bash execute Agent Review read, comment, 
       "memsphere run artifact show --output json",
       "memsphere run artifact contract show --output json",
       "memsphere run review assignment show --output json",
-      "memsphere run review comment --severity suggestion --body shell-smoke --output json",
-      "memsphere run review submit --vote approve --summary shell-smoke --output json"
+      "memsphere run review comment add --artifact-file comment.json --output json",
+      "memsphere run review submit --artifact-file submit.json --output json"
     ];
     for (const [command, prefix] of [
       ["powershell.exe", ["-NoProfile", "-Command"]],
