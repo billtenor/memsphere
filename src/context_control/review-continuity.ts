@@ -2,16 +2,29 @@ import { defaultContextContinuity, isContextContinuity, isSessionContinuity, typ
 import type { ReviewRound, Run } from "./types.js";
 
 /**
- * Reviewer context continuity, read-time normalized in one place: a missing value, a Runner, a Human or an unknown
- * participant always reads as `round`. Records written before continuity existed therefore keep their behavior
- * without any migration.
+ * Reviewer context continuity, read-time normalized in one place: a Runner, a Human or an unknown participant
+ * always reads as `round`. A Run freezes only the values set explicitly (Run override or Project configuration);
+ * an Agent participant without one uses the Provider default. A Run started before continuity existed has no
+ * participants at all and keeps reading `round`, without any migration.
  */
 
 /** The value an Agent participant uses from the next round on in this Run. */
 export function participantContinuity(run: Pick<Run, "reviewConfig" | "permissionConfig">, actorId: string): ContextContinuity {
-  if (run.permissionConfig?.actors[actorId]?.kind !== "agent") return "round";
-  const value = run.reviewConfig?.participants?.[actorId]?.contextContinuity;
-  return isContextContinuity(value) ? value : "round";
+  const actor = run.permissionConfig?.actors[actorId];
+  if (actor?.kind !== "agent") return "round";
+  const participants = run.reviewConfig?.participants;
+  const value = participants?.[actorId]?.contextContinuity;
+  if (isContextContinuity(value)) return value;
+  return participants ? defaultContextContinuity(actor.agent.providerType) : "round";
+}
+
+/**
+ * Whether the participant runs on the default rather than an explicit value. Only then may a continuous Attempt
+ * whose Provider turns out not to declare session resume fall back to `round`; an explicit value fails instead.
+ */
+export function participantUsesDefault(run: Pick<Run, "reviewConfig" | "permissionConfig">, actorId: string): boolean {
+  const participants = run.reviewConfig?.participants;
+  return run.permissionConfig?.actors[actorId]?.kind === "agent" && participants !== undefined && !isContextContinuity(participants[actorId]?.contextContinuity);
 }
 
 /** The value frozen for one participant when the round opened. */
@@ -22,14 +35,15 @@ export function roundContinuity(round: Pick<ReviewRound, "reviewConfig">, actorI
 }
 
 /**
- * The values frozen when a Run starts: Run-level override, then the Project default, then the Provider's default
- * (`review`, or `round` without session resume), for every Agent participant of the frozen control plane.
+ * The values frozen when a Run starts: the Run-level override, else the Project's value, for the Agent participants
+ * that have one. The others are left out and use the Provider default (`review`, or `round` without session resume).
  */
 export function freezeParticipants(actors: Record<string, ControlPlaneActor>, overrides: Record<string, { contextContinuity: ContextContinuity }> = {}): Record<string, { contextContinuity: ContextContinuity }> {
   const frozen: Record<string, { contextContinuity: ContextContinuity }> = {};
   for (const [id, actor] of Object.entries(actors).sort(([a], [b]) => a.localeCompare(b))) {
     if (actor.kind !== "agent") continue;
-    frozen[id] = { contextContinuity: overrides[id]?.contextContinuity ?? actor.agent.contextContinuity ?? defaultContextContinuity(actor.agent.providerType) };
+    const value = overrides[id]?.contextContinuity ?? actor.agent.contextContinuity;
+    if (value) frozen[id] = { contextContinuity: value };
   }
   return frozen;
 }

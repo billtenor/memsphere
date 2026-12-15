@@ -31,7 +31,7 @@ import { collectMemberTriggerIds, collectReplayReady, effectiveStep, mergeArriva
 import { systemContextRuntime, type ContextRuntime, type ReviewSessionSweepState } from "./runtime.js";
 import { tracksProcessIdentity, type stopRewindWorker } from "./review-process.js";
 import { graphEvidence, supplementalDependencies } from "./graph-evidence.js";
-import { freezeParticipants, participantContinuity, roundContinuity } from "./review-continuity.js";
+import { freezeParticipants, participantContinuity, participantUsesDefault, roundContinuity } from "./review-continuity.js";
 
 const newId = (kind: string) => `${kind}-${randomUUID()}`;
 const own = (value: object, key: string) => Object.hasOwn(value, key);
@@ -364,9 +364,14 @@ export class GraphRuntime {
     const actor = run.permissionConfig && Object.hasOwn(run.permissionConfig.actors, actorId) ? run.permissionConfig.actors[actorId] : undefined;
     if (actor?.kind !== "agent") throw failure("NOT_FOUND", `Agent participant is not part of this Run: ${actorId}`);
     if (mode !== "round" && !providerSupportsContextContinuity(actor.agent.providerType)) throw failure(CONTEXT_CONTINUITY_UNSUPPORTED, contextContinuityUnsupportedReason(actorId, actor.agent.providerType));
-    if (participantContinuity(run, actorId) !== mode) {
+    // An adjustment is explicit even when it names the default value, since only a default may fall back to round
+    // (a Provider without continuity has nothing to fall back from).
+    if (participantContinuity(run, actorId) !== mode || (participantUsesDefault(run, actorId) && providerSupportsContextContinuity(actor.agent.providerType))) {
       run.reviewConfig ??= { reviewPolicies: {}, reviewBindings: {} };
-      run.reviewConfig.participants = { ...run.reviewConfig.participants, [actorId]: { contextContinuity: mode } };
+      // A Run started before continuity existed reads every participant as round: keep that explicit first.
+      const participants = run.reviewConfig.participants ?? Object.fromEntries(Object.entries(run.permissionConfig?.actors ?? {})
+        .filter(([, candidate]) => candidate.kind === "agent").map(([id]) => [id, { contextContinuity: "round" as const }]));
+      run.reviewConfig.participants = { ...participants, [actorId]: { contextContinuity: mode } };
       await this.records.update("run", runId, row, run);
     }
     return this.bindingSnapshot(runId);
@@ -821,7 +826,7 @@ export class GraphRuntime {
     const own = attempts.filter(attempt => attempt.roundId === roundId);
     return {
       runId, stepId, roundId, actorId,
-      frozen: roundContinuity(round, actorId), current: participantContinuity(run, actorId),
+      frozen: roundContinuity(round, actorId), current: participantContinuity(run, actorId), defaulted: participantUsesDefault(run, actorId),
       earlierAttempt: own.findIndex(attempt => attempt.attemptId === attemptId) > 0,
       otherAttempts: attempts.filter(attempt => attempt.attemptId !== attemptId)
     };

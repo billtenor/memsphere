@@ -3,7 +3,7 @@ import test from "node:test";
 import type { ControlPlaneActor } from "../src/control-plane/index.js";
 import type { ReviewRound, Run } from "../src/context_control/types.js";
 import {
-  effectiveContinuity, followUpKind, freezeParticipants, frozenRoundContinuity, participantContinuity, reviewSessionEnded, roundContinuity
+  effectiveContinuity, followUpKind, freezeParticipants, frozenRoundContinuity, participantContinuity, participantUsesDefault, reviewSessionEnded, roundContinuity
 } from "../src/context_control/review-continuity.js";
 
 const agent = (contextContinuity?: "round" | "review" | "run"): ControlPlaneActor => ({
@@ -22,24 +22,36 @@ function round(reviewers: ReviewRound["reviewConfig"]["reviewers"]): Pick<Review
   return { reviewConfig: { policy: { id: "p", kind: "artifact_acceptance", completion: "all_assigned", resolution: "unanimous" }, bindings: {}, reviewers, runner: { permissions: [] } } };
 }
 
-test("records without continuity read as round, and so do Runner, Human and unknown participants", () => {
+test("Runs without participants read as round, and so do Runner, Human and unknown participants", () => {
   assert.equal(participantContinuity(run(), "a"), "round");
   assert.equal(participantContinuity({}, "a"), "round");
   assert.equal(participantContinuity(run({ a: { contextContinuity: "review" } }), "a"), "review");
   assert.equal(participantContinuity(run({ h: { contextContinuity: "run" } }), "h"), "round");
   assert.equal(participantContinuity(run({ x: { contextContinuity: "run" } }), "x"), "round");
-  assert.equal(participantContinuity(run({ a: { contextContinuity: "bogus" as never } }), "a"), "round");
+  assert.equal(participantContinuity(run({ a: { contextContinuity: "bogus" as never } }), "a"), "review");
   assert.equal(roundContinuity(round({ a: { id: "a", kind: "agent", name: "A", permissions: [] } }), "a"), "round");
   assert.equal(roundContinuity(round({ a: { id: "a", kind: "agent", name: "A", permissions: [], contextContinuity: "run" } }), "a"), "run");
   assert.equal(roundContinuity(round({ h: { id: "h", kind: "human", name: "H", permissions: [], contextContinuity: "run" } }), "h"), "round");
   assert.equal(roundContinuity(round({}), "runner"), "round");
 });
 
-test("start freezes the Run override first, then the Project default, then round, for Agent participants only", () => {
-  const frozen = freezeParticipants({ a: agent("review"), b: agent(), c: agent("run"), h: human }, { c: { contextContinuity: "round" }, b: { contextContinuity: "run" } });
+test("start freezes the Run override first, then the Project value, and leaves out Agent participants without one", () => {
+  const frozen = freezeParticipants({ a: agent("review"), b: agent(), c: agent("run"), d: agent(), h: human }, { c: { contextContinuity: "round" }, b: { contextContinuity: "run" } });
   assert.deepEqual(frozen, { a: { contextContinuity: "review" }, b: { contextContinuity: "run" }, c: { contextContinuity: "round" } });
   assert.deepEqual(frozenRoundContinuity(run({ a: { contextContinuity: "run" } }), "a"), { contextContinuity: "run" });
   assert.deepEqual(frozenRoundContinuity(run({ a: { contextContinuity: "round" } }), "a"), {});
+});
+
+test("a participant without a frozen value uses the default: review, or round for a Provider without session resume", () => {
+  const traex: ControlPlaneActor = { ...agent(), agent: { ...(agent() as Extract<ControlPlaneActor, { kind: "agent" }>).agent, provider: "traex", providerType: "traex" } };
+  const started = { ...run({}), permissionConfig: { ...run().permissionConfig!, actors: { a: agent(), t: traex, h: human } } };
+  assert.equal(participantContinuity(started, "a"), "review");
+  assert.equal(participantContinuity(started, "t"), "round");
+  // Only a default may fall back to round; an explicit value, an old Run or a non-Agent never does.
+  assert.equal(participantUsesDefault(started, "a"), true);
+  assert.equal(participantUsesDefault(run({ a: { contextContinuity: "review" } }), "a"), false);
+  assert.equal(participantUsesDefault(run(), "a"), false);
+  assert.equal(participantUsesDefault(started, "h"), false);
 });
 
 test("an Attempt runs in the frozen mode, except a retry while the Run's current value is round", () => {

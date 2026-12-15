@@ -8,6 +8,7 @@ import type { GraphRuntime } from "../src/context_control/graph-runtime.js";
 import { createGraphRound, graphReviewId, projectGraphRound, roundSessionWaits } from "../src/context_control/graph-review.js";
 import type { Review, Run, Step } from "../src/context_control/types.js";
 import { ContextControl } from "../src/context_control/service.js";
+import { participantUsesDefault } from "../src/context_control/review-continuity.js";
 import type { ReviewSessionSweepState } from "../src/context_control/runtime.js";
 import type { ControlPlaneActor, ControlPlaneConfig, RunReviewConfiguration } from "../src/control-plane/index.js";
 
@@ -34,11 +35,11 @@ async function fixture(t: TestContext) {
   return { service, use: <T>(fn: (g: GraphRuntime) => Promise<T>) => service.withGraph(fn) };
 }
 
-test("run start freezes participant continuity: Run override, then Project default, then round", async t => {
+test("run start freezes participant continuity: Run override, then the Project value; others use the default", async t => {
   const f = await fixture(t);
   await f.use(async g => {
     const start = await g.start({ name: "continuity", procedure, controlPlane: cp, reviewConfiguration: review({ codex: { contextContinuity: "run" } }) });
-    assert.deepEqual(start.run.reviewConfig?.participants, { claude: { contextContinuity: "review" }, codex: { contextContinuity: "run" }, traex: { contextContinuity: "round" } });
+    assert.deepEqual(start.run.reviewConfig?.participants, { claude: { contextContinuity: "review" }, codex: { contextContinuity: "run" } });
     // The Project default stays out of the frozen control plane snapshot.
     assert.equal(Object.hasOwn((start.run.permissionConfig!.actors.claude as { agent: object }).agent, "contextContinuity"), false);
   });
@@ -122,6 +123,22 @@ test("Runs without participant records read as round everywhere", async t => {
     await g.records.update("run", start.run.id, row, legacy);
     const shown = await g.bindingSnapshot(start.run.id);
     assert.deepEqual(shown.participants, { claude: "round", codex: "round", traex: "unsupported" });
+    // Adjusting one participant of such a Run keeps the others at round instead of the newer default.
+    const adjusted = await g.updateContinuity(start.run.id, "claude", "run");
+    assert.deepEqual(adjusted.participants, { claude: "run", codex: "round", traex: "unsupported" });
+  });
+});
+
+test("an adjustment to the default value is still explicit, so it no longer falls back", async t => {
+  const f = await fixture(t);
+  await f.use(async g => {
+    const start = await g.start({ name: "explicit", procedure, controlPlane: cp, reviewConfiguration: review() });
+    const runId = start.run.id;
+    const read = async () => (await g.records.require<Run>("run", runId, runId)).value;
+    assert.equal(participantUsesDefault(await read(), "codex"), true);
+    await g.updateContinuity(runId, "codex", "review");
+    assert.equal(participantUsesDefault(await read(), "codex"), false);
+    assert.deepEqual((await read()).reviewConfig?.participants?.codex, { contextContinuity: "review" });
   });
 });
 

@@ -305,8 +305,12 @@ export async function readOwnEarlierReviewRound(input: { runsRoot: string; revie
 export async function readReviewSessionState(input: { runsRoot: string; reviewId: string }) {
   return use(input, (g, id) => g.reviewSessionState(id.runId));
 }
-export async function recordArtifactReviewAgentContinuity(input: AttemptInput & { continuity: import("../control-plane/index.js").SessionContinuity }) {
-  return mutateAttempt(input, (_r, a) => { a.session = { ...a.session, continuity: input.continuity }; });
+/** Saves the continuous mode an Attempt runs in; without one, the Attempt runs as round (a default that fell back). */
+export async function recordArtifactReviewAgentContinuity(input: AttemptInput & { continuity?: import("../control-plane/index.js").SessionContinuity }) {
+  return mutateAttempt(input, (_r, a) => {
+    if (input.continuity) a.session = { ...a.session, continuity: input.continuity };
+    else if (a.session) delete a.session.continuity;
+  });
 }
 /** Saves (or clears) which review holds the continuous session this Attempt waits for. */
 export async function recordArtifactReviewAgentSessionWait(input: AttemptInput & { holder?: { stepId: string; roundId: string } }) {

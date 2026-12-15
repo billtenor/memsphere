@@ -73,6 +73,52 @@ test("a review-mode retry resumes its session, continues from saved progress, an
   } finally { if (oldHome === undefined) delete process.env.MEMSPHERE_HOME; else process.env.MEMSPHERE_HOME = oldHome; }
 });
 
+// The default is review, but a Provider that does not declare session resume reviews a defaulted participant as
+// round in the same Attempt; an explicit review keeps failing with agent_session_resume_unsupported.
+for (const explicit of [false, true]) test(`a Provider without session resume ${explicit ? "fails an explicit review" : "falls back to round for the default"}`, { timeout: 120000 }, async t => {
+  const f = await initializedContextFixture(t);
+  const service = (await openContextControl(f.root))!;
+  const scratch = await mkdtemp(join(tmpdir(), "memsphere-continuity-system-"));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const transcript = join(scratch, "transcript.jsonl");
+  const actor = { kind: "agent" as const, name: "Agent", permissions: ["artifact.read" as const, "decision.assess" as const], agent: { provider: "claude", providerType: "claude" as const, command: process.execPath, args: [fake], env: {}, startupTimeoutMs: 10000, idleTimeoutMs: 10000, maxRuntimeMs: null } };
+  const result = await service.withGraph(async g => {
+    const start = await g.start({ name: "fallback", procedure, controlPlane: { runner: { permissions: ["artifact.read", "artifact.submit", "decision.decide"] }, actors: { reviewer: actor }, acpProviders: {} },
+      reviewConfiguration: { reviews: { "continuity#actions[A]": { policy: "artifact_acceptance.unanimous" } }, slots: { "continuity::approval": { actorIds: ["reviewer"] } }, ...(explicit ? { participants: { reviewer: { contextContinuity: "review" as const } } } : {}) } });
+    await g.enter(start.run.id, start.steps[0].id); return g.report(start.run.id, start.steps[0].id, { text: "# Candidate" });
+  });
+  assert.equal(result.step.reviewRounds![0].reviewConfig.reviewers.reviewer.contextContinuity, "review");
+  const input = { runsRoot: join(f.root, "runs"), reviewId: reviews.graphReviewHandle(result.snapshot.run.id, result.step.id), roundId: result.step.reviewRounds![0].id, actorId: "reviewer" };
+  const oldHome = process.env.MEMSPHERE_HOME; process.env.MEMSPHERE_HOME = f.home;
+  try {
+    const initial = await reviews.readArtifactReviewForActor(input);
+    await runArtifactReviewAgentWorker({ signal: t.signal, config: join(f.root, "config.json"), review: input.reviewId, round: input.roundId, assignment: initial.assignment.id!, workspaceRoot: f.root,
+      nodeExecutable: process.execPath, cliEntrypoint: fileURLToPath(new URL("../dist/cli.js", import.meta.url)),
+      // No FAKE_ACP_RESUME: the fake Agent does not declare session resume.
+      providerResolver: () => ({ id: "claude", buildLaunch: ({ workspaceRoot, sessionEnv }) => ({ provider: "fake-test-provider", command: process.execPath, args: [fake, "approve"], cwd: workspaceRoot,
+        env: { ...process.env, MEMSPHERE_HOME: f.home, ...sessionEnv, FAKE_ACP_TRANSCRIPT: transcript },
+        startupTimeoutMs: 10000, idleTimeoutMs: 10000, maxRuntimeMs: null, promptVersion: "artifact-review-v3", runtime: { permissionControl: "unrestricted" } }) }) });
+    const done = await reviews.readArtifactReviewForActor(input);
+    const attempt = done.assignment.attempts!.at(-1)!;
+    const registry = join(f.root, ".runtime", "review-sessions");
+    if (explicit) {
+      assert.equal(done.assignment.status, "failed");
+      assert.equal(attempt.completion?.kind === "failed" ? attempt.completion.failure.code : undefined, "agent_session_resume_unsupported");
+      return;
+    }
+    assert.equal(done.assignment.status, "submitted", JSON.stringify(done.assignment.attempts));
+    // The Attempt ran as round: no continuous mode on it, one new session in a fresh directory, no registered session.
+    assert.equal(attempt.session?.continuity, undefined);
+    const requests = (await readFile(transcript, "utf8")).trim().split("\n").map(line => JSON.parse(line) as { method: string; params: Record<string, any> });
+    const created = requests.filter(r => r.method === "session/new");
+    assert.equal(created.length, 1);
+    assert.match(basename(created[0].params.cwd as string), /^memsphere-review-/);
+    // The round prompt, not the continuous one.
+    assert.doesNotMatch(JSON.stringify(requests.find(r => r.method === "session/prompt")!.params.prompt), /kept for the later reviews of this session|在本会话后续的评审中保留/);
+    for (const key of await readdir(registry).catch(() => [] as string[])) assert.doesNotMatch(await readFile(join(registry, key), "utf8").catch(() => ""), /"localId"/);
+  } finally { if (oldHome === undefined) delete process.env.MEMSPHERE_HOME; else process.env.MEMSPHERE_HOME = oldHome; }
+});
+
 const exec = promisify(execFile);
 const cli = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
 const workerFixture = fileURLToPath(new URL("./fixtures/continuity-review-worker.mjs", import.meta.url));

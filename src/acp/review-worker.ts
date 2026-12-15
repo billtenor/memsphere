@@ -164,12 +164,16 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
       // A different mode in an overlapping scope ends the participant's earlier session.
       for (const session of await endOverlappingSessions(registry, facts, mode)) recordCleanupFailure(session);
     }
-    if (mode === "round" || !facts) {
+    // A round Attempt works in its own new, empty directory.
+    const enterRoundWorkspace = async () => {
       const temporaryRoot = join(callerDirectory, "tmp");
       await mkdir(temporaryRoot, { recursive: true });
       attemptDirectory = await mkdtemp(join(temporaryRoot, "memsphere-review-"));
       workspaceRoot = await realpath(attemptDirectory);
       activity.recordLifecycle("workspace", `Attempt working directory: ${workspaceRoot}`);
+    };
+    if (mode === "round" || !facts) {
+      await enterRoundWorkspace();
     } else {
       await recordArtifactReviewAgentContinuity({ ...common, continuity: mode });
       const readState = () => readReviewSessionState(common);
@@ -188,56 +192,74 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
     }
     await assertWindowsPrerequisites();
     if (!actor || actor.kind !== "agent") throw new Error(`agent_actor_missing: ${actorId}`);
-    cliRuntime = await createAgentReviewCliRuntime({ nodeExecutable, cliEntrypoint });
-    const provider = (options.providerResolver ?? getAgentReviewProvider)(actor.agent.providerType);
-    const launch = provider.buildLaunch({
-      actor,
-      workspaceRoot,
-      sessionEnv: {
-        TMPDIR: workspaceRoot,
-        TMP: workspaceRoot,
-        TEMP: workspaceRoot,
-        MEMSPHERE_CLI: cliRuntime.launcherPath,
-        MEMSPHERE_HOME: resolveMemsphereHome(),
-        MEMSPHERE_REVIEW_SOURCE_WORKSPACE: sourceWorkspace,
-        MEMSPHERE_REVIEW_HANDLE: reviewId,
-        MEMSPHERE_REVIEW_ROUND_ID: roundId,
-        MEMSPHERE_REVIEW_RUN_ID: claimed.run.id,
-        ...((claimed.run.memorySnapshot || claimed.run.frozenMemoryRunId) ? { MEMSPHERE_REVIEW_MEMORY_RUN_ID: claimed.run.id } : {}),
-        MEMSPHERE_REVIEW_ASSIGNMENT_ID: artifactReviewAssignmentId(claimed.assignment),
-        MEMSPHERE_REVIEW_ATTEMPT_ID: claimed.attempt.id,
-        MEMSPHERE_CONFIG_PATH: config.configPath,
-        MEMSPHERE_WORKSPACE_ROOT: workspaceRoot,
-        PATH: [cliRuntime.directory, process.env.PATH].filter(Boolean).join(delimiter)
-      }
-    });
-    const permissionControl = launch.runtime.permissionControl;
-    const promptVersion = claimed.assignment.nodeTree ? "artifact-review-v3" : claimed.attempt.promptVersion ?? launch.promptVersion;
-    const locale = resolvePromptLocale(claimed.run.language);
-    const prompt = entered?.resume
-      ? { firstMessage: await followUpMessage(entered, claimed, locale, { ...common, stepId: facts!.stepId }) }
-      : await buildArtifactReviewerPrompt({ context: claimed, promptVersion, locale, permissionControl, ...(entered ? { continuous: true } : {}) });
-    const result = await (options.runSession ?? runAgentReviewAcpSession)({
-      launch,
-      signal: sessionSignal,
-      assertLaunchValid: () => assertArtifactReviewAgentAttemptRunning(common),
-      onBeforeStop: providerPid => recordArtifactReviewAgentProcesses({ ...common, workerPid: process.pid, providerPid }),
-      prompt: prompt.firstMessage,
-      systemPrompt: prompt.systemPrompt,
-      ...(entered ? { continuity: { mode: entered.session.mode, ...(entered.resume ? { resume: { sessionId: entered.resume } } : {}) } } : {}),
-      reminder: ({ permissionDenied }) => buildArtifactReviewerReminder(locale, promptVersion, { permissionControl, permissionDenied }),
-      workspaceRoot,
-      isSubmitted,
-      onSession: async (metadata) => {
-        // Registered at once, so a retry can resume the session even if this Attempt fails later.
-        if (entered) await recordSessionEntry(registry, entered, metadata.sessionId, { stepId: facts!.stepId, roundId, attemptId: claimed.attempt.id });
-        await recordArtifactReviewAgentSession({ ...common, ...metadata });
-        activity.recordLifecycle("connected", "ACP session connected");
-      },
-      onUpdate: (update) => activity.recordSessionUpdate(update),
-      onPrompt: (kind, text) => activity.recordPrompt(kind, text),
-      onDiagnostic: (kind, message) => activity.recordLifecycle(kind, message)
-    });
+    const runtime = cliRuntime = await createAgentReviewCliRuntime({ nodeExecutable, cliEntrypoint });
+    const launchReview = async () => {
+      const provider = (options.providerResolver ?? getAgentReviewProvider)(actor.agent.providerType);
+      const launch = provider.buildLaunch({
+        actor,
+        workspaceRoot,
+        sessionEnv: {
+          TMPDIR: workspaceRoot,
+          TMP: workspaceRoot,
+          TEMP: workspaceRoot,
+          MEMSPHERE_CLI: runtime.launcherPath,
+          MEMSPHERE_HOME: resolveMemsphereHome(),
+          MEMSPHERE_REVIEW_SOURCE_WORKSPACE: sourceWorkspace,
+          MEMSPHERE_REVIEW_HANDLE: reviewId,
+          MEMSPHERE_REVIEW_ROUND_ID: roundId,
+          MEMSPHERE_REVIEW_RUN_ID: claimed.run.id,
+          ...((claimed.run.memorySnapshot || claimed.run.frozenMemoryRunId) ? { MEMSPHERE_REVIEW_MEMORY_RUN_ID: claimed.run.id } : {}),
+          MEMSPHERE_REVIEW_ASSIGNMENT_ID: artifactReviewAssignmentId(claimed.assignment),
+          MEMSPHERE_REVIEW_ATTEMPT_ID: claimed.attempt.id,
+          MEMSPHERE_CONFIG_PATH: config.configPath,
+          MEMSPHERE_WORKSPACE_ROOT: workspaceRoot,
+          PATH: [runtime.directory, process.env.PATH].filter(Boolean).join(delimiter)
+        }
+      });
+      const permissionControl = launch.runtime.permissionControl;
+      const promptVersion = claimed.assignment.nodeTree ? "artifact-review-v3" : claimed.attempt.promptVersion ?? launch.promptVersion;
+      const locale = resolvePromptLocale(claimed.run.language);
+      const prompt = entered?.resume
+        ? { firstMessage: await followUpMessage(entered, claimed, locale, { ...common, stepId: facts!.stepId }) }
+        : await buildArtifactReviewerPrompt({ context: claimed, promptVersion, locale, permissionControl, ...(entered ? { continuous: true } : {}) });
+      return (options.runSession ?? runAgentReviewAcpSession)({
+        launch,
+        signal: sessionSignal,
+        assertLaunchValid: () => assertArtifactReviewAgentAttemptRunning(common),
+        onBeforeStop: providerPid => recordArtifactReviewAgentProcesses({ ...common, workerPid: process.pid, providerPid }),
+        prompt: prompt.firstMessage,
+        systemPrompt: prompt.systemPrompt,
+        ...(entered ? { continuity: { mode: entered.session.mode, ...(entered.resume ? { resume: { sessionId: entered.resume } } : {}) } } : {}),
+        reminder: ({ permissionDenied }) => buildArtifactReviewerReminder(locale, promptVersion, { permissionControl, permissionDenied }),
+        workspaceRoot,
+        isSubmitted,
+        onSession: async (metadata) => {
+          // Registered at once, so a retry can resume the session even if this Attempt fails later.
+          if (entered) await recordSessionEntry(registry, entered, metadata.sessionId, { stepId: facts!.stepId, roundId, attemptId: claimed.attempt.id });
+          await recordArtifactReviewAgentSession({ ...common, ...metadata });
+          activity.recordLifecycle("connected", "ACP session connected");
+        },
+        onUpdate: (update) => activity.recordSessionUpdate(update),
+        onPrompt: (kind, text) => activity.recordPrompt(kind, text),
+        onDiagnostic: (kind, message) => activity.recordLifecycle(kind, message)
+      });
+    };
+    let result: Awaited<ReturnType<typeof launchReview>>;
+    try {
+      result = await launchReview();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      // Only a default may fall back: a Provider that does not declare session resume reviews this Attempt as round.
+      // An explicit review or run keeps failing, and a session that was already resumed never falls back.
+      if (!facts?.defaulted || !entered || entered.resume || !sessionKey || cancellation.signal.aborted || !message.startsWith("agent_session_resume_unsupported:")) throw error;
+      activity.recordLifecycle("continuity_fallback", `The Provider does not declare session resume; the default ${mode} falls back to round for this Attempt`);
+      for (const session of await leaveReviewSession(registry, sessionKey, claimed.attempt.id, () => readReviewSessionState(common))) recordCleanupFailure(session);
+      sessionKey = undefined; entered = undefined;
+      for (const session of await endOverlappingSessions(registry, facts, "round")) recordCleanupFailure(session);
+      await recordArtifactReviewAgentContinuity(common);
+      await enterRoundWorkspace();
+      result = await launchReview();
+    }
     activity.recordLifecycle(result.stopReason === "submitted" ? "submitted" : "stopped", "Agent review stopped");
     await recordArtifactReviewAgentStop({ ...common, stopReason: result.stopReason });
   } catch (error) {
