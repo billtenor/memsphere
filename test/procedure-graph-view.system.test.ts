@@ -7,7 +7,8 @@ import { businessFixture } from "./helpers/business-data.js";
 import { openContextControl } from "../src/project/context-control.js";
 import { readProjectConfig } from "../src/config.js";
 import { createViewServer } from "../src/commands/view.js";
-import { graphReviewHandle } from "../src/context_control/review-repository.js";
+import { graphReviewHandle, readArtifactReviewForActor } from "../src/context_control/review-repository.js";
+import { buildAgentReviewContract } from "../src/acp/review-contract.js";
 import { graphMemorySyntax } from "../src/memory/syntax.js";
 import type { GraphProcedureMemory } from "../src/memory/ast.js";
 import { openNewContextControl } from "./helpers/context-control.js";
@@ -81,6 +82,35 @@ test("graph View detail is read-only and each Step opens its own formal Review",
     assert.equal(secondPage.runs.length,1);assert.notEqual(firstPage.runs[0].id,secondPage.runs[0].id);
     assert.equal((await fetch(`${api}/runs?representation=summary&limit=0`)).status,400);
 
+  } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+});
+
+test("graph View Review contract material shows the same frozen rules the Agent Reviewer receives", { timeout: 60000 }, async t => {
+  const f = await businessFixture(t, {}), service = (await openNewContextControl(f.root));
+  const procedure: GraphProcedureMemory = { tag: "!procedure", syntax: graphMemorySyntax, names: ["view-contract"], mode: "graph", defines: ["View contract"], asserts: ["Procedure rule P1"],
+    actions: [{ tag: "!action", id: "A", description: "Produce A", asserts: ["Action rule A1"], suggests: ["Action hint A2"], dependencies: [{ tag: "!dependency", from: "START" }],
+      artifact: { name: "A result", asserts: ["Artifact rule R1"], model: { definedBy: "raw.json", definition: "{}" }, payload: { contentType: "text/markdown" }, review: ["human"] } }] };
+  const snapshot = await service.withGraph(async g => {
+    const start = await g.start({ name: "View contract", procedure, controlPlane: { runner: { permissions: ["artifact.read", "artifact.submit", "decision.decide"] }, actors: { human: { kind: "human", name: "Human", permissions: ["artifact.read", "decision.decide"] } }, acpProviders: {} }, reviewConfiguration: { reviews: { "view-contract#actions[A]": { policy: "artifact_acceptance.unanimous" } }, slots: { "view-contract::human": { actorIds: ["human"] } } } });
+    const step = start.steps[0]; await g.enter(start.run.id, step.id); await g.report(start.run.id, step.id, { text: "# A content" });
+    return g.snapshot(start.run.id);
+  });
+  const step = snapshot.steps[0], handle = graphReviewHandle(snapshot.run.id, step.id), round = step.reviewRounds![0];
+  const agentContract = buildAgentReviewContract(await readArtifactReviewForActor({ service, runsRoot: join(f.root, "runs"), reviewId: handle, roundId: round.id, actorId: "human" }));
+  const config = await readProjectConfig("test-project", f.home), server = createViewServer(config);
+  await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
+  const api = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/projects/test-project`;
+  try {
+    for (const query of ["?actor_id=human", "", "?view=compact&material=contract&actor_id=human"]) {
+      const response = await fetch(`${api}/runs/${snapshot.run.id}/artifact-reviews/${encodeURIComponent(handle)}/rounds/${round.id}${query}`);
+      assert.equal(response.status, 200, await response.clone().text());
+      const contract = (await response.json()).submission.contractArtifact.value;
+      assert.deepEqual(contract.procedure.asserts.map((rule: any) => rule.text), ["Procedure rule P1"], `procedure rules ${query}`);
+      assert.deepEqual(contract.action.asserts.map((rule: any) => rule.text), ["Action rule A1"], `action rules ${query}`);
+      assert.deepEqual(contract.action.suggests.map((rule: any) => rule.text), ["Action hint A2"], `action suggestions ${query}`);
+      assert.match(JSON.stringify(contract), /Artifact rule R1/);
+      assert.deepEqual(contract, JSON.parse(JSON.stringify(agentContract)), `View and Agent contracts come from one source ${query}`);
+    }
   } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
 });
 

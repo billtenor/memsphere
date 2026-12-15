@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { chmod, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { publishFixtureDefinition } from "./helpers/business-data.js";
 import { alterDefinition, definitionPath, fixture, managedDrift, memoryPath, registrations, systemModel } from "./helpers/project-upgrade.js";
 
 test("project upgrade CLI upgrades both Managed resources through dedicated publication and repeats without writes", async () => {
@@ -136,5 +137,26 @@ test("project upgrade CLI preserves a failed Memory publication after models suc
     assert.notEqual(JSON.parse(await readFile(configPath, "utf8")).store.published_revision, beforeRevision);
     assert.deepEqual(await readdir(join(project, "changes")), ids, "Retry reuses the dedicated record");
     assert.deepEqual(await registrations(project), registrationsBeforeRetry, "Retry does not rewrite completed model work");
+  } finally { await f.cleanup(); }
+});
+
+test("project upgrade CLI brings a previous context control model to the bundled version so Runs start without another command", async () => {
+  const f = await fixture();
+  try {
+    const project = f.create("context-models");
+    const bundled = await readFile(new URL("../reserved-models/context-control/run.json", import.meta.url), "utf8");
+    const previous = JSON.parse(bundled);
+    delete previous.definitions.ReviewConfig.properties.participants;
+    await publishFixtureDefinition(project, "memsphere/context_control/run.json", `${JSON.stringify(previous, null, 2)}\n`);
+    const stale = f.run(["--project", "context-models", "run", "start", "--name", "before upgrade", "--output", "json"]);
+    assert.notEqual(stale.status, 0, "precondition: a previous context model blocks Runs");
+    assert.match(stale.stderr, /MODEL_INCOMPATIBLE/);
+    const { result, value } = f.upgrade("context-models");
+    assert.equal(result.status, 0, JSON.stringify(value));
+    assert.equal(value.overall, "upgraded", "a stale context model is upgrade work, not an unchanged Project");
+    assert.equal(value.validation, "passed");
+    const started = f.run(["--project", "context-models", "run", "start", "--name", "after upgrade", "--output", "json"]);
+    assert.equal(started.status, 0, `project upgrade alone must leave Runs startable: ${started.stderr}`);
+    assert.equal(JSON.parse(started.stdout).status, "running");
   } finally { await f.cleanup(); }
 });

@@ -12,6 +12,7 @@ import { serializeMemoryYaml } from '../src/memory/serializer.js';
 import type { GraphAction, GraphProcedureMemory } from '../src/memory/ast.js';
 import * as reviews from '../src/context_control/review-repository.js';
 import { buildArtifactReviewerPrompt } from '../src/acp/prompt.js';
+import { buildAgentReviewContract } from '../src/acp/review-contract.js';
 
 const CLI = formatCliLauncher('reviewer', cliShell());
 
@@ -70,4 +71,12 @@ test('graph Reviewer prompt directs Schema reading to the fixed contract', async
   const { firstMessage: prompt } = await buildArtifactReviewerPrompt({ context: await reviews.readArtifactReviewForActor(f.input), locale: 'zh-CN', promptVersion: 'artifact-review-v3', permissionControl: 'provider_enforced' });
   assert.ok(prompt.includes(`冻结契约：${CLI} run artifact contract show --assignment `));
   assert.doesNotMatch(prompt, /CURRENT_PROJECT|unrelated frozen/);
+});
+
+test('graph Agent Review contract carries the candidate frozen Schema like contract show', async t => {
+  const f = await schemaReview(t);
+  const shown = JSON.parse((await f.cli(['run', 'artifact', 'contract', 'show', '--run', f.run, '--artifact', f.candidate.artifact.id, '--output', 'json'])).stdout);
+  const contract = buildAgentReviewContract(await reviews.readArtifactReviewForActor(f.input));
+  assert.equal(contract.artifact.schema && (contract.artifact.schema as any).sources.source.memoryRef, 'schemas/candidate');
+  assert.deepEqual(JSON.parse(JSON.stringify(contract.artifact.schema)), shown.artifact.schema);
 });
