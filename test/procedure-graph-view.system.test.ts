@@ -105,9 +105,9 @@ test("graph View Review contract material shows the same frozen rules the Agent 
       const response = await fetch(`${api}/runs/${snapshot.run.id}/artifact-reviews/${encodeURIComponent(handle)}/rounds/${round.id}${query}`);
       assert.equal(response.status, 200, await response.clone().text());
       const contract = (await response.json()).submission.contractArtifact.value;
-      assert.deepEqual(contract.procedure.asserts.map((rule: any) => rule.text), ["Procedure rule P1"], `procedure rules ${query}`);
-      assert.deepEqual(contract.action.asserts.map((rule: any) => rule.text), ["Action rule A1"], `action rules ${query}`);
-      assert.deepEqual(contract.action.suggests.map((rule: any) => rule.text), ["Action hint A2"], `action suggestions ${query}`);
+      assert.deepEqual(contract.procedure.asserts, ["Procedure rule P1"], `procedure rules ${query}`);
+      assert.deepEqual(contract.action.asserts, ["Action rule A1"], `action rules ${query}`);
+      assert.deepEqual(contract.action.suggests, ["Action hint A2"], `action suggestions ${query}`);
       assert.match(JSON.stringify(contract), /Artifact rule R1/);
       assert.deepEqual(contract, JSON.parse(JSON.stringify(agentContract)), `View and Agent contracts come from one source ${query}`);
     }
