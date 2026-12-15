@@ -1,0 +1,415 @@
+/** Run application types shared by graph and free exploration Run projections.
+ * Graph and exploration Runs are model-backed; these DTOs are transient application views and are never persisted.
+ */
+import type {
+  ArtifactReview,
+  ArtifactReviewAgentFailure,
+  ArtifactReviewDispositionValue,
+  ArtifactReviewAgentAttempt,
+  ArtifactReviewAnchor,
+  ArtifactReviewAssignment,
+  ArtifactReviewRound,
+  ArtifactReviewVoteValue
+} from "../artifact-review.js";
+import { artifactReviewRoundControlPlane, authorizeArtifactReviewActor, artifactReviewSeverityValues } from "../artifact-review.js";
+import type { ArtifactReportSource, ArtifactValidationResult } from "../artifact-validation.js";
+import type { AuthorizationDecision, ControlPlaneSnapshot, RunReviewConfiguration } from "../control-plane/index.js";
+import type { ModelArtifactCandidateTarget, ModelArtifactReceipt, ModelArtifactTarget } from "../project/model-artifact.js";
+import type { AppOwnership } from "../app/ownership.js";
+import type { MemorySyntaxVersion } from "../memory/syntax.js";
+import type { EffectiveRuleTree } from "../memory/rules.js";
+import type { PromptLocale } from "../prompts/locale.js";
+import type { ArtifactFormatSpec, StepActor } from "../memory/ast.js";
+import type { RunProcedureTemplate, RunReviewPreflight, RunSchemaContract, RunSchemaNode, RunStep, SchemaConstraintSource, SchemaStepContext } from "../procedure-steps/types.js";
+export { registerArtifactValidator } from "../context_control/schema-steps.js";
+export { RunReviewConfigurationRequired } from "../control-plane/review-preflight.js";
+export type { ArtifactFormatSpec, ArtifactReportSource, StepActor };
+export type { RunProcedureTemplate, RunReviewPreflight, RunSchemaContract, RunSchemaNode, RunStep, SchemaConstraintSource, SchemaStepContext };
+
+export class ArtifactAuthorizationFailure extends Error {
+  constructor(
+    readonly decision: AuthorizationDecision,
+    readonly guidance: string[]
+  ) {
+    super([
+      `Artifact authorization denied: ${decision.permission} for ${decision.artifactScope}`,
+      ...guidance
+    ].join("\n"));
+    this.name = "ArtifactAuthorizationFailure";
+  }
+}
+
+export type RunStatus = "running" | "done" | "abandoned";
+export type FrameType = "procedure" | "schema";
+
+export type RunAbandonment = {
+  abandonedAt: string;
+  reason?: string;
+  initiator: {
+    kind: "human";
+    actorId?: string;
+    name?: string;
+    source: "cli" | "view";
+  };
+  current?: {
+    frame: FrameType;
+    memoryName: string;
+    stepId: string;
+  };
+};
+
+
+
+export type SchemaDraftState = {
+  stepId: string;
+  schemaName: string;
+  status: "writing" | "awaiting_finalization" | "submitted" | "accepted";
+  path: string;
+  fileName: string;
+  contentType: "text/markdown";
+  completed: number;
+  total: number;
+  pendingRepeatControls?: number;
+  assembledDigest?: string;
+  submittedDigest?: string;
+  validation?: ArtifactValidationResult;
+  acceptedArtifactPath?: string;
+  updatedAt: string;
+};
+
+export type RunFrame = {
+  type: FrameType;
+  memoryName: string;
+  asserts?: string[];
+  /** Frozen authority; asserts is derived from this tree. */
+  assertTree?: EffectiveRuleTree;
+  steps: RunStep[];
+  index: number;
+  returnTo?: string;
+  sourceStepId?: string;
+  eventStartIndex?: number;
+};
+
+
+
+
+export type RunEvent = {
+  at: string;
+  frame: FrameType;
+  stepId: string;
+  artifact: {
+    business?: { destination: import("../context_control/business-artifact.js").BusinessDestination; value: unknown };
+    modelData?: ModelArtifactReceipt;
+    modelTarget?: ModelArtifactCandidateTarget;
+    name: string;
+    type: string;
+    format: ArtifactFormatSpec;
+    fields?: Record<string, unknown>;
+    schema?: RunSchemaContract;
+    validation?: ArtifactValidationResult;
+    final?: boolean;
+    storage?: "inline" | "file";
+    value?: unknown;
+    path?: string;
+    fileName?: string;
+    contentType?: string;
+    authorization?: AuthorizationDecision;
+  };
+};
+
+
+export type RunSlotBindingValue =
+  | { actorIds: string[] }
+  | { skip: true };
+
+export type RunBindingChange = {
+  id: string;
+  changedAt: string;
+  subject: "runner";
+  slot: string;
+  before: RunSlotBindingValue;
+  after: RunSlotBindingValue;
+  affectedReviewScopes: string[];
+  preservedReviewIds: string[];
+  affectedReviews?: Array<{
+    reviewId: string;
+    artifactScope: string;
+    effectiveFromRoundSequence: number;
+    preservedRoundIds: string[];
+  }>;
+};
+
+export type RunState = {
+  /** Transient application projection for a model-backed Run; never persisted. */
+  frozenMemoryRunId?: string;
+  modelProjectRoot?: string;
+  modelTargets?: Record<string, ModelArtifactTarget>;
+  contractVersion: 1 | 2 | 3;
+  language?: PromptLocale;
+  readOnly?: boolean;
+  memorySyntax?: MemorySyntaxVersion;
+  id: string;
+  name?: string;
+  status: RunStatus;
+  procedureName: string;
+  asserts?: string[];
+  /** Frozen authority; asserts is derived from this tree. */
+  assertTree?: EffectiveRuleTree;
+  memoryRoot: string;
+  memoryProjects?: {
+    primary: { name: string; revision: string };
+    mounted: Array<{ name: string; revision: string }>;
+  };
+  memorySource?: {
+    kind: "changeset";
+    project: string;
+    changeId: string;
+    checkpointDigest: string;
+    baseRevision: string;
+  };
+  appSources?: Array<{ reference: string; id: string; version: string; assetKey: string; packageDigest: string }>;
+  memorySnapshot?: {
+    path: "memory";
+    appOwnership?: AppOwnership;
+    files?: string[];
+  };
+  createdAt: string;
+  updatedAt: string;
+  abandonment?: RunAbandonment;
+  plan?: RunStep[];
+  stack: RunFrame[];
+  events: RunEvent[];
+  controlPlane?: ControlPlaneSnapshot;
+  reviewConfiguration?: RunReviewConfiguration;
+  procedureSnapshots?: Record<string, RunProcedureTemplate>;
+  artifactReviews?: ArtifactReview<RunEvent["artifact"]>[];
+  bindingChanges?: RunBindingChange[];
+  schemaDrafts?: Record<string, SchemaDraftState>;
+};
+
+export type ArtifactReviewDraftInput = {
+  vote?: ArtifactReviewVoteValue;
+  comments: Array<{
+    id?: string;
+    commentId?: string;
+    body: string;
+    severity?: (typeof artifactReviewSeverityValues)[number];
+    anchor?: ArtifactReviewAnchor;
+  }>;
+};
+
+export type ArtifactReviewContext = {
+  run: RunState;
+  review: ArtifactReview<RunEvent["artifact"]>;
+  round: ArtifactReviewRound;
+  assignment: ArtifactReviewAssignment;
+};
+
+export type ArtifactReviewAgentContext = ArtifactReviewContext & {
+  attempt: ArtifactReviewAgentAttempt;
+};
+
+export function artifactReviewForActor(input: {
+  run: RunState;
+  review: ArtifactReview<RunEvent["artifact"]>;
+  roundId: string;
+  actorId: string;
+}): ArtifactReviewContext {
+  const { run, review } = input;
+  const round = review.rounds.find((candidate) => candidate.id === input.roundId);
+  if (!round) throw new Error(`Artifact Review Round not found: ${input.roundId}`);
+  const assignment = round.assignments.find((candidate) => candidate.actorId === input.actorId);
+  if (!assignment) throw new Error(`Actor is not assigned to Artifact Review Round: ${input.actorId}`);
+  const authorization = authorizeArtifactReviewActor({
+    controlPlane: artifactReviewRoundControlPlane(review, round),
+    assignment,
+    permission: "artifact.read"
+  });
+  if (!authorization.allowed) throw new ArtifactAuthorizationFailure(authorization, []);
+  return { run, review, round, assignment };
+}
+
+export class ArtifactReviewConflictError extends Error {
+  constructor(readonly roundId: string, readonly actualRevision: number) {
+    super(`Artifact Review Round revision conflict: ${roundId}; current revision is ${actualRevision}`);
+    this.name = "ArtifactReviewConflictError";
+  }
+}
+
+
+export function currentStep(run: RunState): RunStep | undefined {
+  if (run.status !== "running") return undefined;
+  const frame = currentFrame(run);
+  return frame ? frame.steps[frame.index] : undefined;
+}
+
+export function currentFrame(run: RunState): RunFrame | undefined {
+  return run.stack.at(-1);
+}
+
+export function activeProcedureAssertTrees(run: RunState): EffectiveRuleTree[] {
+  const trees = [
+    run.assertTree,
+    ...run.stack
+      .filter((frame) => frame.type === "procedure")
+      .map((frame) => frame.assertTree)
+  ].filter((tree): tree is EffectiveRuleTree => Boolean(tree));
+  const seen = new Set<string>();
+  return trees.filter((tree) => {
+    const key = JSON.stringify(tree);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/** Inputs of the Review application protocol; graph and exploration Reviews implement them. */
+export type ClaimArtifactReviewAgentAssignmentInput = {
+  runsRoot: string;
+  reviewId: string;
+  roundId: string;
+  actorId: string;
+  workerPid: number;
+};
+
+export type FailArtifactReviewAgentAssignmentInput = {
+  runsRoot: string;
+  reviewId: string;
+  roundId: string;
+  actorId: string;
+  attemptId: string;
+  failure: ArtifactReviewAgentFailure;
+  stopReason?: string;
+};
+
+export type FindArtifactReviewInput = {
+  runsRoot: string;
+  reviewId: string;
+};
+
+export type MarkArtifactReviewAgentCliReadyInput = {
+  runsRoot: string;
+  reviewId: string;
+  roundId: string;
+  actorId: string;
+  attemptId: string;
+  protocolVersion?: number;
+  sessionId?: string;
+  agentName?: string;
+  agentVersion?: string;
+};
+
+export type ReadArtifactReviewForActorInput = {
+  runsRoot: string;
+  reviewId: string;
+  roundId: string;
+  actorId: string;
+};
+
+export type ReadArtifactReviewForRunnerInput = {
+  runsRoot: string;
+  reviewId: string;
+};
+
+export type RecordArtifactReviewAgentSessionInput = {
+  runsRoot: string;
+  reviewId: string;
+  roundId: string;
+  actorId: string;
+  attemptId: string;
+  protocolVersion: number;
+  sessionId: string;
+  agentName?: string;
+  agentVersion?: string;
+};
+
+export type RecordArtifactReviewAgentStopInput = {
+  runsRoot: string;
+  reviewId: string;
+  roundId: string;
+  actorId: string;
+  attemptId: string;
+  stopReason: string;
+};
+
+export type ResolveArtifactReviewCommentInput = {
+  runsRoot: string;
+  reviewId: string;
+  roundId: string;
+  commentId: string;
+  disposition: ArtifactReviewDispositionValue;
+  note?: string;
+  validationSummary?: string;
+};
+
+export type RetryArtifactReviewAgentAssignmentInput = {
+  runsRoot: string;
+  reviewId: string;
+  roundId: string;
+  actorId: string;
+};
+
+export type SubmitArtifactReviewAgentAssignmentInput = {
+  runsRoot: string;
+  reviewId: string;
+  roundId: string;
+  actorId: string;
+  attemptId: string;
+  vote: ArtifactReviewVoteValue;
+  summary?: string;
+};
+
+export type SubmitArtifactReviewAssignmentInput = {
+  runsRoot: string;
+  reviewId: string;
+  roundId: string;
+  actorId: string;
+  expectedRevision: number;
+};
+
+export type SubmitArtifactReviewHumanAssignmentForRunnerInput = {
+  runsRoot: string;
+  runId: string;
+  reviewId: string;
+  roundId: string;
+  assignmentId: string;
+  vote: ArtifactReviewVoteValue;
+  comments: ArtifactReviewDraftInput["comments"];
+  summary?: string;
+  authorizationNote: string;
+};
+
+export type SubmitArtifactReviewRunnerVoteInput = {
+  runsRoot: string;
+  reviewId: string;
+  roundId: string;
+  vote: "approve" | "request_changes";
+  comment?: string;
+};
+
+export type UpdateArtifactReviewDraftInput = {
+  runsRoot: string;
+  reviewId: string;
+  roundId: string;
+  actorId: string;
+  expectedRevision: number;
+  draft: ArtifactReviewDraftInput;
+};
+
+export type WaitForArtifactReviewInput = {
+  runsRoot: string;
+  reviewId: string;
+  pollIntervalMs?: number;
+  signal?: AbortSignal;
+};
+
+export function normalizeRunName(value: unknown): string {
+  if (typeof value !== "string" || !value.trim()) {
+    throw new Error("run name is required");
+  }
+  const name = value.trim();
+  if (/[\u0000-\u001f\u007f-\u009f]/u.test(name)) {
+    throw new Error("run name must not contain control characters");
+  }
+  return name;
+}

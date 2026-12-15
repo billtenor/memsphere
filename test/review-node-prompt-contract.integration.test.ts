@@ -29,13 +29,13 @@ const sectionHeadings = {
   "zh-CN": ["## 任务与方法", "## 待评审物", "## 评审前提", "## 当前规则节点", "## 可用命令"]
 } as const;
 
-for (const graph of [true, false]) for (const locale of ["en", "zh-CN"] as const) {
-  test(`${graph ? "graph" : "flow"} v3 ${locale}: role prompt and boundaries live only in the system prompt`, async t => {
-    const f = await reviewNodeFixture(t, graph);
+for (const locale of ["en", "zh-CN"] as const) {
+  test(`graph v3 ${locale}: role prompt and boundaries live only in the system prompt`, async t => {
+    const f = await reviewNodeFixture(t);
     const context = await reviews.readArtifactReviewForActor(f.input);
     context.run.controlPlane!.actors[context.assignment.actorId]!.systemPrompt = "ROLE: senior reviewer persona.";
-    const { systemPrompt, firstMessage } = await buildArtifactReviewerPrompt({ context, locale, promptVersion: "artifact-review-v3", permissionControl: "provider_enforced" });
-    const reminder = buildArtifactReviewerReminder(locale, "artifact-review-v3", { permissionControl: "provider_enforced" });
+    const { systemPrompt, firstMessage } = await buildArtifactReviewerPrompt({ context, locale, permissionControl: "provider_enforced" });
+    const reminder = buildArtifactReviewerReminder(locale, { permissionControl: "provider_enforced" });
     assert.ok(systemPrompt?.startsWith("ROLE: senior reviewer persona."));
     for (const boundary of boundaryTexts[locale]) assert.ok(systemPrompt!.includes(boundary), boundary);
     for (const text of [firstMessage, reminder]) {
@@ -44,10 +44,10 @@ for (const graph of [true, false]) for (const locale of ["en", "zh-CN"] as const
     }
   });
 
-  test(`${graph ? "graph" : "flow"} v3 ${locale}: first message orders task, item under review, premises, node and commands`, async t => {
-    const f = await reviewNodeFixture(t, graph);
+  test(`graph v3 ${locale}: first message orders task, item under review, premises, node and commands`, async t => {
+    const f = await reviewNodeFixture(t);
     const context = await reviews.readArtifactReviewForActor(f.input);
-    const { firstMessage } = await buildArtifactReviewerPrompt({ context, locale, promptVersion: "artifact-review-v3", permissionControl: "provider_enforced" });
+    const { firstMessage } = await buildArtifactReviewerPrompt({ context, locale, permissionControl: "provider_enforced" });
     const positions = sectionHeadings[locale].map(heading => firstMessage.indexOf(heading));
     assert.ok(positions.every(position => position >= 0), JSON.stringify(positions));
     assert.deepEqual([...positions].sort((a, b) => a - b), positions);
@@ -74,9 +74,9 @@ for (const graph of [true, false]) for (const locale of ["en", "zh-CN"] as const
     assert.doesNotMatch(commands, /--artifact|"applicable"/);
   });
 
-  test(`${graph ? "graph" : "flow"} v3 ${locale}: severities come first, the vote command only at final review, vote meanings in submit --help`, async t => {
-    const f = await reviewNodeFixture(t, graph);
-    const { firstMessage } = await buildArtifactReviewerPrompt({ context: await reviews.readArtifactReviewForActor(f.input), locale, promptVersion: "artifact-review-v3", permissionControl: "provider_enforced" });
+  test(`graph v3 ${locale}: severities come first, the vote command only at final review, vote meanings in submit --help`, async t => {
+    const f = await reviewNodeFixture(t);
+    const { firstMessage } = await buildArtifactReviewerPrompt({ context: await reviews.readArtifactReviewForActor(f.input), locale, permissionControl: "provider_enforced" });
     const finalReview = renderPrompt("acp.review-v3.summary", locale, reviewNodePromptModel({ progress: { phase: "final_review", processed: 2, total: 2 }, nodes: [], comments: [] }));
     const first = locale === "en"
       ? [/do not nitpick or manufacture comments/, /do not hide problems/, /fixed materials \(such as test reports and CI results\) count as evidence/,
@@ -98,7 +98,7 @@ for (const graph of [true, false]) for (const locale of ["en", "zh-CN"] as const
 for (const locale of ["en", "zh-CN"] as const) test(`graph v3 ${locale}: premises are described once and listed by one command, without per-item details`, async t => {
   const f = await reviewMaterialFixture(t, { externalSources: ["earlier decision", "later decision"] });
   const context = await reviews.readArtifactReviewForActor(f.input);
-  const { firstMessage } = await buildArtifactReviewerPrompt({ context, locale, promptVersion: "artifact-review-v3", permissionControl: "provider_enforced" });
+  const { firstMessage } = await buildArtifactReviewerPrompt({ context, locale, permissionControl: "provider_enforced" });
   const subject = firstMessage.slice(firstMessage.indexOf(sectionHeadings[locale][1]), firstMessage.indexOf(sectionHeadings[locale][2]));
   const premises = firstMessage.slice(firstMessage.indexOf(sectionHeadings[locale][2]), firstMessage.indexOf(sectionHeadings[locale][3]));
   assert.match(subject, /Candidate/);
@@ -114,8 +114,8 @@ for (const locale of ["en", "zh-CN"] as const) test(`graph v3 ${locale}: premise
   assert.equal(firstMessage.includes(f.result.materials.unrelated), false);
 });
 
-for (const graph of [true, false]) test(`${graph ? "graph" : "flow"} formal rules remain frozen after current Project Statement changes`, async t => {
-  const f = await reviewNodeFixture(t, graph, false, { statementRule: true });
+test(`graph formal rules remain frozen after current Project Statement changes`, async t => {
+  const f = await reviewNodeFixture(t, false, { statementRule: true });
   const before = await reviews.readArtifactReviewForActor(f.input);
   const contract = buildAgentReviewContract(before);
   assert.match(JSON.stringify(contract), /Frozen dependency rule/);
@@ -127,77 +127,33 @@ for (const graph of [true, false]) test(`${graph ? "graph" : "flow"} formal rule
   assert.doesNotMatch(JSON.stringify(after.assignment.nodeTree), /Current Project rule changed/);
 });
 
-test("All supported legacy reviewer prompts describe explicit Run reads and equivalent parameter defaults", async t => {
-  const f = await reviewNodeFixture(t, false);
-  const context = await reviews.readArtifactReviewForActor(f.input);
-  context.assignment.nodeTree = undefined;
-  for (const promptVersion of ["artifact-review-v1", "artifact-review-v2"]) for (const locale of ["en", "zh-CN"] as const) {
-    const { firstMessage: prompt, systemPrompt } = await buildArtifactReviewerPrompt({ context, locale, promptVersion, permissionControl: "provider_enforced" });
-    assert.equal(systemPrompt, undefined);
-    assert.match(prompt, /--part summary/); assert.match(prompt, /--side after/);
-    assert.match(prompt, /memory change show/);
-    assert.match(prompt, locale === "en" ? /no --run is added automatically/ : /不会自动添加 --run/);
-    assert.doesNotMatch(prompt, /automatically bind their frozen|会自动绑定其冻结/);
-    assert.match(prompt, locale === "en"
-      ? /restricted Run summary containing only steps allowed in this round/
-      : /本轮允许步骤的受限 Run 摘要/);
-    assert.match(prompt, locale === "en"
-      ? /legal context Artifact fixed to this round/
-      : /本轮固定绑定的合法上下文产物/);
-    assert.doesNotMatch(prompt, /including every step|prior Artifact from the outline/);
-  }
-});
-
 // Run startup provenance can outlive a current ChangeSet checkpoint. Frozen Run
 // Memory remains readable; delivery evidence is an explicitly referenced External.
 test("startup ChangeSet provenance does not become an assumed live checkpoint command", async t => {
-  const f = await reviewNodeFixture(t, true);
+  const f = await reviewNodeFixture(t);
   const context = await reviews.readArtifactReviewForActor(f.input);
   context.run.memorySource = { kind: "changeset", project: "test-project", changeId: "old-start-source", checkpointDigest: "a".repeat(64), baseRevision: "old-base" };
-  const { firstMessage: prompt } = await buildArtifactReviewerPrompt({ context, locale: "en", promptVersion: "artifact-review-v3", permissionControl: "provider_enforced" });
+  const { firstMessage: prompt } = await buildArtifactReviewerPrompt({ context, locale: "en", permissionControl: "provider_enforced" });
   assert.ok(prompt.includes(`--run ${context.run.id}`));
   assert.doesNotMatch(prompt, /memory change show old-start-source/);
 });
 
-for (const ambiguous of [false,true]) test(`historical flow contract ${ambiguous?'rejects differing caller rules':'retains frozen called-procedure rules'}`,async t=>{
- const f=await reviewNodeFixture(t,false),context=await reviews.readArtifactReviewForActor(f.input),run=structuredClone(context.run),step=structuredClone(run.plan![0]),rules=structuredClone(step.assertTree!);
- run.status='done';run.stack=[];
- run.plan=[{id:'flow[1]',kind:'call',instruction:'Call middle',target:'middle'},...(ambiguous?[{id:'flow[2]',kind:'call' as const,instruction:'Call child',target:'child'}]:[])];
- run.procedureSnapshots={...run.procedureSnapshots,middle:{memoryName:'middle',assertTree:rules,steps:[{id:'flow[1]',kind:'call',instruction:'Call child',target:'child'}]},child:{memoryName:'child',steps:[step]}};
- const review=structuredClone(context.review);review.controlPlane.artifactScope=`child#${step.id}`;const round=structuredClone(context.round);if(round.controlPlane)round.controlPlane.artifactScope=review.controlPlane.artifactScope;
- const historical={...context,run,review,round};
- if(ambiguous)assert.throws(()=>buildAgentReviewContract(historical),(error:any)=>error.code==='REVIEW_CONTEXT_INVALID'&&/ambiguous/.test(error.message));
- else{const result=buildAgentReviewContract(historical);assert.equal(result.procedure.name,'child');assert.match(JSON.stringify(result.procedure.asserts),/Check evidence/);assert.equal(result.action.instruction,'Make result');assert.equal(result.artifact.review,review.policyId);}
-});
-
-test('historical flow contract cannot select a later called procedure with the same local Step ID',async t=>{
- const f=await reviewNodeFixture(t,false),context=await reviews.readArtifactReviewForActor(f.input),expected=buildAgentReviewContract(context),run=structuredClone(context.run);
- run.stack=[{type:'procedure',memoryName:'other',index:0,steps:[{...run.plan![0],instruction:'Different current procedure'}]}];
- assert.deepEqual(buildAgentReviewContract({...context,run}),expected);
-});
-
-for(const version of ['artifact-review-v1','artifact-review-v2'])for(const locale of ['zh-CN','en'] as const)test(`${version} ${locale} binds initial and reminder commands to the Session launcher`,async t=>{
- const f=await reviewNodeFixture(t,false),context=await reviews.readArtifactReviewForActor(f.input);delete context.assignment.nodeTree;delete context.assignment.nodeStates;
- const initial=(await buildArtifactReviewerPrompt({context,locale,promptVersion:version,permissionControl:"provider_enforced"})).firstMessage,reminder=buildArtifactReviewerReminder(locale,version,{permissionControl:"provider_enforced"});
- for(const prompt of [initial,reminder]){assert.ok(prompt.includes(CLI));assert.doesNotMatch(prompt,/\bmemsphere (?:run|memory|continue)\b/);}
-});
-for (const version of ["artifact-review-v1", "artifact-review-v2", "artifact-review-v3"]) for (const locale of ["zh-CN", "en"] as const) {
-  test(`${version} ${locale} states the Provider's permission class and a denial in the reminder`, async t => {
-    const f = await reviewNodeFixture(t, false), context = await reviews.readArtifactReviewForActor(f.input);
-    if (version !== "artifact-review-v3") { delete context.assignment.nodeTree; delete context.assignment.nodeStates; }
+for (const locale of ["zh-CN", "en"] as const) {
+  test(`${locale} states the Provider's permission class and a denial in the reminder`, async t => {
+    const f = await reviewNodeFixture(t), context = await reviews.readArtifactReviewForActor(f.input);
     const enforcedText = locale === "en" ? /operations that need human confirmation are denied/ : /需要人工确认的操作会被拒绝/;
     const unrestrictedText = locale === "en" ? /approves every operation automatically/ : /自动放行全部操作/;
     const deniedText = locale === "en" ? /The previous operation needed human confirmation and was denied/ : /上一操作需要人工确认，已被拒绝/;
-    // v3 states the permission class once, in the system prompt; v1/v2 keep it in the first message.
+    // The permission class is stated once, in the system prompt.
     const launchText = (prompt: { systemPrompt?: string; firstMessage: string }) => prompt.systemPrompt ?? prompt.firstMessage;
-    const enforced = launchText(await buildArtifactReviewerPrompt({ context, locale, promptVersion: version, permissionControl: "provider_enforced" }));
-    const unrestricted = launchText(await buildArtifactReviewerPrompt({ context, locale, promptVersion: version, permissionControl: "unrestricted" }));
+    const enforced = launchText(await buildArtifactReviewerPrompt({ context, locale, permissionControl: "provider_enforced" }));
+    const unrestricted = launchText(await buildArtifactReviewerPrompt({ context, locale, permissionControl: "unrestricted" }));
     assert.match(enforced, enforcedText);
     assert.doesNotMatch(enforced, unrestrictedText);
     assert.match(unrestricted, unrestrictedText);
     assert.doesNotMatch(unrestricted, enforcedText);
     for (const prompt of [enforced, unrestricted]) assert.doesNotMatch(prompt, /read-only shell|只读 Shell/i);
-    assert.match(buildArtifactReviewerReminder(locale, version, { permissionControl: "provider_enforced", permissionDenied: true }), deniedText);
-    assert.doesNotMatch(buildArtifactReviewerReminder(locale, version, { permissionControl: "provider_enforced", permissionDenied: false }), deniedText);
+    assert.match(buildArtifactReviewerReminder(locale, { permissionControl: "provider_enforced", permissionDenied: true }), deniedText);
+    assert.doesNotMatch(buildArtifactReviewerReminder(locale, { permissionControl: "provider_enforced", permissionDenied: false }), deniedText);
   });
 }

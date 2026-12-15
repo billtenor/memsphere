@@ -53,11 +53,7 @@ import {
   projectUnbindFacts,
   projectUnmountCommand
 } from "./commands/project.js";
-import {
-  migrateArtifactContractV2Command,
-  migrateMemorySyntaxCommand,
-  migrateSchemaContractV2Command
-} from "./commands/migrate.js";
+import { migrateMemorySyntaxCommand } from "./commands/migrate.js";
 import { migrateProcedureFlowGraphCommand } from "./commands/migrate-procedure-flow-graph.js";
 import { migrateRunFlowGraphCommand, type RunFlowGraphOptions } from "./commands/migrate-run-flow-graph.js";
 import { memoryKinds } from "./memory/kinds.js";
@@ -72,11 +68,9 @@ import {
   runBindingContinuityCommand,
   runRepeatCommand,
   runReportCommand,
-  runReviewCommentCommand,
   runReviewResolveCommand,
   runReviewRetryCommand,
   runReviewAssignmentShowCommand,
-  runReviewSubmitCommand,
   runReviewSubmitForHumanFacts,
   runReviewVoteCommand,
   runReviewWaitCommand,
@@ -86,8 +80,7 @@ import {
   runSkipCommand,
   runStartFacts,
   runStepShowCommand,
-  runStatusCommand,
-  runTryRunCommand
+  runStatusCommand
 } from "./commands/run.js";
 import { skillInitFacts, skillUpgradeFacts } from "./commands/skill.js";
 import { validateFacts } from "./commands/validate.js";
@@ -397,11 +390,6 @@ registerResultAction(runBinding
   .addOption(new Option("--mode <mode>", "context continuity").choices(["round", "review", "run"]).makeOptionMandatory())
   .addOption(new Option("--output <format>", "output format").choices(["json", "text"]).default("text")), runBindingContinuityCommand);
 
-registerResultAction(addCliOutput(run
-  .command("try-run")
-  .description("Generate Agent Review launch and Prompt evidence without starting ACP Agents.")
-  .requiredOption("--run <id>", "run id")), runTryRunCommand);
-
 const runStep = run
   .command("step")
   .description("Inspect one Run step.");
@@ -409,7 +397,7 @@ const runStep = run
 registerResultAction(addCliOutput(runStep.command("enter")
   .description("Enter a graph Step instance and return its execution prompt.")
   .requiredOption("--run <id>", "run id")
-  .requiredOption("--step <id>", "Step instance id")), async options => { const { graphCommand } = await import("./commands/procedure-graph.js"); const result = await graphCommand("enter", options); if (!result) throw new Error("enter requires a graph Run"); return result; });
+  .requiredOption("--step <id>", "Step instance id")), async options => { const { graphCommand } = await import("./commands/procedure-graph.js"); const result = await graphCommand("enter", options); return result || (await import("./commands/context-control.js")).refuseNonGraphRun(options.run, undefined, new Error("enter requires a graph Run")); });
 
 registerResultAction(runStep.command("store")
   .description("Manage a graph Step's business Store write.")
@@ -419,7 +407,7 @@ registerResultAction(runStep.command("store")
   .requiredOption("--step <id>", "Step instance id")
   .addOption(new Option("--output <format>", "output format").choices(["json", "text"]).default("text")), async options => {
     const { graphCommand } = await import("./commands/procedure-graph.js");
-    const result = await graphCommand("store-retry", options); if (!result) throw new Error("store retry requires a graph Run"); return result;
+    const result = await graphCommand("store-retry", options); return result || (await import("./commands/context-control.js")).refuseNonGraphRun(options.run, undefined, new Error("store retry requires a graph Run"));
   });
 
 registerResultAction(runStep.command("rewind")
@@ -429,7 +417,7 @@ registerResultAction(runStep.command("rewind")
   .option("--dry-run", "preview affected Steps without writes")
   .option("--reason <text>", "reason for rewind")
   .option("--reason-file <path>", "read rewind reason from a file")
-  .addOption(new Option("--output <format>", "output format").choices(["json", "text"]).default("text")), async options => { const { graphCommand } = await import("./commands/procedure-graph.js"); const result = await graphCommand("rewind", options); if (!result) throw new Error("rewind requires a graph Run"); return result; });
+  .addOption(new Option("--output <format>", "output format").choices(["json", "text"]).default("text")), async options => { const { graphCommand } = await import("./commands/procedure-graph.js"); const result = await graphCommand("rewind", options); return result || (await import("./commands/context-control.js")).refuseNonGraphRun(options.run, undefined, new Error("rewind requires a graph Run")); });
 
 registerResultAction(runStep
   .command("show")
@@ -562,29 +550,15 @@ registerResultAction(runReviewAssignment
   .requiredOption("--assignment <id>", "artifact review assignment id")
   .addOption(new Option("--output <format>", "output format").choices(["json", "text"]).default("text")), runReviewAssignmentShowCommand);
 
-registerResultAction(runReview
+runReview
   .command("comment")
-  .description("Add a structured comment to this Agent Assignment.")
-  .requiredOption("--assignment <id>", "artifact review assignment id")
-  .option("--body <text>", "single-line Markdown comment body")
-  .option("--body-file <path>", "read a multiline Markdown comment body from a file")
-  .option("--body-stdin", "read a multiline Markdown comment body from standard input")
-  .addOption(new Option("--severity <severity>", "comment severity").choices(["blocking", "risk", "suggestion"]).makeOptionMandatory())
-  .option("--target <target>", "comment anchor target")
-  .option("--location <location>", "comment anchor location")
-  .option("--source-hash <hash>", "comment anchor source hash")
-  .option("--submission-id <id>", "comment anchor submission id")
-  .option("--context <text>", "comment anchor context excerpt")
-  .addOption(new Option("--output <format>", "output format").choices(["json", "text"]).default("text")), runReviewCommentCommand);
+  .description("Manage Comments on Review nodes.");
 
 registerResultAction(runReview
   .command("submit")
   .description("Submit the Vote and complete this Agent Assignment.")
-  .requiredOption("--assignment <id>", "artifact review assignment id")
-  .addOption(new Option("--vote <vote>", "review vote").choices(["approve", "request_changes", "abstain"]).makeOptionMandatory())
-  .option("--summary <text>", "overall review summary")
-  .option("--summary-file <path>", "read overall review summary from file")
-  .addOption(new Option("--output <format>", "output format").choices(["json", "text"]).default("text")), o => o.artifact !== undefined || o.artifactFile !== undefined ? reviewNodeCommand("submit", o) : runReviewSubmitCommand(o));
+  .option("--assignment <id>", "artifact review assignment id")
+  .addOption(new Option("--output <format>", "output format").choices(["json", "text"]).default("text")), o => reviewNodeCommand("submit", o));
 
 runReview
   .command("agent-worker", { hidden: true })
@@ -659,7 +633,7 @@ registerResultAction(addCliOutput(snapshot.command("create")
   .option("--name <name>", "name of the new Run")
   .option("--tag <tag>", "tag of the new Run; repeatable", (value: string, previous: string[] = []) => [...previous, value])), snapshotCreateFacts);
 const runExport = registerResultAction(addCliOutput(run.command("export")
-  .description("Export a graph or free exploration Run's current records and bodies into a new directory (legacy flow Runs are not supported).")
+  .description("Export a graph or free exploration Run's current records and bodies into a new directory; a flow Run must be migrated first.")
   .option("--run <id>", "run id")
   .option("--out <dir>", "new directory to create")), runExportFacts);
 registerResultAction(addCliOutput(runExport.command("verify")
@@ -786,18 +760,6 @@ Recovery:
   --write, which cleans up what the failed attempt left. graphPublished "unknown": run --check first.
 `)),
   (options: RunFlowGraphOptions) => migrateRunFlowGraphCommand(options));
-
-registerResultAction(addCliOutput(migrate
-  .command("artifact-contract-v2")
-  .description("Migrate Memory Artifact contracts to type, format, and schema v2.")
-  .option("--check", "scan and print a read-only migration manifest")
-  .option("--write", "stage, validate, back up, and apply the migration")), migrateArtifactContractV2Command);
-
-registerResultAction(addCliOutput(migrate
-  .command("schema-contract-v2")
-  .description("Migrate Schema contracts to inferred types and inherited formats v2.")
-  .option("--check", "scan and print a read-only migration manifest")
-  .option("--write", "stage, validate, back up, and apply the migration")), migrateSchemaContractV2Command);
 
 const archive = program
   .command("archive")

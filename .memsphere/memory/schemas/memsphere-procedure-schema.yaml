@@ -8,21 +8,16 @@ defines:
   - 定义 memsphere !procedure Memory 的合法内容结构和字段要求。
   - Procedure 的 name/names 标识可复用的流程定义；单次执行的 Run 名称不属于 Memory YAML。
 asserts:
-  - "新写和修改的 Procedure 必须显式声明 mode: graph 并使用 actions；本 Schema 中 flow 模式的规则只用于读懂和维护存量 flow Procedure。"
-  - 根节点必须使用 !procedure 标签，flow 模式只允许 syntax、name/names、defines、asserts、goals、mode 和 flow；graph 模式以 actions 代替 flow，禁止两者混用。
-  - "graph 使用 memsphere-20261027-stable 或更新的受支持 syntax；绑定业务 Store 需 memsphere-20261118-stable。较早稳定版本按原 flow 语义保留。"
-  - "mode 缺省为 flow（仅为兼容存量），新写 Procedure 必须显式写 mode: graph；graph actions 必须非空，defines 仍是非空字符串数组，不提供启动业务 input。"
+  - 根节点必须使用 !procedure 标签，只允许 syntax、name/names、defines、asserts、goals、mode 和 actions。
+  - "mode 必须显式写为 graph；当前版本不再支持 flow，省略 mode 或使用 flow 字段的 Procedure 视为需迁移的 flow Procedure。"
+  - "graph 使用 memsphere-20261027-stable 或更新的受支持 syntax；绑定业务 Store 需 memsphere-20261118-stable。"
+  - actions 必须非空；defines 是非空字符串数组；不提供启动业务 input。
   - name 与 names 必须且只能使用一个；顶层规范名称必须是 1–120 字符的小写 ASCII kebab-case。names 的后续成员是别名，可以使用 Unicode 和内部空格，但不得包含首尾空白、控制字符或 `/`，且全部名称不得重复。
   - defines 必须是由非空字符串组成的非空数组，不允许 !ref 或匿名结构。
   - Procedure.asserts 可以包含非空字符串或指向 Statement 的 !ref，引用只投影目标的有效规则。
-  - Procedure.asserts 如出现，其中每一项都在整个 Procedure 及其调用链执行期间持续生效。
+  - Procedure.asserts 如出现，其中每一项都在整个 Procedure 执行期间持续生效。
   - graph Action 使用 id、description、dependencies 和 artifact 或 collect；字段互斥、JSONata、artifact 的 model/payload/store、START 与来源规则由 memsphere-yaml-syntax-rules 的 graph 流程专节定义。
-  - flow 的每个成员必须使用 !action、!if、!while 或 !call tag，并满足对应节点规则。
-  - "flow 的 !action 只允许 action、actor、asserts、suggests 和 artifact；artifact 必须使用 !artifact tag，并只允许 name、type、format、schema、review、final、store 和 model。"
   - Artifact.review 如出现，必须是非空且成员不重复的 Reviewer Slot 名称数组；Slot 应使用评审人称呼，Actor Binding 与 Decision Policy 在创建 Run 时配置。
-  - flow 的模型数据 Artifact 可声明 store 与可选 model，只允许出现在普通 Action 的 Artifact，与 schema 互斥，不得用于 condition 或 Schema 字段；模型推导、格式与 Store 能力要求见 memsphere-yaml-syntax-rules。
-  - "!if 使用 condition、then、可选 elseif 和可选 else；!while 使用 condition 和 do；condition 必须是产出 boolean Artifact 的 !action。"
-  - "!call 只允许 target，且 target 必须指向可解析的 Procedure。"
 fields:
   - !schema
     name: syntax
@@ -70,24 +65,14 @@ fields:
     defines:
       - Procedure 要达成的目标。
   - !schema
-    name: flow
-    optional: true
-    type: array
-    item: !schema
-      type: object
-    defines:
-      - 存量 flow 使用的有序执行流程，由 Action、If、While 或 Call 组成；新写 Procedure 使用 actions。
-  - !schema
     name: mode
-    optional: true
     type: string
     defines:
-      - 新版本支持 flow 与 graph，缺省为 flow；新写 Procedure 必须显式写 graph。
+      - Procedure 的执行模式，必须为 graph。
   - !schema
     name: actions
-    optional: true
     type: array
     item: !schema
       type: object
     defines:
-      - graph 必填的非空 Action 数组；每项使用 !action，包含稳定 id、description、非空 !dependency 数组和普通 artifact 或自动 collect。
+      - 非空 Action 数组；每项使用 !action，包含稳定 id、description、非空 !dependency 数组和普通 artifact 或自动 collect。

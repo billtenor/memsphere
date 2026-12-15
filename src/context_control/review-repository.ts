@@ -3,10 +3,10 @@ import { reviewCommentId, reviewNodeProgress, reviewNodeView, type NodeMutation 
  * These DTOs are transient; the graph Run never stores legacy artifactReviews.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { dirname, join } from "node:path";
-import { access } from "node:fs/promises";
+import { dirname } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import * as legacy from "../run/store.js";
+import * as legacy from "../run/state.js";
+import { assertNotRetiredFlowReview, assertNotRetiredFlowRun, retiredFlowRoots } from "../run/retired-flow-run.js";
 import type { ArtifactReview, ArtifactReviewComment, ArtifactReviewRound, ArtifactReviewVoteValue } from "../artifact-review.js";
 import { artifactReviewAssignmentId, artifactReviewDispositionValues, artifactReviewWaitReady } from "../artifact-review.js";
 import { createControlPlaneSnapshot } from "../control-plane/index.js";
@@ -21,7 +21,6 @@ import { MEMSPHERE_SCHEMA_MODEL } from "../memory/schema-model.js";
 import { resolvedArtifact } from "./schema-contract.js";
 import type { ContextControl } from "./service.js";
 import { ExplorationReviews, explorationReviewHandle, explorationReviewIdentity, isModelReviewHandle, mutateModelReviewNode } from "./exploration-review.js";
-export * from "../run/store.js";
 const digest = (text: string | Uint8Array) => createHash("sha256").update(text).digest("hex");
 export const graphReviewHandle = (run: string, step: string) => `graph-review-${run}__${step}`;
 function identity(reviewId: string) {
@@ -152,13 +151,6 @@ function frozenSchema(run: Run, action: ReturnType<GraphRuntime["action"]>): { f
   return { frozenSchema: structuredClone(run.schemaContracts![action.id]) };
 }
 export async function readRun(runsRoot: string, id: string): Promise<legacy.RunState> {
-  // A proven flow record keeps its original reader, including bare Run configurations.
-  // Shared-source ambiguity is checked by the CLI/View routing boundary.
-  let missing: unknown;
-  try { return await legacy.readRun(runsRoot, id); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; missing = error; }
-  try { await access(join(dirname(runsRoot), "project.json")); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") throw missing; throw error; }
   const service = await openContextControl(dirname(runsRoot)); const run = service && await service.findRun(id);
   if (run && isGraphRun(run)) return project(runsRoot, await service!.snapshot(id));
   if (run && service) {
@@ -166,13 +158,21 @@ export async function readRun(runsRoot: string, id: string): Promise<legacy.RunS
     dto.artifactReviews = await Promise.all((await repository.list(id)).map(async r => (await projectExploration(repository, id, r.id, false)).review));
     return dto;
   }
-  // Neither a flow record nor a Run in the active context_control StoreSet.
+  // A retired flow Run is refused with its migration hint; otherwise the Run is not in the active StoreSet.
+  await assertNotRetiredFlowRun(retiredFlowRoots(runsRoot), id);
   throw runNotFound(id);
 }
-export async function findArtifactReview(input: Parameters<typeof legacy.findArtifactReview>[0] & {viewRoundId?:string;viewMaterialIndex?:number;service?:ContextControl;viewActorId?:string}) {
+/** A Review handle that is neither graph nor exploration: a retired flow Run's Review, or no Review at all.
+ * Exploration Reviews reach here only for graph-only operations. */
+async function refuseReview(input: { runsRoot: string; reviewId: string }): Promise<never> {
+  if (isModelReviewHandle(input.reviewId)) throw failure("INVALID_ARGUMENT", `This operation is available for graph Reviews only: ${input.reviewId}`);
+  await assertNotRetiredFlowReview(retiredFlowRoots(input.runsRoot), input.reviewId);
+  throw failure("NOT_FOUND", `Artifact Review not found: ${input.reviewId}`);
+}
+export async function findArtifactReview(input: legacy.FindArtifactReviewInput & {viewRoundId?:string;viewMaterialIndex?:number;service?:ContextControl;viewActorId?:string}) {
   const exploration = explorationReviewIdentity(input.reviewId);
   if (exploration) return projectExploration(await explorationRepository(input), exploration.runId, exploration.recordId, true);
-  const id = identity(input.reviewId); if (!id) return legacy.findArtifactReview(input);
+  const id = identity(input.reviewId); if (!id) return refuseReview(input);
   const run = await use(input, async (g,_,service) => {
     const snapshot = await g.reviewSnapshot(id.runId,id.stepId,input.viewRoundId,input.viewActorId);
     const personal = input.viewActorId && snapshot.steps.find(s => s.id === id.stepId)?.reviewRounds?.find(r => r.id === input.viewRoundId)?.reviewConfig.reviewers[input.viewActorId]?.kind === "agent" ? input.viewActorId : undefined;
@@ -182,18 +182,18 @@ export async function findArtifactReview(input: Parameters<typeof legacy.findArt
   if (!review) throw failure("NOT_FOUND", `Graph Step has no Review: ${id.stepId}`);
   return { run, review };
 }
-export async function readArtifactReviewForActor(input: Parameters<typeof legacy.readArtifactReviewForActor>[0] & { service?: ContextControl }) {
-  if (!isModelReviewHandle(input.reviewId)) return legacy.readArtifactReviewForActor(input);
+export async function readArtifactReviewForActor(input: legacy.ReadArtifactReviewForActorInput & { service?: ContextControl }) {
+  if (!isModelReviewHandle(input.reviewId)) return refuseReview(input);
   return legacy.artifactReviewForActor({ ...await findArtifactReview({ ...input, viewRoundId: input.roundId, viewActorId: input.actorId }), roundId: input.roundId, actorId: input.actorId });
 }
-export async function readArtifactReviewForRunner(input: Parameters<typeof legacy.readArtifactReviewForRunner>[0]) {
-  if (!isModelReviewHandle(input.reviewId)) return legacy.readArtifactReviewForRunner(input);
+export async function readArtifactReviewForRunner(input: legacy.ReadArtifactReviewForRunnerInput) {
+  if (!isModelReviewHandle(input.reviewId)) return refuseReview(input);
   const value = await findArtifactReview(input); const round = value.review.rounds.find(r => r.id === value.review.currentRoundId)!;
   if (!round.controlPlane!.permissions.runner.effective.includes("artifact.read")) throw failure("PERMISSION_DENIED", "Runner requires artifact.read");
   return { ...value, round };
 }
-export async function waitForArtifactReview(input: Parameters<typeof legacy.waitForArtifactReview>[0]) {
-  if (!isModelReviewHandle(input.reviewId)) return legacy.waitForArtifactReview(input);
+export async function waitForArtifactReview(input: legacy.WaitForArtifactReviewInput) {
+  if (!isModelReviewHandle(input.reviewId)) return refuseReview(input);
   const interval = input.pollIntervalMs ?? 1000;
   if (!Number.isFinite(interval) || interval < 0) throw failure("INVALID_ARGUMENT", "Invalid polling interval");
   for (;;) {
@@ -204,16 +204,16 @@ export async function waitForArtifactReview(input: Parameters<typeof legacy.wait
     await delay(interval, undefined, { signal: input.signal });
   }
 }
-export async function submitArtifactReviewRunnerVote(input: Parameters<typeof legacy.submitArtifactReviewRunnerVote>[0]) {
-  if (!identity(input.reviewId)) return legacy.submitArtifactReviewRunnerVote(input);
+export async function submitArtifactReviewRunnerVote(input: legacy.SubmitArtifactReviewRunnerVoteInput) {
+  if (!identity(input.reviewId)) return refuseReview(input);
   await use(input, (g, id) => g.submitReview(id.runId, id.stepId, input.roundId, "runner", input.vote, [], input.comment));
   return readArtifactReviewForRunner(input);
 }
 function comments(input: legacy.ArtifactReviewDraftInput["comments"], stamp: () => string): ArtifactReviewComment[] {
   return input.map(c => ({ ...c, commentId: c.commentId ?? c.id ?? `comment-${randomUUID()}`, id: undefined, createdAt: stamp(), updatedAt: stamp() }));
 }
-export async function submitArtifactReviewHumanAssignmentForRunner(input: Parameters<typeof legacy.submitArtifactReviewHumanAssignmentForRunner>[0]) {
-  if (!identity(input.reviewId)) return legacy.submitArtifactReviewHumanAssignmentForRunner(input);
+export async function submitArtifactReviewHumanAssignmentForRunner(input: legacy.SubmitArtifactReviewHumanAssignmentForRunnerInput) {
+  if (!identity(input.reviewId)) return refuseReview(input);
   const context = await findArtifactReview(input);
   if (context.run.id !== input.runId) throw failure("INVALID_ARGUMENT", "Run/Review identity mismatch");
   const round = context.review.rounds.find(r => r.id === input.roundId);
@@ -262,10 +262,9 @@ async function mutateAttempt(input: AttemptInput, change: (review: Review, attem
   });
   return agentContext(input);
 }
-export async function claimArtifactReviewAgentAssignment(input: Omit<Parameters<typeof legacy.claimArtifactReviewAgentAssignment>[0], "workerPid"> & { workerPid?: number }) {
+export async function claimArtifactReviewAgentAssignment(input: Omit<legacy.ClaimArtifactReviewAgentAssignmentInput, "workerPid"> & { workerPid?: number }) {
   if (!isModelReviewHandle(input.reviewId)) {
-    if (input.workerPid === undefined) throw failure("INVALID_ARGUMENT", "Legacy worker PID required");
-    return legacy.claimArtifactReviewAgentAssignment({ ...input, workerPid: input.workerPid });
+    return refuseReview(input);
   }
   const located = await findArtifactReview(input);
   const actorId = located.review.rounds.find(r => r.id === input.roundId)?.assignments.find(a => a.actorId === input.actorId || a.id === input.actorId)?.actorId;
@@ -292,15 +291,15 @@ export async function claimArtifactReviewAgentAssignment(input: Omit<Parameters<
   }
   return attemptId ? agentContext({ ...input, attemptId }) : undefined;
 }
-export async function markArtifactReviewAgentCliReady(input: Parameters<typeof legacy.markArtifactReviewAgentCliReady>[0] & { service?: ContextControl }) {
-  if (!isModelReviewHandle(input.reviewId)) return legacy.markArtifactReviewAgentCliReady(input);
+export async function markArtifactReviewAgentCliReady(input: legacy.MarkArtifactReviewAgentCliReadyInput & { service?: ContextControl }) {
+  if (!isModelReviewHandle(input.reviewId)) return refuseReview(input);
   return mutateAttempt(input, (_r, a, now) => { a.cliReadyAt ??= now(); a.session = { ...a.session, ...(input.protocolVersion !== undefined ? { protocolVersion: input.protocolVersion } : {}), ...(input.sessionId ? { id: input.sessionId } : {}), ...(input.agentName ? { agentName: input.agentName } : {}), ...(input.agentVersion ? { agentVersion: input.agentVersion } : {}) }; });
 }
-export async function recordArtifactReviewAgentSession(input: Parameters<typeof legacy.recordArtifactReviewAgentSession>[0]) {
-  if (!isModelReviewHandle(input.reviewId)) return legacy.recordArtifactReviewAgentSession(input);
+export async function recordArtifactReviewAgentSession(input: legacy.RecordArtifactReviewAgentSessionInput) {
+  if (!isModelReviewHandle(input.reviewId)) return refuseReview(input);
   return mutateAttempt(input, (_r, a) => { a.session = { ...a.session, protocolVersion: input.protocolVersion, id: input.sessionId, ...(input.agentName ? { agentName: input.agentName } : {}), ...(input.agentVersion ? { agentVersion: input.agentVersion } : {}) }; });
 }
-/** Continuity facts of a claimed graph Attempt; other Reviews (flow, free exploration) always run as `round`. */
+/** Continuity facts of a claimed graph Attempt; free exploration Reviews always run as `round`. */
 export async function readReviewContinuityFacts(input: AttemptInput) {
   if (!identity(input.reviewId)) return undefined;
   return use(input, (g, id) => g.reviewContinuityFacts(id.runId, id.stepId, input.roundId, input.actorId, input.attemptId));
@@ -338,8 +337,8 @@ export async function recordArtifactReviewAgentProcesses(input: { runsRoot: stri
   if (!identity(input.reviewId) || input.providerPid === undefined) return;
   await use(input, (g, id) => g.recordReviewProcesses(id.runId, id.stepId, input.roundId, input.actorId, input.attemptId, input.workerPid, input.providerPid));
 }
-export async function recordArtifactReviewAgentStop(input: Parameters<typeof legacy.recordArtifactReviewAgentStop>[0]) {
-  if (!isModelReviewHandle(input.reviewId)) return legacy.recordArtifactReviewAgentStop(input);
+export async function recordArtifactReviewAgentStop(input: legacy.RecordArtifactReviewAgentStopInput) {
+  if (!isModelReviewHandle(input.reviewId)) return refuseReview(input);
   const context = await agentContext(input);
   if (context.assignment.status === "submitted") {
     const exploration = explorationReviewIdentity(input.reviewId);
@@ -355,8 +354,8 @@ export async function recordArtifactReviewAgentStop(input: Parameters<typeof leg
   }
   return mutateAttempt(input, (_r, a, now) => { a.completion = { kind: "failed", at: now(), stopReason: input.stopReason, failure: { stage: "prompt", code: "stopped_before_submit", message: "Agent stopped without submitting its Review" } }; });
 }
-export async function failArtifactReviewAgentAssignment(input: Parameters<typeof legacy.failArtifactReviewAgentAssignment>[0]) {
-  if (!isModelReviewHandle(input.reviewId)) return legacy.failArtifactReviewAgentAssignment(input);
+export async function failArtifactReviewAgentAssignment(input: legacy.FailArtifactReviewAgentAssignmentInput) {
+  if (!isModelReviewHandle(input.reviewId)) return refuseReview(input);
   const context = await agentContext(input);
   if (context.assignment.status === "submitted") return context;
   return mutateAttempt(input, (_r, a, now) => {
@@ -364,8 +363,8 @@ export async function failArtifactReviewAgentAssignment(input: Parameters<typeof
     a.completion = { kind: "failed", at: now(), failure: input.failure, ...(input.stopReason ? { stopReason: input.stopReason } : {}) };
   });
 }
-export async function retryArtifactReviewAgentAssignment(input: Parameters<typeof legacy.retryArtifactReviewAgentAssignment>[0]) {
-  if (!isModelReviewHandle(input.reviewId)) return legacy.retryArtifactReviewAgentAssignment(input);
+export async function retryArtifactReviewAgentAssignment(input: legacy.RetryArtifactReviewAgentAssignmentInput) {
+  if (!isModelReviewHandle(input.reviewId)) return refuseReview(input);
   const located = await findArtifactReview(input);
   const actorId = located.review.rounds.find(r => r.id === input.roundId)?.assignments.find(a => a.actorId === input.actorId || a.id === input.actorId)?.actorId;
   if (!actorId) throw failure("NOT_FOUND", "Agent Assignment not found");
@@ -378,18 +377,8 @@ export async function retryArtifactReviewAgentAssignment(input: Parameters<typeo
   const context = await readArtifactReviewForActor(input);
   return { ...context, attempt: context.assignment.attempts!.at(-1)! };
 }
-export async function appendArtifactReviewAgentComment(input: Parameters<typeof legacy.appendArtifactReviewAgentComment>[0]) {
-  if (!identity(input.reviewId)) return legacy.appendArtifactReviewAgentComment(input);
-  if (!input.body.trim() || !["blocking", "risk", "suggestion"].includes(input.severity)) throw failure("INVALID_ARGUMENT", "Comment body and severity required");
-  const context = await readArtifactReviewForActor(input);
-  const submission = context.review.submissions.find(s => s.id === context.round.submissionId)!;
-  return mutateAttempt(input, (review, _attempt, now) => {
-    const stored = storeGraphComments([{ id: `comment-${randomUUID()}`, body: input.body, severity: input.severity, createdAt: now(), updatedAt: now(), ...(input.anchor ? { anchor: { ...input.anchor, submissionId: input.anchor.submissionId ?? submission.id } } : {}) }], submission.id, submission.digest);
-    review.comments.push(...stored);
-  });
-}
-export async function submitArtifactReviewAgentAssignment(input: Parameters<typeof legacy.submitArtifactReviewAgentAssignment>[0]) {
-  if (!isModelReviewHandle(input.reviewId)) return legacy.submitArtifactReviewAgentAssignment(input);
+export async function submitArtifactReviewAgentAssignment(input: legacy.SubmitArtifactReviewAgentAssignmentInput) {
+  if (!isModelReviewHandle(input.reviewId)) return refuseReview(input);
   const context = await agentContext(input);
   if (context.assignment.status !== "running" || context.attempt.id !== context.assignment.attempts?.at(-1)?.id || !context.attempt.cliReadyAt) throw failure("REVIEW_CONFLICT", "Current Agent attempt requires its CLI handshake before submission");
   const exploration = explorationReviewIdentity(input.reviewId);
@@ -399,8 +388,8 @@ export async function submitArtifactReviewAgentAssignment(input: Parameters<type
   } else await use(input, (g, id) => g.submitReview(id.runId, id.stepId, input.roundId, input.actorId, input.vote, context.assignment.draft.comments, input.summary, undefined, { attemptId: input.attemptId }));
   return agentContext(input);
 }
-export async function updateArtifactReviewDraft(input: Parameters<typeof legacy.updateArtifactReviewDraft>[0]) {
-  if (!identity(input.reviewId)) return legacy.updateArtifactReviewDraft(input);
+export async function updateArtifactReviewDraft(input: legacy.UpdateArtifactReviewDraftInput) {
+  if (!identity(input.reviewId)) return refuseReview(input);
   await use(input, (g, id, service) => g.mutateReview(id.runId, id.stepId, input.roundId, input.actorId, async (review, run, step) => {
     const round = step.reviewRounds!.at(-1)!;
     const all = await g.records.list<Review>("review", run.id);
@@ -417,16 +406,16 @@ export async function updateArtifactReviewDraft(input: Parameters<typeof legacy.
   }));
   return readArtifactReviewForActor(input);
 }
-export async function submitArtifactReviewAssignment(input: Parameters<typeof legacy.submitArtifactReviewAssignment>[0]) {
-  if (!identity(input.reviewId)) return legacy.submitArtifactReviewAssignment(input);
+export async function submitArtifactReviewAssignment(input: legacy.SubmitArtifactReviewAssignmentInput) {
+  if (!identity(input.reviewId)) return refuseReview(input);
   const context = await readArtifactReviewForActor(input);
   if (context.round.revision !== input.expectedRevision) throw new legacy.ArtifactReviewConflictError(input.roundId, context.round.revision);
   if (context.assignment.actorKind !== "human" || !context.assignment.draft.vote) throw failure("INVALID_ARGUMENT", "Human Draft vote required");
   await use(input, (g, id) => g.submitReview(id.runId, id.stepId, input.roundId, input.actorId, context.assignment.draft.vote!, context.assignment.draft.comments, undefined, undefined, { expectedRevision: input.expectedRevision, human: true }));
   return readArtifactReviewForActor(input);
 }
-export async function resolveArtifactReviewComment(input: Parameters<typeof legacy.resolveArtifactReviewComment>[0]) {
-  if (!identity(input.reviewId)) return legacy.resolveArtifactReviewComment(input);
+export async function resolveArtifactReviewComment(input: legacy.ResolveArtifactReviewCommentInput) {
+  if (!identity(input.reviewId)) return refuseReview(input);
   if (!artifactReviewDispositionValues.includes(input.disposition)) throw failure("INVALID_ARGUMENT", "Unknown comment disposition");
   await use(input, (g, id) => g.resolveComment(id.runId, id.stepId, input.roundId, { commentId: input.commentId, value: input.disposition, note: input.note ?? "", ...(input.validationSummary ? { validationSummary: input.validationSummary } : {}) }));
   return readArtifactReviewForRunner(input);
@@ -442,7 +431,7 @@ function roundMaterialIds(review: ArtifactReview, round: ArtifactReviewRound) {
   ]);
 }
 export async function mutateArtifactReviewNodes(input: AttemptInput & { mutation: NodeMutation }) {
-  if (!isModelReviewHandle(input.reviewId)) return legacy.mutateArtifactReviewNodes(input);
+  if (!isModelReviewHandle(input.reviewId)) return refuseReview(input);
   const context = await agentContext(input);
   if (context.review.currentRoundId !== input.roundId) throw failure("REVIEW_CONFLICT", "Review Round is no longer current");
   // Reads and node writes consume the same personal, frozen context selection.

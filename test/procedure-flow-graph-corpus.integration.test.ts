@@ -12,10 +12,12 @@ import { parseMemoryYaml } from "../src/memory/yaml.js";
  * flow is removed; converter regressions are then carried by the inline inputs of the other converter tests.
  */
 const roots = ["reserved-memory", ".memsphere", "test/fixtures", "examples", "evals"];
+/** Frozen Memory inside the golden legacy flow Run records is Run content, covered by the run-flow-graph tests. */
+const frozenRunRecords = join("test", "fixtures", "legacy-flow-runs");
 const legacy = (hash: string) => `test/fixtures/legacy-general-task/${hash}.yaml`;
 
 const ready = [
-  "evals/procedure-writing-quality/cases/002-seeded-review/fixtures/memories/procedures/release-candidate.yaml",
+  "test/fixtures/procedure-flow-corpus/release-candidate.yaml",
   "test/fixtures/agent-review/.memsphere/memory/procedures/traex-artifact-review-smoke.yaml",
   "test/fixtures/agent-review/.memsphere/memory/procedures/traex-code-fact-review-smoke.yaml",
   "test/fixtures/run-harness/procedures/memsphere-harness-child.yaml",
@@ -54,7 +56,7 @@ const callUnsupported = [
 async function yamlFiles(directory: string): Promise<string[]> {
   const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
   const nested = await Promise.all(entries.map(entry => entry.isDirectory()
-    ? yamlFiles(join(directory, entry.name))
+    ? join(directory, entry.name) === frozenRunRecords ? Promise.resolve([]) : yamlFiles(join(directory, entry.name))
     : Promise.resolve(entry.isFile() && entry.name.endsWith(".yaml") ? [join(directory, entry.name)] : [])));
   return nested.flat();
 }
@@ -135,7 +137,7 @@ flow:
 
 
 test("release-candidate Actions that refer to earlier material are flagged for manual review", async () => {
-  const result = await converted("evals/procedure-writing-quality/cases/002-seeded-review/fixtures/memories/procedures/release-candidate.yaml");
+  const result = await converted("test/fixtures/procedure-flow-corpus/release-candidate.yaml");
   const upstream = result.notices.find(entry => entry.code === "upstream_reference")?.paths ?? [];
   // "按已批准方案完成演练。" sits after the approval loop and reads the approved plan, not its direct input.
   assert.ok(upstream.some(path => /mentions .*已批准/.test(path)), JSON.stringify(upstream));

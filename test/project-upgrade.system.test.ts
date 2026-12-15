@@ -158,7 +158,8 @@ test("project upgrade CLI brings a previous context control model to the bundled
     assert.equal(value.validation, "passed");
     assert.deepEqual(value.models.contextControl, { status: "upgraded", records: 0 });
     const started = f.run(["--project", "context-models", "run", "start", "--name", "after upgrade", "--output", "json"]);
-    assert.equal(started.status, 0, `project upgrade alone must leave Runs startable: ${started.stderr}`);
+    const diagnosis = started.status === 0 ? "" : f.run(["--project", "context-models", "run", "start", "--name", "diagnosis", "--output", "text"]).stderr;
+    assert.equal(started.status, 0, `project upgrade alone must leave Runs startable: ${started.stderr}\n${diagnosis}`);
     assert.equal(JSON.parse(started.stdout).status, "running");
   } finally { await f.cleanup(); }
 });

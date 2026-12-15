@@ -1,0 +1,7 @@
+!procedure
+syntax: memsphere-20261027-stable
+name: simple
+defines: [A simple delivery]
+flow:
+  - !action { action: Draft, artifact: !artifact { name: draft } }
+  - !action { action: Finish, actor: human, artifact: !artifact { name: result } }

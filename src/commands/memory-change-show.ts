@@ -34,10 +34,12 @@ export async function memoryChangePart({ change, files }: Pick<Detail, "change" 
           return { ...identity, validation: {
             valid: checkpoint.valid, baseRevision: checkpoint.base_revision, createdAt: checkpoint.created_at,
             issueCount: checkpoint.issues.length,
-            issues: checkpoint.issues.map(({ path, line, column, migration }) => ({
+            issues: checkpoint.issues.map(({ path, line, column, migration, code }) => ({
               path: path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path) ? undefined : path,
-              code: migration === "syntax" ? "MIGRATION_REQUIRED" : "INVALID_MEMORY", line, column
-            }))
+              code: code ?? (migration === "syntax" ? "MIGRATION_REQUIRED" : "INVALID_MEMORY"), line, column
+            })),
+            // Untouched retired flow Memory: the count only; memsphere validate lists it.
+            ...(checkpoint.retired_flow_count ? { retiredFlowCount: checkpoint.retired_flow_count } : {})
           } };
         }
         case "memory": {

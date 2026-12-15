@@ -28,14 +28,24 @@ import { artifactReviewAgentsSubmitted, type ArtifactReview, type ArtifactReview
 import { roundRunnerSelfCheck, roundSessionWaits, type SessionHolderNames } from "../context_control/graph-review.js";
 import type { ContextCommandScope, Options } from "./context-control.js";
 import { appProcedureFileSource } from "../app/run.js";
-import { join } from "node:path";
-import { readRun as readLegacyRun } from "../run/store.js";
+import { join, resolve } from "node:path";
+import { isRetiredFlowMemoryError } from "../memory/retired-flow.js";
+import { findRetiredFlowRun, retiredFlowRoots } from "../run/retired-flow-run.js";
 import { flattenEffectiveRules } from "../memory/rules.js";
 
+/** A retired flow Procedure file is refused with its own location. */
+function parseProcedureFile(file: string, source: string) {
+  try {
+    return parseMemoryEntity("procedures", parseMemoryYaml(source));
+  } catch (error) {
+    throw isRetiredFlowMemoryError(error) ? error.at({ path: resolve(file) }) : error;
+  }
+}
+
 const needed = (v: string | undefined, key: string) => { if (!v?.trim()) throw failure("INVALID_ARGUMENT", `${key} is required`); return v; };
-export async function startGraphIfApplicable(input: { catalog: MemoryCatalog; projectCatalogs?: Record<string, MemoryCatalog>; memoryRoot: string; procedure?: string; file?: string; root: string; name: string; language: Run["language"]; controlPlane?: ControlPlaneConfig; reviewConfiguration?: RunReviewConfiguration; memorySource?: Run["memorySource"]; classification?: RunClassification }): Promise<Snapshot | undefined> {
-  let p = input.file ? parseMemoryEntity("procedures", parseMemoryYaml(await readFile(input.file, "utf8"))) : await input.catalog.read(input.procedure!, { kind: "procedures" });
-  if (p.tag !== "!procedure" || p.mode !== "graph") return undefined;
+export async function startGraphRun(input: { catalog: MemoryCatalog; projectCatalogs?: Record<string, MemoryCatalog>; memoryRoot: string; procedure?: string; file?: string; root: string; name: string; language: Run["language"]; controlPlane?: ControlPlaneConfig; reviewConfiguration?: RunReviewConfiguration; memorySource?: Run["memorySource"]; classification?: RunClassification }): Promise<Snapshot> {
+  let p = input.file ? parseProcedureFile(input.file, await readFile(input.file, "utf8")) : await input.catalog.read(input.procedure!, { kind: "procedures" });
+  if (p.tag !== "!procedure" || p.mode !== "graph") throw failure("INVALID_STATE", "Only graph Procedures can start");
   const selected = input.file ? undefined : await input.catalog.resolve(input.procedure!, { kind: "procedures" });
   if (selected?.app && !selected.app.enabled) throw failure("APP_DISABLED", `App is disabled: ${selected.app.id}`);
   const fileSource = input.file ? await appProcedureFileSource(join(input.root, "runs"), input.memoryRoot, input.file) : undefined;
@@ -205,7 +215,7 @@ export async function printGraphStart(snapshot: Snapshot) {
 }
 export async function printGraphReviewOutput(
   command: "run review wait" | "run review vote" | "run review submit-for-human" | "run review submit",
-  review: ArtifactReview<import("../run/store.js").RunEvent["artifact"]>,
+  review: ArtifactReview<import("../run/state.js").RunEvent["artifact"]>,
   round: ArtifactReviewRound,
   runId: string,
   options: { vote?: string; assignmentId?: string; output?: "text" | "json"; enter?: boolean; readOnly?: boolean } = {}
@@ -236,12 +246,7 @@ export async function graphCommand(operation: string, input: object, scope?: Con
   const service = scope?.service ?? await openContextControl(config.scopeRoot);
   const run = scope?.run ?? (service && await service.findRun(options.run));
   if (!run || !isGraphRun(run)) return false;
-  for (const root of [config.runsRoot, join(config.archiveRoot, "runs")]) {
-    let legacy = false;
-    try { await readLegacyRun(root, run.id); legacy = true; }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-    if (legacy) throw failure("AMBIGUOUS_RUN", "Run ID exists in both legacy and model Stores");
-  }
+  if (await findRetiredFlowRun(retiredFlowRoots(config.runsRoot, config.archiveRoot), run.id)) throw failure("AMBIGUOUS_RUN", "Run ID exists in both storage sources");
   const project = config.project!.name;
   return service!.withGraph(async g => {
     const display = { locale: run.language };

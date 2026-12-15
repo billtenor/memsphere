@@ -21,18 +21,24 @@ test("installed Windows CLI completes a Run and exercises the View and daemon li
     )
   );
   await writeFile(resolve(project, "procedures", "windows-ci-smoke.yaml"), `!procedure
-syntax: memsphere-20260721-stable
+syntax: memsphere-20261027-stable
+mode: graph
 names:
   - windows-ci-smoke
   - Windows CI smoke
+defines:
+  - A packaged Windows CLI smoke Run.
 goals:
   - Verify the packaged Windows CLI Run path.
-flow:
+actions:
   - !action
-    action: Report one Windows smoke Artifact.
-    artifact: !artifact
+    id: smoke
+    description: Report one Windows smoke Artifact.
+    dependencies: [!dependency {from: START}]
+    artifact:
       name: Windows smoke result
-      format: markdown
+      model: {definedBy: raw.json, definition: '{}'}
+      payload: {contentType: text/markdown}
 `, { encoding: "utf8", signal: testSignal });
   await run(["project", "create", "windows-ci", "--embedded", project, "--bind"], workspace);
 
@@ -43,9 +49,15 @@ flow:
   const started = await run(["run", "start", "Windows CI smoke", "--name", "Windows packaged smoke"]);
   const runId = started.match(/\b(run-[a-z0-9-]+)\b/i)?.[1];
   if (!runId) throw new Error(`Could not read Run id from output:\n${started}`);
-  await run(["run", "report", "--run", runId, "--artifact", "Windows packaged CLI passed."]);
+  // A graph Run with one Step enters it at start; report it explicitly, then finish the Run.
+  const shown = JSON.parse(await run(["run", "show", "--run", runId, "--output", "json"]));
+  const stepId = shown.steps?.[0]?.id;
+  if (!stepId) throw new Error(`Could not read the Step id from run show:\n${JSON.stringify(shown)}`);
+  await run(["run", "report", "--run", runId, "--step", stepId, "--artifact", "Windows packaged CLI passed."]);
+  await run(["run", "finish", "--run", runId]);
   const completed = JSON.parse(await run(["run", "show", "--run", runId, "--output", "json"]));
-  if (completed.run?.status !== "done") throw new Error(`Windows smoke Run did not complete: ${completed.run?.status}`);
+  const runStatus = completed.run?.status ?? completed.status;
+  if (runStatus !== "done") throw new Error(`Windows smoke Run did not complete: ${runStatus}`);
 
   let daemonStopped = false;
   t.after(async () => {

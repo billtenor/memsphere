@@ -34,7 +34,7 @@ export function commandFromContract(parent: Command, contract: { readonly route:
 }
 
 type OutputEnvironment = { locale?: PromptLocale; render?: typeof renderPrompt; write?: (output: string) => Promise<void> };
-type Invocation = OutputEnvironment & { format: CliFormat; locale: PromptLocale; scope?: OutputScope; program?: Command; returnsFacts?: boolean; reviewerProtocol?: "graph" | "flow"; receipt?: { output: string; saved?: ResultOptions["saved"] }; invalid?: CliOutputError; delivered?: boolean; afterDelivery?: () => Promise<void> };
+type Invocation = OutputEnvironment & { format: CliFormat; locale: PromptLocale; scope?: OutputScope; program?: Command; returnsFacts?: boolean; reviewerProtocol?: "graph"; receipt?: { output: string; saved?: ResultOptions["saved"] }; invalid?: CliOutputError; delivered?: boolean; afterDelivery?: () => Promise<void> };
 const invocation = new AsyncLocalStorage<Invocation>();
 
 export function setContinueOutputBinding(binding: NonNullable<OutputScope["binding"]>) {
@@ -47,7 +47,7 @@ export function isBoundContinueStep(runId: string, stepId: string) {
   return scope?.role === "runnerContinue" && scope.binding?.runId === runId && scope.binding.stepId === stepId;
 }
 
-export function setReviewerOutputProtocol(protocol: "graph" | "flow") {
+export function setReviewerOutputProtocol(protocol: "graph") {
   const state = invocation.getStore();
   if (state) state.reviewerProtocol = protocol;
 }
@@ -153,6 +153,28 @@ const continuityEntries = (value: Record<string, string> | undefined) => Object.
 function displayValue(value: unknown): string {
   const command = cliCommandSchema.safeParse(value);
   return command.success ? formatCliCommand(command.data) : inline(value);
+}
+
+/** Retired flow entries appear as `retiredFlow*` fields, at the top level or on list rows. */
+function listsRetiredFlow(details: Record<string, unknown>): boolean {
+  const marked = (value: unknown) => value !== null && typeof value === "object" && !Array.isArray(value) &&
+    Object.entries(value).some(([key, field]) => key.startsWith("retiredFlow") && field !== undefined && field !== 0);
+  return marked(details) || Object.values(details).some(value => Array.isArray(value) && value.some(marked));
+}
+
+/** Issue codes of Memory without a declared syntax: validate and ChangeSets use the first, migrate syntax the second. */
+const startSyntaxRetiredCodes = ["START_SYNTAX_RETIRED", "migration.syntax.start_retired"];
+
+/** The first issue code among `codes` that some listed row carries, so its explanation is rendered once. */
+function listedIssueCode(details: Record<string, unknown>, codes: string[]): string | undefined {
+  for (const value of Object.values(details)) {
+    if (!Array.isArray(value)) continue;
+    for (const row of value) {
+      const code = row && typeof row === "object" ? (row as Record<string, unknown>).code : undefined;
+      if (typeof code === "string" && codes.includes(code)) return code;
+    }
+  }
+  return undefined;
 }
 
 function itemText(item: unknown): string {
@@ -370,6 +392,9 @@ export function renderCliResult<Schema extends z.ZodTypeAny>(
       }) + "\n";
       else output = render("cli.result", options.locale ?? cliLocale(), {
         command, facts: facts.filter(fact => fact.label !== "failedAssignments"), items: (items ?? []).map(itemText),
+        ...(listsRetiredFlow(details) ? { retiredFlow: true } : {}),
+        ...(listedIssueCode(details, startSyntaxRetiredCodes) ? { startSyntaxRetired: listedIssueCode(details, startSyntaxRetiredCodes) } : {}),
+        ...(listedIssueCode(details, ["FLOW_MEMORY_RETIRED"]) ? { flowMemoryBlocked: true } : {}),
         ...(Array.isArray(details.failedAssignments) ? { failures: (details.failedAssignments as Array<{ actorId: string; failureCode: string }>).map(item => ({ actorId: item.actorId, code: item.failureCode })) } : {}),
         content: options.contentStream ? "" : content === undefined ? undefined : inline(content),
         action: commands
@@ -404,7 +429,10 @@ export type PublicCliError = {
     actualRevision?: string;
     modelRef?: string;
     path?: string;
-    protocol?: "graph" | "flow";
+    protocol?: "graph";
+    reference?: string;
+    app?: string;
+    state?: "running" | "finished" | "archived";
     storeIds?: string[];
     diagnostics?: { code: string; path?: string[]; field?: string }[];
     correctable?: boolean;
@@ -413,6 +441,13 @@ export type PublicCliError = {
   };
   nextAction?: CliAction;
 };
+
+/** Retired flow errors give exactly one next step, chosen by where the Memory comes from or the Run's state. */
+function errorVariant(result: PublicCliError): string | undefined {
+  if (result.code === "FLOW_MEMORY_RETIRED") return result.details?.app ? "app" : "project";
+  if (result.code === "FLOW_RUN_RETIRED") return result.details?.state === "running" ? "running" : "finished";
+  return undefined;
+}
 
 export function renderCliError(result: PublicCliError, format: CliFormat, locale: PromptLocale): string {
   if (!acceptsPublicError(result) && result.nextAction) result = { code: result.code, details: result.details };
@@ -424,7 +459,7 @@ export function renderCliError(result: PublicCliError, format: CliFormat, locale
     .filter(([, value]) => value !== undefined)
     .map(([label, value]) => ({ label, value: inline(value) }));
   const input: z.input<typeof cliErrorPromptSchema> = {
-    code: result.code, facts,
+    code: result.code, facts, variant: errorVariant(result),
     action: result.nextAction ? presentAction(result.nextAction).commands[0] : undefined
   };
   try {

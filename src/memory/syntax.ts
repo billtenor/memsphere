@@ -11,6 +11,10 @@ export const currentMemorySyntax = graphMemorySyntax;
 
 export type MemorySyntaxVersion = string;
 
+/** Memory without a declared syntax predates the stable syntaxes; only an old memsphere can still upgrade it. */
+export const startSyntaxRetiredMessage = "Memory without a declared syntax is no longer supported; upgrade its syntax with "
+  + "memsphere migrate syntax --write in memsphere 0.1.5 first, then convert any flow Procedure with this version";
+
 export type MemorySyntaxDefinition = {
   version: MemorySyntaxVersion;
   schemas: Readonly<Record<MemoryKind, ZodTypeAny>>;
@@ -35,6 +39,7 @@ export class MemorySyntaxRegistry {
 
   require(version: MemorySyntaxVersion): MemorySyntaxDefinition {
     const definition = this.get(version);
+    if (!definition && version === startMemorySyntax) throw new Error(startSyntaxRetiredMessage);
     if (!definition) {
       throw new Error(
         `Unsupported Memory syntax ${version}; current syntax is ${currentMemorySyntax}. ` +

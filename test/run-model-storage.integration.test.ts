@@ -5,9 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { readConfigAt } from "../src/config.js";
 import { archiveRun, restoreRun } from "../src/archive/store.js";
-import { currentMemorySyntax } from "../src/memory/syntax.js";
-import { startRun, reportRun } from "../src/run/store.js";
-import { prepareRunData, readRunContent, runDataModels, runDataStore, runDataStoreIds } from "../src/project/run-data.js";
+import { prepareRunData, readRunContent, runDataModels, runDataStore, runDataStoreIds, saveRunContent } from "../src/project/run-data.js";
 import { installBundledSystemModels } from "../src/project/system-models.js";
 import { createModelRegistrationStore, readModelRegistrations, modelDefinitionHash, type ProjectModelInput } from "../src/project/model-registration.js";
 
@@ -86,23 +84,20 @@ test("Archive transfer retains the configured Project model manager and round-tr
   try {
     const { project } = await install(root, "a", "archive persistent definition");
     const roots = { runsRoot: join(root, "runs"), archiveRoot: join(root, "archives") };
-    const memoryRoot = join(root, "memory");
-    await mkdir(join(memoryRoot, "procedures"), { recursive: true });
-    await writeFile(join(memoryRoot, "procedures/probe.yaml"), `!procedure\nsyntax: ${currentMemorySyntax}\nnames: [probe]\nflow:\n  - !action\n    action: Write.\n    artifact: !artifact\n      name: report\n      format: markdown\n`);
     const manager = prepareRunData({ ...roots, project });
-    const run = await startRun({ name: "Persisted models archive", memoryRoot, runsRoot: roots.runsRoot, procedureName: "probe" });
-    const done = await reportRun({ runsRoot: roots.runsRoot, runId: run.id, artifact: { kind: "inline", value: "# 原始内容\n\nKeep these bytes.\n" } });
-    assert.equal(done.status, "done");
-    const before = await readFile(join(roots.runsRoot, run.id, `${run.id}.json`));
-    await archiveRun({ ...roots, id: run.id });
+    // A finished flow Run record as the retired runtime left it; archive still moves these.
+    const id = "run-persisted-models", path = `${id}/artifacts/001-report.md`, content = "# 原始内容\n\nKeep these bytes.\n";
+    await mkdir(join(roots.runsRoot, id), { recursive: true });
+    await writeFile(join(roots.runsRoot, id, `${id}.json`), JSON.stringify({ contractVersion: 3, id, name: "Persisted models archive", status: "done", procedureName: "probe", memoryRoot: join(root, "memory"), createdAt: "2026-01-01", updatedAt: "2026-01-01", stack: [], procedureSnapshots: {}, events: [{ at: "2026-01-01", frame: "procedure", stepId: "flow[1]", artifact: { name: "report", type: "string", format: { name: "markdown", options: {} }, storage: "file", path, fileName: "001-report.md", contentType: "text/markdown" } }] }));
+    await saveRunContent(roots.runsRoot, "artifact", path, "text/markdown", Buffer.from(content), "create");
+    const before = await readFile(join(roots.runsRoot, id, `${id}.json`));
+    await archiveRun({ ...roots, id });
     assert.equal(prepareRunData(roots), manager);
     assert.deepEqual((await manager.getModel({}, runDataModels.artifact)).definition, { description: "archive persistent definition" });
-    await restoreRun({ ...roots, id: run.id });
+    await restoreRun({ ...roots, id });
     assert.equal(prepareRunData(roots), manager);
-    assert.deepEqual(await readFile(join(roots.runsRoot, run.id, `${run.id}.json`)), before);
-    const artifact = done.events.find(event => event.artifact)?.artifact;
-    assert.ok(artifact?.path);
-    assert.equal((await readRunContent(roots.runsRoot, "artifact", artifact.path))!.toString(), "# 原始内容\n\nKeep these bytes.\n");
+    assert.deepEqual(await readFile(join(roots.runsRoot, id, `${id}.json`)), before);
+    assert.equal((await readRunContent(roots.runsRoot, "artifact", path))!.toString(), content);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

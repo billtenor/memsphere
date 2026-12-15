@@ -1,0 +1,9 @@
+{
+  "runsRoot": "runs",
+  "runs": [
+    {
+      "id": "run-20261214-091149z-959fe8cb",
+      "name": "legacy run"
+    }
+  ]
+}

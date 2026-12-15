@@ -1,20 +1,13 @@
 import { z } from "zod";
 import { graphProcedureSchema } from "./graph-schema.js";
-import { assertModelRef } from "../project/model-registration-contract.js";
 import type { MemoryKind } from "./kinds.js";
 import {
   builtInArtifactFormats,
   builtInArtifactTypes,
-  stepActors,
-  type ActionNode,
   type ArtifactFormatSpec,
-  type ArtifactNode,
-  type CallNode,
   type ConceptNode,
   type ConceptMemory,
   type DefinitionPart,
-  type FlowNode,
-  type IfNode,
   type MemoryRefNode,
   type MemoryEntity,
   type ProcedureMemory,
@@ -26,8 +19,7 @@ import {
   type SchemaNode,
   type StaticSchemaField,
   type StatementMemory,
-  type StatementNode,
-  type WhileNode
+  type StatementNode
 } from "./ast.js";
 import {
   assertMemorySyntaxIdentifier,
@@ -45,7 +37,6 @@ import {
 } from "./logical-reference.js";
 
 const nonEmptyString = z.string().min(1);
-const stringArray = z.array(nonEmptyString).default([]);
 const canonicalMemoryNameSchema = z.string().superRefine((value, context) => {
   const issue = canonicalMemoryNameIssue(value);
   if (issue) context.addIssue({ code: z.ZodIssueCode.custom, message: issue });
@@ -119,8 +110,6 @@ let definitionPartSchema: z.ZodType<DefinitionPart, z.ZodTypeDef, unknown>;
 let rulePartSchema: z.ZodType<RulePart, z.ZodTypeDef, unknown>;
 let staticSchemaFieldSchema: z.ZodType<StaticSchemaField, z.ZodTypeDef, unknown>;
 let schemaFieldSchema: z.ZodType<SchemaField, z.ZodTypeDef, unknown>;
-let legacyFlowNodeSchema: z.ZodType<FlowNode, z.ZodTypeDef, unknown>;
-let legacyIfNodeSchema: z.ZodType<IfNode, z.ZodTypeDef, unknown>;
 
 const definesSchema = z.array(nonEmptyString).default([]);
 
@@ -148,7 +137,6 @@ const formatInputSchema = z.union([
   })
 ]);
 
-const artifactFormatInputSchema = formatInputSchema.optional().transform((value) => value ?? { name: "plain", options: {} });
 const schemaFormatInputSchema = z.preprocess(value => {
   // A layout alone constrains Markdown presentation; the payload still owns its MIME.
   if (value && typeof value === "object" && !Array.isArray(value) && !("name" in value) && "layout" in value) {
@@ -401,10 +389,6 @@ function validateSchemaLocalContract(node: SchemaNode, context: z.RefinementCtx)
   }
 }
 
-function sameFormat(left: ArtifactFormatSpec, right: ArtifactFormatSpec): boolean {
-  return left.name === right.name && JSON.stringify(left.options) === JSON.stringify(right.options);
-}
-
 const repeatBodyFieldSchema = z.lazy(() => staticSchemaFieldSchema.superRefine((field, context) => {
   if (typeof field === "object" && field.tag === "!schema" && schemaContainsRepeat(field)) {
     context.addIssue({
@@ -421,200 +405,6 @@ const repeatNodeSchema: z.ZodType<RepeatNode, z.ZodTypeDef, unknown> = z.object(
 }).strict();
 
 schemaFieldSchema = z.lazy(() => z.union([staticSchemaFieldSchema, repeatNodeSchema]));
-
-const legacyArtifactNodeSchema: z.ZodType<ArtifactNode, z.ZodTypeDef, unknown> = z.object({
-  tag: z.literal("!artifact"),
-  name: nonEmptyString,
-  type: nonEmptyString.default("string"),
-  format: artifactFormatInputSchema,
-  schema: z.lazy(() => z.union([canonicalMemoryNameSchema, schemaNodeSchema, memoryRefNodeSchema])).optional(),
-  final: z.boolean().optional(),
-  store: nonEmptyString.optional(),
-  model: nonEmptyString.optional()
-}).strict().superRefine((artifact, context) => {
-  if (artifact.model) {
-    try {
-      if (!artifact.store) throw new TypeError("model requires store");
-      assertModelRef(artifact.model);
-    } catch (error) {
-      context.addIssue({ code: z.ZodIssueCode.custom, path: ["model"], message: error instanceof Error ? error.message : String(error) });
-    }
-  }
-  if (artifact.store && (artifact.schema || artifact.store === "__proto__" || artifact.store.includes("\0") ||
-      !["json", "yaml", "plain"].includes(artifact.format.name)))
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ["store"], message: "Model Artifact requires a business Store, no schema, and json/yaml or scalar plain format" });
-  const formatName = artifact.format.name;
-  const layout = (artifact.format.options as Record<string, unknown>).layout;
-  const knownType = builtInArtifactTypes.includes(artifact.type as (typeof builtInArtifactTypes)[number]);
-  const knownFormat = builtInArtifactFormats.includes(formatName as (typeof builtInArtifactFormats)[number]);
-
-  if (!knownType || !knownFormat) return;
-
-  if (formatName !== "markdown" && layout !== undefined) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["format", "layout"],
-      message: "layout is only allowed for markdown Artifact format"
-    });
-  }
-
-  if (formatName === "markdown" && layout !== undefined && layout !== "outline" && layout !== "table") {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["format", "layout"],
-      message: "markdown layout must be outline or table"
-    });
-  }
-
-  const validCombination =
-    (["boolean", "number", "string"].includes(artifact.type) && formatName === "plain") ||
-    (artifact.type === "string" && formatName === "markdown") ||
-    (["object", "array"].includes(artifact.type) && ["json", "yaml", "markdown"].includes(formatName));
-  const modelCombination = artifact.store !== undefined && ["boolean", "number", "string"].includes(artifact.type) && ["json", "yaml"].includes(formatName);
-  if (!validCombination && !modelCombination) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["format"],
-      message: `Artifact type ${artifact.type} does not support format ${formatName}`
-    });
-  }
-
-  if (artifact.type === "string" && formatName === "markdown" && layout !== undefined) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["format", "layout"],
-      message: "string markdown Artifact must not declare layout"
-    });
-  }
-
-  if (formatName === "markdown" && artifact.type === "object" && layout !== "outline") {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["format", "layout"],
-      message: "object markdown Artifact requires layout: outline"
-    });
-  }
-
-  if (formatName === "markdown" && artifact.type === "array" && layout !== "table") {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["format", "layout"],
-      message: "array markdown Artifact requires layout: table"
-    });
-  }
-
-  if (formatName === "markdown" && ["object", "array"].includes(artifact.type) && !artifact.schema) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["schema"],
-      message: "structured markdown Artifact requires schema"
-    });
-  }
-
-  if (["boolean", "number", "string"].includes(artifact.type) && artifact.schema) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["schema"],
-      message: `Artifact type ${artifact.type} does not support schema`
-    });
-  }
-
-  if (typeof artifact.schema === "object" && artifact.schema.tag === "!schema") {
-    const rootContract = resolveSchemaContract(artifact.schema, artifact.format);
-    if (rootContract.type !== artifact.type || !sameFormat(rootContract.format, artifact.format)) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["schema"],
-        message: "root Schema inferred type and effective format must match its Artifact contract"
-      });
-    }
-  }
-
-  if (
-    typeof artifact.schema === "object" &&
-    artifact.schema.tag === "!schema" &&
-    schemaContainsRepeat(artifact.schema) &&
-    !(artifact.type === "object" && formatName === "markdown" && layout === "outline")
-  ) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["schema", "fields"],
-      message: "Schema Repeat is only supported by object markdown Artifacts with layout: outline"
-    });
-  }
-});
-
-const legacyActionNodeSchema: z.ZodType<ActionNode, z.ZodTypeDef, unknown> = z.object({
-  tag: z.literal("!action"),
-  action: nonEmptyString,
-  actor: z.enum(stepActors).optional(),
-  asserts: z.array(rulePartSchema).min(1).optional(),
-  suggests: z.array(rulePartSchema).min(1).optional(),
-  artifact: legacyArtifactNodeSchema
-}).strict();
-
-const legacyPlainActionNodeSchema: z.ZodType<ActionNode, z.ZodTypeDef, unknown> = legacyActionNodeSchema.superRefine((node, context) => {
-  if (node.artifact.type === "boolean") {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["artifact", "type"],
-      message: "boolean Artifact type is only allowed for If or While conditions"
-    });
-  }
-});
-
-const callNodeSchema: z.ZodType<CallNode, z.ZodTypeDef, unknown> = z.object({
-  tag: z.literal("!call"),
-  target: canonicalMemoryNameSchema
-}).strict();
-
-const legacyWhileNodeSchema: z.ZodType<WhileNode, z.ZodTypeDef, unknown> = z.lazy(() =>
-  z.object({
-    tag: z.literal("!while"),
-    condition: legacyActionNodeSchema,
-    do: z.array(legacyFlowNodeSchema).min(1)
-  }).strict().superRefine((node, context) => {
-    if (node.condition.artifact.type !== "boolean") {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["condition", "artifact", "type"],
-        message: "While condition Artifact type must be boolean"
-      });
-    }
-  })
-);
-
-legacyIfNodeSchema = z.lazy(() =>
-  z.object({
-    tag: z.literal("!if"),
-    condition: legacyActionNodeSchema,
-    then: z.array(legacyFlowNodeSchema).min(1),
-    elseif: legacyIfNodeSchema.optional(),
-    else: z.array(legacyFlowNodeSchema).optional()
-  }).strict().superRefine((node, context) => {
-    if (node.condition.artifact.type !== "boolean") {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["condition", "artifact", "type"],
-        message: "If condition Artifact type must be boolean"
-      });
-    }
-    if (node.elseif?.else !== undefined) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["elseif", "else"],
-        message: "else is only allowed on the root If in an elseif chain"
-      });
-    }
-  })
-);
-
-legacyFlowNodeSchema = z.lazy(() => z.union([
-  legacyPlainActionNodeSchema,
-  legacyIfNodeSchema,
-  legacyWhileNodeSchema,
-  callNodeSchema
-]));
 
 function requireTopLevelName<T extends { names: string[] }>(schema: z.ZodType<T, z.ZodTypeDef, unknown>): z.ZodType<T, z.ZodTypeDef, unknown> {
   return schema.superRefine((node, context) => {
@@ -660,167 +450,17 @@ export const conceptMemorySchema: z.ZodType<ConceptMemory, z.ZodTypeDef, unknown
 export const statementMemorySchema: z.ZodType<StatementMemory, z.ZodTypeDef, unknown> = withRootSyntax(requireTopLevelName(statementNodeSchema));
 export const schemaMemorySchema: z.ZodType<SchemaMemory, z.ZodTypeDef, unknown> = withRootSyntax(requireTopLevelName(schemaNodeSchema));
 
-const legacyProcedureNodeSchema: z.ZodType<ProcedureNode, z.ZodTypeDef, unknown> = requireTopLevelName(
-  z.preprocess(normalizeNameShorthand, z.object({
-    tag: z.literal("!procedure"),
-    names: namesSchema,
-    defines: definesSchema,
-    asserts: z.array(rulePartSchema).min(1).optional(),
-    goals: stringArray,
-    flow: z.array(legacyFlowNodeSchema).default([])
-  }).strict())
-);
-
-const legacyProcedureMemorySchema: z.ZodType<ProcedureMemory, z.ZodTypeDef, unknown> = withRootSyntax(legacyProcedureNodeSchema);
-
-const uniqueNonEmptyStringArray = z.array(nonEmptyString).min(1).superRefine((values, context) => {
-  const seen = new Map<string, number>();
-  for (const [index, value] of values.entries()) {
-    const previous = seen.get(value);
-    if (previous !== undefined) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: [index],
-        message: `value must be unique; first used at index ${previous}`
-      });
-    } else {
-      seen.set(value, index);
-    }
-  }
-});
-
-export const artifactNodeSchema: z.ZodType<ArtifactNode, z.ZodTypeDef, unknown> = z.unknown().transform((value, context) => {
-  const source = value && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined;
-  const baseInput = source ? { ...source } : value;
-  if (source) {
-    delete (baseInput as Record<string, unknown>).review;
-  }
-  const base = legacyArtifactNodeSchema.safeParse(baseInput);
-  const review = uniqueNonEmptyStringArray.optional().safeParse(source?.review);
-  if (!base.success) {
-    for (const issue of base.error.issues) context.addIssue(issue);
-  }
-  if (!review.success) {
-    for (const issue of review.error.issues) context.addIssue({ ...issue, path: ["review", ...issue.path] });
-  }
-  if (!base.success || !review.success) return z.NEVER;
-  return {
-    ...base.data,
-    ...(review.data ? { review: [...review.data] } : {})
-  };
-});
-
-export const actionNodeSchema: z.ZodType<ActionNode, z.ZodTypeDef, unknown> = z.object({
-  tag: z.literal("!action"),
-  action: nonEmptyString,
-  actor: z.enum(stepActors).optional(),
-  asserts: z.array(rulePartSchema).min(1).optional(),
-  suggests: z.array(rulePartSchema).min(1).optional(),
-  artifact: artifactNodeSchema
-}).strict();
-
-const plainActionNodeSchema: z.ZodType<ActionNode, z.ZodTypeDef, unknown> = actionNodeSchema.superRefine((node, context) => {
-  if (node.artifact.type === "boolean" && !node.artifact.store) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["artifact", "type"],
-      message: "boolean Artifact type is only allowed for If or While conditions"
-    });
-  }
-});
-
-let ifNodeSchema: z.ZodType<IfNode, z.ZodTypeDef, unknown>;
-let flowNodeSchema: z.ZodType<FlowNode, z.ZodTypeDef, unknown>;
-
-const whileNodeSchema: z.ZodType<WhileNode, z.ZodTypeDef, unknown> = z.lazy(() =>
-  z.object({
-    tag: z.literal("!while"),
-    condition: actionNodeSchema,
-    do: z.array(flowNodeSchema).min(1)
-  }).strict().superRefine((node, context) => {
-    if (node.condition.artifact.store || node.condition.artifact.model) context.addIssue({ code: z.ZodIssueCode.custom, path: ["condition", "artifact", "store"], message: "Condition Artifacts cannot write business data" });
-    if (node.condition.artifact.type !== "boolean") {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["condition", "artifact", "type"],
-        message: "While condition Artifact type must be boolean"
-      });
-    }
-  })
-);
-
-ifNodeSchema = z.lazy(() =>
-  z.object({
-    tag: z.literal("!if"),
-    condition: actionNodeSchema,
-    then: z.array(flowNodeSchema).min(1),
-    elseif: ifNodeSchema.optional(),
-    else: z.array(flowNodeSchema).optional()
-  }).strict().superRefine((node, context) => {
-    if (node.condition.artifact.store || node.condition.artifact.model) context.addIssue({ code: z.ZodIssueCode.custom, path: ["condition", "artifact", "store"], message: "Condition Artifacts cannot write business data" });
-    if (node.condition.artifact.type !== "boolean") {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["condition", "artifact", "type"],
-        message: "If condition Artifact type must be boolean"
-      });
-    }
-    if (node.elseif?.else !== undefined) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["elseif", "else"],
-        message: "else is only allowed on the root If in an elseif chain"
-      });
-    }
-  })
-);
-
-flowNodeSchema = z.lazy(() => z.union([
-  plainActionNodeSchema,
-  ifNodeSchema,
-  whileNodeSchema,
-  callNodeSchema
-]));
-
-const procedureNodeSchema: z.ZodType<ProcedureNode, z.ZodTypeDef, unknown> = requireTopLevelName(
-  z.preprocess(normalizeNameShorthand, z.object({
-    tag: z.literal("!procedure"),
-    names: namesSchema,
-    defines: definesSchema,
-    asserts: z.array(rulePartSchema).min(1).optional(),
-    goals: stringArray,
-    flow: z.array(flowNodeSchema).default([])
-  }).strict())
-);
-
-const controlPlaneProcedureMemorySchema = withRootSyntax(procedureNodeSchema);
-const graphAwareFlowSchema = z.preprocess(normalizeNameShorthand, z.object({
-  tag: z.literal("!procedure"), mode: z.literal("flow").optional(), names: namesSchema,
-  defines: definesSchema, asserts: z.array(rulePartSchema).min(1).optional(), goals: stringArray,
-  flow: z.array(flowNodeSchema).default([])
-}).strict());
 const graphNodeSchema = (allowStore: boolean) => graphProcedureSchema({ names: namesSchema, rule: rulePartSchema, normalize: normalizeNameShorthand, allowStore });
-const graphOrFlowSchema = (allowStore: boolean): z.ZodType<ProcedureNode, z.ZodTypeDef, unknown> => {
-  const graphSchema = graphNodeSchema(allowStore);
-  return z.unknown().transform((value, context) => {
-    const graph = value !== null && typeof value === "object" && "mode" in value && value.mode === "graph";
-    const result = (graph ? graphSchema : graphAwareFlowSchema).safeParse(value);
-    if (!result.success) {
-      for (const issue of result.error.issues) context.addIssue({ ...issue, fatal: true });
-      return z.NEVER;
-    }
-    return result.data;
-  });
-};
-export const procedureMemorySchema: z.ZodType<ProcedureMemory, z.ZodTypeDef, unknown> = withRootSyntax(requireTopLevelName(graphOrFlowSchema(false)));
-const graphStoreProcedureMemorySchema = withRootSyntax(requireTopLevelName(graphOrFlowSchema(true)));
+const rejectRetiredFlowSchema: z.ZodType<ProcedureNode, z.ZodTypeDef, unknown> = z.unknown().superRefine((_value, context) => {
+  // parseMemoryEntity rejects every flow Procedure first; this schema only guards direct schema use.
+  context.addIssue({ code: z.ZodIssueCode.custom, message: "Procedure must declare mode: graph", fatal: true });
+}) as z.ZodType<ProcedureNode, z.ZodTypeDef, unknown>;
+const legacyProcedureMemorySchema = withRootSyntax(rejectRetiredFlowSchema);
+export const procedureMemorySchema: z.ZodType<ProcedureMemory, z.ZodTypeDef, unknown> = withRootSyntax(requireTopLevelName(graphNodeSchema(false)));
+const graphStoreProcedureMemorySchema = withRootSyntax(requireTopLevelName(graphNodeSchema(true)));
 
 export {
   definitionPartSchema,
-  flowNodeSchema,
-  ifNodeSchema,
   memoryRefNodeSchema,
   repeatNodeSchema,
   rulePartSchema,
@@ -846,7 +486,7 @@ const legacyMemorySchemas = {
 
 export const memorySyntaxRegistry = new MemorySyntaxRegistry();
 memorySyntaxRegistry.register({ version: firstStableMemorySyntax, schemas: legacyMemorySchemas });
-memorySyntaxRegistry.register({ version: controlPlaneMemorySyntax, schemas: { ...memorySchemas, procedures: controlPlaneProcedureMemorySchema } });
+memorySyntaxRegistry.register({ version: controlPlaneMemorySyntax, schemas: legacyMemorySchemas });
 memorySyntaxRegistry.register({ version: graphMemorySyntax, schemas: memorySchemas });
 memorySyntaxRegistry.register({ version: graphStoreMemorySyntax, schemas: { ...memorySchemas, procedures: graphStoreProcedureMemorySchema } });
 

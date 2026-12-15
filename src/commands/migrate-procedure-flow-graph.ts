@@ -9,9 +9,6 @@ import type { ConversionIssue } from "../migration/flow-graph-conversion.js";
 /**
  * `memsphere migrate procedure-flow-graph <input> --out <file>`: converts one flow Procedure YAML file into a
  * new graph Procedure YAML file. It needs no Project and never overwrites an existing path.
- *
- * Kept apart from commands/migrate.ts on purpose: that module loads the legacy flow migrations, which import
- * the flow runtime this command must not depend on.
  */
 
 export type ProcedureFlowGraphOptions = { out?: string };

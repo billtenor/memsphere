@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { flattenEffectiveRules, type EffectiveRuleTree } from "../memory/rules.js";
-import type { RunStep } from "../run/store.js";
+import type { RunStep } from "../run/state.js";
 import { nextAction } from "../prompts/cli-output.js";
 import type { PromptLocale } from "../prompts/locale.js";
 import { cliCommand, commandFacts, isBoundContinueStep, previewText } from "./output.js";

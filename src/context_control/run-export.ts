@@ -36,7 +36,7 @@ function materialsOf(records: RunRecordSet): Material[] {
 
 /** The current records of a Run, read consistently. A snapshot's internal claim record is not part of the Run's content. */
 export async function readRunForExport(stores: Record<Entity, ValueStore>, runId: string): Promise<RunRecordSet> {
-  const records = await readStableRun(stores, runId, () => failure("NOT_FOUND", `Run ${runId} is not in this Project's Run Stores (legacy flow Runs cannot be exported)`));
+  const records = await readStableRun(stores, runId, () => failure("NOT_FOUND", `Run ${runId} is not in this Project's Run Stores`));
   const claim = records.run.origin?.snapshot?.claimExternalId;
   return claim ? { ...records, externals: records.externals.filter(e => e.id !== claim) } : records;
 }

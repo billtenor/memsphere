@@ -171,7 +171,8 @@ test("Embedded upgrade CLI from the upgrade worktree also takes over a previous 
     assert.equal(result.status, 0, JSON.stringify(value));
     assert.deepEqual(value.models.contextControl, { status: "upgraded", records: 0 });
     const started = f.run(["--project", "embedded", "run", "start", "--name", "after upgrade", "--output", "json"]);
-    assert.equal(started.status, 0, `project upgrade alone must leave Runs startable: ${started.stderr}`);
+    const diagnosis = started.status === 0 ? "" : f.run(["--project", "embedded", "run", "start", "--name", "diagnosis", "--output", "text"]).stderr;
+    assert.equal(started.status, 0, `project upgrade alone must leave Runs startable: ${started.stderr}\n${diagnosis}`);
     assert.equal(JSON.parse(started.stdout).status, "running");
   } finally { await f.cleanup(); }
 });

@@ -1,6 +1,6 @@
 import { managedProjectFixture } from "./helpers/project.js";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -11,17 +11,35 @@ import { runGit } from "../src/git.js";
 import { abandonMemoryChange, editMemories, validateMemoryChange } from "../src/memory/changeset.js";
 import { currentMemorySyntax } from "../src/memory/syntax.js";
 import { readProjectRegistry } from "../src/project/registry.js";
-import { listRuns } from "../src/run/store.js";
+import { graphMemorySyntax } from "../src/memory/syntax.js";
+import { openContextControl } from "../src/project/context-control.js";
+import { createContextRunReader } from "../src/project/context-run-summaries.js";
+import type { Run } from "../src/context_control/types.js";
+import { activateDefaultContextControl } from "../src/project/store-sets/bootstrap.js";
+import { installSystemModels } from "./helpers/context-control.js";
 
 const procedure = (instruction: string) => `!procedure
-syntax: ${currentMemorySyntax}
+syntax: ${graphMemorySyntax}
 names: [candidate-run]
-flow:
+defines: [Candidate Run]
+mode: graph
+actions:
   - !action
-    action: ${instruction}
-    artifact: !artifact
+    id: result
+    description: ${instruction}
+    dependencies: [!dependency {from: START}]
+    artifact:
       name: result
+      model: {definedBy: raw.json, definition: '{}'}
+      payload: {contentType: text/plain}
 `;
+
+/** Graph Runs live in context_control; the frozen Procedure text is part of the Run record. */
+async function listRuns(projectRoot: string): Promise<Run[]> {
+  const service = (await openContextControl(projectRoot))!;
+  return Promise.all((await createContextRunReader(projectRoot)()).map(async summary => (await service.findRun(summary.id)) as Run));
+}
+const frozenProcedure = (run: Run | undefined) => run?.memorySnapshot?.memories[run.memoryRef!]?.payload.content as string | undefined;
 
 const statement = (rule: string) => `!statement
 syntax: ${currentMemorySyntax}
@@ -38,16 +56,6 @@ async function silently(action: () => Promise<void>): Promise<void> {
   } finally {
     console.log = original;
   }
-}
-
-async function relativeFiles(root: string, prefix = ""): Promise<string[]> {
-  const files: string[] = [];
-  for (const entry of await readdir(join(root, prefix), { withFileTypes: true })) {
-    const path = prefix ? `${prefix}/${entry.name}` : entry.name;
-    if (entry.isDirectory()) files.push(...await relativeFiles(root, path));
-    else if (entry.isFile()) files.push(path);
-  }
-  return files.sort();
 }
 
 test("Managed Run can start from a validated active ChangeSet without publishing it", async () => {
@@ -71,6 +79,9 @@ test("Managed Run can start from a validated active ChangeSet without publishing
     process.chdir(workspace);
     // The candidate supplies the procedure and rule frozen by this Run.
     await silently(() => managedProjectFixture("managed", { bind: true, systemMemory: false }));
+    const managedRoot = (await readProjectRegistry(home)).projects.managed.root;
+    await installSystemModels(managedRoot);
+    await activateDefaultContextControl(managedRoot, { writer: "project-create" });
 
     const edited = await editMemories({
       references: ["procedures/candidate-run", "statements/candidate-rule"],
@@ -94,10 +105,10 @@ test("Managed Run can start from a validated active ChangeSet without publishing
     }));
 
     const registry = await readProjectRegistry(home);
-    const runs = await listRuns(join(registry.projects.managed.root, "runs"));
+    const runs = await listRuns(registry.projects.managed.root);
     const run = runs.find((candidate) => candidate.name === "Managed candidate source");
     assert(run);
-    assert.equal(run.stack[0]?.steps[0]?.instruction, "Run the managed candidate.");
+    assert.match(frozenProcedure(run) ?? "", /Run the managed candidate\./);
     assert.deepEqual(run.memorySource, {
       kind: "changeset",
       project: "managed",
@@ -105,42 +116,31 @@ test("Managed Run can start from a validated active ChangeSet without publishing
       checkpointDigest: validation.checkpointDigest,
       baseRevision: edited.change.base_revision
     });
-    assert.equal(
-      run.memoryProjects?.primary.revision,
-      `changeset:${edited.change.id}@${validation.checkpointDigest}`
-    );
-    const snapshotFiles = await relativeFiles(join(registry.projects.managed.root, "runs", run.id, "memory"));
-    const actualIds = snapshotFiles.map((path) => `${run.id}/memory/${path}`);
-    assert.deepEqual(run.memorySnapshot, { path: "memory", files: actualIds });
-    assert(actualIds.includes(`${run.id}/memory/statements/candidate-rule.yaml`));
     const frozenCatalog = await createMemoryCommandCatalog(run.id);
-    assert.deepEqual((await frozenCatalog.read("candidate-rule", { kind: "statements" })).asserts, [
-      "Use the first checkpoint."
-    ]);
+    assert.equal((await frozenCatalog.read("candidate-run", { kind: "procedures" }) as { actions: Array<{ description: string }> }).actions[0]?.description,
+      "Run the managed candidate.");
 
     await writeFile(join(edited.candidateRoot, "procedures", "candidate-run.yaml"), procedure("Run the newer checkpoint."));
     await writeFile(join(edited.candidateRoot, "statements", "candidate-rule.yaml"), statement("Use the newer checkpoint."));
     const newerValidation = await validateMemoryChange(edited.change.id);
     assert.notEqual(newerValidation.checkpointDigest, validation.checkpointDigest);
-    const frozenRun = (await listRuns(join(registry.projects.managed.root, "runs")))
+    const frozenRun = (await listRuns(registry.projects.managed.root))
       .find((candidate) => candidate.name === "Managed candidate source");
-    assert.equal(frozenRun?.stack[0]?.steps[0]?.instruction, "Run the managed candidate.");
+    assert.match(frozenProcedure(frozenRun) ?? "", /Run the managed candidate\./);
     assert.equal(frozenRun?.memorySource?.checkpointDigest, validation.checkpointDigest);
-    assert.deepEqual((await frozenCatalog.read("candidate-rule", { kind: "statements" })).asserts, [
-      "Use the first checkpoint."
-    ]);
+    assert.equal((await frozenCatalog.read("candidate-run", { kind: "procedures" }) as { actions: Array<{ description: string }> }).actions[0]?.description,
+      "Run the managed candidate.");
 
     await silently(() => runStartCommand("candidate-run", {
       name: "Newer managed candidate source",
       change: edited.change.id
     }));
-    const newerRun = (await listRuns(join(registry.projects.managed.root, "runs")))
+    const newerRun = (await listRuns(registry.projects.managed.root))
       .find((candidate) => candidate.name === "Newer managed candidate source");
     assert(newerRun);
     const newerCatalog = await createMemoryCommandCatalog(newerRun.id);
-    assert.deepEqual((await newerCatalog.read("candidate-rule", { kind: "statements" })).asserts, [
-      "Use the newer checkpoint."
-    ]);
+    assert.equal((await newerCatalog.read("candidate-run", { kind: "procedures" }) as { actions: Array<{ description: string }> }).actions[0]?.description,
+      "Run the newer checkpoint.");
 
     await abandonMemoryChange({ home, project: "managed", changeId: edited.change.id });
     await assert.rejects(
@@ -220,26 +220,21 @@ test("Embedded Run uses the selected ChangeSet instead of the current worktree M
     }));
 
     const registry = await readProjectRegistry(home);
-    const runs = await listRuns(join(registry.projects.embedded.root, "runs"));
+    const runs = await listRuns(registry.projects.embedded.root);
     const formalRun = runs.find((candidate) => candidate.name === "Embedded worktree source");
     const candidateRun = runs.find((candidate) => candidate.name === "Embedded candidate source");
-    assert.equal(formalRun?.stack[0]?.steps[0]?.instruction, "Run the main worktree version.");
-    assert.equal(candidateRun?.stack[0]?.steps[0]?.instruction, "Run the ChangeSet version.");
+    assert.match(frozenProcedure(formalRun) ?? "", /Run the main worktree version\./);
+    assert.match(frozenProcedure(candidateRun) ?? "", /Run the ChangeSet version\./);
     assert.equal(candidateRun?.memorySource?.changeId, validation.changeId);
     assert.equal(candidateRun?.memorySource?.checkpointDigest, validation.checkpointDigest);
-    assert.deepEqual(candidateRun?.memorySnapshot, { path: "memory", files: [`${candidateRun!.id}/memory/procedures/candidate-run.yaml`] });
-    assert.equal(
-      await readFile(join(registry.projects.embedded.root, "runs", candidateRun!.id, "memory", "procedures", "candidate-run.yaml"), "utf8"),
-      procedure("Run the ChangeSet version.")
-    );
     await writeFile(
       join(linked, ".memsphere", "memory", "procedures", "candidate-run.yaml"),
       procedure("Run a later worktree version.")
     );
     const candidateCatalog = await createMemoryCommandCatalog(candidateRun!.id);
     assert.equal(
-      (await candidateCatalog.read("candidate-run", { kind: "procedures" }) as { flow: Array<{ action: string }> })
-        .flow[0]?.action,
+      (await candidateCatalog.read("candidate-run", { kind: "procedures" }) as { actions: Array<{ description: string }> })
+        .actions[0]?.description,
       "Run the ChangeSet version."
     );
   } finally {

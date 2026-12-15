@@ -1,0 +1,425 @@
+{
+  "contractVersion": 3,
+  "language": "en",
+  "memorySyntax": "memsphere-20261027-stable",
+  "id": "run-20261214-091144z-74947177",
+  "name": "simple run",
+  "status": "done",
+  "procedureName": "simple",
+  "memoryRoot": "{{memoryRoot}}",
+  "memorySnapshot": {
+    "path": "memory",
+    "files": [
+      "run-20261214-091144z-74947177/memory/procedures/simple.yaml"
+    ]
+  },
+  "createdAt": "2026-12-14T09:11:44.604Z",
+  "updatedAt": "2026-12-14T09:11:44.673Z",
+  "plan": [
+    {
+      "id": "flow[1]",
+      "kind": "action",
+      "instruction": "Draft",
+      "actor": "agent",
+      "artifact": "draft",
+      "type": "string",
+      "format": {
+        "name": "plain",
+        "options": {}
+      },
+      "validationPlan": [
+        {
+          "id": "builtin.type.string",
+          "version": "1",
+          "stage": "type",
+          "target": "string",
+          "contractPath": "artifact"
+        },
+        {
+          "id": "builtin.format.plain",
+          "version": "1",
+          "stage": "format",
+          "target": "plain",
+          "contractPath": "artifact"
+        }
+      ],
+      "controlPlane": {
+        "revision": "sha256:3012bfc36948f413a0ef8b760e8080f6e70c9c49a82d4ce5ae5aa7d948f7038e",
+        "artifactScope": "simple#flow[1]",
+        "policyId": "",
+        "bindings": {},
+        "permissions": {
+          "runner": {
+            "base": [
+              "artifact.read",
+              "artifact.submit",
+              "decision.decide"
+            ],
+            "grants": [],
+            "effective": [
+              "artifact.read",
+              "artifact.submit",
+              "decision.decide"
+            ],
+            "authoritySource": "config:control_plane.runner"
+          },
+          "alice": {
+            "base": [
+              "artifact.read",
+              "decision.decide"
+            ],
+            "grants": [],
+            "effective": [
+              "artifact.read",
+              "decision.decide"
+            ],
+            "authoritySource": "config:control_plane.actors.alice"
+          },
+          "bob": {
+            "base": [
+              "artifact.read",
+              "decision.assess"
+            ],
+            "grants": [],
+            "effective": [
+              "artifact.read",
+              "decision.assess"
+            ],
+            "authoritySource": "config:control_plane.actors.bob"
+          }
+        }
+      }
+    },
+    {
+      "id": "flow[2]",
+      "kind": "action",
+      "instruction": "Finish",
+      "actor": "human",
+      "artifact": "result",
+      "type": "string",
+      "format": {
+        "name": "plain",
+        "options": {}
+      },
+      "validationPlan": [
+        {
+          "id": "builtin.type.string",
+          "version": "1",
+          "stage": "type",
+          "target": "string",
+          "contractPath": "artifact"
+        },
+        {
+          "id": "builtin.format.plain",
+          "version": "1",
+          "stage": "format",
+          "target": "plain",
+          "contractPath": "artifact"
+        }
+      ],
+      "controlPlane": {
+        "revision": "sha256:3012bfc36948f413a0ef8b760e8080f6e70c9c49a82d4ce5ae5aa7d948f7038e",
+        "artifactScope": "simple#flow[2]",
+        "policyId": "",
+        "bindings": {},
+        "permissions": {
+          "runner": {
+            "base": [
+              "artifact.read",
+              "artifact.submit",
+              "decision.decide"
+            ],
+            "grants": [],
+            "effective": [
+              "artifact.read",
+              "artifact.submit",
+              "decision.decide"
+            ],
+            "authoritySource": "config:control_plane.runner"
+          },
+          "alice": {
+            "base": [
+              "artifact.read",
+              "decision.decide"
+            ],
+            "grants": [],
+            "effective": [
+              "artifact.read",
+              "decision.decide"
+            ],
+            "authoritySource": "config:control_plane.actors.alice"
+          },
+          "bob": {
+            "base": [
+              "artifact.read",
+              "decision.assess"
+            ],
+            "grants": [],
+            "effective": [
+              "artifact.read",
+              "decision.assess"
+            ],
+            "authoritySource": "config:control_plane.actors.bob"
+          }
+        }
+      }
+    }
+  ],
+  "stack": [],
+  "events": [
+    {
+      "at": "2026-12-14T09:11:44.660Z",
+      "frame": "procedure",
+      "stepId": "flow[1]",
+      "artifact": {
+        "name": "draft",
+        "type": "string",
+        "format": {
+          "name": "plain",
+          "options": {}
+        },
+        "validation": {
+          "status": "passed",
+          "correctable": false,
+          "issues": []
+        },
+        "storage": "inline",
+        "value": "a draft",
+        "authorization": {
+          "allowed": true,
+          "permission": "artifact.submit",
+          "subject": {
+            "kind": "runner"
+          },
+          "artifactScope": "simple#flow[1]",
+          "revision": "sha256:3012bfc36948f413a0ef8b760e8080f6e70c9c49a82d4ce5ae5aa7d948f7038e",
+          "actorId": "runner",
+          "authoritySource": "config:control_plane.runner",
+          "basePermissions": [
+            "artifact.read",
+            "artifact.submit",
+            "decision.decide"
+          ],
+          "grantedPermissions": [],
+          "effectivePermissions": [
+            "artifact.read",
+            "artifact.submit",
+            "decision.decide"
+          ],
+          "reason": "allowed"
+        }
+      }
+    },
+    {
+      "at": "2026-12-14T09:11:44.673Z",
+      "frame": "procedure",
+      "stepId": "flow[2]",
+      "artifact": {
+        "name": "result",
+        "type": "string",
+        "format": {
+          "name": "plain",
+          "options": {}
+        },
+        "validation": {
+          "status": "passed",
+          "correctable": false,
+          "issues": []
+        },
+        "authorization": {
+          "allowed": true,
+          "permission": "artifact.submit",
+          "subject": {
+            "kind": "runner"
+          },
+          "artifactScope": "simple#flow[2]",
+          "revision": "sha256:3012bfc36948f413a0ef8b760e8080f6e70c9c49a82d4ce5ae5aa7d948f7038e",
+          "actorId": "runner",
+          "authoritySource": "config:control_plane.runner",
+          "basePermissions": [
+            "artifact.read",
+            "artifact.submit",
+            "decision.decide"
+          ],
+          "grantedPermissions": [],
+          "effectivePermissions": [
+            "artifact.read",
+            "artifact.submit",
+            "decision.decide"
+          ],
+          "reason": "allowed"
+        },
+        "storage": "inline",
+        "value": "the result"
+      }
+    }
+  ],
+  "controlPlane": {
+    "contractVersion": 1,
+    "revision": "sha256:3012bfc36948f413a0ef8b760e8080f6e70c9c49a82d4ce5ae5aa7d948f7038e",
+    "permissionCatalog": {
+      "version": "memsphere-permissions-20260721",
+      "definitions": [
+        {
+          "id": "artifact.read",
+          "version": "1",
+          "descriptions": {
+            "zh-CN": "你可以通过 Memsphere 读取当前 Artifact 及其 Review 上下文。",
+            "en": "You may read the current Artifact and its review context through Memsphere."
+          }
+        },
+        {
+          "id": "artifact.submit",
+          "version": "1",
+          "descriptions": {
+            "zh-CN": "你可以通过 run report 提交当前 Artifact。",
+            "en": "You may submit the current Artifact through run report."
+          }
+        },
+        {
+          "id": "artifact.write",
+          "version": "1",
+          "descriptions": {
+            "zh-CN": "你可以通过 Memsphere 写入当前 Artifact 的候选内容；这不代表任意操作系统文件写权限。",
+            "en": "You may write candidate content for the current Artifact through Memsphere; this does not grant arbitrary operating-system file access."
+          }
+        },
+        {
+          "id": "decision.assess",
+          "version": "1",
+          "descriptions": {
+            "zh-CN": "你可以对当前 Artifact 提交评估意见。",
+            "en": "You may submit an assessment of the current Artifact."
+          }
+        },
+        {
+          "id": "decision.challenge",
+          "version": "1",
+          "descriptions": {
+            "zh-CN": "你可以要求当前 Artifact 进入下一轮修改。",
+            "en": "You may require the current Artifact to enter another revision round."
+          }
+        },
+        {
+          "id": "decision.decide",
+          "version": "1",
+          "descriptions": {
+            "zh-CN": "你可以按当前 Review Policy 对 Artifact 作出正式决定。",
+            "en": "You may make a formal decision on the Artifact under the active review policy."
+          }
+        },
+        {
+          "id": "decision.override",
+          "version": "1",
+          "descriptions": {
+            "zh-CN": "你可以在 Review Policy 允许的入口覆盖既有决定。",
+            "en": "You may override an existing decision through an entry point allowed by the review policy."
+          }
+        }
+      ]
+    },
+    "decisionPolicyCatalog": {
+      "version": "memsphere-decision-policies-20260721",
+      "definitions": [
+        {
+          "id": "artifact_acceptance.unanimous",
+          "version": "1",
+          "kind": "artifact_acceptance",
+          "completion": "all_assigned",
+          "resolution": "unanimous"
+        }
+      ]
+    },
+    "runner": {
+      "permissions": [
+        "artifact.read",
+        "artifact.submit",
+        "decision.decide"
+      ]
+    },
+    "actors": {
+      "alice": {
+        "kind": "human",
+        "name": "Alice",
+        "permissions": [
+          "artifact.read",
+          "decision.decide"
+        ]
+      },
+      "bob": {
+        "kind": "human",
+        "name": "Bob",
+        "permissions": [
+          "artifact.read",
+          "decision.assess"
+        ]
+      }
+    }
+  },
+  "procedureSnapshots": {
+    "simple": {
+      "memoryName": "simple",
+      "defines": [
+        "A simple delivery"
+      ],
+      "steps": [
+        {
+          "id": "flow[1]",
+          "kind": "action",
+          "instruction": "Draft",
+          "actor": "agent",
+          "artifact": "draft",
+          "type": "string",
+          "format": {
+            "name": "plain",
+            "options": {}
+          },
+          "validationPlan": [
+            {
+              "id": "builtin.type.string",
+              "version": "1",
+              "stage": "type",
+              "target": "string",
+              "contractPath": "artifact"
+            },
+            {
+              "id": "builtin.format.plain",
+              "version": "1",
+              "stage": "format",
+              "target": "plain",
+              "contractPath": "artifact"
+            }
+          ]
+        },
+        {
+          "id": "flow[2]",
+          "kind": "action",
+          "instruction": "Finish",
+          "actor": "human",
+          "artifact": "result",
+          "type": "string",
+          "format": {
+            "name": "plain",
+            "options": {}
+          },
+          "validationPlan": [
+            {
+              "id": "builtin.type.string",
+              "version": "1",
+              "stage": "type",
+              "target": "string",
+              "contractPath": "artifact"
+            },
+            {
+              "id": "builtin.format.plain",
+              "version": "1",
+              "stage": "format",
+              "target": "plain",
+              "contractPath": "artifact"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

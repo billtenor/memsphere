@@ -37,7 +37,7 @@ test("a review-mode Agent reviews a revision in the same session and its session
       nodeExecutable: process.execPath, cliEntrypoint: fileURLToPath(new URL("../dist/cli.js", import.meta.url)),
       providerResolver: () => ({ id: "claude", buildLaunch: ({ workspaceRoot, sessionEnv }) => ({ provider: "fake-test-provider", command: process.execPath, args: [fake, mode], cwd: workspaceRoot,
         env: { ...process.env, MEMSPHERE_HOME: f.home, ...sessionEnv, FAKE_ACP_RESUME: "1", FAKE_ACP_SESSIONS: sessions, FAKE_ACP_TRANSCRIPT: transcript },
-        startupTimeoutMs: 10000, idleTimeoutMs: 10000, maxRuntimeMs: null, promptVersion: "artifact-review-v3", runtime: { permissionControl: "unrestricted" } }) }) });
+        startupTimeoutMs: 10000, idleTimeoutMs: 10000, maxRuntimeMs: null, runtime: { permissionControl: "unrestricted" } }) }) });
     const done = await reviews.readArtifactReviewForActor(input);
     assert.equal(done.assignment.status, "submitted", JSON.stringify(done.assignment.attempts));
   };

@@ -11,7 +11,7 @@ import { emitReviewNodeResult } from "./review-node-output.js";
 import { contextOnlyCommand, type ContextCommandScope, type Options } from "./context-control.js";
 import { readConfig } from "../config.js";
 import { openContextControl } from "../project/context-control.js";
-import { ExplorationReviews, explorationReviewIdentity, isModelReviewHandle, mutateModelReviewNode } from "../context_control/exploration-review.js";
+import { ExplorationReviews, explorationReviewIdentity, mutateModelReviewNode } from "../context_control/exploration-review.js";
 import { explorationReviewView, graphSelfCheckView, mutateGraphSelfCheck, readArtifactReviewForRunner, submitGraphSelfCheck } from "../context_control/review-repository.js";
 import { printGraphReviewOutput } from "./procedure-graph.js";
 import { invalidCliOptions } from "./cli-errors.js";
@@ -45,7 +45,7 @@ export async function reviewNodeCommand(operation: string, options: ReviewNodeOp
   const input = await reviewNodeInput(operation, options);
   if (!binding) return options.review!.startsWith("graph-review-") ? graphSelfCheckNodes(operation, options, input, scope) : explorationReviewNodes(operation, options, input, scope);
   const context = await boundReviewNodeContext();
-  setReviewerOutputProtocol(isModelReviewHandle(context.review.id) ? "graph" : "flow");
+  setReviewerOutputProtocol("graph");
   if (!context.assignment.nodeTree) throw failure("REVIEW_PROTOCOL_UNSUPPORTED", "This Assignment uses the historical Review protocol");
   let result: unknown;
   if (reading) result = await boundReviewNodeView({ nodeId: options.node, all: options.all, list: operation === "list" });
@@ -170,12 +170,10 @@ export function registerReviewNodeCommands(run: Command) {
   registerResultAction(write(review.command("report").description("Report the current review node and advance.").addHelpText("after", () => cliHelpNote("review-report"))), o => reviewNodeCommand("report", o));
   registerResultAction(write(review.command("update").description("Replace a node without advancing.").addHelpText("after", () => cliHelpNote("review-update"))).requiredOption("--node <id>"), o => reviewNodeCommand("update", o));
   const comment = review.commands.find(c => c.name() === "comment")!;
-  for (const option of comment.options) if (["assignment", "severity"].includes(option.attributeName())) option.mandatory = false;
   registerResultAction(write(comment.command("add").description("Add a Comment to the current or selected node.").addHelpText("after", () => cliHelpNote("review-comment-add"))).option("--node <id>"), (o, c) => reviewNodeCommand("comment-add", explicitOptions(c, o)));
   registerResultAction(write(comment.command("update").description("Edit Comment body/severity without advancing.").addHelpText("after", () => cliHelpNote("review-comment-update"))).requiredOption("--comment <id>"), (o, c) => reviewNodeCommand("comment-update", explicitOptions(c, o)));
   registerResultAction(target(comment.command("delete").description("Delete a Comment without changing progress or judgment.").addHelpText("after", () => cliHelpNote("review-comment-delete"))).option("--assignment <id>").requiredOption("--comment <id>").addOption(new Option("--output <format>").choices(["text", "json"]).default("text")), (o, c) => reviewNodeCommand("comment-delete", explicitOptions(c, o)));
   const submit = review.commands.find(c => c.name() === "submit")!;
-  for (const option of submit.options) if (["vote", "assignment"].includes(option.attributeName())) option.mandatory = false;
   target(submit);
   submit.option("--artifact <value>").option("--artifact-file <path>").addHelpText("after", () => cliHelpNote("review-submit"));
   // Existing human/free-exploration routes keep their original handlers and targets.

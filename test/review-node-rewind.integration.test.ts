@@ -6,7 +6,7 @@ import { currentReviewNode } from "../src/review-nodes.js";
 import * as reviews from "../src/context_control/review-repository.js";
 
 test("rewind preserves progressive Review history and rejects writes from its old Attempt", async t => {
-  const f = await reviewNodeFixture(t, true);
+  const f = await reviewNodeFixture(t);
   const service = (await openContextControl(f.root))!;
   const node = currentReviewNode(f.claimed.assignment)!;
   const changed = await reviews.mutateArtifactReviewNodes({ ...f.bound,

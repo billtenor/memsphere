@@ -20,7 +20,7 @@
     ".": "./dist/index.js",
     "./artifact-validation": "./dist/artifact-validation.js",
     "./control-plane": "./dist/control-plane.js",
-    "./run": "./dist/run/store.js",
+    "./run": "./dist/run/state.js",
     "./data": "./dist/data/index.js",
     "./app": "./dist/app/index.js",
     "./data/extensions": "./dist/data/extensions/index.js",

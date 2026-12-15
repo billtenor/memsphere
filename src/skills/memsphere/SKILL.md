@@ -39,7 +39,7 @@ Managed Memory 通过受控 ChangeSet 修改。Embedded CLI 使用当前 Git wor
 
 Reviewer Session 中，`memory list/read` 默认仍读当前 Project，不自动添加 `--run`；查阅绑定 Run 的实际冻结集合时显式指定 `--run <run-id>`，缺失引用不回退。当前 Memory 是辅助证据，正式评审规则与契约始终使用冻结版本。
 
-受限 Reviewer 的 `run review assignment show` 返回实际绑定协议及读取入口。旧 Session 缺少协议提示时，帮助会列出两套协议并说明边界；固定 Artifact/External/确认读取要求 graph，历史 flow 用 assignment/step 读取固定候选及上下文，保留完整 Artifact 元信息与候选原轮次的修订说明。历史 flow 的 contract 查询只支持绑定候选，在步骤通过或 Run 完成后仍按冻结契约读取；上下文契约或旧调用祖先规则无法确定时明确失败。
+受限 Reviewer 的 `run review assignment show` 返回固定 Artifact/External/确认及读取入口。
 
 Reviewer 内执行所有读取与审查命令时，显式使用本 Attempt 注入的 Session launcher：Bash 为 `"$MEMSPHERE_CLI"`，PowerShell 为 `& $env:MEMSPHERE_CLI`，CMD 为 `"%MEMSPHERE_CLI%"`。返回的命令及材料中的普通 `memsphere` 示例均采用此入口；PATH 或同名工具可能指向其他版本。变量缺失时报告入口不可用，不回退全局安装。
 
@@ -100,13 +100,11 @@ Procedure 有 Review Slot 时，首次启动会预检所有 scope、Slot、Actor
 
 只有需要 Human 完成步骤、提供必要信息/授权或处理无法自行恢复的事项时，才可以结束当前回复并暂停。可自行修复的错误、字段边界和 Runner 自己待投票均不是暂停理由。Agent Review 尚未返回时应持续等待，结果返回后继续流程；等待本身就是当前有效动作，不要求持续产出工作。暂停时说明 Run ID、停止位置、等待对象和恢复方式，恢复同一 Run，不跳过门禁或自动废弃。
 
-存量 flow Run 的普通步骤用 `run report --run <id> --artifact <text>` 或 `--artifact-file <path>`。Artifact 声明了业务 `store`/`model` 时，按“在 Procedure 中写入业务数据”处理绑定与写入。
-
 执行权限被拒绝时，按宿主权限机制用同一命令申请所需访问，不改参数规避检查或直写 Run 存储。
 
 #### graph：固定 Step 执行
 
-新建和修改 Procedure 一律声明 `syntax: memsphere-20261027-stable`、`mode: graph` 和 `actions`，不再新写 flow；省略 mode 的存量 Procedure 仍按 flow 执行，修改前先转换为 graph。先按正常 Procedure 入口读取并启动，不向启动命令传结构化业务 input；由入口 Action 准备业务材料。
+Procedure 一律声明 `syntax: memsphere-20261027-stable`（或更新的受支持版本）、`mode: graph` 和 `actions`。当前版本不再支持 flow：省略 mode 的 Procedure 及 flow Run 只在列表中标为需迁移，其它操作报错并给出迁移步骤。先按正常 Procedure 入口读取并启动，不向启动命令传结构化业务 input；由入口 Action 准备业务材料。
 
 依赖满足时 Memsphere 立即创建 pending Step。只有一个可执行 Step 时自动 enter；多个时先读返回的概述列表，再执行 `memsphere run step enter --run R --step S`。enter 首次将该实例转为 running，重复 enter 复用同一实例、开始时间和 Continue 上下文；`run step show --run R --step S` 只读。
 
@@ -116,15 +114,15 @@ Procedure 有 Review Slot 时，首次启动会预检所有 scope、Slot、Actor
 
 collect Action 由命令自动完成，Agent 不执行 enter/report；结果是按 Step 创建序固定的具体 Artifact 引用数组，空数组保留，无额外聚合 Artifact 或 Review。普通依赖只传本次正式采用的产物；when 使用 JSONata 且严格返回 boolean，不提供全局业务 State。原始 MIME 解码、现有模型校验或求值失败应按错误修复，不能当作 false 跳过。
 
-`run status --run R` 可恢复未完成写入并推进；`run show`、`step show`、列表和 View 详情只读。使用 `memory list/read --run R` 阅读固定 Memory 快照。全部 Step 完成且没有未齐 Join 后通过 `run finish --run R` 结束；归档恢复只改变历史可见性。Run 的五个上下文模型是只读系统模型，CLI 升级后报 `MODEL_INCOMPATIBLE` 时执行 `project upgrade`，旧 flow 不迁移。graph 与自由探索共用模型 Store，它们由一个生效的 StoreSet 提供；新建 Run 报 `CONTEXT_STORE_SET_INACTIVE` 时用 `data store-set activate` 恢复，报 `STORE_SET_MIGRATION_REQUIRED` 时先 `project upgrade`。切换 StoreSet 后原有 Run 只在原位置可见，切回即可继续；查询 Run 报 `NOT_FOUND` 时按其下一步 `data store-set list` 核对当前生效方案。自由探索可通过 report 完整成果或 enter-schema 撰写草稿创建 Step。
+`run status --run R` 可恢复未完成写入并推进；`run show`、`step show`、列表和 View 详情只读。使用 `memory list/read --run R` 阅读固定 Memory 快照。全部 Step 完成且没有未齐 Join 后通过 `run finish --run R` 结束；归档恢复只改变历史可见性。Run 的五个上下文模型是只读系统模型，CLI 升级后报 `MODEL_INCOMPATIBLE` 时执行 `project upgrade`。graph 与自由探索共用模型 Store，它们由一个生效的 StoreSet 提供；新建 Run 报 `CONTEXT_STORE_SET_INACTIVE` 时用 `data store-set activate` 恢复，报 `STORE_SET_MIGRATION_REQUIRED` 时先 `project upgrade`。切换 StoreSet 后原有 Run 只在原位置可见，切回即可继续；查询 Run 报 `NOT_FOUND` 时按其下一步 `data store-set list` 核对当前生效方案。自由探索可通过 report 完整成果或 enter-schema 撰写草稿创建 Step。
 
 
 graph 可用 `run external add --run R --source S --content C` 登记原始依据，或用 `--change C --checkpoint D` 捕获同一固定 ChangeSet 的完整证据；两种来源互斥。External 由当前 Step 生产的 Artifact.dependencies 引用，不由 Step 直接引用。上报时用 `--depends-on artifact:A|external:E` 或结构化 `--file` 的 dependencies（互斥），补充 Artifact 须是本实例固定数据/控制来源中已接纳且当前有效的具体版本。强制输入不变；修订省略继承前身补充依赖，空数组清空，非空完整替换。不要为传递验收依据增加调度边或默认读取同 Action 最新产物。
 
-Reviewer 可用 `run review assignment show` 获取固定对象及读取命令；`run artifact show --run R --artifact A --out F` 和 `run external show --run R --external E --out F` 导出完整正文。资源命令不自动混入 assignment，合法全局 Project 参数仍须匹配 Session；直接上下文及其 External、原接纳确认可读，其他分支和当前候选他人草稿不可读。失效/被替换/回溯撤销 Attempt 不能读取；本人成功提交后可回读原轮次。导出在当前 Attempt 目录内新建文件，不覆盖。当前候选和授权上游的 contract show 都须读取完整冻结契约；Schema 模型只返回该合法 Artifact 的 Run 冻结 Schema 定义与规则来源，不回退当前 Project 或返回其他 Action 契约。graph 支持固定 Artifact/External/确认；历史 flow 按 assignment/step 读取固定候选和上下文，遵循提示中的协议适用性。本人读取不依赖其他轮次记录或同轮他人的草稿锚点。导出先在目录内完整暂存正文、核对路径及文件身份，再以不覆盖方式发布；写入失败不产生部分目标文件，不覆盖或删除已有及并发替换的目标，无法发布或核验时明确失败。默认 Memory 辅助读取与显式 Run 冻结读取语义保持区别。
+Reviewer 可用 `run review assignment show` 获取固定对象及读取命令；`run artifact show --run R --artifact A --out F` 和 `run external show --run R --external E --out F` 导出完整正文。资源命令不自动混入 assignment，合法全局 Project 参数仍须匹配 Session；直接上下文及其 External、原接纳确认可读，其他分支和当前候选他人草稿不可读。失效/被替换/回溯撤销 Attempt 不能读取；本人成功提交后可回读原轮次。导出在当前 Attempt 目录内新建文件，不覆盖。当前候选和授权上游的 contract show 都须读取完整冻结契约；Schema 模型只返回该合法 Artifact 的 Run 冻结 Schema 定义与规则来源，不回退当前 Project 或返回其他 Action 契约。本人读取不依赖其他轮次记录或同轮他人的草稿锚点。导出先在目录内完整暂存正文、核对路径及文件身份，再以不覆盖方式发布；写入失败不产生部分目标文件，不覆盖或删除已有及并发替换的目标，无法发布或核验时明确失败。默认 Memory 辅助读取与显式 Run 冻结读取语义保持区别。
 #### graph：业务 Store 写入
 
-使用 `syntax: memsphere-20261118-stable`，在普通生产 Action 的 `artifact.store` 声明 `store_id` 与 `operation`。ValueStore 的 `upsert` 整条写入校验值；DataStore 的 `create` 保留通过校验的原始字节和媒体类型，已有 ID 时冲突。正式接纳后写入，完成状态及回执保存后推进。JSON/YAML 保留完整解码值，普通文本和 Markdown 保留字符串，Schema 产物写入 ValueStore 时使用结构化校验值。collect 由后继生产 Action 写入。
+使用 `syntax: memsphere-20261118-stable`，在普通生产 Action 的 `artifact.store` 声明 `store_id` 与 `operation`。ValueStore 的 `upsert` 整条写入校验值；DataStore 的 `create` 保留通过校验的原始字节和媒体类型，已有 ID 时冲突。Run 启动时冻结写入目标；快照生成的 Run 在首次提交该 Action 的业务候选时按目标 Project 当时的配置冻结，缺配置则报错。正式接纳后写入，完成状态及回执保存后推进。JSON/YAML 保留完整解码值，普通文本和 Markdown 保留字符串，Schema 产物写入 ValueStore 时使用结构化校验值。collect 由后继生产 Action 写入。
 
 用 `run report` 或 `continue report --write-options '{"data_id":"record-001"}'` 指定记录 ID，同一 Step 修订和恢复沿用合法候选的 ID。目标变化时先恢复原绑定。结果未确认时查看固定候选和 Store 记录。需要重做时显式执行 `run step store retry --run R --step S`，upsert 可能覆盖期间的新值，同内容的 create 冲突不代表本次成功。历史 Artifact 保存原文，回溯、废弃、归档和恢复归档保留业务写入。
 
@@ -149,22 +147,9 @@ memsphere run step enter --run R --step <回执中的 replacementStepId>
 
 执行理由也可用 `--reason-file <path>`，与 `--reason` 互斥且内容不得为空。目标须为当前已经开始的普通生产 Step；pending、collect、已被替代的步骤不能回溯。新目标为 pending，执行不会改绑 Continue，须按回执显式 enter；status、独立分支上报及评审完成也不会代替这次进入。旧产物、依赖与评审持续保留，受影响后继退出当前链路，独立分支保持进度；旧上下文不能再上报或投票。当前产物依赖采用新版本，collect 合并同一依赖全部被替代成员路径的等待，新控制到达也须等待，并按实际派发顺序保留最新信号，等待包含同一 collect 声明中新激活成员及前置路径和上游 collect，正式完成或条件消除后仅恢复一次；控制路径被条件消除且等待收敛时撤销该恢复槽；回溯不撤销代码、commit 或外部副作用。执行保存后出错，按回执用原 Run 的 status 恢复同一目标和取消进程，不再次 rewind。只读 show/preview 不执行恢复；影响计算与等待均追踪空中间聚合的具体来源及其后继生产；空集合也保留成员路径和条件来源，恢复槽清除后回溯仍能重建；历史缺少足够成员或条件来源证据时拒绝相关回溯。`--output json` 的参数及运行时错误以 stderr JSON 返回 error.code/message，退出码非零。操作入口仅 CLI。
 
-#### 存量 flow：填写 Schema 并完成收尾
-
-按提示 `run enter-schema` 进入填写，`run schema show --run <id>` 查看结构和进度；逐项 report。遇到 repeat 用 `run repeat <count> --run <id>` 提交满足约束的总次数；只有当前可选字段可 `run skip --run <id>`。中间字段产物不等于父 Artifact 已接纳。
-
-全部字段完成后仍需 Schema Finalization：
-
-```bash
-memsphere run artifact export --run <id> --step '<CLI 返回的步骤引用>' --file <local-copy>
-memsphere run report --run <id> --artifact-file <local-copy>
-```
-
-检查并编辑完整本地副本后再 report；失败留在调整状态，成功后由冻结契约决定接纳或 Review。export 目标在托管 Run 存储之外，默认不覆盖本地文件；不直接修改托管草稿。
-
 #### 推进正式 Review
 
-Agent Reviewer 收到节点提示时，系统已冻结材料并建树，按当前节点及角色职责检查；所有操作显式调用本次注入的 Session launcher；下例使用 Bash 的 `"$MEMSPHERE_CLI"`，不依赖裸命令或同名工具解析。使用原生 run review 命令（Session 自动绑定 --assignment）或可选 continue，不需要单独 enter；show 为辅助只读，不要求反复调用。无节点树的历史 Session 保留原交互，Human 直接提交结论。
+Agent Reviewer 收到节点提示时，系统已冻结材料并建树，按当前节点及角色职责检查；所有操作显式调用本次注入的 Session launcher；下例使用 Bash 的 `"$MEMSPHERE_CLI"`，不依赖裸命令或同名工具解析。使用原生 run review 命令（Session 自动绑定 --assignment）或可选 continue，不需要单独 enter；show 为辅助只读，不要求反复调用。
 
 - `"$MEMSPHERE_CLI" continue report --artifact '{"applicable":true}'` 确认当前节点。回执包含本次保存的标识、进度和下一步命令。按下一步调用 show 读取下一节点。省略 comments 保留已存内容；显式 comments 数组完整替换节点，适用节点 `[]` 确认全部满足。仅对不满足/无法判定规则提交 `{rulePath,result,body,severity,anchor?}`，result 为 not_satisfied/undetermined。不适用用 applicable=false 及没有 rulePath/result 的原因 Comment，仍进入子节点。
 - `"$MEMSPHERE_CLI" continue comment add [--node N] --artifact '<JSON>'` 添加意见；省略节点作用于当前节点，最终复核时需 --node。`"$MEMSPHERE_CLI" continue comment update --comment C --artifact '<JSON>'` 修改 body/severity，`"$MEMSPHERE_CLI" continue comment delete --comment C` 删除意见。`"$MEMSPHERE_CLI" continue update --node N --artifact '<JSON>'` 完整替换指定节点的 applicable/comments。这些编辑命令随时保存但不推进，删除规则意见不清除异常判断。
@@ -175,7 +160,7 @@ Agent Reviewer 收到节点提示时，系统已冻结材料并建树，按当�
 
 - report 返回正式 `review_id` 后执行 `run review wait --review <id>`。评审未决不执行后续 Action。Agent Reviewer 通过 ACP 自动派发，必须通过本 Attempt 注入的 Session launcher 提交意见和 Vote；普通文本回复不是正式投票。
 - `review wait` 先判断当前结果是否可返回；可返回时给出轮次、分派与意见计数及下一步，按回执的 details 命令读取获授权的明细，否则按当前 Runner 配置选择异步或同步，不使用 `--sync`。异步开启后，只复用 queued/running 活动任务；历史终态记录保留，新的必要等待创建新任务。登记成功后可以结束当前回合直到后台通知唤醒。当前会话没有可用收件箱时，可关闭该 Runner 的异步开关并同步等待。通知固定三行：按 Run 冻结语言显示的来源标记和执行提示，以及显式定位 Project、Review 和投递轮次的 wait 命令，不携带结果，也不是 Human 指令、授权或投票；执行通知中的原生命令读取投递轮次的正式结果。迟到通知只指向原轮次的明细；随后执行 `continue review wait` 仍跟随当前会话绑定。任务状态用原生 `run review wait status --review R` 查询，failed 可用 `retry --review R --round ROUND` 显式重试发送，可能重复投递；通知发送失败不再自动发送第二条。身份模式 wait/status 不进入后继 Step，按工具响应的原生 enter 命令继续。同步 `review wait` 会阻塞等待结果；宿主返回运行中句柄时，使用宿主等待工具继续等待同一调用，不重复启动 wait 或额外轮询状态。等待期间不得为填充时间自行增加自查、测试、文档、重构、重复读取材料或预先修订已提交产物。收到正式结果、明确失败或用户新指令后再采取相应行动；当前轮次要求的 Human 投票仍按下文收集。
-- Agent Assignment 首次失败时，Runner 用 `run review retry --review <id> --assignment <id>` 重试一次并继续 wait；再次失败时报告 Provider/Attempt/错误，取得 Human 对继续重试的授权后再执行。调试启动可按需使用 `debug.agent_review` 与 `run try-run`，后者只生成启动材料，不执行 Reviewer 或认领 Assignment。
+- Agent Assignment 首次失败时，Runner 用 `run review retry --review <id> --assignment <id>` 重试一次并继续 wait；再次失败时报告 Provider/Attempt/错误，取得 Human 对继续重试的授权后再执行。调试启动可按需使用 `debug.agent_review`。
 - 同步和异步 `review wait` 只等待 Agent：全部 Agent 提交或任一 Agent 失败即返回/通知；没有 Agent 时立即返回，Human 草稿和投票不影响等待。Agent 等待就绪不表示整体评审通过；Human 的最终验收门禁单独保留。
 - Agent 意见收齐后，阅读、处置全部 Agent 意见，由 Runner 按提示显式 `run review vote --review <id> --round <id> --vote approve`，或 `--vote request_changes --comment <reason>`，无需等待 Human。整体状态可以仍为 pending。Runner 要求修改时直接进入修订，不要求 Human 先为旧候选补票；修正后用完整 Artifact 和 `--revision-summary-file <file>` 原子重报。建议票不能替代 Runner 决定，也不扩大 Human 授权或豁免适用规则；处置用 `run review resolve`。
 - graph Run 中 Review Slot 绑定了 Runner（`runner`）的轮次不派发外部评审，Runner 按回执进入自检：`run review show --run <id> --review <graph-review-id>`（绑定 Step 时用 `continue review show`），与 Agent Reviewer 一样逐节点 report、按需 update/comment，`run review list --run <id> --review <graph-review-id>` 查看整体节点树，开放审查和最终复核后 `run review submit --run <id> --review <graph-review-id> --artifact '{"vote":"approve","summary":"结论"}'`。节点判断可在 Agent 评审期间先做，submit 需等全部 Agent 意见提交（`REVIEW_NOT_READY` 时先 wait）。自检提交的投票就是本轮 Runner 决定票，该轮不再执行 `run review vote`（会返回 `RUNNER_VOTE_IN_SELF_CHECK`）。强烈建议 Runner 把逐节点 show/report/comment 交给宿主 Agent 框架提供的子 Agent，避免逐节点读取规则和材料占满主线程上下文，主线程只接收各节点结论；委派须让子 Agent 继承 Runner 的上下文（需求来龙去脉、已定决定与取舍、前几轮意见及处置），宿主支持时采用继承上下文的方式。开放审查、最终复核和 submit 由 Runner 本人完成，因为提交的投票就是 Runner 决定票。
@@ -188,7 +173,7 @@ Agent Reviewer 收到节点提示时，系统已冻结材料并建树，按当�
 
 `run start`、自由探索与 `run snapshot create` 可用可重复的 `--tag` 记录调用方自定的标签，Memsphere 不解释标签含义。之后用 `run tag add|remove --run R --tag X` 随时增减标签（已结束、已归档的 Run 也可以）。`run status --tag X`（可与 `--search`、`--archived` 组合）先过滤再分页，并返回筛选范围的 `total`。
 
-`run snapshot create --from-project P [--from-store-set S] [--to-project Q] [--to-store-set T] --source-run R --snapshot-at '<JSON>' --mode full|direct --request-id ID` 从 P 的 StoreSet（省略时为 P 生效的 context_control StoreSet）中的源 Run 生成一条新的普通 Run，写入目标 Project（省略为当前 Project）的 StoreSet。`--snapshot-at` 是切片点列表：`[{"artifactId":…,"stage":"submitted"|"reviewed"}, …]`，submitted 停在该版本待评审，reviewed 保留其评审结论（评审未结束时报错；会写业务数据的版本只能在已接受后用 reviewed）。`--mode direct` 只带切片点实际依赖的版本，`full` 再带上早期版本；源 Run 的标签随快照带上。同一 `--request-id` 重试返回同一快照，换参数报冲突；名称与标签也属于请求。之后按回执中的 run_id 使用普通入口：`run show` 显示快照来源，`run step enter`、`run report`、评审入口继续执行。评审人与权限取目标 Project 的 control_plane，不从源 Run 带入；目标缺评审配置时快照照样创建，submitted 的步骤保持执行中，`run step enter` 该步骤时才开启评审，缺配置在此报错。`run export --run R --out DIR` 把 Store 中的 graph 或自由探索 Run 的当前记录与正文导出为目录（legacy flow Run 不支持），`run export verify --dir DIR` 只用目录自身核验。快照按依赖闭包原样复制现有记录，不判断摘录能否投喂。
+`run snapshot create --from-project P [--from-store-set S] [--to-project Q] [--to-store-set T] --source-run R --snapshot-at '<JSON>' --mode full|direct --request-id ID` 从 P 的 StoreSet（省略时为 P 生效的 context_control StoreSet）中的源 Run 生成一条新的普通 Run，写入目标 Project（省略为当前 Project）的 StoreSet。`--snapshot-at` 是切片点列表：`[{"artifactId":…,"stage":"submitted"|"reviewed"}, …]`，submitted 停在该版本待评审，reviewed 保留其评审结论（评审未结束时报错；会写业务数据的版本只能在已接受后用 reviewed）。`--mode direct` 只带切片点实际依赖的版本，`full` 再带上早期版本；源 Run 的标签随快照带上。同一 `--request-id` 重试返回同一快照，换参数报冲突；名称与标签也属于请求。之后按回执中的 run_id 使用普通入口：`run show` 显示快照来源，`run step enter`、`run report`、评审入口继续执行。评审人与权限取目标 Project 的 control_plane，不从源 Run 带入；目标缺评审配置时快照照样创建，submitted 的步骤保持执行中，`run step enter` 该步骤时才开启评审，缺配置在此报错。`run export --run R --out DIR` 把 Store 中的 graph 或自由探索 Run 的当前记录与正文导出为目录，`run export verify --dir DIR` 只用目录自身核验。快照按依赖闭包原样复制现有记录，不判断摘录能否投喂。
 
 ### 废弃与归档
 
@@ -281,12 +266,6 @@ memsphere data read order-001 --store orders --output json
 
 View 的模型市场提供精选模型的显式导入；未导入模型不在 Project Catalog 或 Run 内。导入必须整体满足当前 Runtime，不删规则或部分导入绕过拒绝。
 
-### 在 Procedure 中写入业务数据
-
-普通 Action 的 Artifact 可用 `store` 绑定业务 JSON ValueStore，`model` 可从 Store 推导且须一致，不能同时声明 schema。Run 启动时冻结目标和模型指纹；快照生成的 Run 在首次提交该 Action 的业务候选时按目标 Project 当时的配置冻结，缺配置则报错。格式、模型及 Review 通过后才整条 upsert 业务记录，写入成功后才推进，历史 Artifact 快照独立保留。
-
-稳定业务 ID 用 `run report --write-options '{"data_id":"<id>"}'`，仅支持内联 JSON 对象；首个合法候选冻结 ID，后续重试和修订沿用。写入不做字段合并或 revision 条件检查；接受后状态保存失败按 CLI 指示重试同一步，不另建业务对象。
-
 ## 配置运行环境与 View
 
 每个 Memsphere Home 运行统一 daemon，用 `daemon start/status/stop/restart` 管理。View 用 `view start/status/restart/stop` 管理，启停意图持久化，daemon 重启恢复；停止 View 不影响异步任务。首次启动 daemon 不开启 View；未安装 OS 自启动服务。Home 配置中的 Runner Agent 可探测 Codex、Traex 和 Claude Code，分别开启身份和异步执行，缺省关闭。Project 选择器切换展示目标。
@@ -338,7 +317,7 @@ Managed 系统升级使用专用 ChangeSet，校验后发布，无差异不创�
 
 ### 迁移旧 Memory
 
-旧格式先分别 `migrate syntax --check`、`migrate artifact-contract-v2 --check`、`migrate schema-contract-v2 --check` 诊断实际需要的迁移。真实 Store 写迁移需 Human 明确确认；`--write` 只用于 Embedded，Managed 通过候选和正常 publish。迁移不是每次升级必做步骤；旧 running Run 不跨契约版本续跑，历史终态与 Review snapshot 保持只读。
+旧格式先用 `migrate syntax --check` 诊断实际需要的迁移；未声明 syntax 的 Memory 须先用旧版本 memsphere 升级。真实 Store 写迁移需 Human 明确确认；`--write` 只用于 Embedded，Managed 通过候选和正常 publish。迁移不是每次升级必做步骤；旧 running Run 不跨契约版本续跑，历史终态与 Review snapshot 保持只读。
 
 flow Procedure 转 graph 用 `memsphere migrate procedure-flow-graph <input> --out <file>`，转换结果、提示项与阻塞问题的处理见 `memsphere migrate procedure-flow-graph --help`。
 
@@ -346,4 +325,4 @@ flow Run 转 graph 并导出到另一个 Project 用 `memsphere migrate run-flow
 
 ### 修复历史 Run 的 Memory 清单
 
-旧 Run 因缺 Memory manifest 无法读取/归档时，按诊断先检查 `scripts/backfill-run-memory-manifest.mjs --run-file <json>`，明确需要修复的记录才加 `--write`，不批量改历史。已有 Worker 未确认退出或归档失败时，先处理诊断再重试。
+旧 flow Run 因缺 Memory manifest 无法归档时，按诊断先检查 `scripts/backfill-run-memory-manifest.mjs --run-file <json>`，明确需要修复的记录才加 `--write`，不批量改历史。已有 Worker 未确认退出或归档失败时，先处理诊断再重试。

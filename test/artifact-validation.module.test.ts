@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import { ArtifactValidationFailure, compileArtifactContract, createBuiltInArtifactValidatorRegistry, prepareArtifactCandidate, type ArtifactValidationContext } from "../src/artifact-validation.js";
 
-import { artifactNodeSchema } from "../src/memory/schema.js";
+import { artifactNode } from "./support/artifact-node.js";
 
 const context: ArtifactValidationContext = {
   runId: "run-test",
@@ -17,7 +17,7 @@ const context: ArtifactValidationContext = {
 
 test("built-in validation narrows plain and structured representations", async () => {
   const registry = createBuiltInArtifactValidatorRegistry();
-  const booleanContract = compileArtifactContract(artifactNodeSchema.parse({
+  const booleanContract = compileArtifactContract(artifactNode({
     tag: "!artifact",
     name: "condition",
     type: "boolean"
@@ -35,7 +35,7 @@ test("built-in validation narrows plain and structured representations", async (
 
 test("schema validators report stable field paths", async () => {
   const registry = createBuiltInArtifactValidatorRegistry();
-  const contract = compileArtifactContract(artifactNodeSchema.parse({
+  const contract = compileArtifactContract(artifactNode({
     tag: "!artifact",
     name: "release",
     type: "object",
@@ -56,7 +56,7 @@ test("schema validators report stable field paths", async () => {
 
 test("schema optional fields may be omitted across object, outline, and table formats", async () => {
   const registry = createBuiltInArtifactValidatorRegistry();
-  const objectContract = compileArtifactContract(artifactNodeSchema.parse({
+  const objectContract = compileArtifactContract(artifactNode({
     tag: "!artifact",
     name: "release",
     type: "object",
@@ -74,7 +74,7 @@ test("schema optional fields may be omitted across object, outline, and table fo
   const objectCandidate = await prepareArtifactCandidate(objectContract, { kind: "inline", value: '{"version":"1.0"}' }, context);
   assert.equal((await registry.execute(registry.resolvePlan(objectContract), { contract: objectContract, candidate: objectCandidate, context })).status, "passed");
 
-  const outlineContract = compileArtifactContract(artifactNodeSchema.parse({
+  const outlineContract = compileArtifactContract(artifactNode({
     tag: "!artifact",
     name: "doc",
     type: "object",
@@ -94,7 +94,7 @@ test("schema optional fields may be omitted across object, outline, and table fo
   const outlineCandidate = await prepareArtifactCandidate(outlineContract, { kind: "inline", value: "## Title\nDone\n" }, context);
   assert.equal((await registry.execute(registry.resolvePlan(outlineContract), { contract: outlineContract, candidate: outlineCandidate, context })).status, "passed");
 
-  const tableContract = compileArtifactContract(artifactNodeSchema.parse({
+  const tableContract = compileArtifactContract(artifactNode({
     tag: "!artifact",
     name: "rows",
     type: "array",
@@ -125,7 +125,7 @@ test("schema optional fields may be omitted across object, outline, and table fo
 });
 
 test("decoder failures are format issues", async () => {
-  const contract = compileArtifactContract(artifactNodeSchema.parse({
+  const contract = compileArtifactContract(artifactNode({
     tag: "!artifact",
     name: "payload",
     type: "object",
@@ -140,7 +140,7 @@ test("decoder failures are format issues", async () => {
 test("nested JSON and YAML decoder failures are format issues", async () => {
   const registry = createBuiltInArtifactValidatorRegistry();
   for (const format of ["json", "yaml"] as const) {
-    const contract = compileArtifactContract(artifactNodeSchema.parse({
+    const contract = compileArtifactContract(artifactNode({
       tag: "!artifact",
       name: "payload",
       type: "object",
@@ -171,7 +171,7 @@ test("nested JSON and YAML decoder failures are format issues", async () => {
 
 test("JSON and YAML schema validation inherits contracts and validates shorthand leaf types", async () => {
   const registry = createBuiltInArtifactValidatorRegistry();
-  const objectContract = compileArtifactContract(artifactNodeSchema.parse({
+  const objectContract = compileArtifactContract(artifactNode({
     tag: "!artifact",
     name: "payload",
     type: "object",
@@ -208,7 +208,7 @@ test("JSON and YAML schema validation inherits contracts and validates shorthand
     context
   })).status, "passed");
 
-  const arrayContract = compileArtifactContract(artifactNodeSchema.parse({
+  const arrayContract = compileArtifactContract(artifactNode({
     tag: "!artifact",
     name: "rows",
     type: "array",
@@ -222,7 +222,7 @@ test("JSON and YAML schema validation inherits contracts and validates shorthand
 
 test("array item and items recursively validate single and union element contracts", async () => {
   const registry = createBuiltInArtifactValidatorRegistry();
-  const single = compileArtifactContract(artifactNodeSchema.parse({
+  const single = compileArtifactContract(artifactNode({
     tag: "!artifact",
     name: "strings",
     type: "array",
@@ -241,7 +241,7 @@ test("array item and items recursively validate single and union element contrac
   assert.equal(singleResult.issues[0]?.code, "artifact.type.expected_string");
   assert.equal(singleResult.issues[0]?.fieldPath, "[1]");
 
-  const union = compileArtifactContract(artifactNodeSchema.parse({
+  const union = compileArtifactContract(artifactNode({
     tag: "!artifact",
     name: "mixed",
     type: "array",
@@ -273,7 +273,7 @@ test("array item and items recursively validate single and union element contrac
 
 test("Markdown table decoding validates columns and row objects", async () => {
   const registry = createBuiltInArtifactValidatorRegistry();
-  const contract = compileArtifactContract(artifactNodeSchema.parse({
+  const contract = compileArtifactContract(artifactNode({
     tag: "!artifact",
     name: "requirements",
     type: "array",
@@ -311,7 +311,7 @@ test("Markdown table decoding validates columns and row objects", async () => {
 
 test("ValidationPlan snapshots inherited and local Schema contracts by path", () => {
   const registry = createBuiltInArtifactValidatorRegistry();
-  const contract = compileArtifactContract(artifactNodeSchema.parse({
+  const contract = compileArtifactContract(artifactNode({
     tag: "!artifact",
     name: "document",
     type: "object",
@@ -354,7 +354,7 @@ test("ValidationPlan snapshots inherited and local Schema contracts by path", ()
 
 test("Markdown outline validates a table only inside its child heading subtree", async () => {
   const registry = createBuiltInArtifactValidatorRegistry();
-  const contract = compileArtifactContract(artifactNodeSchema.parse({
+  const contract = compileArtifactContract(artifactNode({
     tag: "!artifact",
     name: "document",
     type: "object",
@@ -395,7 +395,7 @@ test("Markdown outline validates a table only inside its child heading subtree",
 
 test("Markdown outline Repeat matches dynamic titles by position while validating nested fields", async () => {
   const registry = createBuiltInArtifactValidatorRegistry();
-  const contract = compileArtifactContract(artifactNodeSchema.parse({
+  const contract = compileArtifactContract(artifactNode({
     tag: "!artifact",
     name: "changes",
     type: "object",
@@ -462,7 +462,7 @@ Ready.
   const countResult = await registry.execute(registry.resolvePlan(contract), { contract, candidate: tooMany, context });
   assert(countResult.issues.some((issue) => issue.code === "schema.format.outline.repeat_count"));
 
-  const repeatOnlyContract = compileArtifactContract(artifactNodeSchema.parse({
+  const repeatOnlyContract = compileArtifactContract(artifactNode({
     tag: "!artifact",
     name: "notes",
     type: "object",
@@ -491,7 +491,7 @@ Ready.
 
 test("structured parents re-decode fields that establish a local format contract", async () => {
   const registry = createBuiltInArtifactValidatorRegistry();
-  const contract = compileArtifactContract(artifactNodeSchema.parse({
+  const contract = compileArtifactContract(artifactNode({
     tag: "!artifact",
     name: "document",
     type: "object",
@@ -527,7 +527,7 @@ test("recursive validator infrastructure failures preserve contract and field pa
     target: "string",
     validator: { validate: () => { throw new Error("boom"); } }
   });
-  const contract = compileArtifactContract(artifactNodeSchema.parse({
+  const contract = compileArtifactContract(artifactNode({
     tag: "!artifact",
     name: "document",
     type: "object",
@@ -572,7 +572,7 @@ test("recursive custom validation failures inherit missing context paths", async
       })
     }
   });
-  const contract = compileArtifactContract(artifactNodeSchema.parse({
+  const contract = compileArtifactContract(artifactNode({
     tag: "!artifact",
     name: "document",
     type: "object",
@@ -589,7 +589,7 @@ test("recursive custom validation failures inherit missing context paths", async
 
 test("recursive unsupported validator plans preserve contract and field paths", async () => {
   const registry = createBuiltInArtifactValidatorRegistry();
-  const contract = compileArtifactContract(artifactNodeSchema.parse({
+  const contract = compileArtifactContract(artifactNode({
     tag: "!artifact",
     name: "document",
     type: "object",

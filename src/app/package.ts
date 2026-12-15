@@ -5,6 +5,7 @@ import { appManifestSchema, cliDescriptorSchema, modelPackageSchema, AppError, t
 import { digest, packageDigest, packagePath, readJson } from "./files.js";
 import { parseMemoryYaml } from "../memory/yaml.js";
 import { parseMemoryEntity } from "../memory/store.js";
+import { isRetiredFlowMemoryError } from "../memory/retired-flow.js";
 import { memoryKinds, memoryKindTags } from "../memory/kinds.js";
 import { moduleManifestSchema } from "../module/manifest.js";
 import type { AppInstallation } from "./state.js";
@@ -19,7 +20,13 @@ export async function readAppPackage(directory: string) {
     const raw = parseMemoryYaml(source.toString("utf8"));
     const kind = memoryKinds.find(kind => raw && typeof raw === "object" && (raw as { tag?: string }).tag === memoryKindTags[kind]);
     if (!kind) throw new AppError("APP_INVALID_MEMORY", `Unknown Memory kind: ${asset.path}`);
-    const entity = parseMemoryEntity(kind, raw);
+    let entity;
+    try {
+      entity = parseMemoryEntity(kind, raw);
+    } catch (error) {
+      // An App cannot bring a flow Procedure into a Project; only the App can publish a graph version.
+      throw isRetiredFlowMemoryError(error) ? error.at({ path: asset.path, app: manifest.id }) : error;
+    }
     memories.push({ key: asset.key, path: `${kind}/app-${digest(manifest.id).slice(0, 16)}-${asset.key}.yaml`,
       reference: `${kind}/${entity.names[0]}`, digest: digest(source), source });
   }

@@ -1,4 +1,4 @@
-import { action, bool, content, either, integer, list, nil, oneOf, text } from "./types.js";
+import { action, bool, command, content, either, integer, list, nil, oneOf, text } from "./types.js";
 import { publicMemoryChangeShowFilesItem, publicMemoryChangeShowFilesItem2, publicMemoryChangeShowValidation, publicMemoryEditTargetsItem, publicMemoryListEntryItem, publicMemoryListEntryItem2, publicMemoryListMemory, publicMemoryReadContext, publicMemoryReadMemory, publicValidateIssuesItem } from "./fields.js";
 import { receipt } from "./types.js";
 
@@ -51,17 +51,6 @@ export const memoryContracts = {
       fields: content.optional(),
       item: content.optional(),
       items: content.optional(),
-    }),
-    receipt("cli-memory-read-4", "完整 procedure flow",
-      { rule: "完整 JSON 的 tag 在 YAML 中呈现为类型标签。--run 只读冻结版本。" }, {
-      syntax: text,
-      tag: text,
-      names: list(text),
-      defines: list(text),
-      goals: list(text),
-      flow: content,
-      mode: text.optional(),
-      asserts: content.optional(),
     }),
     receipt("cli-memory-read-5", "完整 procedure graph",
       { rule: "完整 JSON 的 tag 在 YAML 中呈现为类型标签。--run 只读冻结版本。" }, {
@@ -247,7 +236,7 @@ export const memoryContracts = {
   ],
   "memory change validate": [
     receipt("cli-memory-change-validate-1", "成功",
-      { omitZero: ["issueCount"], omitEmpty: ["issues"], counts: { completedChangeCount: "completedChangeIds" }, rule: "绑定 changeId、checkpointDigest、baseRevision 和校验结果。View 给可读位置；正文按固定 checkpoint 查。" }, {
+      { omitZero: ["issueCount", "retiredFlowCount"], omitEmpty: ["issues"], counts: { completedChangeCount: "completedChangeIds" }, rule: "绑定 changeId、checkpointDigest、baseRevision 和校验结果。View 给可读位置；正文按固定 checkpoint 查。未涉及的需迁移 flow 记忆只给数量与 validate 查看入口，不计入问题。" }, {
       valid: bool,
       changeId: text,
       storeType: oneOf("managed", "embedded"),
@@ -257,6 +246,8 @@ export const memoryContracts = {
       completedChangeCount: integer,
       issueCount: integer,
       issues: list(publicValidateIssuesItem, 10),
+      retiredFlowCount: integer,
+      retiredFlowInspect: command.optional(),
       empty: bool,
       previewPath: text,
       previewUrl: text.optional(),

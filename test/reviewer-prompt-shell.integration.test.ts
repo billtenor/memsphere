@@ -27,15 +27,14 @@ function asWindowsShell(t: test.TestContext, shell: keyof typeof launchers): voi
   });
 }
 
-for (const shell of ["powershell", "cmd"] as const) for (const version of ["artifact-review-v1", "artifact-review-v2", "artifact-review-v3"]) for (const locale of ["en", "zh-CN"] as const) {
-  test(`${version} ${locale}: a ${shell} Reviewer gets every command in ${shell} form`, async t => {
-    const f = await reviewNodeFixture(t, false);
+for (const shell of ["powershell", "cmd"] as const) for (const locale of ["en", "zh-CN"] as const) {
+  test(`${locale}: a ${shell} Reviewer gets every command in ${shell} form`, async t => {
+    const f = await reviewNodeFixture(t);
     const context = await reviews.readArtifactReviewForActor(f.input);
-    if (version !== "artifact-review-v3") { delete context.assignment.nodeTree; delete context.assignment.nodeStates; }
     asWindowsShell(t, shell);
-    const prompt = await buildArtifactReviewerPrompt({ context, locale, promptVersion: version, permissionControl: "provider_enforced" });
-    const texts = [prompt.systemPrompt ?? "", prompt.firstMessage, buildArtifactReviewerReminder(locale, version, { permissionControl: "provider_enforced" })];
-    if (version === "artifact-review-v3") texts.push(renderPrompt("acp.review-v3.summary", locale, reviewNodePromptModel({ progress: { phase: "final_review", processed: 2, total: 2 }, nodes: [], comments: [] })));
+    const prompt = await buildArtifactReviewerPrompt({ context, locale, permissionControl: "provider_enforced" });
+    const texts = [prompt.systemPrompt ?? "", prompt.firstMessage, buildArtifactReviewerReminder(locale, { permissionControl: "provider_enforced" })];
+    texts.push(renderPrompt("acp.review-v3.summary", locale, reviewNodePromptModel({ progress: { phase: "final_review", processed: 2, total: 2 }, nodes: [], comments: [] })));
     for (const text of texts) assert.doesNotMatch(text, bashForms);
     assert.ok(prompt.firstMessage.includes(launchers[shell]), "first message names the launcher in the Reviewer's shell");
   });

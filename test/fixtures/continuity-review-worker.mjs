@@ -10,6 +10,6 @@ await runArtifactReviewAgentWorker({
   providerResolver: () => ({ id: 'claude', buildLaunch: ({ workspaceRoot, sessionEnv }) => ({
     provider: 'fake-test-provider', command: process.execPath, args: input.providerArgs, cwd: workspaceRoot,
     env: { ...process.env, ...sessionEnv, ...input.providerEnv },
-    startupTimeoutMs: 10000, idleTimeoutMs: input.idleTimeoutMs, maxRuntimeMs: null, promptVersion: 'artifact-review-v3', runtime: { permissionControl: 'unrestricted' }
+    startupTimeoutMs: 10000, idleTimeoutMs: input.idleTimeoutMs, maxRuntimeMs: null, runtime: { permissionControl: 'unrestricted' }
   }) })
 });

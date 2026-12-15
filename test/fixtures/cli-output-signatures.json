@@ -390,11 +390,6 @@
       "memory read",
       "cli-memory-read-3"
     ],
-    "cli-memory-read-4": [
-      "native",
-      "memory read",
-      "cli-memory-read-4"
-    ],
     "cli-memory-read-5": [
       "native",
       "memory read",
@@ -590,11 +585,6 @@
       "run report",
       "cli-run-report-2"
     ],
-    "cli-run-report-3": [
-      "native",
-      "run report",
-      "cli-run-report-3"
-    ],
     "cli-run-abandon-1": [
       "native",
       "run abandon",
@@ -610,40 +600,20 @@
       "run show",
       "reviewer-run-show-1"
     ],
-    "reviewer-run-show-2": [
-      "reviewer",
-      "run show",
-      "reviewer-run-show-2"
-    ],
     "cli-run-binding-show-1": [
       "native",
       "run binding show",
       "cli-run-binding-show-1"
-    ],
-    "cli-run-binding-show-2": [
-      "native",
-      "run binding show",
-      "cli-run-binding-show-2"
     ],
     "cli-run-binding-update-1": [
       "native",
       "run binding update",
       "cli-run-binding-show-1"
     ],
-    "cli-run-binding-update-2": [
-      "native",
-      "run binding update",
-      "cli-run-binding-update-2"
-    ],
     "cli-run-binding-continuity-1": [
       "native",
       "run binding continuity",
       "cli-run-binding-show-1"
-    ],
-    "cli-run-try-run-1": [
-      "native",
-      "run try-run",
-      "cli-run-try-run-1"
     ],
     "cli-run-step-enter-1": [
       "native",
@@ -680,11 +650,6 @@
       "run step show",
       "cli-run-step-show-1"
     ],
-    "cli-run-step-show-2": [
-      "native",
-      "run step show",
-      "cli-run-step-show-2"
-    ],
     "cli-run-step-show-3": [
       "native",
       "run step show",
@@ -694,11 +659,6 @@
       "reviewer",
       "run step show",
       "reviewer-run-show-1"
-    ],
-    "reviewer-run-step-show-2": [
-      "reviewer",
-      "run step show",
-      "reviewer-run-show-2"
     ],
     "cli-run-step-configure-1": [
       "native",
@@ -724,16 +684,6 @@
       "native",
       "run artifact show",
       "cli-run-artifact-show-4"
-    ],
-    "cli-run-artifact-show-5": [
-      "native",
-      "run artifact show",
-      "cli-run-artifact-show-5"
-    ],
-    "reviewer-run-artifact-show-1": [
-      "reviewer",
-      "run artifact show",
-      "reviewer-run-artifact-show-1"
     ],
     "reviewer-run-artifact-show-2": [
       "reviewer",
@@ -765,11 +715,6 @@
       "run artifact contract show",
       "cli-run-artifact-contract-show-1"
     ],
-    "cli-run-artifact-contract-show-2": [
-      "native",
-      "run artifact contract show",
-      "cli-run-artifact-contract-show-2"
-    ],
     "reviewer-run-artifact-contract-show-1": [
       "reviewer",
       "run artifact contract show",
@@ -779,11 +724,6 @@
       "native",
       "run artifact export",
       "cli-run-artifact-export-1"
-    ],
-    "cli-run-artifact-export-2": [
-      "native",
-      "run artifact export",
-      "cli-run-artifact-export-2"
     ],
     "cli-run-artifact-tag-1": [
       "native",
@@ -814,11 +754,6 @@
       "native",
       "run schema show",
       "cli-run-schema-show-4"
-    ],
-    "cli-run-schema-show-5": [
-      "native",
-      "run schema show",
-      "cli-run-schema-show-5"
     ],
     "cli-run-schema-report-1": [
       "native",
@@ -885,11 +820,6 @@
       "run review assignment show",
       "reviewer-run-review-assignment-show-1"
     ],
-    "reviewer-run-review-comment-1": [
-      "reviewer",
-      "run review comment",
-      "reviewer-run-review-comment-1"
-    ],
     "cli-run-review-comment-add-1": [
       "native",
       "run review comment add",
@@ -904,11 +834,6 @@
       "native",
       "run review comment delete",
       "cli-run-review-comment-add-1"
-    ],
-    "reviewer-run-review-submit-1": [
-      "reviewer",
-      "run review submit",
-      "reviewer-run-review-submit-1"
     ],
     "cli-run-review-submit-1": [
       "native",
@@ -1000,11 +925,6 @@
       "run enter-schema",
       "cli-run-schema-show-4"
     ],
-    "cli-run-enter-schema-5": [
-      "native",
-      "run enter-schema",
-      "cli-run-report-3"
-    ],
     "cli-run-repeat-1": [
       "native",
       "run repeat",
@@ -1025,11 +945,6 @@
       "run repeat",
       "cli-run-schema-show-4"
     ],
-    "cli-run-repeat-5": [
-      "native",
-      "run repeat",
-      "cli-run-report-3"
-    ],
     "cli-run-skip-1": [
       "native",
       "run skip",
@@ -1049,11 +964,6 @@
       "native",
       "run skip",
       "cli-run-schema-show-4"
-    ],
-    "cli-run-skip-5": [
-      "native",
-      "run skip",
-      "cli-run-report-3"
     ],
     "cli-run-status-1": [
       "native",
@@ -1170,16 +1080,6 @@
       "migrate syntax",
       "cli-migrate-syntax-1"
     ],
-    "cli-migrate-artifact-contract-v2-1": [
-      "native",
-      "migrate artifact-contract-v2",
-      "cli-migrate-syntax-1"
-    ],
-    "cli-migrate-schema-contract-v2-1": [
-      "native",
-      "migrate schema-contract-v2",
-      "cli-migrate-syntax-1"
-    ],
     "cli-archive-list-1": [
       "native",
       "archive list",
@@ -1234,11 +1134,6 @@
       "reviewer",
       "memory read",
       "cli-memory-read-3"
-    ],
-    "reviewer-memory-read-4": [
-      "reviewer",
-      "memory read",
-      "cli-memory-read-4"
     ],
     "reviewer-memory-read-5": [
       "reviewer",
@@ -2140,20 +2035,22 @@
       "validationScope": "\"memory-root\"|\"project-store\"",
       "changeSetEffect": "\"none\"",
       "issueCount": "int",
-      "issues": "[{code:\"INVALID_MEMORY\"|\"INVALID_STORE\"|\"MIGRATION_REQUIRED\"|\"REFERENCE_CYCLE\"|\"REFERENCE_INVALID\"|\"REFERENCE_KIND_MISMATCH\"|\"REFERENCE_NOT_FOUND\"|\"REFERENCE_RULES_MISSING\"|\"SCHEMA_OPTIONAL_INVALID\",column?:int,line?:int,path?:string}]≤10",
+      "issues": "[{code:\"FLOW_MEMORY_RETIRED\"|\"INVALID_MEMORY\"|\"INVALID_STORE\"|\"MIGRATION_REQUIRED\"|\"REFERENCE_CYCLE\"|\"REFERENCE_INVALID\"|\"REFERENCE_KIND_MISMATCH\"|\"REFERENCE_NOT_FOUND\"|\"REFERENCE_RULES_MISSING\"|\"SCHEMA_OPTIONAL_INVALID\"|\"START_SYNTAX_RETIRED\",column?:int,line?:int,path?:string}]≤10",
+      "retiredFlowCount": "int",
+      "retiredFlowMemories": "[string]≤10",
       "nextAction?": "Action"
     },
     "cli-memory-list-1": {
       "memory": "{kind:\"concepts\"|\"procedures\"|\"schemas\"|\"statements\",names:[string]≤10,reference:string}",
-      "items": "[{artifact?:string,condition_artifact?:string,field?:string,has_children:boolean,name?:string,node_ref:string,relation?:string,summary?:string,target?:string,type:string}]",
+      "items": "[{artifact?:string,field?:string,has_children:boolean,name?:string,node_ref:string,relation?:string,summary?:string,target?:string,type:string}]",
       "parent_node_ref?": "string",
       "nextCursor?": "string"
     },
     "cli-memory-list-2": {
-      "items": "[{app?:{assetKey:string,enabled:boolean,id:string,version:string},kind:\"concepts\"|\"procedures\"|\"schemas\"|\"statements\",names:[string]≤10,project_name?:string,reference:string,revision?:string,summary?:string}]",
-      "nextCursor?": "string",
       "project_name?": "string",
-      "revision?": "string"
+      "revision?": "string",
+      "items": "[{app?:{assetKey:string,enabled:boolean,id:string,version:string},kind:\"concepts\"|\"procedures\"|\"schemas\"|\"statements\",names:[string]≤10,project_name?:string,reference:string,retiredFlow?:true,revision?:string,summary?:string}]",
+      "nextCursor?": "string"
     },
     "cli-memory-read-1": {
       "syntax": "string",
@@ -2184,16 +2081,6 @@
       "fields?": "content",
       "item?": "content",
       "items?": "content"
-    },
-    "cli-memory-read-4": {
-      "syntax": "string",
-      "tag": "string",
-      "names": "[string]",
-      "defines": "[string]",
-      "goals": "[string]",
-      "flow": "content",
-      "mode?": "string",
-      "asserts?": "content"
     },
     "cli-memory-read-5": {
       "syntax": "string",
@@ -2264,7 +2151,7 @@
       "changeId": "string",
       "project": "string",
       "checkpointDigest": "string",
-      "validation": "{baseRevision:string,createdAt:string,issueCount:int,issues:[{code:string,column?:int,line?:int,path?:string}],valid:boolean}"
+      "validation": "{baseRevision:string,createdAt:string,issueCount:int,issues:[{code:string,column?:int,line?:int,path?:string}],retiredFlowCount?:int,valid:boolean}"
     },
     "cli-memory-change-show-3": {
       "changeId": "string",
@@ -2307,7 +2194,9 @@
       "completedChangeIds": "[string]≤20",
       "completedChangeCount": "int",
       "issueCount": "int",
-      "issues": "[{code:\"INVALID_MEMORY\"|\"INVALID_STORE\"|\"MIGRATION_REQUIRED\"|\"REFERENCE_CYCLE\"|\"REFERENCE_INVALID\"|\"REFERENCE_KIND_MISMATCH\"|\"REFERENCE_NOT_FOUND\"|\"REFERENCE_RULES_MISSING\"|\"SCHEMA_OPTIONAL_INVALID\",column?:int,line?:int,path?:string}]≤10",
+      "issues": "[{code:\"FLOW_MEMORY_RETIRED\"|\"INVALID_MEMORY\"|\"INVALID_STORE\"|\"MIGRATION_REQUIRED\"|\"REFERENCE_CYCLE\"|\"REFERENCE_INVALID\"|\"REFERENCE_KIND_MISMATCH\"|\"REFERENCE_NOT_FOUND\"|\"REFERENCE_RULES_MISSING\"|\"SCHEMA_OPTIONAL_INVALID\"|\"START_SYNTAX_RETIRED\",column?:int,line?:int,path?:string}]≤10",
+      "retiredFlowCount": "int",
+      "retiredFlowInspect?": "Command",
       "empty": "boolean",
       "previewPath": "string",
       "previewUrl?": "string",
@@ -2436,32 +2325,6 @@
       "tags?": "[string]",
       "candidateDetails?": "Command"
     },
-    "cli-run-report-3": {
-      "runId": "string",
-      "name": "string",
-      "status": "string",
-      "stepId?": "string",
-      "instruction?": "string",
-      "actor?": "\"agent\"|\"human\"",
-      "artifactId?": "string",
-      "artifactName?": "string",
-      "artifactFormat?": "string",
-      "dataId?": "string",
-      "receipt?": "{artifactName:string,dataId?:string}",
-      "schemaPhase?": "string",
-      "schemaField?": "string",
-      "completedFields?": "int",
-      "totalFields?": "int",
-      "minimumCount?": "int",
-      "maximumCount?": "int",
-      "memoryRun?": "string",
-      "rules?": "[{scope:string,text:string}]",
-      "ruleCount?": "int",
-      "details?": "Command",
-      "reviewId?": "string",
-      "roundId?": "string",
-      "nextAction?": "Action"
-    },
     "cli-run-show-1": {
       "run": "{id:string,name:string,snapshot?:{at:[{artifactId:string,stage:string}],mode:string,sourceProject:string,sourceRunId:string,sourceStoreSet:string},status:string}",
       "steps": "[{actionId?:string,artifactId?:string,effective?:boolean,id:string,status:string}]",
@@ -2476,34 +2339,11 @@
       "status": "string",
       "steps": "[{actionId?:string,artifactIds:[string],id:string,status:string}]"
     },
-    "reviewer-run-show-2": {
-      "id": "string",
-      "name": "string",
-      "status": "string",
-      "stepIds": "[string]"
-    },
     "cli-run-binding-show-1": {
       "runId": "string",
       "nextRound": "map<{actorIds:[string],skipped:boolean}>",
       "rounds": "[{bindings:map<{actorIds:[string],skipped:boolean}>,participants:map<\"review\"|\"round\"|\"run\"|\"unsupported\">,roundId:string,stepId:string}]",
       "participants": "map<\"review\"|\"round\"|\"run\"|\"unsupported\">"
-    },
-    "cli-run-binding-show-2": {
-      "runId": "string",
-      "status": "string",
-      "readOnly": "boolean",
-      "actors": "[{id:string,kind:\"agent\"|\"human\",name:string,permissions:[string]}]",
-      "slots": "[{activeReviews?:[{artifactScope:string,currentBinding:{actorIds:[string]}|{skip:true},currentRoundId:string,currentRoundSequence:int,effectiveFromRoundSequence:int,nextBinding:{actorIds:[string]}|{skip:true},reviewId:string}],binding:{actorIds:[string]}|{skip:true},key:string,reviewIds:[string],reviewScopes:[string]}]"
-    },
-    "cli-run-binding-update-2": {
-      "changeId": "string",
-      "slot": "string",
-      "nextBinding": "{actorIds:[string]}|{skip:true}",
-      "bindings": "{actors:[{id:string,kind:\"agent\"|\"human\",name:string,permissions:[string]}],readOnly:boolean,runId:string,slots:[{activeReviews?:[{artifactScope:string,currentBinding:{actorIds:[string]}|{skip:true},currentRoundId:string,currentRoundSequence:int,effectiveFromRoundSequence:int,nextBinding:{actorIds:[string]}|{skip:true},reviewId:string}],binding:{actorIds:[string]}|{skip:true},key:string,reviewIds:[string],reviewScopes:[string]}],status:string}"
-    },
-    "cli-run-try-run-1": {
-      "runId": "string",
-      "items": "[{assignmentId:string,launchPath:string,promptPath:string}]"
     },
     "cli-run-step-store-retry-1": {
       "runId": "string",
@@ -2546,14 +2386,6 @@
       "contentType?": "string",
       "model?": "string"
     },
-    "cli-run-step-show-2": {
-      "current": "boolean",
-      "procedureAsserts": "[content]",
-      "procedureName": "string",
-      "ref": "string",
-      "runId": "string",
-      "step": "{actor:\"agent\"|\"human\",artifact?:{final:boolean,format?:{name:string,options?:map<content>},name:string,review?:string,schema?:content,type?:string},asserts:[content],details:[string],id:string,instruction:string,kind:string,suggests:[content]}"
-    },
     "cli-run-step-show-3": {
       "runId": "string",
       "stepId": "string",
@@ -2588,18 +2420,6 @@
       "id": "string",
       "contentType": "string",
       "out": "string"
-    },
-    "cli-run-artifact-show-5": {
-      "artifact": "null|{contentType?:string,fileName?:string,final?:boolean,format?:{name:string,options?:map<content>},name:string,storage?:\"file\"|\"inline\",type?:string,value?:content}",
-      "revisionSummary?": "{body:string,createdAt:string,digest:string,previousSubmissionId?:string}",
-      "runId": "string",
-      "source": "\"not_reported\"|\"review_submission\"|\"run_event\"",
-      "stepRef": "string"
-    },
-    "reviewer-run-artifact-show-1": {
-      "artifact": "{contentType?:string,fileName?:string,final?:boolean,format?:{name:string,options?:map<content>},name:string,storage?:\"file\"|\"inline\",type?:string,value?:content}",
-      "contextArtifacts?": "[{artifact:{contentType?:string,fileName?:string,final?:boolean,format?:{name:string,options?:map<content>},name:string,storage?:\"file\"|\"inline\",type?:string,value?:content},artifactId?:string,stepId:string}]",
-      "revisionSummary?": "{body:string,createdAt:string,digest:string,previousSubmissionId?:string}"
     },
     "reviewer-run-artifact-show-2": {
       "artifactId": "string",
@@ -2648,17 +2468,10 @@
       "memoryReference?": "string",
       "schema?": "{definition:string,source:{kind:\"procedure\"|\"schema\"|\"statement\"|\"step\",memoryRef?:string,path:string}}"
     },
-    "cli-run-artifact-contract-show-2": {
-      "action": "{asserts:[content],details:[string],instruction:string,suggests:[content]}",
-      "artifact?": "{final:boolean,format?:{name:string,options?:map<content>},name:string,review?:string,schema?:content,type?:string}",
-      "procedure": "{asserts:[content],name:string}",
-      "runId": "string",
-      "stepRef": "string"
-    },
     "reviewer-run-artifact-contract-show-1": {
       "procedure": "{asserts:[content],name:string}",
       "action": "{asserts:[content],details:[string],instruction:string,suggests:[content]}",
-      "artifact": "{final:boolean,format?:{name:string,options:map<content>},modelTarget?:{dataId?:string,modelRef:string,storeId:string},name:string,review?:string,schema?:content,type?:string}"
+      "artifact": "{final:boolean,format?:{name:string,options:map<content>},name:string,review?:string,schema?:content,type?:string}"
     },
     "cli-run-artifact-export-1": {
       "runId": "string",
@@ -2666,11 +2479,6 @@
       "artifactId": "string",
       "exported": "string",
       "nextAction?": "Action"
-    },
-    "cli-run-artifact-export-2": {
-      "runId": "string",
-      "stepRef": "string",
-      "exported": "string"
     },
     "cli-run-artifact-tag-1": {
       "runId": "string",
@@ -2720,16 +2528,6 @@
       "effective?": "boolean",
       "progress?": "{completed:int,remaining:int,total:int}",
       "validation?": "{issueCount:int,reason?:\"CONTENT_DIGEST_MISMATCH\"|\"MUTABLE_PAYLOAD_REFERENCE\"|\"PAYLOAD_VALIDATION_FAILED\",status:string}",
-      "nextAction?": "Action"
-    },
-    "cli-run-schema-show-5": {
-      "runId": "string",
-      "stepId": "string",
-      "artifactName": "string",
-      "phase": "string",
-      "completed": "int",
-      "total": "int",
-      "currentField?": "string",
       "nextAction?": "Action"
     },
     "cli-run-review-wait-1": {
@@ -2837,7 +2635,7 @@
       "runId": "string"
     },
     "reviewer-run-review-assignment-show-1": {
-      "protocol": "\"flow\"|\"graph\"",
+      "protocol": "\"graph\"",
       "memoryReads": "{frozen?:string,project:string}",
       "status": "string",
       "binding": "string",
@@ -2849,14 +2647,6 @@
       "reviewProgress?": "{phase:string,processed:int,total:int}",
       "vote?": "string",
       "summary?": "string"
-    },
-    "reviewer-run-review-comment-1": {
-      "reviewId": "string",
-      "roundId": "string",
-      "assignmentId": "string",
-      "status": "string",
-      "commentCount": "int",
-      "completed": "boolean"
     },
     "cli-run-review-comment-add-1": {
       "status": "string",
@@ -2870,15 +2660,6 @@
       "artifactId?": "string",
       "savedCommentIds?": "[string]",
       "nextAction?": "Action"
-    },
-    "reviewer-run-review-submit-1": {
-      "reviewId": "string",
-      "roundId": "string",
-      "assignmentId": "string",
-      "status": "string",
-      "commentCount": "int",
-      "completed": "boolean",
-      "vote": "string"
     },
     "cli-run-review-submit-1": {
       "status": "string",
@@ -3003,7 +2784,7 @@
       "nextAction?": "Action"
     },
     "cli-run-status-7": {
-      "runs": "[{name:string,runId:string,status:string}]",
+      "runs": "[{name:string,retiredFlow?:true,runId:string,status:string}]",
       "nextCursor?": "string",
       "total?": "int"
     },
@@ -3085,17 +2866,19 @@
     },
     "cli-migrate-syntax-1": {
       "mode": "\"check\"|\"write\"",
-      "migration": "\"artifact-contract-v2\"|\"memory-syntax\"|\"schema-contract-v2\"",
+      "migration": "\"memory-syntax\"",
       "status": "\"blocked\"|\"ready\"",
       "affectedFiles": "int",
       "issueCount": "int",
       "issues": "[{code:string,file:string,path:string}]≤10",
+      "retiredFlowCount": "int",
+      "retiredFlowMemories": "[string]≤10",
       "target?": "string",
       "backupPath?": "string",
       "nextAction?": "Action"
     },
     "cli-archive-list-1": {
-      "items": "[{archivedAt?:string,id:string,kind:\"changes\"|\"runs\"}]",
+      "items": "[{archivedAt?:string,id:string,kind:\"changes\"|\"runs\",retiredFlow?:true}]",
       "nextCursor?": "string"
     },
     "cli-archive-run-1": {
@@ -3606,7 +3389,9 @@
       ],
       "fields": {
         "issueCount": "?int",
-        "issues": "?[{code:\"INVALID_MEMORY\"|\"INVALID_STORE\"|\"MIGRATION_REQUIRED\"|\"REFERENCE_CYCLE\"|\"REFERENCE_INVALID\"|\"REFERENCE_KIND_MISMATCH\"|\"REFERENCE_NOT_FOUND\"|\"REFERENCE_RULES_MISSING\"|\"SCHEMA_OPTIONAL_INVALID\",column?:int,line?:int,path?:string}]≤10"
+        "issues": "?[{code:\"FLOW_MEMORY_RETIRED\"|\"INVALID_MEMORY\"|\"INVALID_STORE\"|\"MIGRATION_REQUIRED\"|\"REFERENCE_CYCLE\"|\"REFERENCE_INVALID\"|\"REFERENCE_KIND_MISMATCH\"|\"REFERENCE_NOT_FOUND\"|\"REFERENCE_RULES_MISSING\"|\"SCHEMA_OPTIONAL_INVALID\"|\"START_SYNTAX_RETIRED\",column?:int,line?:int,path?:string}]≤10",
+        "retiredFlowCount": "?int",
+        "retiredFlowMemories": "?[string]≤10"
       }
     },
     {
@@ -3632,7 +3417,8 @@
       "fields": {
         "completedChangeCount": "?int",
         "issueCount": "?int",
-        "issues": "?[{code:\"INVALID_MEMORY\"|\"INVALID_STORE\"|\"MIGRATION_REQUIRED\"|\"REFERENCE_CYCLE\"|\"REFERENCE_INVALID\"|\"REFERENCE_KIND_MISMATCH\"|\"REFERENCE_NOT_FOUND\"|\"REFERENCE_RULES_MISSING\"|\"SCHEMA_OPTIONAL_INVALID\",column?:int,line?:int,path?:string}]≤10"
+        "issues": "?[{code:\"FLOW_MEMORY_RETIRED\"|\"INVALID_MEMORY\"|\"INVALID_STORE\"|\"MIGRATION_REQUIRED\"|\"REFERENCE_CYCLE\"|\"REFERENCE_INVALID\"|\"REFERENCE_KIND_MISMATCH\"|\"REFERENCE_NOT_FOUND\"|\"REFERENCE_RULES_MISSING\"|\"SCHEMA_OPTIONAL_INVALID\"|\"START_SYNTAX_RETIRED\",column?:int,line?:int,path?:string}]≤10",
+        "retiredFlowCount": "?int"
       }
     },
     {
@@ -3645,14 +3431,10 @@
     },
     {
       "cases": [
-        "cli-run-report-3",
         "cli-run-abandon-1",
         "cli-run-status-4",
         "cli-run-status-6",
-        "cli-run-finish-1",
-        "cli-run-enter-schema-5",
-        "cli-run-repeat-5",
-        "cli-run-skip-5"
+        "cli-run-finish-1"
       ],
       "fields": {
         "name": null
@@ -3669,26 +3451,10 @@
     },
     {
       "cases": [
-        "cli-run-binding-show-2"
-      ],
-      "fields": {
-        "actors": "[{id:string,kind:\"agent\"|\"human\",name?:string,permissions:[string]}]"
-      }
-    },
-    {
-      "cases": [
         "cli-run-step-show-1"
       ],
       "fields": {
         "rules": "?[{scope:string,text:string}]"
-      }
-    },
-    {
-      "cases": [
-        "cli-run-step-show-2"
-      ],
-      "fields": {
-        "procedureAsserts": "?[content]"
       }
     },
     {
@@ -3801,13 +3567,13 @@
     },
     {
       "cases": [
-        "cli-migrate-syntax-1",
-        "cli-migrate-artifact-contract-v2-1",
-        "cli-migrate-schema-contract-v2-1"
+        "cli-migrate-syntax-1"
       ],
       "fields": {
         "issueCount": "?int",
-        "issues": "?[{code:string,file:string,path:string}]≤10"
+        "issues": "?[{code:string,file:string,path:string}]≤10",
+        "retiredFlowCount": "?int",
+        "retiredFlowMemories": "?[string]≤10"
       }
     },
     {

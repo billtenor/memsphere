@@ -23,7 +23,7 @@ export const reviewRuleSchema = z.object({ rulePath: nonempty, text: nonempty })
 export const reviewNodeSchema: z.ZodType<ReviewNode> = z.lazy(() => z.object({ nodeId: nonempty, name: nonempty, kind: z.literal("open_review").optional(), requiresReport: z.boolean().optional(), source: reviewSourceSchema.optional(), defines: z.array(z.string()), asserts: z.array(reviewRuleSchema), suggests: z.array(reviewRuleSchema), children: z.array(reviewNodeSchema) }).strict());
 export const reviewNodeTreeSchema = z.object({ root: reviewNodeSchema }).strict();
 export const reviewNodeStateSchema = z.object({ nodeId: nonempty, reported: z.boolean(), applicable: z.boolean().optional(), ruleResults: z.array(z.object({ rulePath: nonempty, result: z.enum(["not_satisfied", "undetermined"]), commentIds: z.array(nonempty) }).strict()), reasonCommentId: nonempty.optional(), commentIds: z.array(nonempty).optional() }).strict();
-const anchor = z.record(z.unknown()); // Native flow/graph adapters validate their existing anchor contract.
+const anchor = z.record(z.unknown()); // Native adapters validate their existing anchor contract.
 export const nodeCommentInputSchema = z.object({ rulePath: nonempty.optional(), result: z.enum(["not_satisfied", "undetermined"]).optional(), body: nonempty, severity: z.enum(["blocking", "risk", "suggestion"]), anchor: anchor.optional() }).strict();
 export const nodeReportSchema = z.object({ applicable: z.boolean(), comments: z.array(nodeCommentInputSchema).optional() }).strict();
 export const nodeUpdateSchema = nodeReportSchema.extend({ comments: z.array(nodeCommentInputSchema) });

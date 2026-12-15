@@ -81,7 +81,7 @@ test("the next message is chosen from the reviews the session has handled", () =
   assert.deepEqual(followUpKind(back, { stepId: "s1", roundId: "r3" }), { kind: "round", previousRoundId: "r2" });
 });
 
-test("review-config participants parse into the Run-level override and flow Runs reject them", async () => {
+test("review-config participants parse into the Run-level override", async () => {
   const { parseRunReviewConfiguration } = await import("../src/commands/run.js");
   const { buildRunReviewPreflight, validateRunReviewConfiguration } = await import("../src/control-plane/review-preflight.js");
   const { createControlPlaneSnapshot } = await import("../src/control-plane/index.js");
@@ -95,10 +95,7 @@ test("review-config participants parse into the Run-level override and flow Runs
   const snapshot = createControlPlaneSnapshot(config);
   const template = { memoryName: "p", steps: [{ id: "s", instruction: "x", artifact: "Result", reviewSlots: ["approval"] }] };
   const configuration = { reviews: { "p#s": { policy: "artifact_acceptance.unanimous" } }, slots: { "p::approval": { actorIds: ["a"] } }, participants: { a: { contextContinuity: "run" as const } } };
-  assert.throws(() => validateRunReviewConfiguration(buildRunReviewPreflight({ p: template }, snapshot), configuration, snapshot), /participants: participant context continuity requires a graph Run/);
-  const graph = { runnerBinding: true, participants: { actors: config.actors } };
-  assert.deepEqual(validateRunReviewConfiguration(buildRunReviewPreflight({ p: template }, snapshot, graph), configuration, snapshot, undefined, graph)?.participants, configuration.participants);
-  // The graph preflight shows each Agent participant's Project default; an unset one defaults to review.
-  assert.deepEqual(buildRunReviewPreflight({ p: template }, snapshot, graph).actors.map(actor => actor.contextContinuity), ["review", undefined]);
-  assert.equal(buildRunReviewPreflight({ p: template }, snapshot).actors[0].contextContinuity, undefined);
+  assert.deepEqual(validateRunReviewConfiguration(buildRunReviewPreflight({ p: template }, snapshot, config.actors), configuration, snapshot)?.participants, configuration.participants);
+  // The preflight shows each Agent participant's Project default; an unset one defaults to review.
+  assert.deepEqual(buildRunReviewPreflight({ p: template }, snapshot, config.actors).actors.map(actor => actor.contextContinuity), ["review", undefined]);
 });

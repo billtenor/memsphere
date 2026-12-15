@@ -80,13 +80,12 @@
 {"id":"cli-cli-list-1","value":{"items":[{"id":"item-1","status":"running","apps":[]}]}}
 {"id":"cli-cli-show-1","value":{"id":"item-1","status":"running","apps":["apps-1"],"project":"example"}}
 {"id":"cli-cli-check-1","like":"cli-app-check-1"}
-{"id":"cli-validate-1","value":{"valid":true,"validationScope":"memory-root","changeSetEffect":"none","issueCount":0,"issues":[]},"omitted":["issueCount","issues"]}
+{"id":"cli-validate-1","value":{"valid":true,"validationScope":"memory-root","changeSetEffect":"none","issueCount":0,"issues":[],"retiredFlowCount":1,"retiredFlowMemories":["procedures/old.yaml"]},"omitted":["issueCount","issues","retiredFlowCount"]}
 {"id":"cli-memory-list-1","value":{"memory":{"reference":"concepts/note","kind":"procedures","names":[]},"items":[{"node_ref":"node_ref-1","type":"string","has_children":true}]}}
-{"id":"cli-memory-list-2","value":{"items":[{"reference":"concepts/note","kind":"procedures","names":[]}]}}
+{"id":"cli-memory-list-2","value":{"items":[{"reference":"concepts/note","kind":"procedures","names":[]},{"reference":"procedures/old-flow","kind":"procedures","names":["old-flow"],"retiredFlow":true}]}}
 {"id":"cli-memory-read-1","value":{"syntax":"memsphere-20261027-stable","tag":"!concept","names":["names-1"],"defines":["defines-1"]}}
 {"id":"cli-memory-read-2","value":{"syntax":"memsphere-20261027-stable","tag":"!statement","names":["names-1"],"defines":["defines-1"]}}
 {"id":"cli-memory-read-3","value":{"syntax":"memsphere-20261027-stable","tag":"!schema","names":["names-1"],"defines":["defines-1"]}}
-{"id":"cli-memory-read-4","value":{"syntax":"memsphere-20261027-stable","tag":"!procedure","names":["names-1"],"defines":["defines-1"],"goals":["goals-1"],"flow":{"title":"Notes"}}}
 {"id":"cli-memory-read-5","value":{"syntax":"memsphere-20261027-stable","tag":"!procedure","names":["names-1"],"defines":["defines-1"],"goals":["goals-1"],"mode":"graph","actions":{"title":"Notes"}}}
 {"id":"cli-memory-read-6","options":{"node":"root"},"value":{"memory":{"reference":"concepts/note","kind":"action","names":[]},"node_ref":"node_ref-1","node_type":"node_type-1","context":{"root":{"title":"Notes"},"ancestors":[]},"fragment":{"title":"Notes"}}}
 {"id":"cli-memory-read-7","options":{"effective":true},"value":{"declared":{"title":"Notes"}}}
@@ -102,14 +101,14 @@
 {"id":"cli-memory-sync-2","like":"cli-memory-edit-2"}
 {"id":"cli-memory-sync-publish-1","value":{"changeId":"changeId-1","status":"ready"}}
 {"id":"cli-memory-change-show-1","options":{"part":"summary"},"value":{"changeId":"changeId-1","project":"example","checkpointDigest":"checkpointDigest-1","status":"running","baseRevision":"baseRevision-1","files":[{"reference":"concepts/note","path":"notes","operation":"create"}]}}
-{"id":"cli-memory-change-show-2","options":{"part":"validation"},"value":{"changeId":"changeId-1","project":"example","checkpointDigest":"checkpointDigest-1","validation":{"valid":true,"baseRevision":"baseRevision-1","createdAt":"createdAt-1","issueCount":1,"issues":[]}}}
+{"id":"cli-memory-change-show-2","options":{"part":"validation"},"value":{"changeId":"changeId-1","project":"example","checkpointDigest":"checkpointDigest-1","validation":{"valid":true,"baseRevision":"baseRevision-1","createdAt":"createdAt-1","issueCount":1,"issues":[],"retiredFlowCount":2}}}
 {"id":"cli-memory-change-show-3","options":{"part":"memory"},"value":{"changeId":"changeId-1","project":"example","checkpointDigest":"checkpointDigest-1","reference":"concepts/note","side":"side-1","operation":"create","content":"content-1"}}
 {"id":"cli-memory-change-show-4","options":{"part":"diff"},"value":{"changeId":"changeId-1","project":"example","checkpointDigest":"checkpointDigest-1","files":[{"reference":"concepts/note","path":"notes","operation":"create","diff":"diff-1"}]}}
 {"id":"cli-memory-change-resume-1","like":"cli-memory-edit-2"}
 {"id":"cli-memory-change-claim-1","value":{"changeId":"changeId-1","status":"ready","nextAction":{"kind":"command","launcher":"memsphere","args":["run","status","--run","run-1"]},"commentCount":1,"warningCount":1}}
 {"id":"cli-memory-change-finish-1","value":{"changeId":"changeId-1","status":"ready","commentCount":1}}
 {"id":"cli-memory-change-complete-1","like":"cli-memory-sync-publish-1"}
-{"id":"cli-memory-change-validate-1","value":{"valid":true,"changeId":"changeId-1","storeType":"managed","baseRevision":"baseRevision-1","checkpointDigest":"checkpointDigest-1","completedChangeIds":["completedChangeIds-1"],"completedChangeCount":1,"issueCount":0,"issues":[],"empty":true,"previewPath":"previewPath-1"},"omitted":["issueCount","issues","completedChangeCount"]}
+{"id":"cli-memory-change-validate-1","value":{"valid":true,"changeId":"changeId-1","storeType":"managed","baseRevision":"baseRevision-1","checkpointDigest":"checkpointDigest-1","completedChangeIds":["completedChangeIds-1"],"completedChangeCount":1,"issueCount":0,"issues":[],"empty":true,"previewPath":"previewPath-1","retiredFlowCount":2,"retiredFlowInspect":{"kind":"command","launcher":"memsphere","args":["validate"]}},"omitted":["issueCount","issues","completedChangeCount"]}
 {"id":"cli-view-start-1","like":"cli-daemon-start-1"}
 {"id":"cli-view-stop-1","like":"cli-daemon-stop-1"}
 {"id":"cli-view-restart-1","like":"cli-daemon-start-1"}
@@ -126,15 +125,11 @@
 {"id":"cli-run-start-7","value":{"status":"review_configuration_required","reviews":[],"slots":[],"actors":[{"id":"reviewer-1","name":"Example","kind":"agent","permissions":["artifact.read"],"contextContinuity":"review"}],"example":{"reviews":{},"slots":{}}}}
 {"id":"cli-run-report-1","value":{"runId":"run-1","stepId":"step-1","artifactId":"artifact-1","status":"running","dependencies":[],"dependencyCount":1}}
 {"id":"cli-run-report-2","value":{"runId":"run-1","stepId":"step-1","artifactId":"artifact-1","stepStatus":"stepStatus-1","artifactStatus":"artifactStatus-1"}}
-{"id":"cli-run-report-3","value":{"runId":"run-1","name":"Example","status":"running"},"omitted":["name"]}
 {"id":"cli-run-abandon-1","value":{"runId":"run-1","name":"Example","status":"abandoned"},"omitted":["name"]}
 {"id":"cli-run-show-1","value":{"run":{"id":"item-1","name":"Example","status":"running"},"steps":[{"id":"item-1","status":"running"}],"stepCount":1,"outputArtifactIds":["outputArtifactIds-1"],"outputArtifactCount":1},"omitted":["stepCount","outputArtifactCount"]}
 {"id":"cli-run-binding-show-1","value":{"runId":"run-1","nextRound":{},"rounds":[{"stepId":"step-1","roundId":"round-1","bindings":{},"participants":{"reviewer-1":"review","reviewer-2":"unsupported"}}],"participants":{"reviewer-1":"run","reviewer-2":"unsupported"}}}
-{"id":"cli-run-binding-show-2","value":{"runId":"run-1","status":"running","readOnly":true,"actors":[],"slots":[]}}
 {"id":"cli-run-binding-update-1","like":"cli-run-binding-show-1"}
-{"id":"cli-run-binding-update-2","value":{"changeId":"changeId-1","slot":"slot-1","nextBinding":{"actorIds":[]},"bindings":{"runId":"run-1","status":"running","readOnly":true,"actors":[],"slots":[]}}}
 {"id":"cli-run-binding-continuity-1","like":"cli-run-binding-show-1"}
-{"id":"cli-run-try-run-1","value":{"runId":"run-1","items":[{"assignmentId":"assignmentId-1","promptPath":"promptPath-1","launchPath":"launchPath-1"}]}}
 {"id":"cli-run-step-enter-1","like":"cli-run-start-3"}
 {"id":"cli-run-step-enter-2","like":"cli-run-start-4"}
 {"id":"cli-run-step-enter-3","value":{"runId":"run-1","name":"Example","status":"running","stepId":"step-1"}}
@@ -142,7 +137,6 @@
 {"id":"cli-run-step-rewind-1","options":{"dryRun":true},"value":{"runId":"run-1","dryRun":true,"targetStepId":"targetStepId-1","actionId":"actionId-1","affectedStepIds":["affectedStepIds-1"],"affectedArtifactIds":["affectedArtifactIds-1"],"retainedStepIds":["retainedStepIds-1"]}}
 {"id":"cli-run-step-rewind-2","options":{"dryRun":false},"value":{"runId":"run-1","dryRun":false,"targetStepId":"targetStepId-1","actionId":"actionId-1","affectedStepIds":["affectedStepIds-1"],"affectedArtifactIds":["affectedArtifactIds-1"],"retainedStepIds":["retainedStepIds-1"],"rewindId":"rewindId-1","replacementStepId":"replacementStepId-1","nextAction":{"kind":"command","launcher":"memsphere","args":["run","status","--run","run-1"]}}}
 {"id":"cli-run-step-show-1","value":{"runId":"run-1","step":{"id":"item-1","status":"running","effective":true},"instruction":"Read the submitted record","actor":"agent","rules":[]},"omitted":["rules"]}
-{"id":"cli-run-step-show-2","value":{"ref":"ref-1","procedureName":"procedureName-1","current":true,"procedureAsserts":[{"title":"Notes"}],"step":{"id":"item-1","kind":"action","actor":"agent","instruction":"Read the submitted record","asserts":[],"suggests":[],"details":[]},"runId":"run-1"}}
 {"id":"cli-run-step-show-3","value":{"runId":"run-1","stepId":"step-1","stepStatus":"stepStatus-1","configuration":{},"reviewers":[{"value":"value-1","label":"label-1"}],"missing":["missing-1"]}}
 {"id":"cli-run-step-configure-1","like":"cli-run-step-show-3"}
 {"id":"cli-run-status-1","options":{"run":"run-1"},"context":"exploration-run","value":{"runId":"run-1","name":"Example","status":"running","completedSteps":1,"details":{"kind":"command","launcher":"memsphere","args":["run","status","--run","run-1"]}}}
@@ -151,7 +145,7 @@
 {"id":"cli-run-status-4","value":{"runId":"run-1","name":"Example","status":"running","reviewId":"reviewId-1"},"omitted":["name"]}
 {"id":"cli-run-status-5","like":"cli-run-start-5"}
 {"id":"cli-run-status-6","value":{"runId":"run-1","name":"Example","status":"done"},"omitted":["name"]}
-{"id":"cli-run-status-7","value":{"runs":[{"runId":"run-1","name":"Example","status":"running"}],"total":1}}
+{"id":"cli-run-status-7","value":{"runs":[{"runId":"run-1","name":"Example","status":"running"},{"runId":"run-2","name":"Old flow","status":"done","retiredFlow":true}],"total":2}}
 {"id":"cli-run-enter-1","value":{"runId":"run-1"}}
 {"id":"cli-run-outputs-list-1","value":{"runId":"run-1","items":[{"id":"item-1","name":"Example","status":"running"}]}}
 {"id":"cli-run-outputs-update-1","like":"cli-run-outputs-list-1"}
@@ -160,18 +154,14 @@
 {"id":"cli-run-artifact-show-2","value":{"runId":"run-1","id":"item-1","contentType":"text/plain","content":"content-1","truncated":true}}
 {"id":"cli-run-artifact-show-3","value":{"runId":"run-1","id":"item-1","contentType":"text/plain"}}
 {"id":"cli-run-artifact-show-4","options":{"out":"out-1"},"value":{"runId":"run-1","id":"item-1","contentType":"text/plain","out":"out-1"}}
-{"id":"cli-run-artifact-show-5","value":{"stepRef":"stepRef-1","source":"review_submission","artifact":{"name":"Example"},"runId":"run-1"}}
 {"id":"cli-run-artifact-contract-show-1","value":{"runId":"run-1","stepId":"step-1","rules":[]}}
-{"id":"cli-run-artifact-contract-show-2","value":{"stepRef":"stepRef-1","procedure":{"name":"Example","asserts":[]},"action":{"instruction":"Read the submitted record","asserts":[],"suggests":[],"details":[]},"runId":"run-1"}}
 {"id":"cli-run-artifact-export-1","value":{"runId":"run-1","stepId":"step-1","artifactId":"artifact-1","exported":"exported-1"}}
-{"id":"cli-run-artifact-export-2","value":{"runId":"run-1","stepRef":"stepRef-1","exported":"exported-1"}}
 {"id":"cli-run-artifact-tag-1","value":{"runId":"run-1","artifactId":"artifact-1","tags":["tags-1"]}}
 {"id":"cli-run-artifact-impact-1","value":{"runId":"run-1","artifactIds":["artifactIds-1"]}}
 {"id":"cli-run-schema-show-1","value":{"runId":"run-1","stepId":"step-1","phase":"not_started"}}
 {"id":"cli-run-schema-show-2","value":{"runId":"run-1","stepId":"step-1","phase":"writing","position":"position-1","current":{"id":"item-1","kind":"action","instruction":"Read the submitted record"}}}
 {"id":"cli-run-schema-show-3","value":{"runId":"run-1","stepId":"step-1","phase":"awaiting_finalization","artifactId":"artifact-1"}}
 {"id":"cli-run-schema-show-4","value":{"runId":"run-1","stepId":"step-1","phase":"submitted"}}
-{"id":"cli-run-schema-show-5","value":{"runId":"run-1","stepId":"step-1","artifactName":"artifactName-1","phase":"writing","completed":1,"total":1}}
 {"id":"cli-run-schema-report-1","like":"cli-run-schema-show-1"}
 {"id":"cli-run-schema-report-2","like":"cli-run-schema-show-2"}
 {"id":"cli-run-schema-report-3","like":"cli-run-schema-show-3"}
@@ -180,17 +170,14 @@
 {"id":"cli-run-enter-schema-2","like":"cli-run-schema-show-2"}
 {"id":"cli-run-enter-schema-3","like":"cli-run-schema-show-3"}
 {"id":"cli-run-enter-schema-4","like":"cli-run-schema-show-4"}
-{"id":"cli-run-enter-schema-5","value":{"runId":"run-1","name":"Example","status":"running"},"omitted":["name"]}
 {"id":"cli-run-repeat-1","like":"cli-run-schema-show-1"}
 {"id":"cli-run-repeat-2","like":"cli-run-schema-show-2"}
 {"id":"cli-run-repeat-3","like":"cli-run-schema-show-3"}
 {"id":"cli-run-repeat-4","like":"cli-run-schema-show-4"}
-{"id":"cli-run-repeat-5","value":{"runId":"run-1","name":"Example","status":"running"},"omitted":["name"]}
 {"id":"cli-run-skip-1","like":"cli-run-schema-show-1"}
 {"id":"cli-run-skip-2","like":"cli-run-schema-show-2"}
 {"id":"cli-run-skip-3","like":"cli-run-schema-show-3"}
 {"id":"cli-run-skip-4","like":"cli-run-schema-show-4"}
-{"id":"cli-run-skip-5","value":{"runId":"run-1","name":"Example","status":"running"},"omitted":["name"]}
 {"id":"cli-run-external-add-1","value":{"runId":"run-1","externalId":"externalId-1","source":"fixture"}}
 {"id":"cli-run-external-add-2","value":{"runId":"run-1","externalId":"externalId-1","source":"fixture","checkpointDigest":"checkpointDigest-1"}}
 {"id":"cli-run-external-show-1","like":"cli-run-artifact-show-2"}
@@ -226,26 +213,19 @@
 {"id":"cli-continue-1","value":{"project":"example","runId":"run-1","status":"running","available":true,"commands":["commands-1"]}}
 {"id":"cli-migrate-procedure-flow-graph-1","value":{"status":"ready","input":"flow.yaml","out":"graph.yaml","syntax":"memsphere-20261027-stable","issueCount":0,"issues":[],"noticeCount":1,"notices":[{"code":"structural_conversion_only","message":"ready only means the structure converted; review the notices below before using the graph Procedure.","paths":["$"]}]},"omitted":["issues"]}
 {"id":"cli-migrate-run-flow-graph-1","value":{"mode":"write","target":{"project":"archive","storeSet":"context_control-local"},"runCount":3,"summary":{"converted":2,"blocked":0,"failed":1},"runs":[{"runId":"run-1","status":"converted","targetRunId":"run-0a1b2c3d-0000-4000-8000-000000000001","issues":[],"notices":[{"code":"agent_attempts_not_kept","message":"Agent attempts are not kept.","paths":["step_1"]}]},{"runId":"run-3","status":"converted","targetRunId":"run-0a1b2c3d-0000-4000-8000-000000000003","reused":true,"issues":[],"notices":[]},{"runId":"run-2","status":"failed","targetRunId":"run-0a1b2c3d-0000-4000-8000-000000000002","archived":true,"issues":[{"code":"write_failed","detail":"Write result unknown while publishing the Run record"}],"notices":[],"stage":"publish","graphPublished":"unknown","nextAction":{"kind":"command","launcher":"memsphere","args":["migrate","run-flow-graph","--check","--to-project","archive","--run","run-2"]}}],"nextAction":{"kind":"command","launcher":"memsphere","args":["migrate","run-flow-graph","--check","--to-project","archive"]}}}
-{"id":"cli-migrate-syntax-1","value":{"mode":"check","migration":"memory-syntax","status":"ready","affectedFiles":1,"issueCount":1,"issues":[]},"omitted":["issues"]}
-{"id":"cli-migrate-artifact-contract-v2-1","value":{"mode":"check","migration":"artifact-contract-v2","status":"ready","affectedFiles":1,"issueCount":1,"issues":[]},"omitted":["issues"]}
-{"id":"cli-migrate-schema-contract-v2-1","value":{"mode":"check","migration":"schema-contract-v2","status":"ready","affectedFiles":1,"issueCount":1,"issues":[]},"omitted":["issues"]}
-{"id":"cli-archive-list-1","value":{"items":[{"kind":"runs","id":"item-1"}]}}
+{"id":"cli-migrate-syntax-1","value":{"mode":"check","migration":"memory-syntax","status":"ready","affectedFiles":1,"issueCount":1,"issues":[],"retiredFlowCount":1,"retiredFlowMemories":["procedures/old.yaml"]},"omitted":["issues","retiredFlowCount"]}
+{"id":"cli-archive-list-1","value":{"items":[{"kind":"changes","id":"item-1"},{"kind":"runs","id":"item-2","retiredFlow":true}]}}
 {"id":"cli-archive-run-1","value":{"runId":"run-1","archived":true}}
 {"id":"cli-archive-restore-run-1","like":"cli-archive-run-1"}
 {"id":"reviewer-run-show-1","value":{"id":"item-1","name":"Example","status":"running","steps":[{"id":"item-1","status":"running","artifactIds":[]}]}}
-{"id":"reviewer-run-show-2","value":{"id":"item-1","name":"Example","status":"running","stepIds":["stepIds-1"]}}
 {"id":"reviewer-run-step-show-1","like":"reviewer-run-show-1"}
-{"id":"reviewer-run-step-show-2","like":"reviewer-run-show-2"}
-{"id":"reviewer-run-artifact-show-1","value":{"artifact":{"name":"Example"}}}
 {"id":"reviewer-run-artifact-show-2","value":{"artifactId":"artifact-1","artifact":{"name":"Example","dependencies":[]},"contextArtifacts":[{"artifactId":"artifact-1","stepId":"step-1","artifact":{"name":"Example","dependencies":[]}}],"contextExternals":[{"externalId":"externalId-1","source":"fixture","viaArtifactIds":[]}],"confirmations":[{"id":"item-1","artifactId":"artifact-1","status":"running","comments":[]}]}}
 {"id":"reviewer-run-artifact-show-3","like":"cli-run-artifact-show-2"}
 {"id":"reviewer-run-artifact-show-4","like":"cli-run-artifact-show-3"}
 {"id":"reviewer-run-artifact-show-5","like":"cli-run-artifact-show-4"}
 {"id":"reviewer-run-artifact-show-6","options":{"out":"out-1"},"value":{"out":"out-1"}}
 {"id":"reviewer-run-artifact-contract-show-1","value":{"procedure":{"name":"Example","asserts":[]},"action":{"instruction":"Read the submitted record","asserts":[],"suggests":[],"details":[]},"artifact":{"name":"Example","final":true}}}
-{"id":"reviewer-run-review-assignment-show-1","value":{"protocol":"flow","memoryReads":{"project":"example"},"status":"running","binding":"binding-1","slots":[],"permissions":["permissions-1"],"comments":[]},"omitted":["comments"]}
-{"id":"reviewer-run-review-comment-1","value":{"reviewId":"reviewId-1","roundId":"round-1","assignmentId":"assignmentId-1","status":"running","commentCount":1,"completed":true}}
-{"id":"reviewer-run-review-submit-1","value":{"reviewId":"reviewId-1","roundId":"round-1","assignmentId":"assignmentId-1","status":"running","commentCount":1,"completed":true,"vote":"approve"}}
+{"id":"reviewer-run-review-assignment-show-1","value":{"protocol":"graph","memoryReads":{"project":"example"},"status":"running","binding":"binding-1","slots":[],"permissions":["permissions-1"],"comments":[]},"omitted":["comments"]}
 {"id":"reviewer-run-review-submit-2","like":"cli-run-review-submit-1"}
 {"id":"reviewer-run-review-list-1","value":{"items":[{"id":"item-1","artifactId":"artifact-1","status":"running","comments":[]}]}}
 {"id":"reviewer-run-review-list-2","value":{"progress":{"phase":"reviewing","processed":1,"total":1},"tree":{"nodeId":"node-1","name":"Example","reported":true,"requiresReport":true,"complete":true,"hasContent":true,"isCurrent":true,"commentIds":[],"assertCount":1,"suggestCount":1,"children":[]}}}
@@ -262,7 +242,6 @@
 {"id":"reviewer-memory-read-1","like":"cli-memory-read-1"}
 {"id":"reviewer-memory-read-2","like":"cli-memory-read-2"}
 {"id":"reviewer-memory-read-3","like":"cli-memory-read-3"}
-{"id":"reviewer-memory-read-4","like":"cli-memory-read-4"}
 {"id":"reviewer-memory-read-5","like":"cli-memory-read-5"}
 {"id":"reviewer-memory-read-6","like":"cli-memory-read-6"}
 {"id":"reviewer-memory-read-7","like":"cli-memory-read-7"}

@@ -2,15 +2,14 @@ import assert from "node:assert/strict";
 import { access, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { legacyProject, reviewFor, treeDigest } from "./helpers/legacy-flow-runs.js";
+import { legacyProject, treeDigest } from "./helpers/legacy-flow-runs.js";
 import { migratedRunId, migrateRunFlowGraph, type MigrationEnv, type MigrationOptions } from "../src/migration/run-flow-graph.js";
 import { projectGraphRound } from "../src/context_control/graph-review.js";
-import { readRun } from "../src/run/store.js";
 import type { Snapshot } from "../src/context_control/types.js";
 
 /**
- * Finished flow Runs produced by the real flow runtime, converted and then read back through the graph service.
- * Every expectation is written by hand; the flow runtime only prepares the samples.
+ * Finished flow Runs recorded from the real flow runtime (golden fixtures), converted and then read back through the
+ * graph service. Every expectation is written by hand; the fixtures only provide the samples.
  */
 
 const exists = (path: string) => access(path).then(() => true, () => false);
@@ -21,6 +20,8 @@ const env = (p: Project, extra: Partial<MigrationEnv> = {}): MigrationEnv => ({ 
 const migrate = (p: Project, options: MigrationOptions, extra: Partial<MigrationEnv> = {}) => migrateRunFlowGraph(env(p, extra), options);
 /** The converted graph Run of a legacy Run, read from the target. */
 const snapshot = (p: Project, legacyRunId: string): Promise<Snapshot> => p.graph.service.withGraph(g => g.snapshot(migratedRunId(SOURCE, legacyRunId)));
+/** The legacy record as the flow runtime left it. */
+const readRecord = async (p: Project, runId: string) => JSON.parse(await readFile(join(p.runsRoot, runId, `${runId}.json`), "utf8"));
 const content = (s: Snapshot, id: string) => s.artifacts.find(a => a.id === id)!.content!.payload.content;
 /** Accepted Steps in completion order as [Action id, accepted content]. */
 const executed = (s: Snapshot) => s.steps.filter(step => step.status === "done").sort((a, b) => a.completionSequence! - b.completionSequence!)
@@ -56,9 +57,8 @@ flow:
 
 test("sequence, if/elseif/else, a loop run several times and an if without else convert to the same path", async t => {
   const p = await pathsProject(t);
-  const run = await p.start("paths");
-  for (const value of ["d", "no", "是", "t", "true", "w1", "yes", "w2", "false", "false", "r"]) await p.report(run.id, value);
-  const legacy = await readRun(p.runsRoot, run.id);
+  const [run] = await p.restore("paths-full");
+  const legacy = await readRecord(p, run.id);
   assert.equal(legacy.status, "done");
 
   const source = await treeDigest(p.root);
@@ -108,15 +108,9 @@ flow:
       format: markdown
       review: [approver]
 `);
-  const run = await p.start("reviewed", { review: reviewFor("reviewed", ["flow[2]"], { approver: ["alice"] }) });
-  await p.report(run.id, "the brief");
-  await p.report(run.id, "# Draft\n");
-  await p.vote(run.id, "alice", "request_changes", "Add a summary");
-  await p.report(run.id, "# Report\n\nSummary.\n", "Added the summary");
-  await p.delegatedVote(run.id, "alice", "approve", "Alice approved in chat");
-  await p.runnerVote(run.id, "approve");
-  const legacy = await readRun(p.runsRoot, run.id);
-  assert.equal(legacy.status, "done", JSON.stringify(legacy.artifactReviews?.[0]?.rounds.map(r => r.status)));
+  const [run] = await p.restore("reviewed-rounds");
+  const legacy = await readRecord(p, run.id);
+  assert.equal(legacy.status, "done");
 
   const write = await migrate(p, { mode: "write" });
   assert.deepEqual(write.runs.map(r => [r.status, r.issues]), [["converted", []]]);
@@ -134,7 +128,7 @@ flow:
   const second = s.reviews.find(r => r.roundId === rounds[1].id && r.reviewer.actorId === "alice")!;
   assert.deepEqual(second.vote, { value: "approve", delegationNote: "Alice approved in chat" });
   assert.ok(s.reviews.some(r => r.roundId === rounds[1].id && r.reviewer.role === "runner" && r.vote?.value === "approve"));
-  assert.deepEqual(rounds.map(r => r.createdAt), legacy.artifactReviews![0].rounds.map(r => r.createdAt));
+  assert.deepEqual(rounds.map(r => r.createdAt), legacy.artifactReviews[0].rounds.map((r: { createdAt: string }) => r.createdAt));
 });
 
 test("a finished Run whose review Worker may still be running is blocked as run_not_finished and nothing is written", async t => {
@@ -150,11 +144,7 @@ flow:
       name: report
       review: [approver]
 `);
-  const run = await p.start("reviewed", { review: reviewFor("reviewed", ["flow[2]"], { approver: ["alice"] }) });
-  await p.report(run.id, "the brief");
-  await p.report(run.id, "the report");
-  await p.delegatedVote(run.id, "alice", "approve", "Alice approved in chat");
-  await p.runnerVote(run.id, "approve");
+  const [run] = await p.restore("reviewed-done");
   // A review Worker recorded its PID on the Assignment's attempt.
   const { writeFile } = await import("node:fs/promises");
   const path = join(p.runsRoot, run.id, `${run.id}.json`);
@@ -183,16 +173,13 @@ flow:
       review: [approver, advisor]
   - ${act("next")}
 `);
-  const run = await p.start("pending", { review: reviewFor("pending", ["flow[1]"], { approver: ["alice"], advisor: ["bob"] }) });
-  await p.report(run.id, "candidate");
-  await p.vote(run.id, "bob", "approve");
-  await p.abandon(run.id, "Not needed");
-  const legacy = await readRun(p.runsRoot, run.id);
+  const [run] = await p.restore("pending-abandoned");
+  const legacy = await readRecord(p, run.id);
 
   const write = await migrate(p, { mode: "write" });
   assert.deepEqual(write.runs.map(r => [r.status, r.issues]), [["converted", []]]);
   const s = await snapshot(p, run.id);
-  assert.deepEqual([s.run.status, s.run.endedAt, s.run.abandonment], ["abandoned", legacy.abandonment!.abandonedAt, { source: "cli", reason: "Not needed" }]);
+  assert.deepEqual([s.run.status, s.run.endedAt, s.run.abandonment], ["abandoned", legacy.abandonment.abandonedAt, { source: "cli", reason: "Not needed" }]);
   assert.equal(s.steps.length, 1);
   const step = s.steps[0];
   assert.equal(step.status, "awaiting_review");
@@ -205,9 +192,7 @@ flow:
 
 test("a Run abandoned before its step was submitted keeps that Step open without an Artifact", async t => {
   const p = await pathsProject(t);
-  const run = await p.start("paths");
-  await p.report(run.id, "d");
-  await p.abandon(run.id);
+  const [run] = await p.restore("paths-abandoned-early");
   await migrate(p, { mode: "write" });
   const s = await snapshot(p, run.id);
   assert.deepEqual(s.steps.map(step => [step.source!.actionId, step.status]).sort(), [["step_1", "done"], ["step_2", "running"]]);
@@ -216,8 +201,7 @@ test("a Run abandoned before its step was submitted keeps that Step open without
 
 async function donePathsRun(t: TestContext) {
   const p = await pathsProject(t);
-  const run = await p.start("paths");
-  for (const value of ["d", "true", "s", "false", "false", "r"]) await p.report(run.id, value);
+  const [run] = await p.restore("paths-done");
   return { p, run };
 }
 
@@ -245,7 +229,7 @@ test("an older v3 Run without a name or a language is named by its id and defaul
 
 test("legacy, running and inconsistent records are blocked with their problem codes and left in place", async t => {
   const p = await pathsProject(t);
-  const running = await p.start("paths");
+  const [running] = await p.restore("paths-running");
   const v2 = JSON.parse(await readFile(join(p.runsRoot, running.id, `${running.id}.json`), "utf8"));
   const { writeFile, mkdir } = await import("node:fs/promises");
   await mkdir(join(p.runsRoot, "run-v2"), { recursive: true });
@@ -318,8 +302,7 @@ flow:
 
 test("rules and Schemas frozen with the Run must still be what the graph Procedure resolves", async t => {
   const p = await rulesProject(t);
-  const run = await p.start("rules");
-  for (const value of ["# Summary\n\nShort.\n", "# Points\n\nOne.\n", "false"]) await p.report(run.id, value);
+  const [run] = await p.restore("rules-done");
   assert.deepEqual((await migrate(p, { mode: "check" })).runs.map(r => [r.status, r.issues]), [["ready", []]]);
 
   const { writeFile } = await import("node:fs/promises");
@@ -359,8 +342,7 @@ test("rules and Schemas frozen with the Run must still be what the graph Procedu
 
 test("rule entries an older v3 record stored as ruleId (local:<path> or <source>#<path>) compare like rulePath ones", async t => {
   const p = await rulesProject(t);
-  const run = await p.start("rules");
-  for (const value of ["# Summary\n\nShort.\n", "# Points\n\nOne.\n", "false"]) await p.report(run.id, value);
+  const [run] = await p.restore("rules-done");
   const { writeFile } = await import("node:fs/promises");
   const path = join(p.runsRoot, run.id, `${run.id}.json`);
   let rewritten = 0;
@@ -390,9 +372,7 @@ flow:
 async function simpleRun(t: TestContext, frozenMemory = false) {
   const p = await legacyProject(t);
   await p.write("procedures", "simple", SIMPLE);
-  const run = await p.start("simple", { frozenMemory });
-  await p.report(run.id, "a draft");
-  await p.report(run.id, "the result");
+  const [run] = await p.restore(frozenMemory ? "simple-frozen" : "simple-done");
   return { p, run };
 }
 const issues = (result: Awaited<ReturnType<typeof migrate>>) => result.runs.flatMap(r => r.issues.map(i => [i.code, i.path]));
@@ -416,8 +396,7 @@ test("the frozen Memory is what the Run's manifest lists: an unlisted file is ig
   assert.deepEqual((await migrate(p, { mode: "check" })).runs.map(r => [r.status, r.issues]), [["ready", []]]);
 
   const rules = await rulesProject(t);
-  const frozen = await rules.start("rules", { frozenMemory: true });
-  for (const value of ["# Summary\n\nShort.\n", "# Points\n\nOne.\n", "false"]) await rules.report(frozen.id, value);
+  const [frozen] = await rules.restore("rules-frozen");
   await writeFile(join(rules.runsRoot, frozen.id, "memory", "statements", "style.yaml"), "!statement\nname: [unclosed\n");
   const blocked = await migrate(rules, { mode: "check" });
   assert.deepEqual(blocked.runs[0].issues.map(i => [i.code, i.path]), [["invalid_run_record", `${frozen.id}/memory/statements/style.yaml`]]);
@@ -458,8 +437,7 @@ test("a Run whose frozen Procedure calls another Procedure is blocked as call_un
   const p = await legacyProject(t);
   await p.write("procedures", "child", `!procedure\nname: child\ndefines: [Child]\nflow:\n  - !action { action: Work, artifact: !artifact { name: work } }\n`);
   await p.write("procedures", "parent", `!procedure\nname: parent\ndefines: [Parent]\nflow:\n  - !action { action: Plan, artifact: !artifact { name: plan } }\n  - !call { target: child }\n`);
-  const run = await p.start("parent");
-  await p.abandon(run.id, "stop");
+  const [run] = await p.restore("parent-call-abandoned");
   const result = await migrate(p, { mode: "check" });
   assert.deepEqual(result.runs.map(r => r.status), ["blocked"]);
   assert.ok(result.runs[0].issues.some(i => i.code === "call_unsupported"), JSON.stringify(result.runs[0].issues));
@@ -484,9 +462,8 @@ flow:
       format: json
       store: records
 `);
-  const run = await p.start("stored");
-  const done = await p.report(run.id, '{"name":"original","count":1}');
-  const receipt = done.events[0].artifact.modelData!;
+  const [run] = await p.restore("stored");
+  const receipt = (await readRecord(p, run.id)).events[0].artifact.modelData;
   const before = await readData({}, f.root, "records", receipt.dataId);
 
   const result = await migrate(p, { mode: "write" });

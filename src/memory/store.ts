@@ -5,6 +5,7 @@ import { parse } from "yaml";
 import { memoryKinds, memoryKindTags, type MemoryKind } from "./kinds.js";
 import { canonicalMemoryNameIssue, memoryAliasIssue } from "./logical-reference.js";
 import { memorySyntaxRegistry, type MemoryEntity } from "./schema.js";
+import { assertNotRetiredFlow, isRetiredFlowMemoryError, type RetiredFlowMemory } from "./retired-flow.js";
 import { readMemorySyntax } from "./syntax.js";
 import { assertExpectedTag, parseMemoryYaml } from "./yaml.js";
 
@@ -25,7 +26,12 @@ export async function readMemoryFile(kind: MemoryKind, filePath: string): Promis
   const entity = parseMemoryYaml(source);
 
   assertExpectedTag(entity, kind, filePath);
-  const parsed = parseMemoryEntity(kind, entity);
+  let parsed: MemoryEntity;
+  try {
+    parsed = parseMemoryEntity(kind, entity);
+  } catch (error) {
+    throw isRetiredFlowMemoryError(error) ? error.at({ path: filePath }) : error;
+  }
 
   return {
     kind,
@@ -53,7 +59,11 @@ export async function readMemoryFileSummary(kind: MemoryKind, filePath: string):
       if (bytesRead === 0) {
         const entity = parseMemoryYaml(source);
         assertExpectedTag(entity, kind, filePath);
-        return { kind, path: filePath, names: parseMemoryEntity(kind, entity).names };
+        try {
+          return { kind, path: filePath, names: parseMemoryEntity(kind, entity).names };
+        } catch (error) {
+          throw isRetiredFlowMemoryError(error) ? error.at({ path: filePath }) : error;
+        }
       }
     }
   } finally {
@@ -129,8 +139,10 @@ function normalizeSummaryNames(value: unknown): string[] {
   return names as string[];
 }
 
+/** Parses one Memory entity. A retired flow Procedure throws RetiredFlowMemoryError instead of a schema error. */
 export function parseMemoryEntity(kind: MemoryKind, entity: unknown): MemoryEntity {
   const syntax = readMemorySyntax(entity);
+  assertNotRetiredFlow(kind, entity);
   return memorySyntaxRegistry.require(syntax).schemas[kind].parse(entity) as MemoryEntity;
 }
 
@@ -159,20 +171,37 @@ export async function listMemoryFiles(memoryRoot: string, kind: MemoryKind): Pro
     .sort((a, b) => a.localeCompare(b));
 }
 
-export async function readAllMemoryFiles(memoryRoot: string, kind?: MemoryKind, include?: (path: string) => boolean): Promise<MemoryFile[]> {
+export type MemoryRootContents = {
+  files: MemoryFile[];
+  /** Retired flow Procedures, skipped instead of failing the whole read. */
+  retiredFlowMemories: RetiredFlowMemory[];
+};
+
+/** Reads every Memory file; a retired flow Procedure is skipped and reported, any other bad file still fails. */
+export async function readMemoryRoot(memoryRoot: string, kind?: MemoryKind, include?: (path: string) => boolean): Promise<MemoryRootContents> {
   const kinds = kind ? [kind] : memoryKinds;
   const files: MemoryFile[] = [];
+  const retiredFlowMemories: RetiredFlowMemory[] = [];
 
   for (const currentKind of kinds) {
     const paths = await listMemoryFiles(memoryRoot, currentKind);
 
     for (const path of paths) {
       if (include && !include(path)) continue;
-      files.push(await readMemoryFile(currentKind, path));
+      try {
+        files.push(await readMemoryFile(currentKind, path));
+      } catch (error) {
+        if (!isRetiredFlowMemoryError(error)) throw error;
+        retiredFlowMemories.push(error.memory);
+      }
     }
   }
 
-  return files;
+  return { files, retiredFlowMemories };
+}
+
+export async function readAllMemoryFiles(memoryRoot: string, kind?: MemoryKind, include?: (path: string) => boolean): Promise<MemoryFile[]> {
+  return (await readMemoryRoot(memoryRoot, kind, include)).files;
 }
 
 export async function pathExists(path: string): Promise<boolean> {

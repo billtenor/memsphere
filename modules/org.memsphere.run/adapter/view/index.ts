@@ -16,8 +16,7 @@ import {
   type ViewRenderContext,
   type ViewUi
 } from "@memsphere/view-sdk";
-import { createRunDetailState, currentRunStep, renderRunDetail } from "./run-detail.js";
-import { DisclosureState, nativeDisclosure, type DisclosureBinding } from "../../../shared/view/disclosure-state.js";
+import { DisclosureState } from "../../../shared/view/disclosure-state.js";
 import { runDetailStyles } from "./run-styles.js";
 import { contentFlowStyles } from "../../../shared/view/content-flow.js";
 import { createPageLayout, pageLayoutStyles } from "../../../shared/view/page-layout.js";
@@ -33,6 +32,9 @@ const zh: Readonly<Record<string, string>> = Object.freeze({
   run: "运行", running: "运行中", done: "已完成", abandoned: "已废弃",
   tags: "标签", tagFilter: "标签", sourceSnapshot: "快照来源", filterRuns: "按名称或 ID 筛选", findRun: "查找 Run…",
   loading: "加载中…", empty: "当前状态下没有 Run。", choose: "选择一个 Run 查看详情。",
+  needsMigration: "需迁移",
+  retiredFlowRunning: "这是 flow Run，当前版本无法继续或查看。请先用旧版本 memsphere（0.1.5）结束或放弃它，再用 memsphere migrate run-flow-graph 迁移。",
+  retiredFlowFinished: "这是已结束的 flow Run，当前版本无法查看。请用 memsphere migrate run-flow-graph 迁移后查看。",
   runNotFound: "未找到这个运行。运行记录来自当前生效的上下文控制存储集；如果刚切换过，请在“设置 → 业务存储”中检查当前生效的存储集并切回原来的存储集。",
   retry: "重试", refresh: "刷新", archive: "归档", abandon: "废弃", review: "产物评审", jumpCurrent: "跳到当前步骤",
   finish: "结束运行", finishConfirm: "以当前成果结束这个 Run？结束后产物与评审记录将保持只读。", restore: "恢复归档", archived: "已归档",
@@ -62,13 +64,16 @@ const zh: Readonly<Record<string, string>> = Object.freeze({
   blockingComments: "阻塞意见", unresolved: "未处置", environmentFailures: "环境失败",
   repeatedAdvisories: "重复建议组", voteSummary: "投票摘要",
   file: "文件", document: "文档",
-  noMaterialReview: "此材料没有独立的评审记录", materialReadOnly: "前序产物评审记录 · 只读", inline: "内联", roundSummary: "本轮汇总"
+  noMaterialReview: "此材料没有独立的评审记录", inline: "内联", roundSummary: "本轮汇总"
 });
 
 const en: Readonly<Record<string, string>> = Object.freeze({
   run: "Runs", running: "Running", done: "Done", abandoned: "Abandoned",
   tags: "Tags", tagFilter: "Tag", sourceSnapshot: "Snapshot of", filterRuns: "Filter by name or ID", findRun: "Find a run…",
   loading: "Loading…", empty: "No runs in this status.", choose: "Choose a run to inspect.",
+  needsMigration: "Needs migration",
+  retiredFlowRunning: "This is a flow Run, which this version cannot continue or show. Finish or abandon it with memsphere 0.1.5 first, then migrate it with memsphere migrate run-flow-graph.",
+  retiredFlowFinished: "This is a finished flow Run, which this version cannot show. Migrate it with memsphere migrate run-flow-graph to view it.",
   runNotFound: "Run not found. Run records come from the active StoreSet; if it was just switched, check the active StoreSet in Settings → Business Stores and switch back to the original location.",
   retry: "Retry", refresh: "Refresh", archive: "Archive", abandon: "Abandon", review: "Artifact review", jumpCurrent: "Jump to current step",
   finish: "Finish run", finishConfirm: "Finish this run with its current outputs? Artifacts and reviews will become read-only.", restore: "Restore", archived: "Archived",
@@ -99,16 +104,16 @@ const en: Readonly<Record<string, string>> = Object.freeze({
   blockingComments: "Blocking comments", unresolved: "Unresolved", environmentFailures: "Environment failures",
   repeatedAdvisories: "Repeated advisory groups", voteSummary: "Vote summary",
   file: "File", document: "Document",
-  noMaterialReview: "No review record for this material", materialReadOnly: "Earlier artifact review · Read-only", inline: "Inline", roundSummary: "Round summary"
+  noMaterialReview: "No review record for this material", inline: "Inline", roundSummary: "Round summary"
 });
 
 const styles = `
   .run-module{--surface:var(--mem-view-color-surface);--soft:var(--mem-view-color-subtle);--line:var(--mem-view-color-border);--text:var(--mem-view-color-text);--muted:var(--mem-view-color-text-muted);--accent:var(--mem-view-color-accent);--danger:var(--mem-view-color-danger);color:var(--text);font:14px/1.45 ui-sans-serif,system-ui,sans-serif;min-width:0;max-width:100%;min-height:100%;overflow-x:hidden;background:var(--mem-view-color-canvas)}
   .run-module *{box-sizing:border-box}.run-module button,.run-module textarea,.run-module select{font:inherit}.run-module button{cursor:pointer}
   .run-layout{display:grid;grid-template-columns:300px minmax(0,1fr);min-height:100vh}.run-sidebar{position:sticky;top:0;height:100vh;overflow:auto;padding:16px;border-right:1px solid var(--line);background:var(--mem-view-color-subtle)}
-  .run-workspace,.run-workspace>*{min-width:0;max-width:100%}.run-head{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;margin:0 0 14px;padding:19px 20px;border:1px solid var(--line);border-radius:12px;background:var(--surface);box-shadow:0 1px 2px rgba(20,47,42,.025)}.run-title{margin:0;font-size:22px;min-width:0;overflow-wrap:anywhere}.run-subtitle{min-width:0;margin-top:5px;color:var(--muted);overflow-wrap:anywhere}.run-panel,.run-error,.run-artifact{min-width:0;max-width:100%;overflow-wrap:anywhere;margin:12px 0;padding:20px 22px;border:1px solid var(--line);border-radius:12px;background:var(--surface);box-shadow:0 1px 2px rgba(20,47,42,.025)}.run-error{border-left:4px solid var(--danger)}
-  .run-meta{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.run-pill{display:inline-flex;min-height:30px;align-items:center;border:1px solid var(--line);border-radius:999px;padding:0 11px;background:var(--soft);color:var(--muted);font-size:11px;line-height:1.2}.run-pill.running{color:var(--accent);border-color:var(--mem-view-color-border-strong);background:var(--mem-view-color-accent-soft)}.run-pill.abandoned{color:var(--mem-view-color-warning);background:var(--mem-view-color-warning-soft)}.run-pill.done{color:var(--mem-view-color-success);background:var(--mem-view-color-success-soft)}.run-meta-action{display:inline-flex;min-height:34px;align-items:center;border:1px solid var(--mem-view-color-border-strong);border-radius:8px;background:var(--surface);color:var(--mem-view-color-accent);padding:0 13px;font-size:12px;font-weight:650;box-shadow:0 1px 2px #00000012}.run-meta-action:hover{border-color:var(--mem-view-color-border-strong);background:var(--mem-view-color-subtle);color:var(--mem-view-color-accent)}.run-meta-action.primary{border-color:var(--accent);background:var(--accent);color:var(--mem-view-color-on-accent)}.run-meta-action.primary:hover{border-color:var(--mem-view-color-accent-hover);background:var(--mem-view-color-accent-hover);color:var(--mem-view-color-on-accent)}.run-meta-action:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-  .run-section-title{font-weight:750;margin:18px 0 7px}.run-artifact h3{min-width:0;margin:0 0 7px;font-size:15px;overflow-wrap:anywhere}.run-pre{max-width:100%;padding:11px;border-radius:6px;background:var(--mem-view-color-subtle);white-space:pre-wrap;overflow:auto;overflow-wrap:anywhere;font:12px/1.5 ui-monospace,monospace}.artifact-review-artifact-content{min-width:0;max-width:100%;overflow-wrap:anywhere}.artifact-review-artifact-content table{display:block;max-width:100%;overflow:auto}
+  .run-workspace,.run-workspace>*{min-width:0;max-width:100%}.run-head{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;margin:0 0 14px;padding:19px 20px;border:1px solid var(--line);border-radius:12px;background:var(--surface);box-shadow:0 1px 2px rgba(20,47,42,.025)}.run-title{margin:0;font-size:22px;min-width:0;overflow-wrap:anywhere}.run-subtitle{min-width:0;margin-top:5px;color:var(--muted);overflow-wrap:anywhere}.run-panel,.run-error{min-width:0;max-width:100%;overflow-wrap:anywhere;margin:12px 0;padding:20px 22px;border:1px solid var(--line);border-radius:12px;background:var(--surface);box-shadow:0 1px 2px rgba(20,47,42,.025)}.run-error{border-left:4px solid var(--danger)}
+  .run-pill{display:inline-flex;min-height:30px;align-items:center;border:1px solid var(--line);border-radius:999px;padding:0 11px;background:var(--soft);color:var(--muted);font-size:11px;line-height:1.2}.run-pill.running{color:var(--accent);border-color:var(--mem-view-color-border-strong);background:var(--mem-view-color-accent-soft)}.run-pill.abandoned{color:var(--mem-view-color-warning);background:var(--mem-view-color-warning-soft)}.run-pill.done{color:var(--mem-view-color-success);background:var(--mem-view-color-success-soft)}.run-meta-action{display:inline-flex;min-height:34px;align-items:center;border:1px solid var(--mem-view-color-border-strong);border-radius:8px;background:var(--surface);color:var(--mem-view-color-accent);padding:0 13px;font-size:12px;font-weight:650;box-shadow:0 1px 2px #00000012}.run-meta-action:hover{border-color:var(--mem-view-color-border-strong);background:var(--mem-view-color-subtle);color:var(--mem-view-color-accent)}.run-meta-action.primary{border-color:var(--accent);background:var(--accent);color:var(--mem-view-color-on-accent)}.run-meta-action.primary:hover{border-color:var(--mem-view-color-accent-hover);background:var(--mem-view-color-accent-hover);color:var(--mem-view-color-on-accent)}.run-meta-action:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .run-pre{max-width:100%;padding:11px;border-radius:6px;background:var(--mem-view-color-subtle);white-space:pre-wrap;overflow:auto;overflow-wrap:anywhere;font:12px/1.5 ui-monospace,monospace}.artifact-review-artifact-content{min-width:0;max-width:100%;overflow-wrap:anywhere}.artifact-review-artifact-content table{display:block;max-width:100%;overflow:auto}
   .artifact-review-modal{--surface:var(--mem-view-color-surface);--soft:var(--mem-view-color-subtle);--line:var(--mem-view-color-border);--text:var(--mem-view-color-text);--muted:var(--mem-view-color-text-muted);--accent:var(--mem-view-color-accent);--danger:var(--mem-view-color-danger);color:var(--text);background:var(--surface);font:14px/1.45 ui-sans-serif,system-ui,sans-serif}
   .artifact-review-modal *{box-sizing:border-box}
   .artifact-review-modal{width:100%;max-width:none;height:100%;max-height:none;margin:0;padding:0;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--text);box-shadow:0 24px 80px #191e233d;overflow:hidden}.run-review-loading{display:grid;width:100%;height:100%;min-height:0;place-items:center;border:0;border-radius:10px;background:var(--surface);color:var(--muted);box-shadow:none}.artifact-review-shell{display:grid;grid-template-rows:auto auto auto minmax(0,1fr);height:100%;background:var(--surface)}.artifact-review-head{display:flex;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:1px solid var(--line);background:var(--surface)}.artifact-review-head h2{margin:0;font-size:18px}.artifact-review-controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 18px;border-bottom:1px solid var(--line);background:var(--surface)}.artifact-review-mobile-tabs{display:none}.artifact-review-body{display:grid;grid-template-columns:minmax(0,var(--artifact-review-left,70%)) 7px minmax(0,1fr);min-height:0;background:var(--surface)}.artifact-review-modal-pane{min-width:0;overflow-x:hidden;overflow-y:auto;padding:18px;overscroll-behavior:contain;background:var(--surface)}#artifact-review-review-pane{background:var(--mem-view-color-subtle)}.artifact-review-divider{background:var(--line);cursor:col-resize}.artifact-review-operation-group{border-top:1px solid var(--line);padding:12px 0}.artifact-review-row{padding:9px 0;border-bottom:1px solid var(--line)}.artifact-review-row-main{display:grid;gap:3px}.artifact-review-comment textarea{width:100%;min-height:90px;padding:10px 11px;border:1px solid var(--mem-view-color-border-strong);border-radius:7px;background:var(--mem-view-color-surface);box-shadow:inset 0 1px 2px #17211f0a}.artifact-review-comment textarea:focus{border-color:var(--accent);outline:2px solid var(--mem-view-color-focus-ring);outline-offset:0}.artifact-review-actions,.artifact-review-vote{display:flex;flex-wrap:wrap;gap:7px;margin-top:9px}.artifact-review-submit-area{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}.artifact-review-vote label{display:inline-flex;gap:5px;align-items:center}.artifact-review-target{position:relative;padding:4px}.inline-plus{position:absolute;right:3px;top:3px}.artifact-review-target-located,.artifact-review-opinion-located{outline:3px solid var(--mem-view-color-warning);outline-offset:2px}.artifact-review-message.warn{color:var(--danger)}
@@ -135,7 +140,7 @@ const styles = `
   .artifact-review-opinion{display:grid;gap:16px;padding:12px;border:1px solid var(--line);border-radius:7px;background:var(--surface);white-space:normal}.artifact-review-opinion-vote{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px;background:var(--soft);border-radius:6px;font-size:13px;font-weight:600}.artifact-review-opinion-section{min-width:0}.artifact-review-opinion-section>h4{margin:0 0 8px;font-size:12px;font-weight:600;color:var(--muted)}.artifact-review-opinion-summary{font-size:13px;line-height:1.7;overflow-wrap:anywhere}.artifact-review-opinion-summary>p:first-child{margin-top:0}.artifact-review-opinion-comments{display:grid;gap:8px}.artifact-review-opinion-comments>.comment-card{margin:0}.artifact-review-opinion-empty{margin:0;color:var(--muted);font-size:12px}.artifact-review-opinion .artifact-review-message{margin:0;font-size:12px;color:var(--muted)}
   .artifact-review-artifact-frame{padding:0;border:0;background:transparent}.markdown-body{min-width:0;max-width:100%;margin:8px 0 0;padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:var(--mem-view-color-subtle);line-height:1.55;overflow-wrap:anywhere}.markdown-body>:first-child{margin-top:0}.markdown-body>:last-child{margin-bottom:0}.markdown-body p{margin:6px 0}.markdown-body h1,.markdown-body h2,.markdown-body h3,.markdown-body h4,.markdown-body h5,.markdown-body h6{margin:12px 0 6px;line-height:1.3;font-weight:800}.markdown-body h1{font-size:21px}.markdown-body h2{font-size:18px}.markdown-body h3{font-size:16px}.markdown-body h4,.markdown-body h5,.markdown-body h6{font-size:14px}.markdown-body ul,.markdown-body ol{margin:6px 0;padding-left:22px}.markdown-body li{margin:3px 0}.markdown-body blockquote{margin:8px 0;padding:2px 12px;border-left:3px solid var(--line);color:var(--muted)}.markdown-body code{border:1px solid var(--line);border-radius:4px;background:var(--mem-view-color-subtle);padding:1px 4px;font:12px ui-monospace,monospace}.markdown-body pre{max-width:100%;margin:8px 0;padding:9px 10px;border:1px solid var(--line);border-radius:6px;background:var(--mem-view-color-subtle);white-space:pre-wrap;overflow:auto}.markdown-body pre code{border:0;background:none;padding:0;white-space:inherit}.markdown-body table{display:table;width:max-content;min-width:100%;border-collapse:collapse;background:var(--mem-view-color-surface)}.markdown-body th,.markdown-body td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}.artifact-review-commentable{display:block;min-width:0;scroll-margin-top:16px}.artifact-review-commentable-body{min-width:0;max-width:100%;overflow-wrap:anywhere}.artifact-review-commentable .inline-plus{position:static;display:inline-flex;vertical-align:middle;width:20px;min-width:20px;max-width:20px;height:20px;min-height:20px;max-height:20px;flex:0 0 20px;margin:0 0 0 6px;border:1px solid var(--line);border-radius:999px;background:var(--mem-view-color-surface);color:var(--muted);padding:0;line-height:1;font-size:12px;opacity:0;transition:opacity 120ms ease}.artifact-review-commentable:hover .inline-plus,.artifact-review-commentable .inline-plus:focus-visible,.artifact-review-commentable .inline-plus[aria-expanded=true]{opacity:1}.artifact-review-commentable .inline-plus:hover{border-color:var(--accent);color:var(--accent)}.artifact-review-commentable>.inline-comment-editor{width:100%;margin-top:4px;padding:10px;border:1px solid var(--mem-view-color-border-strong);border-radius:8px;background:var(--mem-view-color-subtle);box-shadow:0 1px 3px #17211f12}.inline-comment-editor textarea{width:100%;min-height:76px;margin:0;padding:10px 11px;border:1px solid var(--mem-view-color-border-strong);border-radius:7px;background:var(--mem-view-color-surface)}.inline-comment-editor textarea:focus{border-color:var(--accent);outline:2px solid var(--mem-view-color-focus-ring)}.inline-comment-actions{display:flex;gap:7px;margin-top:8px}.comment-card-head>.artifact-review-locate{flex:0 0 auto;width:auto;padding:1px 3px;border:0;background:transparent;color:var(--accent);font-size:12px;font-weight:500;box-shadow:none}.comment-card-head>.artifact-review-locate:hover{text-decoration:underline;text-underline-offset:2px}.artifact-review-target{padding:0}.artifact-review-target-located{background:var(--mem-view-color-accent-soft);box-shadow:0 0 0 3px var(--mem-view-color-focus-ring);outline:0}
   @media(max-width:820px){.run-layout{display:block}.run-sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line)}.artifact-review-mobile-tabs{display:flex;gap:5px;padding:8px;border-bottom:1px solid var(--line)}.artifact-review-body{display:block}.artifact-review-divider{display:none}.artifact-review-modal-pane{height:calc(100dvh - 116px)}.artifact-review-modal-pane[hidden]{display:none}}
-  .run-classification{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:12px;row-gap:4px;margin:0;padding:12px 16px;border-bottom:1px solid var(--line);font-size:12px;line-height:1.6}.run-classification dt{margin:0;color:var(--muted)}.run-classification dd{margin:0;color:var(--text);overflow-wrap:anywhere}.artifact-review-overview{display:grid;gap:16px}.artifact-review-overview>h3{margin:0;font-size:16px;font-weight:600}.artifact-review-overview-object{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}.artifact-review-overview-name{min-width:0;font-size:14px;font-weight:500;line-height:1.5;overflow-wrap:anywhere}.artifact-review-status{flex-shrink:0;margin:0;font-size:12px;line-height:1.5;padding:3px 8px}.artifact-review-status[data-status=passed]{color:var(--mem-view-color-accent);background:var(--mem-view-color-accent-soft);border-color:transparent}.artifact-review-overview .artifact-review-round-select{margin:0;display:grid;gap:6px}.artifact-review-overview .artifact-review-round-select label{font-size:12px;font-weight:400;color:var(--muted)}.artifact-review-overview .artifact-review-field-control{font-size:13px;font-weight:400}.artifact-review-overview-facts{display:grid;grid-template-columns:72px minmax(0,1fr);column-gap:12px;row-gap:10px;margin:0;padding-top:14px;border-top:1px solid var(--line);font-size:12px;line-height:1.6}.artifact-review-overview-facts dt{margin:0;font-weight:400;color:var(--muted)}.artifact-review-overview-facts dd{margin:0;font-weight:400;color:var(--text);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}.artifact-review-overview-note{margin:0;color:var(--muted);font-size:12px}
+  .run-classification{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:12px;row-gap:4px;margin:0;padding:12px 16px;border-bottom:1px solid var(--line);font-size:12px;line-height:1.6}.run-classification dt{margin:0;color:var(--muted)}.run-classification dd{margin:0;color:var(--text);overflow-wrap:anywhere}.artifact-review-overview{display:grid;gap:16px}.artifact-review-overview>h3{margin:0;font-size:16px;font-weight:600}.artifact-review-overview-object{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}.artifact-review-overview-name{min-width:0;font-size:14px;font-weight:500;line-height:1.5;overflow-wrap:anywhere}.artifact-review-status{flex-shrink:0;margin:0;font-size:12px;line-height:1.5;padding:3px 8px}.artifact-review-status[data-status=passed]{color:var(--mem-view-color-accent);background:var(--mem-view-color-accent-soft);border-color:transparent}.artifact-review-overview .artifact-review-round-select{margin:0;display:grid;gap:6px}.artifact-review-overview .artifact-review-round-select label{font-size:12px;font-weight:400;color:var(--muted)}.artifact-review-overview .artifact-review-field-control{font-size:13px;font-weight:400}.artifact-review-overview-facts{display:grid;grid-template-columns:72px minmax(0,1fr);column-gap:12px;row-gap:10px;margin:0;padding-top:14px;border-top:1px solid var(--line);font-size:12px;line-height:1.6}.artifact-review-overview-facts dt{margin:0;font-weight:400;color:var(--muted)}.artifact-review-overview-facts dd{margin:0;font-weight:400;color:var(--text);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
   [data-view-theme-mode="dark"] .run-module .run-meta-action.primary { background:color-mix(in srgb,var(--mem-view-color-accent) 45%,var(--mem-view-color-canvas)); color:var(--mem-view-color-text); }
   [data-view-theme-mode="dark"] .run-module .run-meta-action.primary:hover:not(:disabled) { background:color-mix(in srgb,var(--mem-view-color-accent) 55%,var(--mem-view-color-canvas)); color:var(--mem-view-color-text); }
 `;
@@ -168,8 +173,7 @@ export default defineViewPlugin<RunConfig>({
         return fallback();
       } }
     });
-    const renderArtifact = (input: unknown) => ctx.slots.render(portableSlots.runArtifactRenderer, "artifact", input);
-    const page = createRunPageMounts(config, routes, navigate, ctx.ui, runDetailCache, publishSecondary, renderArtifact, summaries);
+    const page = createRunPageMounts(config, routes, navigate, ctx.ui, runDetailCache, publishSecondary, summaries);
     ctx.lifecycle.own(page.dispose);
     ctx.slots.register(slots.navigationPrimary, {
       id: "run.navigation", order: 200,
@@ -209,7 +213,7 @@ export default defineViewPlugin<RunConfig>({
         label: { text: tr(config, "review") },
         presentation: "dialog",
         background: ctx.router.project({ from: routes.review, to: routes.detail, params: { runId: "runId" }, query: { status: "status" }, hash: "discard" }),
-        mount: createMount(config, routes, navigate, ctx.ui, runDetailCache, true, renderArtifact, summaries)
+        mount: createMount(config, routes, navigate, ctx.ui, runDetailCache, true, summaries)
       }
     });
     startRunHome(ctx, config, routes, summaries);
@@ -417,7 +421,6 @@ function createRunPageMounts(
     heading?: HeaderTitleDescriptor,
     actions?: readonly PublishedRunHeaderAction[]
   ) => void,
-  renderArtifact: (input: unknown) => HTMLElement,
   summaries: RunSummaryRequests
 ): RunPageMounts {
   const controller = new AbortController();
@@ -442,7 +445,7 @@ function createRunPageMounts(
     scratch ??= document.createElement("div");
     portal ??= document.createElement("div");
     if (!app) {
-      app = new RunApplication(scratch, portal, config, routes, route, controller, navigate, ui, runDetailCache, false, refreshList, renderArtifact, summaries);
+      app = new RunApplication(scratch, portal, config, routes, route, controller, navigate, ui, runDetailCache, false, refreshList, summaries);
       routeKey = `${route.pathname}${route.search}${route.hash}:${Boolean(route.projected)}`;
     }
     start ??= app.start();
@@ -468,7 +471,6 @@ function createRunPageMounts(
       element.classList.add("run-module", `run-${surface}-surface`);
       if (surface === "list") {
         await ensure(context.route);
-        app!.setRenderContext(context);
         listContext = context;
         const dispose = await listMount.mount({ element, portal: mountPortal }, context);
         await updateRoute(context.route);
@@ -484,7 +486,6 @@ function createRunPageMounts(
       style.textContent = styles + runDetailStyles + contentFlowStyles + defaultContentStyles + pageLayoutStyles;
       element.append(style);
       await ensure(context.route);
-      app!.setRenderContext(context);
       app!.attachDetail(element);
       await updateRoute(context.route);
       return () => {
@@ -495,7 +496,6 @@ function createRunPageMounts(
     },
     async update(context) {
       if (surface === "list") listContext = context;
-      app?.setRenderContext(context);
       await updateRoute(context.route);
       if (surface === "list") await listMount.update?.(context);
     },
@@ -523,20 +523,18 @@ function createRunPageMounts(
   };
 }
 
-function createMount(config: Readonly<RunConfig>, routes: RunRoutes,navigate:Navigate, ui: ViewUi, runDetailCache: Map<string, Json>, reviewOnly = false, renderArtifact: (input: unknown) => HTMLElement = input => (input as { defaultRender: () => HTMLElement }).defaultRender(), summaries?: RunSummaryRequests): RefreshableViewMount {
+function createMount(config: Readonly<RunConfig>, routes: RunRoutes,navigate:Navigate, ui: ViewUi, runDetailCache: Map<string, Json>, reviewOnly = false, summaries?: RunSummaryRequests): RefreshableViewMount {
   let app: RunApplication | undefined;
   return {
     async mount({ element, portal }, context) {
       const controller = new AbortController();
       element.classList.add("run-module");
       const style = document.createElement("style"); style.textContent = styles + runDetailStyles + contentFlowStyles + defaultContentStyles + pageLayoutStyles; element.append(style);
-      app = new RunApplication(element, portal, config, routes, context.route, controller,navigate,ui,runDetailCache,reviewOnly, () => undefined, renderArtifact, summaries);
-      app.setRenderContext(context);
+      app = new RunApplication(element, portal, config, routes, context.route, controller,navigate,ui,runDetailCache,reviewOnly, () => undefined, summaries);
       await app.start();
       return async () => { controller.abort(); await app?.dispose(); app = undefined; element.classList.remove("run-module"); element.replaceChildren(); portal.replaceChildren(); };
     },
     async update(context) {
-      app?.setRenderContext(context);
       await app?.updateRoute(context.route);
     },
     async refresh() {
@@ -578,7 +576,6 @@ class RunApplication {
   readonly #routes: RunRoutes; #route: RouteLocation; readonly #controller: AbortController;readonly #navigate:Navigate;
   readonly #ui: ViewUi;
   readonly #onListChange: () => void;
-  readonly #renderArtifact: (input: unknown) => HTMLElement;
   readonly #summaries: RunSummaryRequests | undefined;
   #loadGeneration = 0;
   #runs: Json[] = []; #detail: Json | null = null; #status = "running"; #tag = ""; #q = ""; #poll = 0; #busy = false;
@@ -586,14 +583,12 @@ class RunApplication {
   readonly #reviewOnly:boolean;
   readonly #runDetailCache: Map<string, Json>;
   #disclosures = new DisclosureState();
-  #runDetailState = createRunDetailState();
   #polling: Promise<void> | undefined;
   #disposed = false;
   #runListVersion = "";
   #lastLoadChanged = true;
-  #renderContext: ViewRenderContext | undefined;
-  constructor(root: HTMLElement, portal: HTMLElement, config: Readonly<RunConfig>, routes: RunRoutes, route: RouteLocation, controller: AbortController,navigate:Navigate,ui:ViewUi,runDetailCache:Map<string,Json>,reviewOnly=false,onListChange:()=>void=()=>undefined,renderArtifact:(input:unknown)=>HTMLElement=input=>(input as {defaultRender:()=>HTMLElement}).defaultRender(), summaries?: RunSummaryRequests) {
-    this.#root=root; this.#portal=portal; this.#config=config; this.#routes=routes; this.#route=route; this.#controller=controller;this.#navigate=navigate;this.#ui=ui;this.#runDetailCache=runDetailCache;this.#reviewOnly=reviewOnly;this.#onListChange=onListChange;this.#renderArtifact=renderArtifact;
+  constructor(root: HTMLElement, portal: HTMLElement, config: Readonly<RunConfig>, routes: RunRoutes, route: RouteLocation, controller: AbortController,navigate:Navigate,ui:ViewUi,runDetailCache:Map<string,Json>,reviewOnly=false,onListChange:()=>void=()=>undefined, summaries?: RunSummaryRequests) {
+    this.#root=root; this.#portal=portal; this.#config=config; this.#routes=routes; this.#route=route; this.#controller=controller;this.#navigate=navigate;this.#ui=ui;this.#runDetailCache=runDetailCache;this.#reviewOnly=reviewOnly;this.#onListChange=onListChange;
     this.#reviewSession=new ArtifactReviewSession({config,ui,controller,root,request:path=>this.#request(path),detail:()=>this.#detail,route:()=>this.#route});
     this.#status = normalizedRunStatus(route.query.status);
     this.#tag = route.query.tag?.trim() ?? ""; this.#q = route.query.q ?? "";
@@ -601,7 +596,6 @@ class RunApplication {
   }
   get status(): string { return this.#status; }
   get location(): RouteLocation { return this.#route; }
-  setRenderContext(context: ViewRenderContext): void { this.#renderContext = context; }
   secondaryBadges(): Readonly<Record<string, number>> {
     if(this.#listCursor)return {};
     return Object.fromEntries(["running", "done", "abandoned", "archived"].map(status => [status, this.#runs.filter(run => status === "archived" ? run.archived : !run.archived && run.status === status).length]));
@@ -622,33 +616,7 @@ class RunApplication {
       if (run.archived) return [action("restore", () => this.#restore(run))];
       return run.status === "running" ? [action("finish", () => this.#finish(run)), action("abandon", () => this.#abandon(run))] : [action("archive", () => this.#archive(run))];
     }
-    const actions: PublishedRunHeaderAction[] = [];
-    if (run.archived) return [{ id: "restore", order: 200, stateKey: `restore:${run.id}`, value: { label: { text: tr(this.#config, "restore") }, run: () => this.#restore(run) } }];
-    if (run.readOnly) return [];
-    if (currentRunStep(run)) {
-      actions.push({
-        id: "jump-current",
-        order: 200,
-        stateKey: `jump:${String(run.id)}`,
-        value: {
-          label: { text: tr(this.#config, "jumpCurrent") },
-          run: () => this.#detailRoot?.querySelector<HTMLElement>('[data-current-task-step="true"]')?.scrollIntoView({ block: "center", behavior: "smooth" })
-        }
-      });
-    }
-    const review = run.artifactReview || run.artifactReviewSummaries?.find((item: Json) => item.status !== "passed");
-    if (review?.id) {
-      actions.push({
-        id: "review",
-        order: 300,
-        stateKey: `review:${String(run.id)}:${String(review.id)}:${review.round?.submitted ?? 0}:${review.round?.total ?? 0}`,
-        value: {
-          label: { text: `${tr(this.#config, "review")} ${review.round?.submitted ?? 0}/${review.round?.total ?? 0}` },
-          run: () => this.#openReview(String(run.id), String(review.id))
-        }
-      });
-    }
-    return actions;
+    return [];
   }
   async start(): Promise<void> {
     this.#renderLoading();
@@ -683,6 +651,8 @@ class RunApplication {
     }
     if (!runId) {
       this.#detail = null;
+      this.#detailError = "";
+      this.#detailErrorRunId = "";
       this.#render();
       return;
     }
@@ -698,7 +668,7 @@ class RunApplication {
       } catch (error) {
         if (this.#route !== route || this.#controller.signal.aborted) return;
         this.#detail = null;
-        this.#detailError = error instanceof Error ? error.message : String(error);
+        this.#detailError = runDetailError(this.#config, error);
         this.#detailErrorRunId = runId;
       }
     }
@@ -832,6 +802,11 @@ class RunApplication {
   #visible(): Json[] { return this.#runs.filter(run=>(this.#status === "archived" ? run.archived : !run.archived && run.status === this.#status)); }
   contentListDescriptor(): ContentListDescriptor {
     const runs = this.#visible();
+    const retiredFlowActions = (run: Json) => run.archived
+      ? [{ label: { text: tr(this.#config, "restore") }, icon: { kind: "system" as const, name: "archive" }, run: () => this.#restoreRetiredFlow(run) }]
+      : run.status === "done" || run.status === "abandoned"
+        ? [{ label: { text: tr(this.#config, "archive") }, icon: { kind: "system" as const, name: "archive" }, run: () => this.#archive(run) }]
+        : undefined;
     return {
       label: { text: `${tr(this.#config, "run")} · ${tr(this.#config, this.#status)}` },
       filter: { label: { text: tr(this.#config, "filterRuns") }, placeholder: { text: tr(this.#config, "findRun") }, value: this.#q,
@@ -855,13 +830,15 @@ class RunApplication {
           return {
             id,
             title: { text: displayName(run) },
-            badge: Array.isArray(run.tags) && run.tags.length ? { text: run.tags.join(" · ") } : undefined,
+            badge: run.retiredFlow ? { text: tr(this.#config, "needsMigration") } : Array.isArray(run.tags) && run.tags.length ? { text: run.tags.join(" · ") } : undefined,
             meta: { text: typeof run.eventCount === "number" && Number.isFinite(run.eventCount) ? `${shortId(id)} · ${run.eventCount}` : shortId(id) },
             description: review?.id ? { text: `${tr(this.#config, "reviewProgress")} ${review.submitted ?? 0}/${review.total ?? 0}` } : undefined,
             icon: { kind: "system" as const, name: run.status === "running" ? "play-circle" : run.status === "done" ? "check-circle" : "archive" },
-            selected: id === this.#detail?.id,
+            // A Run whose detail was refused (a flow Run) stays the selected row, so its row actions remain reachable.
+            selected: id === (this.#detail?.id ?? this.#detailErrorRunId),
             route: this.#routes.detail.to({ runId: id }, { query: listQuery(this.#status, this.#tag, this.#q) }),
-            trailingActions: run.readOnly ? undefined : [{
+            // A flow Run can still be archived once finished, or restored, so it can be migrated later.
+            trailingActions: run.retiredFlow ? retiredFlowActions(run) : run.readOnly ? undefined : [{
               label: { text: tr(this.#config, destructive ? "abandon" : "archive") },
               icon: { kind: "system" as const, name: "archive" },
               run: () => destructive ? this.#abandon(run) : this.#archive(run)
@@ -886,41 +863,8 @@ class RunApplication {
   #renderDetail(): HTMLElement {
     const wrap=document.createElement("div"); const run=this.#detail;
     if(!run){const feedback=this.#ui.feedback(this.#detailError?{state:"error",title:{text:this.#detailError},icon:{kind:"system",name:"warning-circle"},action:this.#detailErrorRunId?{label:{text:tr(this.#config,"retry")},run:()=>this.#select(this.#detailErrorRunId)}:undefined}:{state:"empty",title:{text:tr(this.#config,"choose")}});feedback.classList.add(this.#detailError?"run-error":"run-panel");wrap.append(feedback);return wrap;}
-    if (!this.#renderContext) return wrap;
-    const detail = renderRunDetail(run, {
-      locale: this.#config.locale,
-      state: this.#runDetailState,
-      ui: this.#ui,
-      renderContext: this.#renderContext,
-      request: (path, init) => this.#request(path, init),
-      refresh: () => this.#refresh(),
-      openReview: (runId, reviewId) => this.#openReview(runId, reviewId),
-      renderArtifact: this.#renderArtifact
-    });
-    const bindings: DisclosureBinding[] = [];
-    detail.querySelectorAll<HTMLDetailsElement>("details:not([data-disclosure-key])").forEach(node => {
-      const parent = node.parentElement?.closest<HTMLElement>("[data-disclosure-key], [data-step-id]");
-      const summaries: string[] = [];
-      for (let ancestor: HTMLElement | null = node; ancestor && ancestor !== parent; ancestor = ancestor.parentElement) {
-        if (ancestor instanceof HTMLDetailsElement) summaries.unshift(ancestor.querySelector(":scope > summary")?.textContent || "");
-      }
-      node.dataset.disclosureKey = JSON.stringify(["native", parent?.dataset.disclosureKey || parent?.dataset.stepId || "run", summaries]);
-    });
-    detail.querySelectorAll<HTMLElement>("[data-disclosure-key]").forEach(node => {
-      const key = node.dataset.disclosureKey!;
-      if (node instanceof HTMLDetailsElement) bindings.push(nativeDisclosure(node, key));
-      else if (node.matches(".effective-section, .effective-reference")) {
-        const body = node.querySelector<HTMLElement>(":scope > .section-body")!;
-        const header = node.querySelector<HTMLElement>(":scope > .section-header")!;
-        bindings.push({ key, read: () => !body.hidden, write: expanded => {
-          body.hidden = !expanded;
-          header.setAttribute("aria-expanded", String(expanded));
-        }});
-      }
-    });
-    this.#disclosures.restore(JSON.stringify([this.#config.projectApiBase || "", run.id]), bindings);
-    detail.querySelector(".run-detail-content")?.dispatchEvent(new Event("disclosure-state-restored"));
-    return detail;
+    // Only Store-backed Runs have a detail; a flow Run's detail request is refused with FLOW_RUN_RETIRED.
+    return wrap;
   }
   /** Tags and snapshot source of a Run. Each tag links to the list filtered by it; the source is shown as text. */
   #renderClassification(run: Json): HTMLElement {
@@ -964,6 +908,13 @@ class RunApplication {
       await this.#navigate(this.#routes.detail.to({ runId: run.id }, { query: { status: "done" } }));
     } finally { this.#busy = false; }
   }
+  /** A restored flow Run stays a row needing migration; there is no detail to open. */
+  async #restoreRetiredFlow(run: Json): Promise<void> {
+    this.#busy = true;
+    // A flow Run has no detail to return to; go back to the current status list, which reloads without it.
+    try { await this.#request(`/api/archive/runs/${encodeURIComponent(run.id)}/restore`, { method: "POST" }); await this.#navigate(this.#routes.index.to(undefined, { query: { status: this.#status } })); void this.#loadSummaries(); }
+    finally { this.#busy = false; }
+  }
   async #restore(run: Json): Promise<void> {
     this.#busy = true;
     try {
@@ -973,7 +924,7 @@ class RunApplication {
       await this.#refresh();
     } finally { this.#busy = false; }
   }
-  async #archive(run:Json):Promise<void>{if(!await this.#ui.confirm({title:{text:tr(this.#config,"archive")},description:{text:tr(this.#config,"archiveConfirm")},confirmLabel:{text:tr(this.#config,"archive")},cancelLabel:{text:tr(this.#config,"cancel")},closeLabel:{text:tr(this.#config,"close")}}))return;this.#busy=true;try{await this.#request(`/api/archive/runs/${encodeURIComponent(run.id)}`,{method:"POST"});if(run.representation === "context-control")await this.#navigate(this.#routes.index.to(undefined,{query:{status:this.#status}}));else await this.#refresh();}finally{this.#busy=false;}}
+  async #archive(run:Json):Promise<void>{if(!await this.#ui.confirm({title:{text:tr(this.#config,"archive")},description:{text:tr(this.#config,"archiveConfirm")},confirmLabel:{text:tr(this.#config,"archive")},cancelLabel:{text:tr(this.#config,"cancel")},closeLabel:{text:tr(this.#config,"close")}}))return;this.#busy=true;try{await this.#request(`/api/archive/runs/${encodeURIComponent(run.id)}`,{method:"POST"});await this.#navigate(this.#routes.index.to(undefined,{query:{status:this.#status}}));void this.#loadSummaries();}finally{this.#busy=false;}}
   async #abandon(run:Json):Promise<void>{if(!await this.#ui.confirm({title:{text:tr(this.#config,"abandon")},description:{text:tr(this.#config,"abandonConfirm")},confirmLabel:{text:tr(this.#config,"abandon")},cancelLabel:{text:tr(this.#config,"cancel")},closeLabel:{text:tr(this.#config,"close")},tone:"danger"}))return;this.#busy=true;try{await this.#request(`/api/runs/${encodeURIComponent(run.id)}/abandon`,{method:"POST",headers:{"content-type":"application/json"},body:"{}"});await this.#refresh();}finally{this.#busy=false;}}
   async #openReview(runId:string,reviewId:string,roundId?:string):Promise<void>{
     this.#reviewSession.reviewRoundId=roundId??"";
@@ -992,7 +943,7 @@ class RunApplication {
 
 }
 
-/** Shared review session for the routed Flow page and inline Graph panes. */
+/** Shared review session for the routed review dialog and inline Graph panes. */
 class ArtifactReviewSession {
   reviewContext: Json | null = null; reviewDialog: HTMLElement | null = null;
   reviewMediaCleanup: (()=>void) | null = null;
@@ -1051,7 +1002,6 @@ class ArtifactReviewSession {
     const divider=dialog.querySelector(".artifact-review-divider") as HTMLElement;divider.setAttribute("aria-label",tr(this.#config,"resizeReview"));divider.setAttribute("aria-valuemin","30");divider.setAttribute("aria-valuemax","75");divider.setAttribute("aria-valuenow",String(split));this.#wireDivider(divider,dialog);
     const artifactPane=dialog.querySelector("#artifact-review-artifact-pane") as HTMLElement;const reviewPane=dialog.querySelector("#artifact-review-review-pane") as HTMLElement;artifactPane.append(this.#renderMaterial(context));const material=materials(context).find(item=>item.key===this.reviewMaterial)||materials(context)[0];
     if(material.key==="candidate")reviewPane.append(this.renderReviewPanel(runId,context));
-    else if(material.reviewContext)reviewPane.append(this.renderReviewPanel(runId,material.reviewContext,true));
     else {const empty=reviewCard("artifact-review-scope-panel",tr(this.#config,"scope"));empty.append(textBlock(material.artifact?.name||materialLabel(this.#config,material)),textBlock(tr(this.#config,"noMaterialReview")));reviewPane.append(empty);}
     const mobileTabs=dialog.querySelector(".artifact-review-mobile-tabs") as HTMLElement;
     const show=(selected:"artifact"|"review")=>{const artifact=selected==="artifact";artifactPane.hidden=!artifact;reviewPane.hidden=artifact;localStorage.setItem("memsphere.artifactReviewMobilePane.v1",selected);mobileTabs.replaceChildren(this.#ui.tabs({label:{text:tr(this.#config,"review")},selectedId:selected,items:[{id:"artifact",label:{text:tr(this.#config,"artifactPane")},panelId:"artifact-review-artifact-pane",action:{label:{text:tr(this.#config,"artifactPane")},run:()=>show("artifact")}},{id:"review",label:{text:tr(this.#config,"reviewPane")},panelId:"artifact-review-review-pane",action:{label:{text:tr(this.#config,"reviewPane")},run:()=>show("review")}}]}));};
@@ -1068,8 +1018,8 @@ class ArtifactReviewSession {
       this.reviewDialog=this.inline.container;
     }else{this.#root.replaceChildren(dialog);this.reviewDialog=dialog;}
   }
-  renderReviewPanel(runId:string,context:Json,readOnly=false):HTMLElement{
-    const wrap=document.createElement("div");const round=selectedRound(context,readOnly?context.review.outcome?.roundId||context.review.currentRoundId:this.reviewRoundId);const historical=round?.id!==context.review.currentRoundId;
+  renderReviewPanel(runId:string,context:Json):HTMLElement{
+    const wrap=document.createElement("div");const round=selectedRound(context,this.reviewRoundId);const historical=round?.id!==context.review.currentRoundId;
     const scope=reviewCard("artifact-review-scope-panel",tr(this.#config,"scope"));
     scope.classList.add("artifact-review-overview");
     const english=this.#config.locale?.startsWith("en");
@@ -1077,25 +1027,24 @@ class ArtifactReviewSession {
     const name=document.createElement("span");name.className="artifact-review-overview-name";name.textContent=context.review?.artifactName||"—";
     const status=round?.result?.status||round?.status||context.review?.status;
     object.append(name,reviewStateBadge(this.#config,status));scope.append(object);
-    const selector = readOnly ? undefined : this.#roundSelector(runId, context);
+    const selector = this.#roundSelector(runId, context);
     if (selector) scope.append(selector);
-    if(readOnly){const note=textBlock(tr(this.#config,"materialReadOnly"));note.className="artifact-review-overview-note";scope.append(note);}
     const facts=document.createElement("dl");facts.className="artifact-review-overview-facts";
     const start=round?.createdAt||context.review?.createdAt,end=round?.result?.completedAt;
     const dateText=(value:string)=>new Date(value).toLocaleString(english?"en-GB":"zh-CN",{hour12:false});
     const rows=[
-      ...(!readOnly && !selector && round?.sequence ? [[tr(this.#config, "round"), reviewRoundTitle(round.sequence, english)]] : []),
+      ...(!selector && round?.sequence ? [[tr(this.#config, "round"), reviewRoundTitle(round.sequence, english)]] : []),
       [english?"Started":"开始时间",start?dateText(start):"—"],
       [english?"Completed":"结束时间",end?dateText(end):status==="cancelled"?(english?"Cancelled":"已取消"):english?"In progress":"进行中"],
       ...(context.review?.policyId==="artifact_acceptance.unanimous"?[[english?"Approval rule":"通过条件",english?"All decision votes approve":"全部决策票通过"]]:[])
     ];
     for(const [label,value] of rows){const key=document.createElement("dt"),text=document.createElement("dd");key.textContent=label;text.textContent=value;facts.append(key,text);}scope.append(facts);
-    const mine=reviewCard("artifact-review-my-panel",tr(this.#config,"myReview"));const assignments=round?.assignments||[];const humans=assignments.filter((a:Json)=>a.actorKind!=="agent");const selectedSubmitted=assignmentSubmitted(context.assignment);if(!readOnly&&(humans.length>1||humans.length===1&&!selectedSubmitted))mine.append(this.#identity(context,humans,runId));
+    const mine=reviewCard("artifact-review-my-panel",tr(this.#config,"myReview"));const assignments=round?.assignments||[];const humans=assignments.filter((a:Json)=>a.actorKind!=="agent");const selectedSubmitted=assignmentSubmitted(context.assignment);if((humans.length>1||humans.length===1&&!selectedSubmitted))mine.append(this.#identity(context,humans,runId));
     if(historical){const badge=textBlock(tr(this.#config,"historicalRound"));badge.className="artifact-review-message";const notice=textBlock(tr(this.#config,"historyReadOnly"));notice.className="artifact-review-message warn";mine.append(badge,notice);}else if(!context.assignment)mine.append(textBlock(tr(this.#config,"noReviewRequired")));else if(context.assignment.actorKind!=="agent"){if(selectedSubmitted)mine.append(textBlock(`${tr(this.#config,"voteSummary")} · ${voteLabel(this.#config,context.assignment.submitted?.vote)}`));else mine.append(this.#reviewEditor(context,runId));}
     const progress=reviewResultCard(this.#config,round?.result?.status||round?.status);const progressSummary=document.createElement("div");progressSummary.className="artifact-review-progress-summary";progressSummary.textContent=roundProgress(this.#config,round);progress.append(progressSummary);for(const assignment of assignments){const selected=assignment.actorId===context.assignment?.actorId?{...assignment,draft:context.assignment.draft,submitted:context.assignment.submitted}:assignment;progress.append(this.#participant(context,round,selected));}progress.append(this.#runner(round));
     const summary=round?.result?.summary||round?.summary;if(summary){const result=document.createElement("div");result.className="artifact-review-result-summary";result.append(textBlock(summary));progressSummary.after(result);}
-    if (!readOnly && this.inline?.notes.length) appendReviewNotes(this.#ui, this.#config, progress, this.inline.notes);
-    wrap.append(scope);if(!readOnly)wrap.append(mine);wrap.append(progress);return wrap;
+    if (this.inline?.notes.length) appendReviewNotes(this.#ui, this.#config, progress, this.inline.notes);
+    wrap.append(scope,mine,progress);return wrap;
   }
   #identity(context:Json,assignments:Json[],runId:string):HTMLElement{
     return chooser(this.#ui,"artifact-review-actor-select",tr(this.#config,"identity"),assignmentName(assignments.find(a=>a.actorId===context.assignment?.actorId))||tr(this.#config,"selectIdentity"),assignments.map(assignment=>({id:assignment.actorId,label:`${assignmentName(assignment)} · ${assignment.binding}` ,selected:assignment.actorId===context.assignment?.actorId})),async actorId=>{
@@ -1334,7 +1283,11 @@ class ArtifactReviewSession {
 /** A missing Run is explained with the StoreSet hint; other failures keep the server text. */
 function runDetailError(config: Readonly<RunConfig>, error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
-  try { if ((JSON.parse(message) as { code?: unknown }).code === "NOT_FOUND") return tr(config, "runNotFound"); } catch { /* not a JSON error body */ }
+  try {
+    const body = JSON.parse(message) as { code?: unknown; details?: { state?: unknown } };
+    if (body.code === "NOT_FOUND") return tr(config, "runNotFound");
+    if (body.code === "FLOW_RUN_RETIRED") return `${tr(config, "needsMigration")} · ${tr(config, body.details?.state === "running" ? "retiredFlowRunning" : "retiredFlowFinished")}`;
+  } catch { /* not a JSON error body */ }
   return message;
 }
 function tr(config: Readonly<RunConfig>, key: string): string { const candidate=config.messages?.[key];return typeof candidate==="string"?candidate:((config.locale||document.documentElement.lang).startsWith("en")?en:zh)[key]||key; }
@@ -1426,7 +1379,7 @@ function reviewProgressLabel(config:Readonly<RunConfig>,progress:Json):string{re
 function reviewStateBadge(config:Readonly<RunConfig>,status:unknown):HTMLElement{const badge=pill(reviewStatus(config,status));badge.classList.add("artifact-review-status");badge.dataset.status=String(status||"");return badge;}
 
 function selectedRound(context:Json,roundId:string):Json{const round=(context.rounds||[]).find((round:Json)=>round.id===roundId)||(context.rounds||[]).find((round:Json)=>round.id===context.review?.currentRoundId);if(!round)return context.review?.round||{};const vote=round.votes?.find((vote:Json)=>vote.subject?.kind==="runner");return {...(context.review?.round?.id===round.id?context.review.round:{}),...round,...(vote?{runner:{...(context.review?.round?.id===round.id?context.review.round.runner:{}),vote:vote.value,status:"submitted"}}:{})};}
-function materials(context:Json):Json[]{return [{key:"candidate",artifactId:context.submission?.id,artifact:context.submission?.artifact||{},commentable:true},{key:"contract",artifact:context.submission?.contractArtifact||{},commentable:false},...(context.submission?.contextArtifacts||[]).map((item:Json,index:number)=>({key:`context:${index}`,artifactId:item.artifactId,artifact:item.artifact||{},reviewContext:item.reviewContext,commentable:false}))];}
+function materials(context:Json):Json[]{return [{key:"candidate",artifactId:context.submission?.id,artifact:context.submission?.artifact||{},commentable:true},{key:"contract",artifact:context.submission?.contractArtifact||{},commentable:false},...(context.submission?.contextArtifacts||[]).map((item:Json,index:number)=>({key:`context:${index}`,artifactId:item.artifactId,artifact:item.artifact||{},commentable:false}))];}
 function materialLabel(config:Readonly<RunConfig>,material:Json|undefined):string{if(!material)return "—";const prefix=material.key==="candidate"?tr(config,"candidate"):material.key==="contract"?tr(config,"contract"):tr(config,"earlier");return `${prefix} · ${material.artifact?.name||"Artifact"}`;}
 function artifactFormatLabel(config:Readonly<RunConfig>,artifact:Json):string{const raw=typeof artifact.format==="object"?artifact.format?.name:artifact.format;const format=String(raw||artifact.contentType||"").toLowerCase();return format.includes("markdown")||format==="md"?tr(config,"document"):(format||tr(config,"document"));}
 function assignmentName(assignment:Json|undefined):string{return assignment?.slotNames?.join?.(" / ")||assignment?.slotIds?.join?.(" / ")||assignment?.actorName||assignment?.actorId||"";}
@@ -1444,7 +1397,4 @@ function chooser(ui:ViewUi,className:string,label:string,current:string,items:Ar
   return field.root;
 }
 function reviewSummary(run:Json|null):Json|null{return run?.artifactReview||run?.artifactReviews?.[0]||null;}
-function currentStep(run:Json):Json|null{if(run.status!=="running")return null;const frame=run.stack?.at?.(-1)||run.stack?.[run.stack.length-1];return frame?.steps?.[frame.index]||null;}
-function flattenSteps(steps:Json[]):Json[]{const out:Json[]=[];for(const step of steps){out.push(step);out.push(...flattenSteps(step.branches?.truthy||[]),...flattenSteps(step.branches?.falsy||[]),...flattenSteps(step.loop?.body||[]));}return out;}
-function renderArtifact(event:Json):HTMLElement{const card=document.createElement("article");card.className="run-artifact task-result";const h=document.createElement("h3");h.textContent=event.artifact?.name||event.stepId||"Artifact";card.append(h,renderArtifactValue(event.artifact));return card;}
 function renderArtifactValue(artifact:Json):HTMLElement{const wrap=document.createElement("div");wrap.className="artifact-review-artifact-content";if(typeof artifact?.renderedContent==="string"){wrap.classList.add("markdown-body");wrap.innerHTML=artifact.renderedContent;}else{const pre=document.createElement("pre");pre.className="run-pre";const value=artifact?.value??artifact?.content??artifact;pre.textContent=typeof value==="string"?value:JSON.stringify(value,null,2);wrap.append(pre);}return wrap;}

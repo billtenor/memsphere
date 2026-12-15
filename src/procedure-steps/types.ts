@@ -5,8 +5,7 @@ import type { EffectiveRuleTree } from "../memory/rules.js";
 import type { ReviewSource } from "../review-nodes.js";
 
 /**
- * Compiled Procedure step types shared by the flow executor, graph Schema writing and Review preflight.
- * They live outside src/run so graph and migration code can use them without loading the flow runtime.
+ * Compiled Procedure step types shared by graph Schema writing, Review preflight and the flow Run migration.
  */
 
 export type SchemaConstraintSource = {
@@ -34,7 +33,7 @@ export type RunStep = {
   stepExecutionId?: string;
   modelDataId?: string;
   id: string;
-  kind?: "action" | "branch" | "loop" | "call" | "repeat";
+  kind?: "action" | "repeat";
   instruction: string;
   actor?: StepActor;
   artifact?: string;
@@ -56,14 +55,6 @@ export type RunStep = {
   details?: string[];
   schemaContext?: SchemaStepContext;
   controlPlane?: ArtifactControlPlane;
-  target?: string;
-  branches?: {
-    truthy: RunStep[];
-    falsy: RunStep[];
-  };
-  loop?: {
-    body: RunStep[];
-  };
   repeat?: {
     parentPath: string;
     fieldIndex: number;

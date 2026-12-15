@@ -1,11 +1,8 @@
 import { createHash } from "node:crypto";
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import type { TestContext } from "node:test";
-import { abandonRun, currentArtifactReview, readRun, reportRun, startRun, submitArtifactReviewAssignment, submitArtifactReviewHumanAssignmentForRunner,
-  submitArtifactReviewRunnerVote, updateArtifactReviewDraft } from "../../src/run/store.js";
-import type { ControlPlaneConfig, RunReviewConfiguration } from "../../src/control-plane/index.js";
 import { parseMemoryEntity } from "../../src/memory/store.js";
 import { parseMemoryYaml } from "../../src/memory/yaml.js";
 import type { MemoryEntity } from "../../src/memory/ast.js";
@@ -15,20 +12,18 @@ import { contextModuleFixture } from "./module-context.js";
 import { withCurrentMemorySyntax } from "./memory.js";
 
 /**
- * Real finished flow Runs for migration tests. Only the test setup uses the flow runtime; the migration under test
- * reads the records it leaves on disk.
+ * Finished flow Runs for migration tests. The flow runtime is retired, so the Runs are golden records it left on disk
+ * (test/fixtures/legacy-flow-runs, produced by memsphere 0.1.5 / e519edf with the actors below): `restore` copies one
+ * recorded scenario into the runs folder. The migration under test only reads these records.
+ *
+ * Recorded actors: the Runner (artifact.read, artifact.submit, decision.decide), alice (human, decide) and bob
+ * (human, assess).
  */
-
-export const controlPlane: ControlPlaneConfig = {
-  runner: { permissions: ["artifact.read", "artifact.submit", "decision.decide"] }, acpProviders: {},
-  actors: {
-    alice: { kind: "human", name: "Alice", permissions: ["artifact.read", "decision.decide"] },
-    bob: { kind: "human", name: "Bob", permissions: ["artifact.read", "decision.assess"] }
-  }
-} as ControlPlaneConfig;
+const FIXTURES = join(import.meta.dirname, "..", "fixtures", "legacy-flow-runs");
+export type LegacyRun = { id: string; name?: string };
 
 /**
- * `projectRoot` runs the flow Runs inside an existing Project (for Store-bound Artifacts); otherwise a temp folder is
+ * `projectRoot` restores the flow Runs inside an existing Project (for Store-bound Artifacts); otherwise a temp folder is
  * used. `roots` takes that Project's configured Memory, runs and archive folders (system tests use the real CLI on them).
  */
 export async function legacyProject(t: TestContext, options: { projectRoot?: string; roots?: { memoryRoot: string; runsRoot: string; archiveRoot: string } } = {}) {
@@ -59,37 +54,42 @@ export async function legacyProject(t: TestContext, options: { projectRoot?: str
     }
   };
 
-  const projectRoot = options.projectRoot;
-  /** `frozenMemory` freezes the whole Memory tree with the Run, as `run start --change` does. */
-  const start = async (procedureName: string, options: { name?: string; review?: RunReviewConfiguration; language?: "en" | "zh-CN"; frozenMemory?: boolean } = {}) => startRun({
-    name: options.name ?? `${procedureName} run`, memoryRoot, runsRoot, procedureName, language: options.language ?? "en",
-    ...(options.frozenMemory ? { memorySnapshotRoot: memoryRoot } : {}),
-    ...(projectRoot ? { projectRoot } : {}),
-    controlPlane, ...(options.review ? { reviewConfiguration: options.review } : {})
-  });
-  const report = (runId: string, value: string, revisionSummary?: string) => reportRun({ runsRoot, runId, artifact: { kind: "inline", value }, ...(revisionSummary ? { revisionSummary } : {}) });
-  /** Vote on the current Round as one Human; a request for changes carries one comment. */
-  const vote = async (runId: string, actorId: string, value: "approve" | "request_changes", comment?: string) => {
-    const review = currentArtifactReview(await readRun(runsRoot, runId))!;
-    const round = review.rounds.at(-1)!;
-    const drafted = await updateArtifactReviewDraft({ runsRoot, reviewId: review.id, roundId: round.id, actorId, expectedRevision: round.revision,
-      draft: { vote: value, comments: comment ? [{ body: comment }] : [] } });
-    await submitArtifactReviewAssignment({ runsRoot, reviewId: review.id, roundId: round.id, actorId, expectedRevision: drafted.round.revision });
+  /**
+   * Copy a recorded scenario under the Project. `select` keeps only some of its Runs: the first `count`, or those
+   * with the given names. Paths recorded as {{root}}, {{memoryRoot}}, {{runsRoot}} and {{archiveRoot}} are rewritten.
+   */
+  const restore = async (scenario: string, select: { count?: number; names?: string[] } = {}): Promise<LegacyRun[]> => {
+    const manifest = JSON.parse(await readFile(join(FIXTURES, scenario, "manifest.json"), "utf8")) as { runsRoot: string; runs: LegacyRun[] };
+    const runs = select.names ? select.names.map(name => manifest.runs.find(run => run.name === name)!)
+      : manifest.runs.slice(0, select.count ?? manifest.runs.length);
+    const kept = new Set(runs.map(run => run.id)), all = new Set(manifest.runs.map(run => run.id));
+    const tokens: Record<string, string> = { root, memoryRoot, runsRoot, archiveRoot };
+    const files = join(FIXTURES, scenario, "files");
+    const copy = async (directory: string) => {
+      for (const entry of await readdir(directory, { withFileTypes: true })) {
+        const source = join(directory, entry.name);
+        const path = relative(files, source).split(sep);
+        if (path[0] === manifest.runsRoot && path[1]) {
+          const id = path[1].replace(/\.json$/, "");
+          if (all.has(id) && !kept.has(id)) continue;
+        }
+        if (entry.isDirectory()) { await copy(source); continue; }
+        const base = path[0] === manifest.runsRoot ? runsRoot : root;
+        const target = join(base, ...(path[0] === manifest.runsRoot ? path.slice(1) : path));
+        await mkdir(dirname(target), { recursive: true });
+        // Inside JSON a path is a string literal: Windows separators must be escaped there.
+        const json = entry.name.endsWith(".json");
+        const text = (await readFile(source, "utf8")).replace(/\{\{(root|memoryRoot|runsRoot|archiveRoot)\}\}/g,
+          (_, key: string) => json ? JSON.stringify(tokens[key]).slice(1, -1) : tokens[key]);
+        await writeFile(target, text);
+      }
+    };
+    await copy(files);
+    return runs;
   };
-  const delegatedVote = async (runId: string, actorId: string, value: "approve" | "request_changes", note: string) => {
-    const review = currentArtifactReview(await readRun(runsRoot, runId))!;
-    const round = review.rounds.at(-1)!;
-    const assignment = round.assignments.find(a => a.actorId === actorId)!;
-    await submitArtifactReviewHumanAssignmentForRunner({ runsRoot, runId, reviewId: review.id, roundId: round.id, assignmentId: assignment.id ?? actorId, vote: value, comments: [], authorizationNote: note });
-  };
-  const runnerVote = async (runId: string, value: "approve" | "request_changes") => {
-    const review = currentArtifactReview(await readRun(runsRoot, runId))!;
-    await submitArtifactReviewRunnerVote({ runsRoot, reviewId: review.id, roundId: review.rounds.at(-1)!.id, vote: value });
-  };
-  const abandon = (runId: string, reason?: string) => abandonRun({ runsRoot, runId, source: "cli", ...(reason ? { reason } : {}) });
   /** Graph Stores standing in for the Project's active StoreSet. */
   const graph = await contextModuleFixture(t);
-  return { root, memoryRoot, runsRoot, archiveRoot, write, project, start, report, vote, delegatedVote, runnerVote, abandon, graph,
+  return { root, memoryRoot, runsRoot, archiveRoot, write, project, restore, graph,
     target: { baseline: "store-set", open: async () => graph.stores, fingerprint: async () => "store-set" } };
 }
 
@@ -110,11 +110,4 @@ export async function treeDigest(root: string, skip: string[] = []): Promise<str
   };
   await visit(root, "");
   return hash.digest("hex");
-}
-
-export function reviewFor(procedure: string, steps: string[], slots: Record<string, string[]>): RunReviewConfiguration {
-  return {
-    reviews: Object.fromEntries(steps.map(step => [`${procedure}#${step}`, { policy: "artifact_acceptance.unanimous" }])),
-    slots: Object.fromEntries(Object.entries(slots).map(([slot, actors]) => [`${procedure}::${slot}`, { actorIds: actors }]))
-  };
 }

@@ -12,7 +12,7 @@ export function resultPresentation(scope: OutputScope, data: Record<string, unkn
   const route = nativeResultRoute(scope);
   const itemsField = route === "app list" ? "apps"
     : (route === "run status" && "runs" in data) ? "runs"
-    : (route === "run show" || route === "run try-run") && "steps" in data ? "steps"
+    : route === "run show" && "steps" in data ? "steps"
     : route === "run report" && "nextMaterials" in data ? "nextMaterials"
     : /^(run start|run status|run step enter)$/.test(route) && "materials" in data ? "materials"
     : route === "run review show" && "nodes" in data ? "nodes"

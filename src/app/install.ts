@@ -9,6 +9,7 @@ import { dirname, resolve } from "node:path";
 import semver from "semver";
 import { createAppMemoryChange, publishMemoryChange, validateMemoryChange } from "../memory/changeset.js";
 import { validateMemoryRoot } from "../validation.js";
+import { retiredFlowTargetIssues } from "../memory/retired-flow.js";
 import { atomicWriteFile } from "../persistence.js";
 import { gitOutputRaw } from "../git.js";
 import { projectConfigSchema } from "../project/model.js";
@@ -96,7 +97,10 @@ export async function installApp(context: ProjectContext, directory: string, con
       await cp(project.memoryRoot, staging, { recursive: true, filter: path => !path.endsWith("/.git") });
       for (const memory of pkg.memories) await atomicWriteFile(resolve(staging, memory.path), memory.source.toString("utf8"));
       const validation = await validateMemoryRoot(staging);
-      if (validation.issues.length) throw new AppError("APP_MEMORY_INVALID", "App conflicts with the effective Project Memory", validation.issues);
+      // Retired flow Memory already in the Project does not block; only the App's own Memory would.
+      const own = new Set(pkg.memories.map(memory => resolve(staging, memory.path)));
+      const issues = [...validation.issues, ...retiredFlowTargetIssues(validation.retiredFlowMemories, memory => own.has(resolve(memory.path ?? "")))];
+      if (issues.length) throw new AppError("APP_MEMORY_INVALID", "App conflicts with the effective Project Memory", issues);
     } finally { await rm(staging, { recursive: true, force: true }); }
     const cache = resolve(context.home, "apps", "cache", pkg.packageDigest);
     try {
