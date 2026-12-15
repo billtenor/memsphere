@@ -15,7 +15,7 @@ import { parseMemoryEntity } from "../memory/store.js";
 import { parseMemoryYaml } from "../memory/yaml.js";
 import { serializeMemoryYaml } from "../memory/serializer.js";
 import { resolveRuleParts } from "../memory/rules.js";
-import { createControlPlaneSnapshot, type ControlPlaneConfig, type PermissionId, type RunReviewConfiguration } from "../control-plane/index.js";
+import { CONTEXT_CONTINUITY_UNSUPPORTED, CONTEXT_CONTINUITY_UNSUPPORTED_DISPLAY, contextContinuityModes, contextContinuityUnsupportedReason, createControlPlaneSnapshot, isContextContinuity, providerSupportsContextContinuity, type ContextContinuity, type ControlPlaneConfig, type PermissionId, type RunReviewConfiguration } from "../control-plane/index.js";
 import { buildRunReviewPreflight, validateRunReviewConfiguration } from "../control-plane/review-preflight.js";
 import type { RunProcedureTemplate } from "../procedure-steps/types.js";
 import type { ArtifactReviewComment, ArtifactReviewVoteValue } from "../artifact-review.js";
@@ -24,19 +24,30 @@ import type { Arrival, Artifact, Body, ContentRef, External, GraphFrame, GraphJo
 import { Records } from "./records.js";
 import { failure } from "./errors.js";
 import { graphBody, mimeType, decodeGraphContent, validateGraphBody, validateGraphSpec } from "./graph-content.js";
-import { createGraphRound, graphPermissionConfig, graphReviewId, graphScope, pendingGraphReviews, projectGraphRound, requireGraphVote, roundRunnerSelfCheck, RUNNER_REVIEWER, storeGraphComments } from "./graph-review.js";
+import { createGraphRound, graphPermissionConfig, graphReviewId, graphScope, pendingGraphReviews, projectGraphRound, requireGraphVote, roundRunnerSelfCheck, RUNNER_REVIEWER, sessionHolderNames, storeGraphComments, type SessionHolderNames } from "./graph-review.js";
 import { deriveOutputs } from "./outputs.js";
 import { assertContextControlRecord } from "./invariants.js";
 import { collectMemberTriggerIds, collectReplayReady, effectiveStep, mergeArrivals, planRewind, requireEffectiveStep, triggerArrivals } from "./graph-rewind.js";
-import { systemContextRuntime, type ContextRuntime } from "./runtime.js";
+import { systemContextRuntime, type ContextRuntime, type ReviewSessionSweepState } from "./runtime.js";
 import { tracksProcessIdentity, type stopRewindWorker } from "./review-process.js";
 import { graphEvidence, supplementalDependencies } from "./graph-evidence.js";
+import { freezeParticipants, participantContinuity, participantUsesDefault, roundContinuity } from "./review-continuity.js";
 
 const newId = (kind: string) => `${kind}-${randomUUID()}`;
 const own = (value: object, key: string) => Object.hasOwn(value, key);
 export const isGraphRun = (run: Run) => run.frames?.some(frame => frame.type === "graph") === true;
 export const graphRunnerActorConflict = "Graph Actor id runner conflicts with the Runner permission identity; use a distinct Actor id";
 /** A Project Actor may be valid while its ID is reserved in Graph: drop it and record why. */
+/** Agent participants and their continuity as configuration surfaces show it; `unsupported` for a Provider without continuity. */
+function participantDisplay(run: Run, actorIds: string[], value: (actorId: string) => ContextContinuity): Record<string, ContextContinuity | typeof CONTEXT_CONTINUITY_UNSUPPORTED_DISPLAY> {
+  const result: Record<string, ContextContinuity | typeof CONTEXT_CONTINUITY_UNSUPPORTED_DISPLAY> = {};
+  for (const id of [...actorIds].sort()) {
+    const actor = run.permissionConfig?.actors[id];
+    if (actor?.kind !== "agent") continue;
+    result[id] = providerSupportsContextContinuity(actor.agent.providerType) ? value(id) : CONTEXT_CONTINUITY_UNSUPPORTED_DISPLAY;
+  }
+  return result;
+}
 export function graphControlPlane(controlPlane: ControlPlaneConfig): ControlPlaneConfig {
   if (!Object.hasOwn(controlPlane.actors, "runner")) return controlPlane;
   const { runner: _reserved, ...actors } = controlPlane.actors;
@@ -155,6 +166,26 @@ export class GraphRuntime {
     if (!action) throw failure("INVALID_STATE", `Unknown Step Action: ${step.source?.actionId}`);
     return { ...action, ...(action.artifact ? { artifact: resolvedArtifact(run, action.id, action.artifact) } : {}) } as GraphAction & { artifact?: ResolvedArtifactSpec };
   }
+  /** Names session holders among `steps` of this Run by their Actions (see `sessionHolderNames`). */
+  sessionHolderNames(run: Run, steps: readonly Step[]): SessionHolderNames {
+    return sessionHolderNames(steps, step => {
+      if (!step.source?.actionId) return undefined;
+      try { return this.action(run, step); } catch { return undefined; } // display only: an unresolvable Step keeps its IDs
+    });
+  }
+  /**
+   * Holder names for a partial snapshot (one review's Steps): holders of waiting Attempts outside `steps` are read once
+   * each, only for display. A holder that cannot be read keeps its IDs; no wait means no extra read.
+   */
+  async reviewSessionHolderNames(run: Run, steps: readonly Step[], reviews: readonly Review[]): Promise<SessionHolderNames> {
+    const missing = new Set(reviews.flatMap(review => {
+      const holder = review.attempts?.at(-1)?.sessionWait?.holder;
+      return holder && !steps.some(step => step.id === holder.stepId) ? [holder.stepId] : [];
+    }));
+    const extra = (await Promise.all([...missing].map(id => this.records.get<Step>("step", run.id, id).then(row => row?.value, () => undefined))))
+      .filter((step): step is Step => !!step);
+    return this.sessionHolderNames(run, [...steps, ...extra]);
+  }
   private authorize(run: Run, permission: PermissionId) {
     if (run.permissionConfig && !run.permissionConfig.runner.permissions.includes(permission)) throw failure("PERMISSION_DENIED", `Runner requires ${permission}`);
   }
@@ -186,7 +217,8 @@ export class GraphRuntime {
     const cp = input.controlPlane && createControlPlaneSnapshot(input.controlPlane);
     if (cp && Object.hasOwn(cp.actors, "runner")) throw failure("INVALID_ARGUMENT", graphRunnerActorConflict);
     const template: RunProcedureTemplate = { memoryName: procedure.names[0], steps: procedure.actions.map(a => ({ id: `actions[${a.id}]`, instruction: a.description, artifact: a.artifact?.name, reviewSlots: a.artifact?.review })) };
-    const review = validateRunReviewConfiguration(buildRunReviewPreflight({ [procedure.names[0]]: template }, cp, { runnerBinding: true }), input.reviewConfiguration, cp, input.controlPlane?.actorErrors, { runnerBinding: true });
+    const options = { runnerBinding: true, participants: { actors: input.controlPlane?.actors ?? {} } };
+    const review = validateRunReviewConfiguration(buildRunReviewPreflight({ [procedure.names[0]]: template }, cp, options), input.reviewConfiguration, cp, input.controlPlane?.actorErrors, options);
     const memoryRef = `procedures/${procedure.names[0]}`;
     const snapshot = structuredClone(input.memorySnapshot ?? { memories: { [memoryRef]: { memoryRef, payload: { contentType: "application/yaml", content: serializeMemoryYaml(procedure) } } } });
     for (const memory of Object.values(snapshot.memories)) if (memory.app && !memory.app.enabled) throw failure("APP_DISABLED", `App is disabled: ${memory.app.id}`);
@@ -194,7 +226,7 @@ export class GraphRuntime {
       ...(input.memorySource ? { memorySource: structuredClone(input.memorySource) } : {}),
       ...structuredClone(input.classification ?? {}),
       ...(input.controlPlane ? { permissionConfig: graphPermissionConfig(input.controlPlane, input.language ?? "zh-CN") } : {}),
-      ...(review ? { reviewConfig: { reviewPolicies: review.reviews, reviewBindings: review.slots } } : {}),
+      ...(review ? { reviewConfig: { reviewPolicies: review.reviews, reviewBindings: review.slots, ...(input.controlPlane ? { participants: freezeParticipants(input.controlPlane.actors, review.participants) } : {}) } } : {}),
       frames: [{ id: newId("frame"), type: "graph", graphFrame: { memoryRef, triggers: [], pendingSteps: [], joins: [], processedStepIds: [], nextCompletionSequence: 1 } }] };
     for (const [index, action] of procedure.actions.entries()) {
       const spec = action.artifact;
@@ -316,8 +348,33 @@ export class GraphRuntime {
     requireEffectiveStep((await this.run(runId)).value, stepId);
   }
   async bindingSnapshot(runId: string) {
-    const snapshot = await this.snapshot(runId);
-    return { runId, bindings: snapshot.run.reviewConfig?.reviewBindings ?? {}, rounds: snapshot.steps.flatMap(step => (step.reviewRounds ?? []).map(round => ({ stepId: step.id, roundId: round.id, bindings: round.reviewConfig.bindings }))) };
+    const snapshot = await this.snapshot(runId), run = snapshot.run;
+    return {
+      runId, bindings: run.reviewConfig?.reviewBindings ?? {},
+      rounds: snapshot.steps.flatMap(step => (step.reviewRounds ?? []).map(round => ({ stepId: step.id, roundId: round.id, bindings: round.reviewConfig.bindings,
+        participants: participantDisplay(run, Object.keys(round.reviewConfig.reviewers).filter(id => round.reviewConfig.reviewers[id].kind === "agent"), id => roundContinuity(round, id)) }))),
+      participants: participantDisplay(run, Object.keys(run.permissionConfig?.actors ?? {}), id => participantContinuity(run, id))
+    };
+  }
+  /** Adjusts one Agent participant's context continuity for this Run; it applies from the next round (and to retries when set to round). */
+  async updateContinuity(runId: string, actorId: string, mode: ContextContinuity) {
+    await this.ensurePermissions(runId);
+    const row = await this.run(runId); const run = structuredClone(row.value); this.active(run); this.authorize(run, "decision.decide");
+    if (!isContextContinuity(mode)) throw failure("INVALID_ARGUMENT", `Context continuity must be one of ${contextContinuityModes.join(", ")}`);
+    const actor = run.permissionConfig && Object.hasOwn(run.permissionConfig.actors, actorId) ? run.permissionConfig.actors[actorId] : undefined;
+    if (actor?.kind !== "agent") throw failure("NOT_FOUND", `Agent participant is not part of this Run: ${actorId}`);
+    if (mode !== "round" && !providerSupportsContextContinuity(actor.agent.providerType)) throw failure(CONTEXT_CONTINUITY_UNSUPPORTED, contextContinuityUnsupportedReason(actorId, actor.agent.providerType));
+    // An adjustment is explicit even when it names the default value, since only a default may fall back to round
+    // (a Provider without continuity has nothing to fall back from).
+    if (participantContinuity(run, actorId) !== mode || (participantUsesDefault(run, actorId) && providerSupportsContextContinuity(actor.agent.providerType))) {
+      run.reviewConfig ??= { reviewPolicies: {}, reviewBindings: {} };
+      // A Run started before continuity existed reads every participant as round: keep that explicit first.
+      const participants = run.reviewConfig.participants ?? Object.fromEntries(Object.entries(run.permissionConfig?.actors ?? {})
+        .filter(([, candidate]) => candidate.kind === "agent").map(([id]) => [id, { contextContinuity: "round" as const }]));
+      run.reviewConfig.participants = { ...participants, [actorId]: { contextContinuity: mode } };
+      await this.records.update("run", runId, row, run);
+    }
+    return this.bindingSnapshot(runId);
   }
   async updateBinding(runId: string, slot: string, value: { actorIds: string[] } | { skip: true }) {
     await this.ensurePermissions(runId);
@@ -639,7 +696,7 @@ export class GraphRuntime {
     if (run.outputOverrides) run.outputOverrides.addedArtifactIds = run.outputOverrides.addedArtifactIds.filter(id => !plan.affectedArtifactIds.includes(id));
     for (const guard of guards) if ((await this.step(run, guard.value.id)).revision !== guard.revision) throw failure("REVISION_CONFLICT", "Step changed while planning rewind");
     await this.saveRun(row, run);
-    try { await this.recoverRewind(runId); await this.materialize(runId); return { ...plan, rewindId: id, replacementStepId: target.id, snapshot: await this.snapshotValue(runId) }; }
+    try { await this.recoverRewind(runId); await this.materialize(runId); await this.sweepReviewSessions(runId); return { ...plan, rewindId: id, replacementStepId: target.id, snapshot: await this.snapshotValue(runId) }; }
     catch (error) { throw Object.assign(error as object, { details: { runId, rewindId: id, replacementStepId: target.id, recoveryCommand: `memsphere run status --run ${runId}`, message: "Rewind saved; recover status instead of repeating rewind" } }); }
   }
   private async cancelSupersededReviews(runId: string) {
@@ -738,6 +795,75 @@ export class GraphRuntime {
     await this.saveRun(row, run); await this.materialize(runId); return true;
   }
   async advance(runId: string, options: { skipBusinessRecovery?: boolean } = {}): Promise<Snapshot> {
+    const snapshot = await this.advanceGraph(runId, options);
+    // Every status, report, vote and rewind passes here, also for an ended Run.
+    await this.sweepReviewSessions(runId);
+    return snapshot;
+  }
+  /** The Run's state for local continuous Reviewer sessions, read after the change that may have ended them. */
+  async reviewSessionState(runId: string): Promise<ReviewSessionSweepState> {
+    const run = (await this.run(runId)).value;
+    const [steps, reviews] = await Promise.all([this.records.list<Step>("step", runId), this.records.list<Review>("review", runId)]);
+    const attemptEndedAt: Record<string, string> = {};
+    for (const review of reviews) for (const attempt of review.attempts ?? []) if (attempt.completion) attemptEndedAt[attempt.id] = attempt.completion.at;
+    return { runRunning: run.status === "running", openStepIds: steps.filter(step => step.status !== "done" && effectiveStep(run, step.id)).map(step => step.id), attemptEndedAt };
+  }
+  /**
+   * What a claimed Agent Attempt needs to pick its context continuity: the round's frozen value, the Run's current
+   * value, whether the participant already had an Attempt in this round, and the participant's other Attempts in the
+   * Run (for the cross-machine guard and the follow-up message).
+   */
+  async reviewContinuityFacts(runId: string, stepId: string, roundId: string, actorId: string, attemptId: string) {
+    const run = (await this.run(runId)).value, step = (await this.step(run, stepId)).value;
+    const round = step.reviewRounds?.find(r => r.id === roundId);
+    if (!round) throw failure("NOT_FOUND", "Review Round not found");
+    const steps = await this.records.list<Step>("step", runId);
+    const roundSteps = new Map(steps.flatMap(s => (s.reviewRounds ?? []).map(r => [r.id, s.id] as const)));
+    const attempts = (await this.records.list<Review>("review", runId))
+      .filter(review => review.reviewer.actorId === actorId && review.roundId && roundSteps.has(review.roundId))
+      .flatMap(review => (review.attempts ?? []).map(attempt => ({ stepId: roundSteps.get(review.roundId!)!, roundId: review.roundId!, attemptId: attempt.id, createdAt: attempt.createdAt,
+        ...(attempt.session?.continuity ? { continuity: attempt.session.continuity } : {}), ...(attempt.session?.id ? { sessionId: attempt.session.id } : {}) })));
+    const own = attempts.filter(attempt => attempt.roundId === roundId);
+    return {
+      runId, stepId, roundId, actorId,
+      frozen: roundContinuity(round, actorId), current: participantContinuity(run, actorId), defaulted: participantUsesDefault(run, actorId),
+      earlierAttempt: own.findIndex(attempt => attempt.attemptId === attemptId) > 0,
+      otherAttempts: attempts.filter(attempt => attempt.attemptId !== attemptId)
+    };
+  }
+  /**
+   * One participant's earlier round of a Step's review, as the participant may see it again: the round's position,
+   * the participant's own vote, summary and comments with their dispositions, and the round's overall outcome as
+   * names only (who requested changes, the Runner's decision), never other participants' comments.
+   */
+  async ownEarlierRound(runId: string, stepId: string, roundId: string, actorId: string, beforeRoundId: string) {
+    const run = (await this.run(runId)).value, step = (await this.step(run, stepId)).value;
+    const rounds = step.reviewRounds ?? [];
+    const index = rounds.findIndex(r => r.id === roundId), before = rounds.findIndex(r => r.id === beforeRoundId);
+    if (index < 0 || before < 0 || index >= before || !Object.hasOwn(rounds[index].reviewConfig.reviewers, actorId)) throw failure("REVIEW_RESOURCE_DENIED", "Only your own earlier rounds of this review can be read");
+    const round = rounds[index];
+    const projected = projectGraphRound(run, step, round, (await this.records.list<Review>("review", runId)).filter(r => r.roundId === round.id));
+    const own = projected.assignments.find(a => a.actorId === actorId);
+    const dispositions = new Map((round.resolutions ?? []).filter(r => r.reviewId === graphReviewId(round.id, actorId)).map(r => [r.commentId, r]));
+    const versions = [...new Set(rounds.slice(0, before + 1).map(r => r.artifactId))];
+    return {
+      roundId: round.id, sequence: index + 1,
+      current: { sequence: before + 1, version: versions.indexOf(rounds[before].artifactId) + 1 },
+      ...(own?.submitted ? { vote: own.submitted.vote, ...(own.submitted.summary ? { summary: own.submitted.summary } : {}) } : {}),
+      comments: (own?.submitted?.comments ?? []).map(comment => {
+        const id = reviewCommentId(comment), resolution = id ? dispositions.get(id) : undefined;
+        return { ...(id ? { commentId: id } : {}), body: comment.body, ...(comment.severity ? { severity: comment.severity } : {}),
+          ...(resolution ? { disposition: resolution.value, note: resolution.note, ...(resolution.validationSummary ? { validationSummary: resolution.validationSummary } : {}) } : {}) };
+      }),
+      requestChanges: projected.assignments.filter(a => a.submitted?.vote === "request_changes").map(a => a.actorName),
+      ...(projected.votes.find(v => v.subject.kind === "runner") ? { runnerDecision: projected.votes.find(v => v.subject.kind === "runner")!.value } : {})
+    };
+  }
+  /** Best effort: a session that cannot be cleaned now stays pending for the next sweep. */
+  private async sweepReviewSessions(runId: string) {
+    await this.runtime.reviewSessions?.sweep(runId, () => this.reviewSessionState(runId)).catch(() => undefined);
+  }
+  private async advanceGraph(runId: string, options: { skipBusinessRecovery?: boolean }): Promise<Snapshot> {
     let run = (await this.run(runId)).value;
     if (run.status !== "running") return this.snapshotValue(runId);
     this.active(run); await this.recoverRewind(runId); await this.materialize(runId);
@@ -1402,7 +1528,7 @@ export class GraphRuntime {
     if (snapshot.run.status === "done") return snapshot.run; this.active(snapshot.run);
     if (this.frame(snapshot.run).deferredCollects?.length || snapshot.steps.some(s => effectiveStep(snapshot.run, s.id) && (s.status !== "done" || !this.frame(snapshot.run).processedStepIds.includes(s.id))) || this.frame(snapshot.run).pendingSteps.length || this.frame(snapshot.run).joins.some(j => Object.keys(j.arrivals).length)) throw failure("GRAPH_INCOMPLETE", "Graph has unfinished work or a partial join");
     const value = { ...row.value, status: "done" as const, endedAt: this.runtime.now() };
-    await this.records.update("run", runId, row, value); return value;
+    await this.records.update("run", runId, row, value); await this.sweepReviewSessions(runId); return value;
   }
   async abandon(runId: string, reason?: string, source: "cli" | "view" = "cli"): Promise<Run> {
     if (this.writeLock.getStore() !== runId && (await this.run(runId)).value.businessTargets)
@@ -1425,6 +1551,7 @@ export class GraphRuntime {
       await this.records.update("review", runId, current, value);
       if (workerPid && workerPid !== this.runtime.workers.pid) await this.runtime.workers.terminate(workerPid).catch(() => undefined);
     }
+    await this.sweepReviewSessions(runId);
     return (await this.run(runId)).value;
   }
 }

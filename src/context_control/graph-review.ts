@@ -5,6 +5,37 @@ import { artifactReviewAgentsSubmitted, evaluateArtifactReviewRound, type Artifa
 import type { GraphAction, GraphProcedureMemory } from "../memory/ast.js";
 import type { NewReviewComment, Review, ReviewRound, Run, Step } from "./types.js";
 import { failure } from "./errors.js";
+import { frozenRoundContinuity } from "./review-continuity.js";
+
+/** Names a session holder as the Run page does; fields it cannot find are omitted. */
+export type SessionHolderNames = (holder: { stepId: string; roundId: string }) => { stepName?: string; roundNumber?: number };
+/**
+ * Holder names read from the Run's Steps: the Step's Artifact name, else its Action description, and the round's
+ * position among the Step's review rounds. Derived on every read; the stored wait keeps only the IDs.
+ */
+export function sessionHolderNames(steps: readonly Step[], actionOf: (step: Step) => { description?: string; artifact?: { name?: string } } | undefined): SessionHolderNames {
+  return holder => {
+    const step = steps.find(candidate => candidate.id === holder.stepId);
+    if (!step) return {};
+    const action = actionOf(step), stepName = action?.artifact?.name || action?.description;
+    const index = step.reviewRounds?.findIndex(round => round.id === holder.roundId) ?? -1;
+    return { ...(stepName ? { stepName } : {}), ...(index >= 0 ? { roundNumber: index + 1 } : {}) };
+  };
+}
+/** The public form of an Attempt's wait for its continuous session: the holder is named by its review handle, and by its Step and round when `names` knows them. */
+export function sessionWaitView(runId: string, wait: NonNullable<NonNullable<Review["attempts"]>[number]["sessionWait"]>, names?: SessionHolderNames) {
+  const { stepId, roundId } = wait.holder;
+  return { holder: { stepId, reviewHandle: `graph-review-${runId}__${stepId}`, roundId, ...names?.({ stepId, roundId }) }, since: wait.since };
+}
+/** Participants of a round whose running Attempt waits for its continuous session; undefined when none waits. */
+export function roundSessionWaits(runId: string, reviews: Review[], names?: SessionHolderNames) {
+  const waits = reviews.flatMap(review => {
+    const last = review.attempts?.at(-1);
+    return review.status === "running" && review.reviewer.actorId && last?.startedAt && !last.completion && last.sessionWait
+      ? [{ actorId: review.reviewer.actorId, ...sessionWaitView(runId, last.sessionWait, names) }] : [];
+  });
+  return waits.length ? waits : undefined;
+}
 
 export const graphScope = (procedure: string, action: string) => `${procedure}#actions[${action}]`;
 /** Reserved Review binding for the Runner itself; Project Actors named `runner` are stripped at graph start. */
@@ -62,7 +93,7 @@ export function createGraphRound(run: Run, procedure: GraphProcedureMemory, acti
       }
       const actor = run.permissionConfig && Object.hasOwn(run.permissionConfig.actors, actorId) ? run.permissionConfig.actors[actorId] : undefined;
       if (!actor || !actor.permissions.includes("artifact.read") || !actor.permissions.some(p => p === "decision.assess" || p === "decision.decide")) throw failure("PERMISSION_DENIED", `Reviewer ${actorId} requires artifact.read and decision.assess/decide`);
-      reviewers[actorId] = { id: actorId, kind: actor.kind, name: actor.name || actorId, permissions: [...actor.permissions] };
+      reviewers[actorId] = { id: actorId, kind: actor.kind, name: actor.name || actorId, permissions: [...actor.permissions], ...frozenRoundContinuity(run, actorId) };
     }
   }
   if (!Object.keys(reviewers).length && !Object.values(bindings).some(b => b.actorIds.includes(RUNNER_REVIEWER))) return undefined;
@@ -94,7 +125,7 @@ export function graphRoundControlPlane(run: Run, step: Step, round: ReviewRound,
     permissions: { runner: permission(round.reviewConfig.runner.permissions, "run:permissionConfig.runner"), ...Object.fromEntries(Object.entries(round.reviewConfig.reviewers).map(([id, a]) => [id, permission(a.permissions, `run:reviewRound.reviewers.${id}`)])) }
   };
 }
-export function projectGraphRound(run: Run, step: Step, round: ReviewRound, reviews: Review[], artifactDigest = "", materialDigests: ReadonlyMap<string, string> = new Map(), singleReviewerScope?: string): ArtifactReviewRound {
+export function projectGraphRound(run: Run, step: Step, round: ReviewRound, reviews: Review[], artifactDigest = "", materialDigests: ReadonlyMap<string, string> = new Map(), singleReviewerScope?: string, holderNames?: SessionHolderNames): ArtifactReviewRound {
   reviews = reviews.filter(review => review.roundId === round.id).sort((a, b) => a.id.localeCompare(b.id));
   const cp = graphRoundControlPlane(run, step, round, singleReviewerScope);
   const projectComments = (review: Review | undefined) => (review?.comments ?? []).map(c => {
@@ -119,13 +150,15 @@ export function projectGraphRound(run: Run, step: Step, round: ReviewRound, revi
       draft: { comments, ...(review?.vote?.value ? { vote: review.vote.value } : {}) },
       ...(submitted ? { submitted: { comments, vote: review!.vote!.value, summary: review!.vote!.summary, submittedAt: review!.endedAt!, authorization: auth,
         ...(review!.vote!.delegationNote ? { delegation: { kind: "runner" as const, runId: run.id, humanActorId: actorId, authorizationNote: review!.vote!.delegationNote, authorization: authorizeArtifactOperation({ controlPlane: cp, subject: { kind: "runner" }, permission: "decision.decide" }) } } : {}) } } : {}),
-      attempts: review?.attempts?.map((attempt, index) => ({ id: attempt.id, sequence: index + 1,
-        status: attempt.completion?.kind === "failed" ? "failed" : attempt.completion?.kind === "cancelled" ? "cancelled" : review.status === "submitted" ? "submitted" : !attempt.startedAt ? "queued" : "running",
+      attempts: review?.attempts?.map((attempt, index) => { const status = attempt.completion?.kind === "failed" ? "failed" as const : attempt.completion?.kind === "cancelled" ? "cancelled" as const : review.status === "submitted" ? "submitted" as const : !attempt.startedAt ? "queued" as const : "running" as const; return { id: attempt.id, sequence: index + 1,
+        status,
+        // Queued behind the review that holds this participant's continuous session; shown only while running.
+        ...(status === "running" && attempt.sessionWait ? { waitingForSession: sessionWaitView(run.id, attempt.sessionWait, holderNames) } : {}),
         provider: run.permissionConfig!.actors[actorId].kind === "agent" ? (run.permissionConfig!.actors[actorId] as Extract<NonNullable<Run["permissionConfig"]>["actors"][string], { kind: "agent" }>).agent.provider : "",
         createdAt: attempt.createdAt, startedAt: attempt.startedAt, workerPid: attempt.workerPid, cliReadyAt: attempt.cliReadyAt, promptVersion: attempt.promptVersion,
         sessionId: attempt.session?.id, protocolVersion: attempt.session?.protocolVersion, agentName: attempt.session?.agentName, agentVersion: attempt.session?.agentVersion, model: attempt.session?.model,
         completedAt: attempt.completion?.at, stopReason: attempt.completion?.stopReason,
-        failure: attempt.completion?.failure as import("../artifact-review.js").ArtifactReviewAgentFailure | undefined }))
+        failure: attempt.completion?.failure as import("../artifact-review.js").ArtifactReviewAgentFailure | undefined }; })
     };
   });
   const dto: ArtifactReviewRound = { id: round.id, sequence: (step.reviewRounds ?? []).findIndex(r => r.id === round.id) + 1, submissionId: round.artifactId,

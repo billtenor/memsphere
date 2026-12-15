@@ -11,7 +11,8 @@ defines:
   - Comment 表达具体评审意见，Vote 表达参与者的评审结论。每位参与者的意见与结论相互独立。
   - Reviewer 负责审查产物并形成意见；Runner 负责产物的生产、修订和接纳决定，其决定同样以投票记录在评审中。绑定了 Runner 的轮次不派发外部评审，Runner 对本轮冻结规则做与 Agent Reviewer 相同的渐进自检，决定票随自检提交，不再单独投票；改绑只影响之后的轮次。产物修订对应新的 Submission 和 Round，历史材料与评审记录保留原有对应关系。
   - Human 委托 Runner 提交的评审仍归属于 Human；Runner 是该次提交的受托执行者，不因此成为 Review Actor。
-  - Agent Reviewer 在受限的 Session 中评审：只能读取本轮候选、其声明的依赖 Artifact、这些依赖引用的 External 及其原接纳评审，且全部以冻结版本为准；只能写入自己的 Assignment，不能读取其他参与者的草稿或 Run 中无关的分支。
+  - Agent Reviewer 在受限的 Session 中评审：只能读取本轮候选、其声明的依赖 Artifact、这些依赖引用的 External 及其原接纳评审，以及本人在同一步骤评审中较早轮次的投票、意见及其处置，且全部以冻结版本为准；只能写入自己的 Assignment，不能读取其他参与者的草稿或 Run 中无关的分支。
+  - Agent Reviewer 的会话范围由该参与者的上下文连续性决定。连续模式下，同一参与者在范围内恢复先前的会话继续评审，并先收到说明本次变化的消息（新的一轮、同一轮重试或新的评审对象），每轮仍要独立重新审查和投票；同一会话同一时刻只处理一个评审，其余排队，Runner 可看到排队及占用会话的评审。会话的默认目录只在会话开始时为空，随会话保留，评审通过、被取代、Run 结束或改为其他模式时清理。会话只能在启动它的机器上恢复；恢复失败时 Attempt 直接失败，不会改用新会话，可修复后重试，或改为 round 后重试。
   - 渐进评审把本轮冻结的规则来源（Procedure、Step、Schema 及引用的 Statement）组织为节点树，Reviewer 逐节点判断适用性并记录不满足或无法判定的规则，再完成规则之外的开放审查，最终复核后独立投票；投票不由逐项判断自动推导。
   - 自由探索中的轻量 Review 是产物的评论记录，不具有正式评审的 Round、Assignment 和 Vote，也不构成产物接纳门禁。
   - Artifact Review Comment 与用于修改长期 Memory 的 ChangeSet Comment 是两种不同对象。

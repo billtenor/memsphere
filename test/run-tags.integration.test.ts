@@ -15,6 +15,8 @@ test("a Project installed with the previous Run model must upgrade before readin
   const old = await s.start("before tags");
   const model = JSON.parse(await readFile(new URL("../reserved-models/context-control/run.json", import.meta.url), "utf8"));
   for (const field of ["tags", "origin"]) delete model.properties[field];
+  // The release before tags also predates context continuity.
+  delete model.definitions.ReviewConfig.properties.participants;
   await publishFixtureDefinition(f.root, "memsphere/context_control/run.json", JSON.stringify(model, null, 2) + "\n");
   await assert.rejects(openContextControl(f.root), (e: { code?: string; message?: string }) => e.code === "MODEL_INCOMPATIBLE" && /project models initialize/.test(e.message ?? ""));
   const before = (await s.stores.run.get({}, old.id))!;

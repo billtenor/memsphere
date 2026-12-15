@@ -182,7 +182,9 @@ export function registerReviewNodeCommands(run: Command) {
   for (const op of ["list", "show"]) {
     const command = review.commands.find(c => c.name() === op)!;
     command.options.forEach(o => { if (["run", "review", "artifact"].includes(o.attributeName())) o.mandatory = false; });
-    command.option("--assignment <id>").option("--round <id>", "fixed acceptance Round for an authorized context Artifact");
+    command.option("--assignment <id>").option("--round <id>", op === "show"
+      ? "fixed acceptance Round for an authorized context Artifact; in a Review Session without --review/--artifact, one of your own earlier rounds of this Review"
+      : "fixed acceptance Round for an authorized context Artifact");
     if (op === "list" && !command.options.some(o => o.attributeName() === "review")) command.option("--review <id>", "Runner self-check Review whose node tree to list");
     if (op === "show") command.option("--node <id>").option("--all")
       .option("--assignment-page <number>", "Page of assignments in authorized round details (10 per page)");

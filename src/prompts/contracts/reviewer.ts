@@ -1,5 +1,5 @@
 import { action, bool, content, either, integer, list, nil, object, oneOf, text } from "./types.js";
-import { publicCommentsItem, publicMemoryChangeShowFilesItem, publicMemoryChangeShowFilesItem2, publicMemoryChangeShowValidation, publicMemoryListEntryItem, publicMemoryListEntryItem2, publicMemoryListMemory, publicMemoryReadContext, publicMemoryReadMemory, publicRunArtifactContractShowAction, publicRunArtifactContractShowArtifact, publicRunArtifactContractShowProcedure, publicRunArtifactShowArtifact, publicRunArtifactShowArtifact2, publicRunArtifactShowBusiness, publicRunArtifactShowConfirmationsItem, publicRunArtifactShowContextartifactsItem, publicRunArtifactShowContextartifactsItem2, publicRunArtifactShowContextexternalsItem, publicRunArtifactShowRevisionsummary, publicRunReportDependenciesItem, publicRunReviewAssignmentShowMemoryreads, publicRunReviewAssignmentShowReferencesItem, publicRunReviewAssignmentShowReviewprogress, publicRunReviewListTree, publicRunReviewShowNode, reviewNodeProjection, publicRunShowStepsItem2, publicVote } from "./fields.js";
+import { publicCommentsItem, publicMemoryChangeShowFilesItem, publicMemoryChangeShowFilesItem2, publicMemoryChangeShowValidation, publicMemoryListEntryItem, publicMemoryListEntryItem2, publicMemoryListMemory, publicMemoryReadContext, publicMemoryReadMemory, publicRunArtifactContractShowAction, publicRunArtifactContractShowArtifact, publicRunArtifactContractShowProcedure, publicRunArtifactShowArtifact, publicRunArtifactShowArtifact2, publicRunArtifactShowBusiness, publicRunArtifactShowConfirmationsItem, publicRunArtifactShowContextartifactsItem, publicRunArtifactShowContextartifactsItem2, publicRunArtifactShowContextexternalsItem, publicRunArtifactShowRevisionsummary, publicRunReportDependenciesItem, publicRunReviewAssignmentShowMemoryreads, publicRunReviewAssignmentShowReferencesItem, publicRunReviewAssignmentShowReviewprogress, publicRunReviewListTree, publicRunReviewShowNode, reviewNodeProjection, publicRunShowStepsItem2, publicVote, publicOwnEarlierComment } from "./fields.js";
 import { receipt } from "./types.js";
 
 export const reviewerContracts = {
@@ -194,6 +194,16 @@ export const reviewerContracts = {
       comments: list(publicCommentsItem).optional(),
       vote: either(text, publicVote).optional(),
       summary: text.optional(),
+    }),
+    receipt("reviewer-run-review-show-5", "--round · 本人较早一轮",
+      { rule: "只读本人在同一步骤评审中较早一轮的投票、总结和每条意见及其处置；他人、其他步骤、当前或之后的轮次拒绝。requestChanges 只列要求修改的参与者名称。" }, {
+      roundId: text,
+      sequence: integer,
+      comments: list(publicOwnEarlierComment),
+      requestChanges: list(text),
+      vote: text.optional(),
+      summary: text.optional(),
+      runnerDecision: text.optional(),
     }),
   ],
   "run external show": [

@@ -61,6 +61,9 @@ The Runner is bound as a reviewer in this round, so its decision vote is submitt
 {{#ifEq code "REVIEW_NOT_READY"}}
 The review round is not ready: wait with run review wait until every Agent reviewer has submitted before voting; a Runner self-check can record its review node judgments meanwhile.
 {{/ifEq}}
+{{#ifEq code "CONTEXT_CONTINUITY_UNSUPPORTED"}}
+Context continuity is not supported yet for this Agent participant's Provider; only round is available.
+{{/ifEq}}
 {{#each facts}}
 {{label}}: {{value}}
 {{/each}}

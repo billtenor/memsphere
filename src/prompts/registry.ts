@@ -1,7 +1,7 @@
 import { dataReadPrompt, dataReadContentPrompt } from "./data-read.js";
 import { z } from "zod";
 import type { PromptInputMap, PromptTemplateId } from "./models.js";
-import { cliContinueSchema, cliErrorPromptSchema, cliHelpSchema, cliNotificationSchema, cliResultPromptSchema } from "./cli-output.js";
+import { cliContinueSchema, cliErrorPromptSchema, cliHelpSchema, cliNotificationSchema, cliResultPromptSchema, cliRunBindingPromptSchema } from "./cli-output.js";
 
 export type PromptAudience = "runner" | "acp_reviewer" | "human" | "shared";
 export type PromptPurpose =
@@ -372,7 +372,28 @@ const reviewerMaterialPromptSchema = z.object({
   truncated: z.boolean(), business: z.string().optional(), businessValue: z.string().optional(), businessTruncated: z.boolean().optional(),
   action: reviewPromptAction.optional()
 }).strict();
-const reviewerSystemPromptSchema = z.object({ rolePrompts: z.array(z.string()), unrestricted: z.boolean() }).strict();
+const reviewerSystemPromptSchema = z.object({ rolePrompts: z.array(z.string()), unrestricted: z.boolean(), continuous: z.boolean().optional() }).strict();
+const reviewerFollowUpRoundPromptSchema = z.object({
+  round: z.object({ sequence: z.number().int().positive(), version: z.number().int().positive() }).strict(),
+  subject: z.object({ name: z.string(), format: z.string(), readCommand: z.string(), contractCommand: z.string() }).strict(),
+  revision: z.string().optional(),
+  previous: z.object({
+    sequence: z.number().int().positive(),
+    vote: z.string().optional(), summary: z.string().optional(),
+    requestChanges: z.array(z.string()), runnerDecision: z.string().optional(),
+    comments: z.object({
+      total: z.number().int().nonnegative(),
+      listed: z.array(z.object({ summary: z.string(), disposition: z.string().optional(), note: z.string().optional(), validation: z.string().optional() }).strict()),
+      counts: z.array(z.object({ disposition: z.string(), count: z.number().int().positive() }).strict()),
+      readCommand: z.string()
+    }).strict()
+  }).strict()
+}).strict();
+const reviewerEarlierRoundPromptSchema = z.object({
+  roundId: z.string(), sequence: z.number().int().positive(), vote: z.string().optional(), summary: z.string().optional(),
+  requestChanges: z.array(z.string()), runnerDecision: z.string().optional(),
+  comments: z.array(z.object({ id: z.string().optional(), body: z.string(), severity: z.string().optional(), disposition: z.string().optional(), note: z.string().optional(), validation: z.string().optional() }).strict())
+}).strict();
 const reviewerInitialPromptSchema = reviewNodePromptSchema.extend({
   permissions: z.array(permissionSchema),
   subject: z.object({ name: z.string(), format: z.string(), readCommand: z.string(), contractCommand: z.string(), revised: z.boolean(), revisionCommand: z.string() }).strict(),
@@ -385,6 +406,7 @@ const definitions = {
   "cli.data.read.metadata": { path: "cli/data-read-metadata.hbs", schema: dataReadPrompt, audience: "shared", purpose: "receipt" },
   "cli.data.read.content": { path: "cli/data-read-content.hbs", schema: dataReadContentPrompt, audience: "shared", purpose: "receipt" },
   "cli.result": { path: "cli/result.hbs", schema: cliResultPromptSchema, audience: "shared", purpose: "receipt" },
+  "cli.run-binding": { path: "cli/run-binding.hbs", schema: cliRunBindingPromptSchema, audience: "runner", purpose: "receipt" },
   "cli.continue": { path: "cli/continue.hbs", schema: cliContinueSchema, audience: "shared", purpose: "remediation" },
   "cli.notification": { path: "cli/notification.hbs", schema: cliNotificationSchema, audience: "shared", purpose: "remediation" },
   "cli.help": { path: "cli/help.hbs", schema: cliHelpSchema, audience: "shared", purpose: "remediation" },
@@ -403,6 +425,10 @@ const definitions = {
   "acp.review-v3.contract": { path: "acp-review-v3/contract.hbs", schema: reviewerContractPromptSchema, audience: "acp_reviewer", purpose: "receipt" },
   "acp.review-v3.vote-guidance": { path: "acp-review-v3/vote-guidance.hbs", schema: z.object({}).strict(), audience: "acp_reviewer", purpose: "instruction" },
   "acp.review-v3.reminder": { path: "acp-review-v3/reminder.hbs", schema: reviewerReminderPromptSchema, audience: "acp_reviewer", purpose: "instruction" },
+  "acp.review-v3.follow-up-round": { path: "acp-review-v3/follow-up-round.hbs", schema: reviewerFollowUpRoundPromptSchema, audience: "acp_reviewer", purpose: "instruction" },
+  "acp.review-v3.follow-up-retry": { path: "acp-review-v3/follow-up-retry.hbs", schema: z.object({ progress: reviewPromptProgress }).strict(), audience: "acp_reviewer", purpose: "instruction" },
+  "acp.review-v3.round": { path: "acp-review-v3/round.hbs", schema: reviewerEarlierRoundPromptSchema, audience: "acp_reviewer", purpose: "receipt" },
+  "acp.review-v3.follow-up-step": { path: "acp-review-v3/follow-up-step.hbs", schema: reviewerInitialPromptSchema, audience: "acp_reviewer", purpose: "instruction" },
 
   "run.async-wait": { path: "run/async-wait.hbs", schema: z.object({ taskId: z.string() }).strict(), audience: "runner", purpose: "receipt" },
   "run.graph-selection": { path: "run/graph-selection.hbs", schema: z.object({ runId: z.string(), steps: z.array(z.object({ id: z.string(), description: z.string(), actor: z.string(), artifact: z.string() }).strict()), command: z.string() }).strict(), audience: "runner", purpose: "next_action" },

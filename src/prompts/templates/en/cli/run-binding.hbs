@@ -1,0 +1,21 @@
+{{command}}
+{{#each facts}}
+{{label}}: {{value}}
+{{/each}}
+rounds: {{#each rounds}}{{#unless @first}}; {{/unless}}{{stepId}} / {{roundId}} · bindings={{bindings}} · participants={{> cli/continuity items=participants}}{{/each}}
+participants: {{> cli/continuity items=participants}}
+{{#if action}}
+
+{{#ifEq action.kind "wait"}}
+Wait for the current operation.
+{{/ifEq}}
+{{#ifEq action.kind "human_confirmation"}}
+Ask the Human for confirmation.
+{{/ifEq}}
+{{#ifEq action.kind "command"}}
+Next step
+{{/ifEq}}
+{{#each action.commands}}
+{{this}}
+{{/each}}
+{{/if}}

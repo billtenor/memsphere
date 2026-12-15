@@ -335,7 +335,20 @@ export function parseRunReviewConfiguration(value: unknown): RunReviewConfigurat
     }
     slots[key] = { actorIds: entry.actors as string[] };
   }
-  return { reviews, slots };
+  const participantInput = input.participants;
+  if (participantInput === undefined) return { reviews, slots };
+  if (!participantInput || typeof participantInput !== "object" || Array.isArray(participantInput)) {
+    throw new Error("Review configuration participants must be an object");
+  }
+  const participants: NonNullable<RunReviewConfiguration["participants"]> = {};
+  for (const [actorId, raw] of Object.entries(participantInput as Record<string, unknown>)) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(`participants.${actorId} must be an object`);
+    const entry = raw as Record<string, unknown>;
+    if (typeof entry.context_continuity !== "string") throw new Error(`participants.${actorId}.context_continuity is required`);
+    // The value itself is checked with the rest of the configuration, so every problem is reported at once.
+    participants[actorId] = { contextContinuity: entry.context_continuity as never };
+  }
+  return { reviews, slots, participants };
 }
 
 export async function runReportCommand(options: ReportOptions) {
@@ -694,6 +707,16 @@ export async function runBindingUpdateCommand(options: RunBindingUpdateOptions) 
     changeId: result.change.id, slot, nextBinding: result.change.after,
     bindings: { runId: id, status, actors, slots, readOnly }
   }), { locale: result.run.language, saved: { id: result.change.id, inspect: cliCommand(["--project", config.project!.name, "run", "binding", "show", "--run", id]) } });
+}
+
+type RunBindingContinuityOptions = RunShowOptions & { actor?: string; mode?: string };
+
+/** Participant context continuity exists for graph Runs only. */
+export async function runBindingContinuityCommand(options: RunBindingContinuityOptions) {
+  const graphResult = await graphCommand("binding-continuity", options);
+  if (graphResult) return graphResult;
+  requireRunId(options.run);
+  throw Object.assign(failure("INVALID_ARGUMENT", "Participant context continuity requires a graph Run"), { details: { protocol: "flow" } });
 }
 
 const tryRunResult = z.object({

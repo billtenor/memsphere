@@ -806,6 +806,32 @@
             "title": "绑定",
             "description": "参与者列表或明确跳过。"
           }
+        },
+        "participants": {
+          "type": "object",
+          "title": "参与者配置",
+          "description": "以 actorId 为键保存 Agent 参与者在本 Run 中从下一轮起生效的上下文连续性；启动时冻结，运行中可调整。缺少的参与者按 round 处理。",
+          "additionalProperties": {
+            "type": "object",
+            "title": "参与者配置",
+            "description": "一位 Agent 参与者的上下文连续性。",
+            "properties": {
+              "contextContinuity": {
+                "type": "string",
+                "title": "上下文连续性",
+                "description": "round 每轮新开会话；review 同一步骤各轮复用会话；run 同一 Run 内复用会话。",
+                "enum": [
+                  "round",
+                  "review",
+                  "run"
+                ]
+              }
+            },
+            "required": [
+              "contextContinuity"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [

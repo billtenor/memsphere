@@ -1,0 +1,16 @@
+Your result in round {{sequence}} ({{roundId}}) of this review:
+Vote: {{#if vote}}{{> acp-review-v3/word value=vote}}{{else}}none{{/if}}
+{{#if summary}}
+Conclusion: {{summary}}
+{{/if}}
+Overall outcome: {{#if requestChanges.length}}changes were requested by {{#each requestChanges}}{{#unless @first}}, {{/unless}}{{this}}{{/each}}{{else}}no participant requested changes{{/if}}{{#if runnerDecision}}; the Runner's decision was {{> acp-review-v3/word value=runnerDecision}}{{/if}}.
+{{#if comments.length}}
+
+Your comments and how they were handled:
+{{#each comments}}
+{{> acp-review-v3/comment}}
+  Disposition: {{> acp-review-v3/disposition value=disposition}}{{#if note}}. {{note}}{{/if}}{{#if validation}}. Validation: {{validation}}{{/if}}
+{{/each}}
+{{else}}
+You made no comments in this round.
+{{/if}}

@@ -1,5 +1,6 @@
 import type { PermissionId } from "./catalog.js";
 import type { AcpProviderInstance } from "../acp/catalog.js";
+import type { ContextContinuity } from "./context-continuity.js";
 
 export type PermissionLocale = "zh-CN" | "en";
 
@@ -21,6 +22,8 @@ export type AgentActorRuntime = {
     startupTimeoutMs: number;
     idleTimeoutMs: number | null;
     maxRuntimeMs: number | null;
+    /** Project default context continuity; absent means `round`. Not part of the frozen control plane snapshot. */
+    contextContinuity?: ContextContinuity;
   };
 };
 
@@ -119,4 +122,6 @@ export type RunReviewConfiguration = {
     policy: string;
   }>;
   slots: Record<string, { actorIds: string[] } | { skip: true }>;
+  /** Run-level context continuity of Agent participants; absent participants keep the Project default. */
+  participants?: Record<string, { contextContinuity: ContextContinuity }>;
 };

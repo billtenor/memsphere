@@ -11,8 +11,17 @@ const actor = z.object({
   vote: z.string().optional(),
   summary: z.string().optional(),
   progress: z.object({ phase: z.string(), processed: z.number().int().nonnegative(), total: z.number().int().nonnegative() }).strict().optional(),
-  failureCode: z.string().optional()
+  failureCode: z.string().optional(),
+  waitingForSession: z.lazy(() => sessionWait).optional()
 }).strict();
+
+const sessionHolder = z.object({ stepId: z.string(), reviewHandle: z.string(), roundId: z.string(), stepName: z.string().optional(), roundNumber: z.number().int().positive().optional() }).strict();
+const sessionWait = z.object({ holder: sessionHolder, since: z.string() }).strict();
+/** Participants queued for their continuous session, each with the review currently holding it. */
+export const sessionWaits = z.array(z.object({ actorId: z.string(), holder: sessionHolder, since: z.string() }).strict()).optional();
+
+/** Assignments whose continuous session could not be resumed, with the failure code, so a wait offering retries says why. */
+const failedAssignments = z.array(z.object({ actorId: z.string(), failureCode: z.string() }).strict()).optional();
 
 const comment = z.object({
   commentId: z.string(),
@@ -41,7 +50,7 @@ const roundSummary = z.object({
 
 export const reviewReceipts = {
   "run review show": roundSummary.extend({ assignments: z.array(actor), comments: z.array(comment) }),
-  "run review wait": roundSummary,
+  "run review wait": roundSummary.extend({ waitingForSession: sessionWaits, failedAssignments }),
   "run review vote": roundSummary.extend({ vote: z.string() }),
   "run review retry": roundSummary.extend({ assignmentId: z.string().optional() }),
   "run review submit-for-human": roundSummary.extend({ assignmentId: z.string(), vote: z.string() }),
@@ -55,6 +64,7 @@ export const reviewReceipts = {
 };
 
 export const registeredWait = roundSummary.omit({ outcome: true }).extend({
+  waitingForSession: sessionWaits,
   taskId: z.string(),
   nextAction: z.object({ kind: z.literal("wait"), resume: cliCommandSchema }).strict()
 });

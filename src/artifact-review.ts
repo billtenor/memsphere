@@ -120,6 +120,8 @@ export type ArtifactReviewAgentAttempt = {
   model?: string;
   stopReason?: string;
   failure?: ArtifactReviewAgentFailure;
+  /** A running Attempt queued for its participant's continuous session, and the review holding that session. */
+  waitingForSession?: { holder: { stepId: string; reviewHandle: string; roundId: string; stepName?: string; roundNumber?: number }; since: string };
 };
 
 export type ArtifactReviewAssignment = {

@@ -6,6 +6,8 @@ import type * as acp from "@agentclientprotocol/sdk";
 import type { AgentReviewProviderLaunch } from "./provider.js";
 import { spawnCommand, terminateProcessTree } from "../platform-process.js";
 import { answerReviewerPermission, effectiveSessionMode, requiredModeFailure } from "./reviewer-permission.js";
+import type { AgentReviewProviderRuntime } from "./provider.js";
+import type { SessionContinuity } from "../control-plane/index.js";
 
 export type AgentReviewAcpSession = {
   protocolVersion: number;
@@ -16,8 +18,14 @@ export type AgentReviewAcpSession = {
   stderr: string;
 };
 
-/** `system`: instructions delivered through the ACP session system prompt rather than a turn. */
-export type AgentReviewPromptKind = "system" | "initial" | "reminder";
+/**
+ * `system`: instructions delivered through the ACP session system prompt rather than a turn.
+ * `follow-up`: the first message of a resumed continuous session, in place of `initial`.
+ */
+export type AgentReviewPromptKind = "system" | "initial" | "follow-up" | "reminder";
+
+/** How a continuous session is entered: created anew, or resumed from an earlier Attempt. */
+export type AgentReviewContinuity = { mode: SessionContinuity; resume?: { sessionId: string } };
 
 export async function runAgentReviewAcpSession(input: {
   launch: AgentReviewProviderLaunch;
@@ -32,6 +40,12 @@ export async function runAgentReviewAcpSession(input: {
   /** Reminder for a turn that ended unsubmitted; told whether a permission request was denied in it. */
   reminder: string | ((context: { permissionDenied: boolean }) => string);
   workspaceRoot: string;
+  /**
+   * A continuous session (`review`/`run`). The Agent must declare `sessionCapabilities.resume`, checked before any
+   * session is created. With `resume`, the session is resumed through ACP `session/resume`; `prompt` is then the
+   * follow-up message and `systemPrompt` is not sent again.
+   */
+  continuity?: AgentReviewContinuity;
   isSubmitted(): Promise<boolean>;
   assertLaunchValid?(): Promise<void>;
   waitForSubmission?(): Promise<void>;
@@ -139,6 +153,8 @@ export async function runAgentReviewAcpSession(input: {
     const sessionHooks = runtime.permissionControl === "provider_enforced" ? runtime.session : undefined;
     let reviewSessionId: string | undefined;
     let permissionDenied = false;
+    // Turn output seen so far; a resumed session whose first prompt fails before any is treated as not resumed.
+    let turnUpdates = 0;
     // Mode updates per session, recorded from the framed message stream before
     // the SDK dispatches them: the SDK resolves a response as soon as it is read
     // but hands notifications to asynchronous handlers, so an update sent just
@@ -179,6 +195,7 @@ export async function runAgentReviewAcpSession(input: {
       })
       .onNotification(acp.methods.client.session.update, async ({ params }) => {
         markActivity();
+        if (!sessionMetadataUpdates.has(params.update.sessionUpdate)) turnUpdates += 1;
         await input.onUpdate?.(params.update);
       })
       .onRequest(acp.methods.client.fs.readTextFile, ({ params }) => {
@@ -197,25 +214,46 @@ export async function runAgentReviewAcpSession(input: {
         input.onDiagnostic?.("agent", `ACP adapter ${initialized.agentInfo?.name ?? "(unnamed)"} ${initialized.agentInfo?.version ?? "(no version)"}`);
         const cwd = resolve(input.launch.cwd);
         sessionHooks?.assertAgent?.(initialized.agentInfo);
+        if (input.continuity && !acceptsSessionResume(initialized.agentCapabilities)) {
+          throw new Error(`agent_session_resume_unsupported: ACP Agent ${initialized.agentInfo?.name ?? input.launch.provider} does not declare sessionCapabilities.resume; context continuity ${input.continuity.mode} needs it`);
+        }
+        const resumed = input.continuity?.resume;
         const providerRequest = sessionHooks?.newSessionRequest?.(cwd, input.launch.model);
-        const sessionSystemPrompt = input.systemPrompt !== undefined && acceptsSessionSystemPrompt(initialized.agentCapabilities)
+        const sessionSystemPrompt = !resumed && input.systemPrompt !== undefined && acceptsSessionSystemPrompt(initialized.agentCapabilities)
           ? input.systemPrompt
           : undefined;
-        const sessionRequest: acp.NewSessionRequest | undefined = sessionSystemPrompt === undefined
-          ? providerRequest
+        const sessionRequest: acp.NewSessionRequest = sessionSystemPrompt === undefined
+          ? providerRequest ?? { cwd, mcpServers: [] }
           : withSessionSystemPrompt(providerRequest ?? { cwd, mcpServers: [] }, sessionSystemPrompt);
-        const firstMessage = input.systemPrompt !== undefined && sessionSystemPrompt === undefined
+        const firstMessage = !resumed && input.systemPrompt !== undefined && sessionSystemPrompt === undefined
           ? `${input.systemPrompt}\n\n${input.prompt}`
           : input.prompt;
-        if (input.systemPrompt !== undefined) {
+        if (!resumed && input.systemPrompt !== undefined) {
           input.onDiagnostic?.("system_prompt", sessionSystemPrompt === undefined
             ? "Agent does not declare session system prompts; delivered ahead of the first message"
             : "Delivered as the ACP session system prompt");
         }
-        const builder = sessionRequest ? context.buildSession(sessionRequest) : context.buildSession(cwd);
-        return builder.withSession(async (session) => {
+        // Turns are driven with session/prompt directly: a resumed session has no SDK ActiveSession,
+        // and session/update notifications are handled by the connection-wide handler above.
+        let session: { sessionId: string; modes?: acp.SessionModeState | null };
+        if (resumed) {
+          const request = resumeSessionRequest(sessionHooks, cwd, input.launch.model, resumed.sessionId);
+          try {
+            const response = await context.request(acp.methods.agent.session.resume, request, { cancellationSignal: startupSignal });
+            session = { sessionId: resumed.sessionId, modes: response.modes };
+          } catch (error) {
+            if (!(error instanceof acp.RequestError)) throw error;
+            throw new Error(`agent_session_resume_failed: the Provider could not resume session ${resumed.sessionId}: ${error.message}`, { cause: error });
+          }
+          input.onDiagnostic?.("session_resumed", `Resumed ACP session ${resumed.sessionId}`);
+        } else {
+          const response = await context.request(acp.methods.agent.session.new, sessionRequest, { cancellationSignal: startupSignal });
+          session = { sessionId: response.sessionId, modes: response.modes };
+        }
+        {
           const requiredMode = sessionHooks?.requiredMode;
           if (requiredMode) {
+            // A resumed session may come back in another mode; the Provider's required mode is enforced again.
             const failure = (effectiveMode?: string) => requiredModeFailure({
               provider: input.launch.provider, requiredMode, hint: sessionHooks.requiredModeHint, effectiveMode
             });
@@ -250,14 +288,24 @@ export async function runAgentReviewAcpSession(input: {
           await input.onSession(metadata);
           if (sessionSystemPrompt !== undefined) await input.onPrompt?.("system", sessionSystemPrompt);
           idleTimeout?.touch();
+          const turn = (prompt: string, signal: AbortSignal) => context.request(acp.methods.agent.session.prompt, {
+            sessionId: session.sessionId, prompt: [{ type: "text", text: prompt }]
+          }, { cancellationSignal: signal });
+          const updatesBeforePrompt = turnUpdates;
           let outcome = await promptUntilSubmission(
-            session,
+            turn,
             firstMessage,
-            "initial",
+            resumed ? "follow-up" : "initial",
             runtimeSignal,
             input.waitForSubmission,
             input.onPrompt
-          );
+          ).catch((error: unknown) => {
+            // Some Providers accept session/resume and only find the session missing on the first prompt. A prompt
+            // that fails before any turn output is a failed resume; the Provider's own message is kept.
+            if (!resumed || runtimeSignal.aborted || turnUpdates !== updatesBeforePrompt || !(error instanceof Error)) throw error;
+            const data = error instanceof acp.RequestError && error.data !== undefined ? ` ${JSON.stringify(error.data)}` : "";
+            throw new Error(`agent_session_resume_failed: the Provider could not continue resumed session ${resumed.sessionId}: ${error.message}${data}`, { cause: error });
+          });
           if (outcome.submitted) return { ...metadata, stopReason: "submitted" };
           let response = outcome.response;
           if (!(await input.isSubmitted())) {
@@ -267,7 +315,7 @@ export async function runAgentReviewAcpSession(input: {
               : input.reminder({ permissionDenied });
             permissionDenied = false;
             outcome = await promptUntilSubmission(
-              session,
+              turn,
               reminder,
               "reminder",
               runtimeSignal,
@@ -282,7 +330,7 @@ export async function runAgentReviewAcpSession(input: {
             throw new Error(`agent_submission_missing: ACP Agent ended with ${response.stopReason}${denial} without run review submit`);
           }
           return { ...metadata, stopReason: response.stopReason };
-        });
+        }
       });
     return { ...result, stderr };
   } catch (error) {
@@ -406,12 +454,26 @@ async function waitForSpawn(process: ChildProcessWithoutNullStreams, signal: Abo
   });
 }
 
-async function promptTurn(
-  session: acp.ActiveSession,
-  prompt: string,
-  signal: AbortSignal
-): Promise<acp.PromptResponse> {
-  return session.prompt(prompt, { cancellationSignal: signal });
+type PromptTurn = (prompt: string, signal: AbortSignal) => Promise<acp.PromptResponse>;
+
+/** Session updates that describe the session rather than a turn's output. */
+const sessionMetadataUpdates = new Set<string>(["available_commands_update", "current_mode_update", "config_option_update", "session_info_update", "usage_update"]);
+
+/** The `session/resume` request: the adapter's own, or derived from its `session/new` request so its options apply again. */
+export function resumeSessionRequest(hooks: AgentReviewProviderRuntime["session"] | undefined, cwd: string, model: string | undefined, sessionId: string): acp.ResumeSessionRequest {
+  const own = hooks?.resumeSessionRequest?.(cwd, model, sessionId);
+  if (own) return own;
+  const created = hooks?.newSessionRequest?.(cwd, model) ?? { cwd, mcpServers: [] };
+  return {
+    sessionId, cwd: created.cwd, mcpServers: created.mcpServers,
+    ...(created.additionalDirectories ? { additionalDirectories: created.additionalDirectories } : {}),
+    ...(created._meta ? { _meta: created._meta } : {})
+  };
+}
+
+/** Whether the Agent declares ACP `session/resume`; `loadSession` alone does not count. */
+export function acceptsSessionResume(capabilities: acp.AgentCapabilities | undefined): boolean {
+  return capabilities?.sessionCapabilities?.resume != null;
 }
 
 /**
@@ -432,9 +494,9 @@ function acceptsSessionSystemPrompt(capabilities: acp.AgentCapabilities | undefi
 }
 
 async function promptUntilSubmission(
-  session: acp.ActiveSession,
+  promptTurn: PromptTurn,
   prompt: string,
-  kind: "initial" | "reminder",
+  kind: "initial" | "follow-up" | "reminder",
   timeoutSignal: AbortSignal,
   waitForSubmission: (() => Promise<void>) | undefined,
   onPrompt: ((kind: AgentReviewPromptKind, prompt: string) => void | Promise<void>) | undefined
@@ -443,11 +505,11 @@ async function promptUntilSubmission(
   await onPrompt?.(kind, prompt);
   timeoutSignal.throwIfAborted();
   if (!waitForSubmission) {
-    return { submitted: false, response: await promptTurn(session, prompt, timeoutSignal) };
+    return { submitted: false, response: await promptTurn(prompt, timeoutSignal) };
   }
   const turn = new AbortController();
   const signal = AbortSignal.any([timeoutSignal, turn.signal]);
-  const response = promptTurn(session, prompt, signal).then((value) => ({ kind: "response" as const, value }));
+  const response = promptTurn(prompt, signal).then((value) => ({ kind: "response" as const, value }));
   const submitted = waitForSubmission().then(() => ({ kind: "submitted" as const }));
   const outcome = await Promise.race([response, submitted]);
   if (outcome.kind === "response") return { submitted: false, response: outcome.value };

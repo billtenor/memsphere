@@ -94,6 +94,7 @@ async function project(runsRoot: string, snapshot: Snapshot, selected?: string, 
     const run = snapshot.run;
     if(viewRoundId==="current")viewRoundId=snapshot.steps.find(s=>s.id===selected)?.reviewRounds?.at(-1)?.id;
     const rules = await g.rules(run);
+    const holderNames = await g.reviewSessionHolderNames(run, snapshot.steps, snapshot.reviews);
     const reviews: ArtifactReview<legacy.RunEvent["artifact"]>[] = [];
     for (const step of snapshot.steps.filter(s => s.reviewRounds?.length&&(!selected||s.id===selected))) {
       const rounds: ArtifactReviewRound[] = [], submissions = [];
@@ -112,7 +113,7 @@ async function project(runsRoot: string, snapshot: Snapshot, selected?: string, 
           if (!target) throw failure("INVALID_STATE", `Review anchor material is missing: ${targetId}`);
           materialDigests.set(targetId, targetId === artifact.id && body ? hash : digest((await service.body(target)).bytes));
         }
-        rounds.push(projectGraphRound(run, step, round, personalReviews, hash, materialDigests));
+        rounds.push(projectGraphRound(run, step, round, personalReviews, hash, materialDigests, undefined, holderNames));
         const contextArtifacts: import("../artifact-review.js").ArtifactReviewContextArtifact<legacy.RunEvent["artifact"]>[] = [];
         for (const id of new Set((viewRoundId && round.id !== viewRoundId ? [] : artifact.dependencies).filter(r => r.kind === "artifact").map(r => r.id))) {
           const material = snapshot.artifacts.find(a => a.id === id);
@@ -289,6 +290,34 @@ export async function markArtifactReviewAgentCliReady(input: Parameters<typeof l
 export async function recordArtifactReviewAgentSession(input: Parameters<typeof legacy.recordArtifactReviewAgentSession>[0]) {
   if (!isModelReviewHandle(input.reviewId)) return legacy.recordArtifactReviewAgentSession(input);
   return mutateAttempt(input, (_r, a) => { a.session = { ...a.session, protocolVersion: input.protocolVersion, id: input.sessionId, ...(input.agentName ? { agentName: input.agentName } : {}), ...(input.agentVersion ? { agentVersion: input.agentVersion } : {}) }; });
+}
+/** Continuity facts of a claimed graph Attempt; other Reviews (flow, free exploration) always run as `round`. */
+export async function readReviewContinuityFacts(input: AttemptInput) {
+  if (!identity(input.reviewId)) return undefined;
+  return use(input, (g, id) => g.reviewContinuityFacts(id.runId, id.stepId, input.roundId, input.actorId, input.attemptId));
+}
+/** One of the participant's own earlier rounds in the same graph review, read before `beforeRoundId`. */
+export async function readOwnEarlierReviewRound(input: { runsRoot: string; reviewId: string; actorId: string; roundId: string; beforeRoundId: string }) {
+  if (!identity(input.reviewId)) throw failure("REVIEW_RESOURCE_DENIED", "Earlier rounds can be read in graph reviews only");
+  return use(input, (g, id) => g.ownEarlierRound(id.runId, id.stepId, input.roundId, input.actorId, input.beforeRoundId));
+}
+/** The Run's state for local continuous sessions, read now. */
+export async function readReviewSessionState(input: { runsRoot: string; reviewId: string }) {
+  return use(input, (g, id) => g.reviewSessionState(id.runId));
+}
+/** Saves the continuous mode an Attempt runs in; without one, the Attempt runs as round (a default that fell back). */
+export async function recordArtifactReviewAgentContinuity(input: AttemptInput & { continuity?: import("../control-plane/index.js").SessionContinuity }) {
+  return mutateAttempt(input, (_r, a) => {
+    if (input.continuity) a.session = { ...a.session, continuity: input.continuity };
+    else if (a.session) delete a.session.continuity;
+  });
+}
+/** Saves (or clears) which review holds the continuous session this Attempt waits for. */
+export async function recordArtifactReviewAgentSessionWait(input: AttemptInput & { holder?: { stepId: string; roundId: string } }) {
+  return mutateAttempt(input, (_r, a, now) => {
+    if (input.holder) a.sessionWait = { since: a.sessionWait?.since ?? now(), holder: input.holder };
+    else delete a.sessionWait;
+  });
 }
 /** Lifecycle evidence is saved before Provider termination, independently of voting. */
 export async function recordArtifactReviewAgentProcesses(input: { runsRoot: string; reviewId: string; roundId: string; actorId: string; attemptId: string; workerPid: number; providerPid?: number }): Promise<void> {

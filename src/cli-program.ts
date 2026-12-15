@@ -69,6 +69,7 @@ import {
   runArtifactExportCommand,
   runBindingShowCommand,
   runBindingUpdateCommand,
+  runBindingContinuityCommand,
   runRepeatCommand,
   runReportCommand,
   runReviewCommentCommand,
@@ -371,11 +372,11 @@ registerResultAction(run
 
 const runBinding = run
   .command("binding")
-  .description("Inspect or update future Review Slot bindings for a running Run.");
+  .description("Inspect or update future Review Slot bindings and Agent participant context continuity for a running Run.");
 
 registerResultAction(runBinding
   .command("show")
-  .description("Show frozen Actors, current-round bindings, next-round bindings, affected scopes, and history.")
+  .description("Show frozen Actors, current-round bindings, next-round bindings, affected scopes, history, and Agent participant context continuity.")
   .requiredOption("--run <id>", "run id")
   .addOption(new Option("--output <format>", "output format").choices(["json", "text"]).default("text")), runBindingShowCommand);
 
@@ -387,6 +388,14 @@ registerResultAction(runBinding
   .option("--actor <id>", "bind a frozen Actor; repeat for multiple Actors", (value, previous: string[]) => [...previous, value], [])
   .option("--skip", "explicitly skip this Slot for future Reviews")
   .addOption(new Option("--output <format>", "output format").choices(["json", "text"]).default("text")), runBindingUpdateCommand);
+
+registerResultAction(runBinding
+  .command("continuity")
+  .description("Set an Agent participant's context continuity for this graph Run; it applies from the next round, and switching to round also applies to retries of the current round.")
+  .requiredOption("--run <id>", "run id")
+  .requiredOption("--actor <id>", "Agent participant id")
+  .addOption(new Option("--mode <mode>", "context continuity").choices(["round", "review", "run"]).makeOptionMandatory())
+  .addOption(new Option("--output <format>", "output format").choices(["json", "text"]).default("text")), runBindingContinuityCommand);
 
 registerResultAction(addCliOutput(run
   .command("try-run")

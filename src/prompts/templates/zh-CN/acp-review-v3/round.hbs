@@ -1,0 +1,16 @@
+你在本评审第 {{sequence}} 轮（{{roundId}}）的结果：
+投票：{{#if vote}}{{> acp-review-v3/word value=vote}}{{else}}未投票{{/if}}
+{{#if summary}}
+结论：{{summary}}
+{{/if}}
+整体结论：{{#if requestChanges.length}}要求修改的参与者有 {{#each requestChanges}}{{#unless @first}}、{{/unless}}{{this}}{{/each}}{{else}}没有参与者要求修改{{/if}}{{#if runnerDecision}}；Runner 的决定是{{> acp-review-v3/word value=runnerDecision}}{{/if}}。
+{{#if comments.length}}
+
+本人意见及处置：
+{{#each comments}}
+{{> acp-review-v3/comment}}
+  处置：{{> acp-review-v3/disposition value=disposition}}{{#if note}}。{{note}}{{/if}}{{#if validation}}。验证：{{validation}}{{/if}}
+{{/each}}
+{{else}}
+这一轮你没有提出意见。
+{{/if}}

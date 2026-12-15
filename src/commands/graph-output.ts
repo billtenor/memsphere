@@ -44,9 +44,11 @@ export const graphRewindResult = z.object({
 }).strict();
 
 const binding = z.object({ actorIds: idList, skipped: z.boolean() }).strict();
+const continuity = z.enum(["round", "review", "run", "unsupported"]);
 export const graphBindingResult = z.object({
   runId: str, nextRound: z.record(binding),
-  rounds: z.array(z.object({ stepId: str, roundId: str, bindings: z.record(binding) }).strict())
+  rounds: z.array(z.object({ stepId: str, roundId: str, bindings: z.record(binding), participants: z.record(continuity) }).strict()),
+  participants: z.record(continuity)
 }).strict();
 
 export function publicBindings(values: Record<string, { actorIds: string[]; skipped?: boolean } | { skip: true }>) {

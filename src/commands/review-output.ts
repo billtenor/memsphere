@@ -53,9 +53,14 @@ export function reviewReceipt(command: ReviewReceiptCommand, input: {
     "--vote", "<approve|request_changes|abstain>", "--comments-file", "<comments>",
     "--authorization-note-file", "<authorization>"
   ) };
-  else if (failed.length) action = { kind: "choose", choices: failed.slice(0, 10).map(assignment =>
+  else if (failed.length) action = { kind: "choose", choices: failed.slice(0, 10).flatMap(assignment => [
     invoke("review", "retry", "--review", review.id, ...(review.id.startsWith("exploration-review-")
-      ? [] : ["--assignment", artifactReviewAssignmentId(assignment)]))) };
+      ? [] : ["--assignment", artifactReviewAssignmentId(assignment)])),
+    // A continuous session that cannot be resumed is never replaced silently: retry after fixing the Provider, or
+    // switch the participant to round so the retry starts a new session.
+    ...(/^agent_session_resume_(?:unsupported|failed)$/.test(assignment.attempts?.at(-1)?.failure?.code ?? "")
+      ? [invoke("binding", "continuity", "--run", run.id, "--actor", assignment.actorId, "--mode", "round")] : [])
+  ]).slice(0, 10) };
   const summary = {
     runId: run.id, stepId: review.stepId, reviewId: review.id, roundId: round.id,
     candidateId: round.submissionId, scope: opinion ? "opinion" as const : "decision" as const,
@@ -72,12 +77,24 @@ export function reviewReceipt(command: ReviewReceiptCommand, input: {
     saved: command === "run review show" || command === "run review wait" && !input.taskId
       ? undefined : { id: input.taskId ?? review.id, inspect } };
   const receipt = { ...summary, outcome: opinion ? undefined : round.result?.status };
+  // Queued continuous sessions are part of the current round's progress, not of a historical read.
+  const waits = input.statusOnly ? [] : round.assignments.flatMap(assignment => {
+    const wait = assignment.attempts?.at(-1)?.waitingForSession;
+    return wait ? [{ actorId: assignment.actorId, ...wait }] : [];
+  });
+  const waitingForSession = waits.length ? waits : undefined;
+  // A wait that offers retries after a continuous session could not be resumed says why, next to the commands.
+  const failures = input.statusOnly || input.taskId ? [] : failed.flatMap(assignment => {
+    const code = assignment.attempts?.at(-1)?.failure?.code;
+    return code && /^agent_session_resume_(?:unsupported|failed)$/.test(code) ? [{ actorId: assignment.actorId, failureCode: code }] : [];
+  });
+  const failedAssignments = failures.length && action && typeof action === "object" && "kind" in action && action.kind === "choose" ? failures : undefined;
   switch (command) {
     case "run review wait":
       if (input.taskId) {
-        return commandFacts(() => registeredWait.parse({ ...summary, taskId: input.taskId, nextAction: { kind: "wait", resume } }), options);
+        return commandFacts(() => registeredWait.parse({ ...summary, waitingForSession, taskId: input.taskId, nextAction: { kind: "wait", resume } }), options);
       }
-      return commandFacts(() => reviewReceipts[command].parse(receipt), { ...options, receiptContext: input.statusOnly ? "historical-round" : undefined });
+      return commandFacts(() => reviewReceipts[command].parse({ ...receipt, waitingForSession, failedAssignments }), { ...options, receiptContext: input.statusOnly ? "historical-round" : undefined });
     case "run review vote":
       return commandFacts(() => reviewReceipts[command].parse({ ...receipt, vote: input.vote! }), options);
     case "run review retry":
@@ -115,7 +132,8 @@ export function reviewReceipt(command: ReviewReceiptCommand, input: {
       summary: summaryText(assignment.submitted?.summary),
       progress: reviewNodeProgress(assignment, assignment.status),
       failureCode: assignment.status === "failed" && /^[a-z0-9_]{1,64}$/i.test(assignment.attempts?.at(-1)?.failure?.code ?? "")
-        ? assignment.attempts?.at(-1)?.failure?.code : undefined
+        ? assignment.attempts?.at(-1)?.failure?.code : undefined,
+      waitingForSession: assignment.attempts?.at(-1)?.waitingForSession
     })),
     ...(selfCheck ? [{
       assignmentId: RUNNER_ACTOR_ID, actorId: RUNNER_ACTOR_ID, name: "Runner", kind: "runner" as const, binding: "decision" as const,

@@ -1,4 +1,5 @@
-import { listDecisionPolicyDefinitions, type ControlPlaneSnapshot, type RunReviewConfiguration } from "./index.js";
+import { listDecisionPolicyDefinitions, type ControlPlaneActor, type ControlPlaneSnapshot, type RunReviewConfiguration } from "./index.js";
+import { CONTEXT_CONTINUITY_UNSUPPORTED, CONTEXT_CONTINUITY_UNSUPPORTED_DISPLAY, contextContinuityModes, contextContinuityUnsupportedReason, defaultContextContinuity, isContextContinuity, providerSupportsContextContinuity } from "./context-continuity.js";
 import type { RunProcedureTemplate, RunReviewPreflight, RunStep } from "../procedure-steps/types.js";
 
 /** Review configuration preflight shared by flow and graph Run start; it reads only compiled step templates. */
@@ -13,8 +14,12 @@ export class RunReviewControlPlaneRequired extends Error {
   readonly code = "CONTROL_PLANE_REQUIRED";
 }
 
-/** Graph Runs may bind the reserved `runner` id to a Review Slot; flow Runs keep Actor-only bindings. */
-export type RunReviewBindingOptions = { runnerBinding?: boolean };
+/**
+ * Graph Runs may bind the reserved `runner` id to a Review Slot; flow Runs keep Actor-only bindings.
+ * `participants` (graph only) carries the live Project Actors, whose default context continuity is not part of the
+ * frozen snapshot; flow Runs reject a configured `participants` section.
+ */
+export type RunReviewBindingOptions = { runnerBinding?: boolean; participants?: { actors: Record<string, ControlPlaneActor> } };
 const RUNNER_BINDING_ID = "runner";
 const RUNNER_SELF_CHECK_PERMISSIONS = ["artifact.read", "decision.decide"];
 const runnerCanSelfCheck = (snapshot: ControlPlaneSnapshot | undefined) =>
@@ -47,7 +52,10 @@ export function buildRunReviewPreflight(
     id,
     name: actor.name,
     kind: actor.kind,
-    permissions: [...actor.permissions]
+    permissions: [...actor.permissions],
+    ...(options.participants && actor.kind === "agent" ? {
+      contextContinuity: providerSupportsContextContinuity(actor.agent.providerType) ? projectDefault(options.participants.actors[id]) : CONTEXT_CONTINUITY_UNSUPPORTED_DISPLAY
+    } : {})
   }));
   if (options.runnerBinding && runnerCanSelfCheck(snapshot)) {
     actors.push({ id: RUNNER_BINDING_ID, name: "Runner", kind: "runner", permissions: [...snapshot!.runner.permissions] });
@@ -130,11 +138,50 @@ export function validateRunReviewConfiguration(
   for (const key of Object.keys(configuration.slots)) {
     if (!requiredSlots.has(key)) issues.push(`slots.${key}: unknown Review Slot`);
   }
-  if (issues.length) throw Object.assign(new Error(`Invalid Review configuration:\n- ${issues.join("\n- ")}`), { code: "INVALID_ARGUMENT" });
+  issues.push(...participantIssues(configuration, snapshot, actorErrors, options));
+  if (issues.length) {
+    // A configuration whose only problem is a continuous mode for an unsupported Provider is reported as such.
+    const unsupported = issues.every(issue => issue.includes(`: ${CONTEXT_CONTINUITY_UNSUPPORTED}:`));
+    throw Object.assign(new Error(`Invalid Review configuration:\n- ${issues.join("\n- ")}`), { code: unsupported ? CONTEXT_CONTINUITY_UNSUPPORTED : "INVALID_ARGUMENT" });
+  }
   if (!snapshot && actorBoundSlots.length) {
     throw new RunReviewControlPlaneRequired(`control_plane config is required for Actor-bound Review Slots:\n- ${actorBoundSlots.join("\n- ")}`);
   }
   return structuredClone(configuration);
+}
+
+const projectDefault = (actor: ControlPlaneActor | undefined) => actor?.kind === "agent" ? actor.agent.contextContinuity ?? defaultContextContinuity(actor.agent.providerType) : "round";
+
+/** Run-level context continuity applies to the Agent participants of a graph Run only. */
+function participantIssues(configuration: RunReviewConfiguration, snapshot: ControlPlaneSnapshot | undefined, actorErrors: ReadonlyMap<string, string> | undefined, options: RunReviewBindingOptions): string[] {
+  const entries = Object.entries(configuration.participants ?? {});
+  if (!entries.length) return [];
+  if (!options.participants) return ["participants: participant context continuity requires a graph Run"];
+  const issues: string[] = [];
+  for (const [actorId, entry] of entries) {
+    const path = `participants.${actorId}`;
+    if (!isContextContinuity(entry.contextContinuity)) {
+      issues.push(`${path}.context_continuity: expected one of ${contextContinuityModes.join(", ")}`);
+      continue;
+    }
+    if (actorId === RUNNER_BINDING_ID) {
+      issues.push(`${path}: the Runner has no context continuity`);
+      continue;
+    }
+    const actor = snapshot?.actors[actorId];
+    if (!actor) {
+      issues.push(`${path}: ${actorErrors?.get(actorId) ?? `unknown Actor id ${actorId}`}`);
+      continue;
+    }
+    if (actor.kind !== "agent") {
+      issues.push(`${path}: Human Actor ${actorId} has no context continuity`);
+      continue;
+    }
+    if (entry.contextContinuity !== "round" && !providerSupportsContextContinuity(actor.agent.providerType)) {
+      issues.push(`${path}.context_continuity: ${contextContinuityUnsupportedReason(actorId, actor.agent.providerType)}`);
+    }
+  }
+  return issues;
 }
 
 export function flattenRunSteps(steps: readonly RunStep[]): RunStep[] {
