@@ -228,19 +228,18 @@ test("ACP Provider configuration has fixed ids and immutable launch ownership", 
   }), /Unrecognized key.*type/);
 });
 
-test("DeepSeek Provider configuration accepts patch overlays and rejects managed launch settings", () => {
-  const patch = resolve("/home/user/.dsh/review.patch.yml");
+test("DeepSeek Provider configuration accepts its own dsh home and rejects managed launch settings", () => {
   const parsed = parseControlPlaneConfig({
     runner: { permissions: [] },
     acp_providers: {
-      deepseek: { args: ["--patch", patch], env: { DSH_HOME: "/home/user/.dsh" }, startup_timeout_ms: 90_000 }
+      deepseek: { env: { DSH_HOME: "/home/user/.dsh" }, startup_timeout_ms: 90_000 }
     },
     actors: {}
   });
   assert.deepEqual(parsed.acpProviders.deepseek, {
     type: "deepseek",
     command: "dsh",
-    args: ["--patch", patch],
+    args: [],
     env: { DSH_HOME: "/home/user/.dsh" },
     startupTimeoutMs: 90_000,
     idleTimeoutMs: null,
@@ -248,8 +247,7 @@ test("DeepSeek Provider configuration accepts patch overlays and rejects managed
   });
   for (const deepseek of [
     { args: ["--profile", "web"] },
-    { args: ["--patch", "relative.yml"] },
-    { args: [`--patch=${process.platform === "win32" ? "\\routes.yml" : "routes.yml"}`] },
+    { args: ["--patch", resolve("/home/user/routes.yml")] },
     { env: { DSH_PERMISSION_MODE: "danger-full-access" } },
     { env: { MEMSPHERE_DSH_WRITABLE_ROOTS: "[\"/\"]" } },
     { env: { DEEPSEEK_API_KEY: "sk-secret" } }

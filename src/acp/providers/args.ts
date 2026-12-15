@@ -1,4 +1,4 @@
-import { basename, posix } from "node:path";
+import { basename } from "node:path";
 
 export class AcpProviderConfigurationError extends Error {
   constructor(
@@ -26,15 +26,4 @@ export function rejectManagedArgs(args: readonly string[], managed: readonly str
 
 export function invalidArgs(message: string): AcpProviderConfigurationError {
   return new AcpProviderConfigurationError("args", message);
-}
-
-/**
- * An absolute path that names the same file from any working directory. On
- * Windows that requires a drive letter or a UNC share: `\\x` and `C:x` depend
- * on the current drive or its current directory.
- */
-export function isFixedAbsolutePath(path: string, platform: NodeJS.Platform = process.platform): boolean {
-  return platform === "win32"
-    ? /^[A-Za-z]:[\\/]/.test(path) || /^[\\/]{2}[^\\/]+[\\/]+[^\\/]+/.test(path)
-    : posix.isAbsolute(path);
 }

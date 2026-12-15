@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import test from "node:test";
 import type * as acp from "@agentclientprotocol/sdk";
 import { acpLaunchPreviewModelToken, listAcpProviderDefinitions } from "../src/acp/catalog.js";
@@ -115,7 +114,7 @@ test("settings launch previews match real launch arguments and never carry host 
     for (const definition of definitions) {
       const args = definition.type === "traex" ? ["--verbose"]
         : definition.type === "claude" ? []
-        : definition.type === "deepseek" ? ["--patch", resolve("/routes.yml")]
+        : definition.type === "deepseek" ? []
         : ["--extra"];
       const launch = buildProviderLaunch(requireAcpProviderAdapter(definition.type), launchInput(definition.type, args, "the-model"));
       const fill = (value: string) => value.replaceAll(acpLaunchPreviewModelToken, "the-model");

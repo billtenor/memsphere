@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolve, win32 } from "node:path";
-import { isFixedAbsolutePath } from "../src/acp/validation.js";
+import { resolve } from "node:path";
 import { deepseekReviewerPatchPath, getAgentReviewProvider } from "../src/acp/provider.js";
 import { assertSessionModelApplied, resolveSessionModelOption } from "../src/acp/session-model.js";
 import { runAgentReviewAcpSession } from "../src/acp/client.js";
@@ -135,9 +134,9 @@ test("Claude Provider forwards the configured profile directory or inherits it f
 });
 
 
-test("DeepSeek Provider launches the ACP profile with user patches before the managed sandbox patch", () => {
+test("DeepSeek Provider launches the ACP profile with the managed sandbox patch on top", () => {
   const launch = getAgentReviewProvider("deepseek").buildLaunch({
-    actor: agentIdentity("deepseek", ["--patch", resolve("/home/user/routes.yml"), `--patch=${resolve("/home/user/extra.yml")}`], { model: "deepseek-v4-pro" }),
+    actor: agentIdentity("deepseek", [], { model: "deepseek-v4-pro" }),
     workspaceRoot: "/workspace/attempt",
     reviewWritableRoots: ["/data/memsphere/projects/p/runs"],
     sessionEnv: {}
@@ -145,8 +144,6 @@ test("DeepSeek Provider launches the ACP profile with user patches before the ma
   assert.equal(launch.command, "dsh");
   assert.deepEqual(launch.args, [
     "--profile", "acp",
-    "--patch", resolve("/home/user/routes.yml"),
-    "--patch", resolve("/home/user/extra.yml"),
     "--patch", deepseekReviewerPatchPath
   ]);
   assert.match(deepseekReviewerPatchPath, /deepseek-reviewer\.patch\.yml$/);
@@ -186,14 +183,14 @@ test("DeepSeek Provider forwards its own process settings, no other secret, and 
   }
 });
 
-test("DeepSeek Provider accepts only absolute --patch arguments", () => {
+test("DeepSeek Provider launch arguments are managed by Memsphere", () => {
   const launch = (args: string[]) => getAgentReviewProvider("deepseek").buildLaunch({
     actor: agentIdentity("deepseek", args),
     workspaceRoot: "/workspace",
     reviewWritableRoots: [],
     sessionEnv: {}
   });
-  for (const args of [["--model", "x"], ["--profile", "web"], ["web"], ["--dump-config"], ["--patch"], ["--patch", "relative.yml"], ["--patch="]]) {
+  for (const args of [["--model", "x"], ["--profile", "web"], ["web"], ["--dump-config"], ["--patch", resolve("/home/user/routes.yml")]]) {
     assert.throws(() => launch(args), /DeepSeek Harness/, args.join(" "));
   }
 });
@@ -301,24 +298,6 @@ test("an already canceled ACP operation cannot spawn a Provider", async () => {
     launch, signal: controller.signal, prompt: "Review", reminder: "Submit", workspaceRoot: "/workspace",
     isSubmitted: async () => false, onSession: async () => undefined
   }, { spawn: () => { throw new Error("must not spawn"); } }), /canceled before launch/);
-});
-
-test("DeepSeek Harness patch paths must name the same file from every working directory", () => {
-  for (const [path, fixed] of [
-    ["C:\\dsh\\routes.yml", true],
-    ["d:/dsh/routes.yml", true],
-    ["\\\\server\\share\\routes.yml", true],
-    ["\\dsh\\routes.yml", false],
-    ["/dsh/routes.yml", false],
-    ["C:routes.yml", false],
-    ["routes.yml", false]
-  ] as const) {
-    assert.equal(isFixedAbsolutePath(path, "win32"), fixed, path);
-    // A current-drive path resolves to different files under different drives.
-    if (!fixed && /^[\\/]/.test(path)) assert.notEqual(win32.resolve("C:\\attempt", path), win32.resolve("D:\\workspace", path));
-  }
-  assert.equal(isFixedAbsolutePath("/home/user/routes.yml", "linux"), true);
-  assert.equal(isFixedAbsolutePath("routes.yml", "linux"), false);
 });
 
 test("Claude Provider disables background tasks so review work stays inside the ACP turn", () => {

@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { AcpProviderConfigurationError, invalidArgs, isFixedAbsolutePath } from "./args.js";
+import { AcpProviderConfigurationError, invalidArgs } from "./args.js";
 import type { AcpProviderAdapter } from "./types.js";
 
 /** Memsphere's dsh profile layer that sets the Reviewer sandbox; always applied last. */
@@ -24,24 +24,14 @@ export const deepseek = {
         throw new AcpProviderConfigurationError("env", `DeepSeek Harness reviewer sandbox setting ${name} is managed by Memsphere`);
       }
     }
-    // The ACP profile accepts no app options; the only user-facing launcher
-    // option is --patch, which layers extra dsh profile configuration. Relative
-    // paths are rejected because each Attempt runs in a fresh working directory.
-    const normalized: string[] = [];
-    for (let index = 0; index < args.length; index += 1) {
-      const arg = args[index]!;
-      let path: string | undefined;
-      if (arg === "--patch") path = args[++index];
-      else if (arg.startsWith("--patch=")) path = arg.slice("--patch=".length);
-      else throw invalidArgs(`DeepSeek Harness only accepts '--patch <absolute path>' arguments; '${arg}' is not allowed`);
-      if (!path || !isFixedAbsolutePath(path)) throw invalidArgs("DeepSeek Harness '--patch' requires an absolute file path");
-      normalized.push("--patch", path);
-    }
-    return normalized;
+    // Routes, credentials and other dsh settings come from the user's own dsh
+    // profile (or DSH_HOME); launch arguments are managed by Memsphere.
+    if (args.length) throw invalidArgs("DeepSeek Harness launch arguments are managed by Memsphere; configure dsh in its own profile or point DSH_HOME at another one");
+    return [];
   },
-  // User --patch layers come first so the managed sandbox overlay wins.
+  // The managed sandbox layer goes on top of the user's dsh profile.
   launchArgs() {
-    return { before: ["--profile", "acp"], after: ["--patch", deepseekReviewerPatchPath], env: {} };
+    return { before: ["--profile", "acp", "--patch", deepseekReviewerPatchPath], after: [], env: {} };
   },
   inheritEnv: ["DEEPSEEK_API_KEY", "DSH_HOME"],
   modelSelection: "session_config_option",

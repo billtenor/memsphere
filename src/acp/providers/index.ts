@@ -22,6 +22,6 @@ export function requireAcpProviderAdapter(id: AcpProviderType): AcpProviderAdapt
 }
 
 export { claudeAcpPackageName } from "./claude.js";
-export { AcpProviderConfigurationError, isFixedAbsolutePath } from "./args.js";
+export { AcpProviderConfigurationError } from "./args.js";
 export { deepseekReviewerPatchPath } from "./deepseek.js";
 export type * from "./types.js";

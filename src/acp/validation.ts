@@ -1,6 +1,6 @@
 import { requireAcpProviderAdapter, type AcpProviderType } from "./providers/index.js";
 
-export { AcpProviderConfigurationError, isFixedAbsolutePath } from "./providers/index.js";
+export { AcpProviderConfigurationError } from "./providers/index.js";
 
 export function validateAcpProviderConfiguration(input: {
   type: AcpProviderType;

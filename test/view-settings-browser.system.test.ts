@@ -204,16 +204,13 @@ test("Settings browser preserves omitted sections and stays responsive", async (
         + "INITIAL_AGENT_MODE=agent codex-acp"
     );
 
-    let deepseekProvider = page.locator('[data-provider-id="deepseek"]');
+    const deepseekProvider = page.locator('[data-provider-id="deepseek"]');
     await deepseekProvider.locator("summary").click();
-    await deepseekProvider.getByLabel("参数（每行一个）", { exact: true }).fill("--patch\n/home/user/routes.yml");
-    deepseekProvider = page.locator('[data-provider-id="deepseek"]');
     // The managed sandbox patch is the installed package file, so only its name is fixed.
     assert.match(
       await deepseekProvider.locator(".settings-provider-preview").textContent() ?? "",
-      /^实际启动：dsh --profile acp --patch \/home\/user\/routes\.yml --patch '?\S*deepseek-reviewer\.patch\.yml'? · 模型在 ACP 会话中设置$/
+      /^实际启动：dsh --profile acp --patch '?\S*deepseek-reviewer\.patch\.yml'? · 模型在 ACP 会话中设置$/
     );
-    await deepseekProvider.getByRole("button", { name: "恢复默认值", exact: true }).click();
 
     await page.getByRole("button", { name: "界面服务", exact: true }).click();
     const portInputBox = await page.getByLabel("端口", { exact: true }).boundingBox();
