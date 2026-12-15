@@ -1,4 +1,5 @@
 import { graphArtifactCollection, graphBindingResult, graphContractDetail, graphRewindResult, graphStepDetail, publicBindings } from "./graph-output.js";
+import type { RunClassification } from "../context_control/labels.js";
 import { emitSchemaExport, emitSchemaWriting } from "./schema-output.js";
 import { reviewReceipt } from "./review-output.js";
 import { exportArtifactBytes } from "./run.js";
@@ -12,18 +13,19 @@ import { parseMemoryYaml } from "../memory/yaml.js";
 import { serializeMemoryYaml } from "../memory/serializer.js";
 import { openContextControl } from "../project/context-control.js";
 import { effectiveStep, supersedingRewind } from "../context_control/graph-rewind.js";
-import { graphRunnerActorConflict, isGraphRun, type GraphRuntime } from "../context_control/graph-runtime.js";
+import { graphControlPlane, isGraphRun, type GraphRuntime } from "../context_control/graph-runtime.js";
 import { failure } from "../context_control/errors.js";
-import type { Run, Snapshot, Step } from "../context_control/types.js";
+import type { Review, Run, Snapshot, Step } from "../context_control/types.js";
 import type { ControlPlaneConfig, RunReviewConfiguration } from "../control-plane/index.js";
 import { CliOutputError, cliCommand, commandFacts, paginateCliItems, previewText } from "./output.js";
-import { runEvidenceSchema, runOverviewSchema, runProgressSchema, type RunProgress } from "./run-result.js";
+import { runEvidenceSchema, runOverviewSchema, runProgressSchema, runSnapshotSource, type RunProgress } from "./run-result.js";
 import { cliCommandSchema, nextAction } from "../prompts/cli-output.js";
 import { z } from "zod";
 import { assertSessionTarget, currentCommandState, createCommandState, findCommandStates, updateCommandState } from "../home/command-state-store.js";
 import { assertReportExecutionCapability } from "../report-execution.js";
 import { graphReviewHandle } from "../context_control/review-repository.js";
-import type { ArtifactReview, ArtifactReviewRound } from "../artifact-review.js";
+import { artifactReviewAgentsSubmitted, type ArtifactReview, type ArtifactReviewRound } from "../artifact-review.js";
+import { roundRunnerSelfCheck, roundSessionWaits, type SessionHolderNames } from "../context_control/graph-review.js";
 import type { ContextCommandScope, Options } from "./context-control.js";
 import { appProcedureFileSource } from "../app/run.js";
 import { join } from "node:path";
@@ -31,7 +33,7 @@ import { readRun as readLegacyRun } from "../run/store.js";
 import { flattenEffectiveRules } from "../memory/rules.js";
 
 const needed = (v: string | undefined, key: string) => { if (!v?.trim()) throw failure("INVALID_ARGUMENT", `${key} is required`); return v; };
-export async function startGraphIfApplicable(input: { catalog: MemoryCatalog; projectCatalogs?: Record<string, MemoryCatalog>; memoryRoot: string; procedure?: string; file?: string; root: string; name: string; language: Run["language"]; controlPlane?: ControlPlaneConfig; reviewConfiguration?: RunReviewConfiguration; memorySource?: Run["memorySource"] }): Promise<Snapshot | undefined> {
+export async function startGraphIfApplicable(input: { catalog: MemoryCatalog; projectCatalogs?: Record<string, MemoryCatalog>; memoryRoot: string; procedure?: string; file?: string; root: string; name: string; language: Run["language"]; controlPlane?: ControlPlaneConfig; reviewConfiguration?: RunReviewConfiguration; memorySource?: Run["memorySource"]; classification?: RunClassification }): Promise<Snapshot | undefined> {
   let p = input.file ? parseMemoryEntity("procedures", parseMemoryYaml(await readFile(input.file, "utf8"))) : await input.catalog.read(input.procedure!, { kind: "procedures" });
   if (p.tag !== "!procedure" || p.mode !== "graph") return undefined;
   const selected = input.file ? undefined : await input.catalog.resolve(input.procedure!, { kind: "procedures" });
@@ -52,16 +54,9 @@ export async function startGraphIfApplicable(input: { catalog: MemoryCatalog; pr
     for (const ref of collectMemoryReferenceTargets(entity)) await freeze(ref);
   };
   await freeze(`procedures/${p.names[0]}`, true);
-  let controlPlane = input.controlPlane;
-  // An Actor can be valid in the Project while its ID is reserved in Graph.
-  if (controlPlane && Object.hasOwn(controlPlane.actors, "runner")) {
-    const { runner: _reserved, ...actors } = controlPlane.actors;
-    const actorErrors = new Map(controlPlane.actorErrors);
-    actorErrors.set("runner", graphRunnerActorConflict);
-    controlPlane = { ...controlPlane, actors, actorErrors };
-  }
+  const controlPlane = input.controlPlane && graphControlPlane(input.controlPlane);
   const service = (await openContextControl(input.root, true))!;
-  const started = await service.withGraph(g => g.start({ name: input.name, language: input.language, procedure: p, memorySnapshot: { memories }, controlPlane, reviewConfiguration: input.reviewConfiguration, ...(input.memorySource ? { memorySource: input.memorySource } : {}) }));
+  const started = await service.withGraph(g => g.start({ name: input.name, language: input.language, procedure: p, memorySnapshot: { memories }, controlPlane, reviewConfiguration: input.reviewConfiguration, ...(input.memorySource ? { memorySource: input.memorySource } : {}), ...(input.classification ? { classification: input.classification } : {}) }));
   startedOn.set(started, service);
   return started;
 }
@@ -99,6 +94,16 @@ async function stepResult(g: GraphRuntime, snapshot: Snapshot, step: Step, proje
   if (step.status === "awaiting_review") {
     const round = step.reviewRounds!.at(-1)!;
     const reviewId = graphReviewHandle(run.id, step.id);
+    if (roundRunnerSelfCheck(round)) {
+      // The Runner bound as reviewer starts its self-check now; it waits only once final review needs every Agent opinion.
+      const { projected } = await g.runnerSelfCheck(run.id, step.id);
+      const selfCheck = projected.runnerSelfCheck!;
+      if (selfCheck.status === "running" && (selfCheck.reviewProgress?.phase !== "final_review" || artifactReviewAgentsSubmitted(projected))) {
+        return { ...base, reviewId, roundId: round.id, nextAction: bound
+          ? cliCommand(["continue", "review", "show"])
+          : forRun(project, "review", "show", "--run", run.id, "--review", reviewId) };
+      }
+    }
     return { ...base, reviewId, roundId: round.id, nextAction: { kind: "wait", resume: bound
       ? cliCommand(["continue", "review", "wait"])
       : forRun(project, "review", "wait", "--review", reviewId) } };
@@ -177,6 +182,20 @@ export async function graphNext(g: GraphRuntime, snapshot: Snapshot, project: st
   return { ...base, nextAction: forRun(project, "finish", "--run", run.id) };
 }
 
+/**
+ * Queues form only when reviews run in parallel: every awaited round's queued Attempts, each with the step and review
+ * it waits in, so `run status` shows them while several reviews are awaited.
+ */
+export function parallelSessionWaits(snapshot: Pick<Snapshot, "run" | "steps">, reviews: Review[], names?: SessionHolderNames) {
+  const { run } = snapshot;
+  const waits = snapshot.steps.filter(step => effectiveStep(run, step.id) && step.status === "awaiting_review").flatMap(step => {
+    const roundId = step.reviewRounds?.at(-1)?.id;
+    return (roundId && roundSessionWaits(run.id, reviews.filter(review => review.roundId === roundId), names) || [])
+      .map(wait => ({ actorId: wait.actorId, stepId: step.id, reviewHandle: graphReviewHandle(run.id, step.id), holder: wait.holder, since: wait.since }));
+  });
+  return waits.length ? waits : undefined;
+}
+
 export async function printGraphStart(snapshot: Snapshot) {
   const config = await readConfig();
   const project = config.project!.name;
@@ -185,7 +204,7 @@ export async function printGraphStart(snapshot: Snapshot) {
   return printProgress("run start", result, snapshot.run, snapshot.run.id, project);
 }
 export async function printGraphReviewOutput(
-  command: "run review wait" | "run review vote" | "run review submit-for-human",
+  command: "run review wait" | "run review vote" | "run review submit-for-human" | "run review submit",
   review: ArtifactReview<import("../run/store.js").RunEvent["artifact"]>,
   round: ArtifactReviewRound,
   runId: string,
@@ -211,7 +230,7 @@ export async function printGraphReviewOutput(
 
 }
 export async function graphCommand(operation: string, input: object, scope?: ContextCommandScope & { run: Run }) {
-  const options = input as Options & { position?: string; count?: string; schemaName?: string; force?: boolean; slot?: string; skip?: boolean; dryRun?: boolean; reason?: string; reasonFile?: string };
+  const options = input as Options & { position?: string; count?: string; schemaName?: string; force?: boolean; slot?: string; skip?: boolean; mode?: string; dryRun?: boolean; reason?: string; reasonFile?: string };
   if (!options.run) return false;
   const config = scope?.config ?? await readConfig();
   const service = scope?.service ?? await openContextControl(config.scopeRoot);
@@ -226,14 +245,17 @@ export async function graphCommand(operation: string, input: object, scope?: Con
   const project = config.project!.name;
   return service!.withGraph(async g => {
     const display = { locale: run.language };
-    if (operation === "binding-show" || operation === "binding-update") {
+    if (operation === "binding-show" || operation === "binding-update" || operation === "binding-continuity") {
       const actors = Array.isArray(options.actor) ? options.actor as string[] : options.actor ? [options.actor] : [];
       if (operation === "binding-update" && options.skip && actors.length) throw failure("INVALID_ARGUMENT", "Choose Actors or skip");
-      const result = operation === "binding-show" ? await g.bindingSnapshot(run.id) : await g.updateBinding(run.id, needed(options.slot, "--slot"), options.skip ? { skip: true } : { actorIds: actors });
+      const result = operation === "binding-show" ? await g.bindingSnapshot(run.id)
+        : operation === "binding-continuity" ? await g.updateContinuity(run.id, needed(typeof options.actor === "string" ? options.actor : undefined, "--actor"), needed(options.mode, "--mode") as never)
+        : await g.updateBinding(run.id, needed(options.slot, "--slot"), options.skip ? { skip: true } : { actorIds: actors });
       return commandFacts(() => graphBindingResult.parse({
         runId: run.id, nextRound: publicBindings(result.bindings),
-        rounds: result.rounds.map(({ stepId, roundId, bindings }) => ({ stepId, roundId, bindings: publicBindings(bindings) }))
-      }), { ...display, saved: operation === "binding-update" ? { id: run.id, inspect: forRun(project, "binding", "show", "--run", run.id) } : undefined });
+        rounds: result.rounds.map(({ stepId, roundId, bindings, participants }) => ({ stepId, roundId, bindings: publicBindings(bindings), participants })),
+        participants: result.participants
+      }), { ...display, saved: operation !== "binding-show" ? { id: run.id, inspect: forRun(project, "binding", "show", "--run", run.id) } : undefined });
     }
     if (operation === "show") {
       const snapshot = await g.snapshot(run.id);
@@ -243,7 +265,7 @@ export async function graphCommand(operation: string, input: object, scope?: Con
         effective: effectiveStep(run, step.id)
       })), { limit: options.limit, cursor: options.cursor }, { command: "run.show", scope: { project, runId: run.id } }, "summary");
       return commandFacts(() => runOverviewSchema.parse({
-        run: { id: run.id, name: previewText(run.name ?? run.id, 160).text, status: run.status },
+        run: { id: run.id, name: previewText(run.name ?? run.id, 160).text, status: run.status, ...runSnapshotSource(run) },
         steps: page.items, stepCount: snapshot.steps.length,
         outputArtifactIds: snapshot.outputArtifactIds.slice(0, 20),
         outputArtifactCount: snapshot.outputArtifactIds.length, nextCursor: page.nextCursor
@@ -333,6 +355,13 @@ export async function graphCommand(operation: string, input: object, scope?: Con
     if (operation === "status") {
       const snapshot = await g.advance(run.id);
       const result = await graphNext(g, snapshot, project, !await currentIdentity(), true);
+      if (result.reviewId && result.roundId) {
+        const waitingForSession = roundSessionWaits(run.id, (await g.records.list<Review>("review", run.id)).filter(review => review.roundId === result.roundId), g.sessionHolderNames(snapshot.run, snapshot.steps));
+        if (waitingForSession) result.waitingForSession = waitingForSession;
+      } else if (result.waitingReviews) {
+        const waitingForSession = parallelSessionWaits(snapshot, await g.records.list<Review>("review", run.id), g.sessionHolderNames(snapshot.run, snapshot.steps));
+        if (waitingForSession) result.waitingForSession = waitingForSession;
+      }
       return printProgress("run status", result, run);
     }
     if (["schema-enter", "schema-show", "schema-report", "schema-skip", "schema-repeat", "schema-export"].includes(operation)) {

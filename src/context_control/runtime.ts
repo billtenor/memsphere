@@ -10,9 +10,23 @@ export type WorkerRuntime = {
   stop: typeof stopRewindWorker;
   terminate: (pid: number) => Promise<void>;
 };
+/** The Run's state as continuous Reviewer sessions need it, read after the state change was committed. */
+export type ReviewSessionSweepState = {
+  runRunning: boolean;
+  /** Effective Steps whose review has not passed yet. */
+  openStepIds: string[];
+  /** When each ended Review Attempt of the Run ended. */
+  attemptEndedAt: Record<string, string>;
+};
+/** Local continuous Reviewer sessions; provided by the ACP layer, absent where no Reviewer runs. */
+export type ReviewSessionRuntime = {
+  /** Settles the Run's local sessions; `state` is read only when the Run has local sessions at all. */
+  sweep(runId: string, state: () => Promise<ReviewSessionSweepState>): Promise<void>;
+};
 export type ContextRuntime = {
   now: () => string;
   workers: WorkerRuntime;
+  reviewSessions?: ReviewSessionRuntime;
 };
 export const systemContextRuntime: ContextRuntime = {
   now: () => new Date().toISOString(),

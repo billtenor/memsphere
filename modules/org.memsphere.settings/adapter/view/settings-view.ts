@@ -1,5 +1,6 @@
 import { AppSettingsPage } from "./app-settings-page.js";
 import { appSettingsText } from "../../../../src/view/app-settings-copy.js";
+import { defaultContextContinuity, providerSupportsContextContinuity } from "../../../../src/control-plane/context-continuity.js";
 import { modelRegistrationSetupEnabled } from "../../../shared/model-browser-features.js";
 import type { RouteLocation, RouteTarget, RouteToken, ViewMount, ViewUi, SlotRegistry } from "@memsphere/view-sdk";
 import type { SettingsViewConfig } from "./index.js";
@@ -1056,8 +1057,22 @@ ${modelRegistrationSetupEnabled ? `<button class="btn" data-action="initialize-m
     const runtime = !runner && actor.kind === "agent" ? `<div><h4>${escapeHtml(this.t("settings.agentRuntime", "Agent 运行"))}</h4><div class="settings-grid settings-compact-grid">
       ${selectField(`actor.${id}.provider`, this.t("settings.providers", "ACP 提供方"), actor.agent?.provider ?? "traex", this.providerEntries().map(entry => [entry.id, `${entry.id} · ${entry.definition.name} · ${this.providerStatus(entry.id)}`]))}
       ${inputField(`actor.${id}.model`, this.t("settings.model", "模型"), actor.agent?.model ?? "")}
+      ${this.continuityField(id, actor)}
     </div></div>` : "";
     return `<details class="settings-participant" data-participant="${escapeAttr(id)}"${open ? " open" : ""}><summary class="settings-participant-summary"><div><strong>${escapeHtml(runner ? this.t("runner", "执行者") : actor.name?.trim() ? actor.name : id)}</strong> ${pill(runner ? "runner" : actor.kind)}<div class="settings-participant-summary-meta">${escapeHtml(this.t("settings.permissionCount", `${count} 项权限`, { count }))}</div></div></summary><div class="settings-participant-body"><div class="settings-participant-actions"><button class="btn danger" data-remove-participant="${escapeAttr(id)}"${runner ? " disabled" : ""}>${escapeHtml(this.t("common.delete", "删除"))}</button></div>${basic}<h4>${escapeHtml(this.t("settings.permissions", "权限"))}</h4><div class="settings-permissions">${permissions}</div>${runtime}</div></details>`;
+  }
+
+  /** Default context continuity of an Agent participant's reviews; a Provider type that cannot resume a session stays round. */
+  continuityField(id: string, actor: JsonObject): string {
+    const label = this.t("settings.contextContinuity", "评审上下文连续性");
+    const provider = actor.agent?.provider ?? "traex";
+    const providerType = String(this.#scopes.global.draft?.acp_providers?.[provider]?.type ?? provider);
+    if (!providerSupportsContextContinuity(providerType)) return `<div class="settings-field"><div class="settings-label">${escapeHtml(label)}</div><p class="settings-help">${escapeHtml(this.t("settings.contextContinuityUnsupported", "暂不支持"))}</p></div>`;
+    return selectField(`actor.${id}.context_continuity`, label, actor.agent?.context_continuity ?? defaultContextContinuity(providerType), [
+      ["round", this.t("settings.contextContinuity.round", "每轮新会话")],
+      ["review", this.t("settings.contextContinuity.review", "同一评审延续")],
+      ["run", this.t("settings.contextContinuity.run", "整个 Run 延续")]
+    ]);
   }
 
   providersHtml(scope: ScopeState): string {
@@ -1417,8 +1432,10 @@ ${modelRegistrationSetupEnabled ? `<button class="btn" data-action="initialize-m
       else { delete actor.agent; delete actor.system_prompt; }
     } else if (key === "name") setOptional(actor, "name", value);
     else if (key === "system_prompt") setOptional(actor, "system_prompt", value);
-    else if (key === "provider") { actor.agent ??= {}; actor.agent.provider = value; }
+    else if (key === "provider") { actor.agent ??= {}; actor.agent.provider = value; if (value === "traex") delete actor.agent.context_continuity; }
     else if (key === "model") { actor.agent ??= {}; setOptional(actor.agent, "model", value); }
+    // review is the default: it is not written, so the Project file stays as it was.
+    else if (key === "context_continuity") { actor.agent ??= {}; setOptional(actor.agent, "context_continuity", value === "review" ? "" : value); }
   }
 
   updatePermission(input: HTMLInputElement): void {
@@ -1740,23 +1757,18 @@ ${modelRegistrationSetupEnabled ? `<button class="btn" data-action="initialize-m
   }
 
   providerPreview(provider: JsonObject): string {
-    const args = [provider.command];
+    // Fixed launch arguments come from the server-side Provider adapter; the
+    // edited arguments go between them, and the model token is localized here.
+    const definition = (this.#scopes.global.data?.acpProviderCatalog ?? []).find((candidate: JsonObject) => candidate.type === provider.type);
+    const preview = definition?.launchPreview ?? { before: [], after: [], env: {}, modelToken: "" };
     const model = `<${this.t("settings.participantModelPlaceholder", "参与者模型")}>`;
-    if (provider.type === "traex") args.push("--sandbox", "workspace-write", "--ask-for-approval", "never", "-c", `model=\"${model}\"`);
-    else if (provider.type === "qwen") args.push("--model", model, "--approval-mode=auto");
-    else if (provider.type === "kimi") args.push("--model", model, "--auto");
-    else if (provider.type === "codex") args.unshift(`CODEX_CONFIG={\"model\":\"${model}\"}`, "NO_BROWSER=1", "INITIAL_AGENT_MODE=read-only");
-    else if (provider.type === "claude") args.unshift("CLAUDE_AGENT_ACP_PROTOCOL=v1", "DISABLE_AUTOUPDATER=1");
-    else if (provider.type === "deepseek") args.push("--profile", "acp");
-    args.push(...(provider.args ?? []));
-    if (provider.type === "deepseek") {
-      args.push("--patch", `<${this.t("settings.provider.managedPatch", "Memsphere 评审沙箱补丁")}>`);
-      return `${args.map(shellArgument).join(" ")} · ${this.t("settings.provider.sessionModel", "模型在 ACP 会话中设置")}`;
-    }
-    if (provider.type === "traex") args.push("acp", "serve");
-    else if (provider.type === "qwen") args.push("--acp");
-    else if (provider.type === "kimi") args.push("acp");
-    return args.map(shellArgument).join(" ");
+    const localize = (value: string) => preview.modelToken ? value.replaceAll(preview.modelToken, model) : value;
+    const env = Object.entries(preview.env as Record<string, string>).map(([name, value]) => `${name}=${localize(value)}`);
+    const args = [...env, provider.command, ...preview.before.map(localize), ...(provider.args ?? []), ...preview.after.map(localize)];
+    const command = args.map(shellArgument).join(" ");
+    return definition?.modelSelection === "session_config_option"
+      ? `${command} · ${this.t("settings.provider.sessionModel", "模型在 ACP 会话中设置")}`
+      : command;
   }
 
   persistDetection(): void {

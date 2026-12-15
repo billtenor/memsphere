@@ -315,6 +315,8 @@ const runActor = {
   permissions: list(text)
 };
 export const publicRunStartActorsItem: z.ZodTypeAny = object(runActor);
+/** Graph preflight also lists the Runner as a Review binding candidate; flow binding output keeps Actor kinds. */
+export const publicRunStartCandidatesItem: z.ZodTypeAny = object({ ...runActor, kind: oneOf("human", "agent", "runner"), contextContinuity: oneOf("round", "review", "run", "unsupported").optional() });
 export const bindingActor = object({ ...runActor, name: runActor.name.optional() });
 
 export const publicReviewsValue: z.ZodTypeAny = object({
@@ -350,6 +352,14 @@ export const publicRunShowRun: z.ZodTypeAny = object({
   status: text
 });
 
+/** run show: a snapshot Run also names where it came from. */
+export const publicRunShowRunWithSource: z.ZodTypeAny = object({
+  id: text,
+  name: text,
+  status: text,
+  snapshot: object({ sourceProject: text, sourceStoreSet: text, sourceRunId: text, at: list(object({ artifactId: text, stage: text })), mode: text }).optional()
+});
+
 export const publicRunShowStepsItem: z.ZodTypeAny = object({
   id: text,
   status: text,
@@ -370,10 +380,14 @@ export const publicRunBindingShowNextroundValue: z.ZodTypeAny = object({
   skipped: bool
 });
 
+/** Context continuity of one Agent participant; `unsupported` when its Provider cannot keep a session yet. */
+export const publicParticipantContinuity: z.ZodTypeAny = oneOf("round", "review", "run", "unsupported");
+
 export const publicRunBindingShowRoundsItem: z.ZodTypeAny = object({
   stepId: text,
   roundId: text,
-  bindings: map(publicRunBindingShowNextroundValue)
+  bindings: map(publicRunBindingShowNextroundValue),
+  participants: map(publicParticipantContinuity)
 });
 
 export const publicBinding: z.ZodTypeAny = object({
@@ -562,6 +576,16 @@ export const publicCommentsItem: z.ZodTypeAny = object({
   createdAt: text.optional(),
   updatedAt: text.optional(),
   anchor: publicAnchor.optional()
+});
+
+/** One of the Reviewer's own comments from an earlier round, with the Runner's disposition. */
+export const publicOwnEarlierComment: z.ZodTypeAny = object({
+  commentId: text.optional(),
+  body: text,
+  severity: text.optional(),
+  disposition: text.optional(),
+  note: text.optional(),
+  validationSummary: text.optional()
 });
 
 export const publicRunArtifactShowConfirmationsItem: z.ZodTypeAny = object({
@@ -759,17 +783,25 @@ export const reviewNodeProjection = {
   }
 };
 
+const publicSessionHolder: z.ZodTypeAny = object({ stepId: text, reviewHandle: text, roundId: text, stepName: text.optional(), roundNumber: integer.optional() });
+/** A running Attempt queued for its participant's continuous session, with the review holding it. */
+export const publicSessionWait: z.ZodTypeAny = object({ holder: publicSessionHolder, since: text });
+export const publicSessionWaitsItem: z.ZodTypeAny = object({ actorId: text, holder: publicSessionHolder, since: text });
+export const publicParallelSessionWaitsItem: z.ZodTypeAny = object({ actorId: text, stepId: text, reviewHandle: text, holder: publicSessionHolder, since: text });
+export const publicFailedAssignmentsItem: z.ZodTypeAny = object({ actorId: text, failureCode: text });
+
 export const publicRunReviewShowAssignmentsItem: z.ZodTypeAny = object({
   assignmentId: text,
   actorId: text,
   name: text,
-  kind: oneOf("agent", "human"),
+  kind: oneOf("agent", "human", "runner"),
   binding: oneOf("advisory", "decision"),
   status: text,
   vote: text.optional(),
   summary: text.optional(),
   progress: publicRunReviewAssignmentShowReviewprogress.optional(),
-  failureCode: text.optional()
+  failureCode: text.optional(),
+  waitingForSession: publicSessionWait.optional()
 });
 
 export const publicRunReviewShowCommentsItem: z.ZodTypeAny = object({

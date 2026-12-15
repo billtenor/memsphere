@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       profile:
-        description: "Default: unit/module/integration only; full: all test layers on every OS"
+        description: "Default: every layer on Linux; unit, module and OS-contract integration on macOS/Windows. Full: all test layers on every OS"
         type: choice
         options: [default, full]
         default: default
@@ -101,11 +101,12 @@ jobs:
           if-no-files-found: error
 
   system-tests:
+    # Linux runs the system and end-to-end layers in default as well; the plan
+    # marks rows that only full runs in their title.
     needs: plan
-    if: needs.plan.outputs.profile == 'full'
-    name: ${{ matrix.title }} · full only (${{ matrix.os }})
+    name: ${{ matrix.title }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: ${{ matrix.timeoutMinutes }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.system_matrix) }}

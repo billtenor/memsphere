@@ -1,4 +1,5 @@
 import { invalidCliOptions } from "./cli-errors.js";
+import { parseRunClassification } from "../context_control/labels.js";
 import { fixedReviewContract } from "./reviewer-output.js";
 import { authoredArtifact, flowArtifactDetail, flowBindings, flowBindingUpdate, flowContractDetail, flowStepDetail,
   legacySchemaWriting, reviewAssignmentReceipt, reviewerAssignment, reviewerCandidate } from "./flow-output.js";
@@ -100,6 +101,7 @@ type RunStartOptions = {
   name?: string;
   reviewConfig?: string;
   change?: string;
+  tag?: string[];
   output?: "text" | "json";
 };
 
@@ -199,7 +201,8 @@ export async function runStartFacts(procedureName: string | undefined, options: 
   const procedure = procedureName?.trim();
   const procedureFile = options.file?.trim();
   const changeId = options.change?.trim();
-  if (!procedure && !procedureFile) { return startExploration(options); }
+  const classification = parseRunClassification({ tags: options.tag });
+  if (!procedure && !procedureFile) { return startExploration({ ...options, classification }); }
   if (procedure && procedureFile) throw new Error("use either a procedure name or --file <path>, not both");
   if (changeId && procedureFile) throw new Error("--change cannot be used with --file");
   const runName = normalizeRunName(options.name);
@@ -215,8 +218,10 @@ export async function runStartFacts(procedureName: string | undefined, options: 
     ownership?: import("../app/ownership.js").AppOwnership;
     memorySource: NonNullable<RunState["memorySource"]>;
   }): Promise<RunState | GraphSnapshot> => {
-    const graph = await startGraphIfApplicable({ catalog: createMemoryCatalogForConfig(config, source), projectCatalogs: createProjectMemoryCatalogs(config, source), memoryRoot: config.memoryRoot, procedure, file: procedureFile, root: config.scopeRoot, name: runName, language: config.language, controlPlane: config.controlPlane, reviewConfiguration, memorySource: source?.memorySource });
+    const graph = await startGraphIfApplicable({ catalog: createMemoryCatalogForConfig(config, source), projectCatalogs: createProjectMemoryCatalogs(config, source), memoryRoot: config.memoryRoot, procedure, file: procedureFile, root: config.scopeRoot, name: runName, language: config.language, controlPlane: config.controlPlane, reviewConfiguration, memorySource: source?.memorySource, classification });
     if (graph) return graph;
+    // Tags live in the Store-backed Run model; legacy flow Runs have none.
+    if (Object.keys(classification).length) throw failure("INVALID_ARGUMENT", "--tag requires a graph Procedure; migrate this flow Procedure to mode: graph");
     return startRun({
     projectRoot: config.project ? config.scopeRoot : undefined,
     memoryRoot: config.memoryRoot,
@@ -330,7 +335,20 @@ export function parseRunReviewConfiguration(value: unknown): RunReviewConfigurat
     }
     slots[key] = { actorIds: entry.actors as string[] };
   }
-  return { reviews, slots };
+  const participantInput = input.participants;
+  if (participantInput === undefined) return { reviews, slots };
+  if (!participantInput || typeof participantInput !== "object" || Array.isArray(participantInput)) {
+    throw new Error("Review configuration participants must be an object");
+  }
+  const participants: NonNullable<RunReviewConfiguration["participants"]> = {};
+  for (const [actorId, raw] of Object.entries(participantInput as Record<string, unknown>)) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(`participants.${actorId} must be an object`);
+    const entry = raw as Record<string, unknown>;
+    if (typeof entry.context_continuity !== "string") throw new Error(`participants.${actorId}.context_continuity is required`);
+    // The value itself is checked with the rest of the configuration, so every problem is reported at once.
+    participants[actorId] = { contextContinuity: entry.context_continuity as never };
+  }
+  return { reviews, slots, participants };
 }
 
 export async function runReportCommand(options: ReportOptions) {
@@ -689,6 +707,16 @@ export async function runBindingUpdateCommand(options: RunBindingUpdateOptions) 
     changeId: result.change.id, slot, nextBinding: result.change.after,
     bindings: { runId: id, status, actors, slots, readOnly }
   }), { locale: result.run.language, saved: { id: result.change.id, inspect: cliCommand(["--project", config.project!.name, "run", "binding", "show", "--run", id]) } });
+}
+
+type RunBindingContinuityOptions = RunShowOptions & { actor?: string; mode?: string };
+
+/** Participant context continuity exists for graph Runs only. */
+export async function runBindingContinuityCommand(options: RunBindingContinuityOptions) {
+  const graphResult = await graphCommand("binding-continuity", options);
+  if (graphResult) return graphResult;
+  requireRunId(options.run);
+  throw Object.assign(failure("INVALID_ARGUMENT", "Participant context continuity requires a graph Run"), { details: { protocol: "flow" } });
 }
 
 const tryRunResult = z.object({

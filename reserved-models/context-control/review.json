@@ -390,6 +390,12 @@
               "title": "模型",
               "description": "运行端报告的实际模型。",
               "minLength": 1
+            },
+            "continuity": {
+              "type": "string",
+              "title": "上下文连续性",
+              "description": "本次执行认领时采用的连续模式：review 或 run；省略表示 round，即本次新开会话。",
+              "enum": ["review", "run"]
             }
           },
           "required": [],
@@ -467,6 +473,27 @@
         "workerJob": {
           "type": "string",
           "pattern": "^(Global|Local)\\\\Memsphere\\.Reviewer\\.(Tracked\\.)?[0-9a-f-]{36}$"
+        },
+        "sessionWait": {
+          "type": "object",
+          "title": "排队等待会话",
+          "description": "连续模式下本次执行正在等待的会话被另一个评审占用；进入会话后移除。",
+          "properties": {
+            "since": { "$ref": "#/definitions/Timestamp", "title": "开始等待", "description": "开始排队等待会话的时间。" },
+            "holder": {
+              "type": "object",
+              "title": "占用者",
+              "description": "当前占用该会话的评审。",
+              "properties": {
+                "stepId": { "$ref": "#/definitions/Id", "title": "步骤标识", "description": "占用会话的评审所属 Step。" },
+                "roundId": { "$ref": "#/definitions/Id", "title": "轮次标识", "description": "占用会话的评审轮次。" }
+              },
+              "required": ["stepId", "roundId"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["since", "holder"],
+          "additionalProperties": false
         }
       },
       "required": [

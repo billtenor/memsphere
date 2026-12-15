@@ -47,7 +47,7 @@ test("graph ACP worker uses the real Session CLI to read the candidate and submi
     process.env.MEMSPHERE_HOME = f.home;
     try {
       const initial = await reviews.readArtifactReviewForActor(f.input);
-      await runArtifactReviewAgentWorker({ signal: t.signal, config: join(f.root, "config.json"), review: f.input.reviewId, round: f.input.roundId, assignment: initial.assignment.id!, nodeExecutable: process.execPath, cliEntrypoint: fileURLToPath(new URL("../dist/cli.js", import.meta.url)), providerResolver: () => ({ id: "traex", buildLaunch: ({ actor, workspaceRoot, sessionEnv }) => ({ provider: "fake-test-provider", command: actor.agent.command, args: actor.agent.args, cwd: workspaceRoot, env: { ...process.env, MEMSPHERE_HOME: f.home, ...sessionEnv }, startupTimeoutMs: 10000, idleTimeoutMs: 10000, maxRuntimeMs: null, promptVersion: "artifact-review-v1" }) }) });
+      await runArtifactReviewAgentWorker({ signal: t.signal, config: join(f.root, "config.json"), review: f.input.reviewId, round: f.input.roundId, assignment: initial.assignment.id!, nodeExecutable: process.execPath, cliEntrypoint: fileURLToPath(new URL("../dist/cli.js", import.meta.url)), providerResolver: () => ({ id: "traex", buildLaunch: ({ actor, workspaceRoot, sessionEnv }) => ({ provider: "fake-test-provider", command: actor.agent.command, args: actor.agent.args, cwd: workspaceRoot, env: { ...process.env, MEMSPHERE_HOME: f.home, ...sessionEnv }, startupTimeoutMs: 10000, idleTimeoutMs: 10000, maxRuntimeMs: null, promptVersion: "artifact-review-v1", runtime: { permissionControl: "unrestricted" } }) }) });
       t.signal.throwIfAborted();
       t.diagnostic(`Worker completed in ${Math.round(performance.now() - startedAt)}ms`);
       const result = await reviews.readArtifactReviewForActor(f.input);
@@ -80,7 +80,7 @@ test("View-style worker launch outside an Embedded repository uses its verified 
       const initial = await reviews.readArtifactReviewForActor(f.input);
       await runArtifactReviewAgentWorker({ signal: t.signal, config: configPath, review: f.input.reviewId, round: f.input.roundId, assignment: initial.assignment.id!, workspaceRoot: f.cwd, nodeExecutable: process.execPath, cliEntrypoint: fileURLToPath(new URL("../dist/cli.js", import.meta.url)), providerResolver: () => ({ id: "traex", buildLaunch: ({ actor, workspaceRoot, sessionEnv }) => {
         source = sessionEnv.MEMSPHERE_REVIEW_SOURCE_WORKSPACE;
-        return { provider: "fake-test-provider", command: actor.agent.command, args: actor.agent.args, cwd: workspaceRoot, env: { ...process.env, ...sessionEnv }, startupTimeoutMs: 10000, idleTimeoutMs: 10000, maxRuntimeMs: null, promptVersion: "artifact-review-v3" };
+        return { provider: "fake-test-provider", command: actor.agent.command, args: actor.agent.args, cwd: workspaceRoot, env: { ...process.env, ...sessionEnv }, startupTimeoutMs: 10000, idleTimeoutMs: 10000, maxRuntimeMs: null, promptVersion: "artifact-review-v3", runtime: { permissionControl: "unrestricted" } };
       } }) });
       assert.equal(source, f.root);
       t.signal.throwIfAborted();

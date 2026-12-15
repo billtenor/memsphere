@@ -82,7 +82,7 @@ test('module jobs run the full second layer on every OS, and full evidence requi
 });
 
 
-test('default excludes system and end-to-end tests while full runs every file once per OS', () => {
+test('default runs system and end-to-end tests only on Linux while full runs every file once per OS', () => {
   assert.throws(()=>createCiPlan('default',[...files,'unclassified.test.ts'],{...sources,'unclassified.test.ts':''}),/explicit layer suffix/);
   const systemFiles=['browser.system.test.ts','platform/process/cli.system.test.ts'];
   // OS contracts are declared only by location; a header comment outside platform/ has no effect.
@@ -92,7 +92,7 @@ test('default excludes system and end-to-end tests while full runs every file on
   for(const profile of ['default','full'])for(const os of systems){
     const assigned=createCiPlan(profile,discovered,texts).include.filter(row=>row.os===os).flatMap(row=>rowTests(discovered,texts,row));
     assert.equal(assigned.includes(rootHeader),profile==='full'||os==='ubuntu-24.04',`${profile} ${os}: portable integration placement`);
-    for(const file of [...systemFiles,'journey.e2e.test.ts'])assert.equal(assigned.filter(f=>f===file).length,profile==='full'?1:0);
+    for(const file of [...systemFiles,'journey.e2e.test.ts'])assert.equal(assigned.filter(f=>f===file).length,profile==='full'||os==='ubuntu-24.04'?1:0,`${profile} ${os}: ${file}`);
   }
   assert.deepEqual(selectTests(discovered,texts,'system').sort(),systemFiles.sort());
   assert(!selectTests(discovered,texts,'regression').some(file=>systemFiles.includes(file)||file.endsWith('.e2e.test.ts')));
@@ -100,16 +100,18 @@ test('default excludes system and end-to-end tests while full runs every file on
 });
 
 
-test('full-only system and packaged tests have thirty-minute deadlines', () => {
-  for(const name of ['system-tests','windows-package-smoke'])assert.equal(workflow.jobs[name]['timeout-minutes'],30);
+test('system jobs run in default and take their deadline from the plan, while the packaged job keeps thirty minutes', () => {
+  assert.equal(workflow.jobs['windows-package-smoke']['timeout-minutes'],30);
   const job=workflow.jobs['system-tests'];
+  assert.equal(job['timeout-minutes'],'${{ matrix.timeoutMinutes }}');
   assert.equal(job.strategy.matrix,'${{ fromJSON(needs.plan.outputs.system_matrix) }}');
-  assert.equal(job.if,"needs.plan.outputs.profile == 'full'");
+  // Default runs the Linux rows, so the job itself is not limited to full.
+  assert.equal(job.if,undefined);
   assert(job.steps.some(step=>step.run==='npm run test:ci -- --suite=${{ matrix.suite }} --shard=${{ matrix.shardIndex }}/${{ matrix.shardCount }}'));
   assert(job.steps.some(step=>step.run==='npx playwright install chromium'&&step.if==='matrix.browser'));
   for(const profile of ['default','full']){
     const rows=createCiPlan(profile,files,sources).include.filter(row=>row.layer==='system');
-    assert.deepEqual(rows.map(row=>row.os),profile==='full'?systems:[]);
+    assert.deepEqual(rows.map(row=>row.os),profile==='full'?systems:['ubuntu-24.04']);
     for(const row of rows){assert.equal(row.suite,'system');assert.equal(row.browser,true);assert.deepEqual(selectTests(files,sources,row.suite),['browser.system.test.ts']);}
   }
 });
@@ -131,12 +133,13 @@ test('Windows packaged system tests belong to the existing Full CI package job e
 });
 
 
-test('full retains five minutes for every default platform/suite and grants thirty only to additional jobs', () => {
+test('default rows keep their deadline in full, and only full-only jobs get thirty minutes', () => {
   const defaults=createCiPlan('default',files,sources).include;
   const full=createCiPlan('full',files,sources).include;
-  const regular=new Set(defaults.map(row=>`${row.os}/${row.suite}`));
-  for(const row of defaults) assert.equal(row.timeoutMinutes,5);
-  for(const row of full) assert.equal(row.timeoutMinutes,regular.has(`${row.os}/${row.suite}`)?5:30,`${row.os}/${row.suite}`);
+  const regular=new Map(defaults.map(row=>[`${row.os}/${row.suite}`,row.timeoutMinutes]));
+  // Fast layers keep five minutes; the Linux system and end-to-end layers get ten.
+  for(const row of defaults) assert.equal(row.timeoutMinutes,['system','e2e'].includes(row.layer)?10:5,`${row.os}/${row.suite}`);
+  for(const row of full) assert.equal(row.timeoutMinutes,regular.get(`${row.os}/${row.suite}`)??30,`${row.os}/${row.suite}`);
   for(const os of systems){
     const integration=full.filter(row=>row.os===os&&row.layer==='integration');
     assert(integration.length>0);
@@ -145,16 +148,18 @@ test('full retains five minutes for every default platform/suite and grants thir
       const contract=row.suite==='platform'||row.suite.startsWith('platform-');
       assert.equal(row.timeoutMinutes,os==='ubuntu-24.04'||contract?5:30,`${os}/${row.suite}`);
     }
-    for(const row of full.filter(row=>row.os===os&&['system','e2e'].includes(row.layer)))assert.equal(row.timeoutMinutes,30);
+    for(const row of full.filter(row=>row.os===os&&['system','e2e'].includes(row.layer)))assert.equal(row.timeoutMinutes,os==='ubuntu-24.04'?10:30);
   }
 });
 
-test('full discovers future end-to-end tests without generating empty suites', () => {
+test('end-to-end tests are discovered for Linux default and every full system without empty suites', () => {
   const withoutE2e=files.filter(file=>!file.endsWith('.e2e.test.ts'));
-  assert(!createCiPlan('full',withoutE2e,sources).include.some(row=>row.layer==='e2e'));
-  const rows=createCiPlan('full',files,sources).include.filter(row=>row.layer==='e2e');
-  assert.deepEqual(rows.map(row=>row.os),systems);
-  for(const row of rows)assert.deepEqual(selectTests(files,sources,row.suite),['journey.e2e.test.ts']);
+  for(const profile of ['default','full']){
+    assert(!createCiPlan(profile,withoutE2e,sources).include.some(row=>row.layer==='e2e'));
+    const rows=createCiPlan(profile,files,sources).include.filter(row=>row.layer==='e2e');
+    assert.deepEqual(rows.map(row=>row.os),profile==='full'?systems:['ubuntu-24.04']);
+    for(const row of rows)assert.deepEqual(selectTests(files,sources,row.suite),['journey.e2e.test.ts']);
+  }
 });
 
 test('shards split a sorted selection round-robin so each file runs in exactly one shard', () => {
@@ -166,36 +171,39 @@ test('shards split a sorted selection round-robin so each file runs in exactly o
   for (const invalid of ['0/2', '3/2', '1/0', '1', 'a/b', '1/2/3', '-1/2']) assert.throws(() => parseShard(invalid), /Invalid test shard/);
 });
 
-test('full splits the system layer into per-platform shards that keep exactly-once coverage', () => {
+test('system shards cover each file exactly once on every system in full and on Linux in default', () => {
   const systemFiles = Array.from({ length: 10 }, (_, index) => `case-${index}.system.test.ts`);
   const browserFile = 'case-0.system.test.ts';
   const discovered = [...files.filter(file => !file.endsWith('.system.test.ts')), ...systemFiles];
   const texts = Object.fromEntries(discovered.map(file => [file, file === browserFile ? 'helpers/browser' : '']));
-  const plan = createCiPlan('full', discovered, texts);
-  for (const os of systems) {
+  for (const [profile, os] of [...systems.map(os => ['full', os]), ['default', 'ubuntu-24.04']]) {
+    const plan = createCiPlan(profile, discovered, texts);
     const rows = plan.include.filter(row => row.os === os && row.layer === 'system');
-    assert.equal(rows.length, systemShards[os], os);
+    assert.equal(rows.length, systemShards[os], `${profile} ${os}`);
     assert.deepEqual(rows.map(row => [row.shardIndex, row.shardCount]), rows.map((_, index) => [index + 1, systemShards[os]]));
     const assigned = rows.map(row => rowTests(discovered, texts, row));
     assert.deepEqual(assigned.flat().sort(), [...systemFiles].sort(), `${os} runs every system file once`);
     const sizes = assigned.map(shard => shard.length);
     assert(Math.max(...sizes) - Math.min(...sizes) <= 1, `${os} shard sizes stay balanced by count`);
     for (const row of rows) {
-      assert.equal(row.title, `System tests ${row.shardIndex}/${row.shardCount}`);
-      assert.equal(row.timeoutMinutes, 30);
+      // Only rows that default skips are labelled full-only.
+      assert.equal(row.title, `System tests ${row.shardIndex}/${row.shardCount}${os === 'ubuntu-24.04' ? '' : ' · full only'}`);
+      assert.equal(row.timeoutMinutes, os === 'ubuntu-24.04' ? 10 : 30);
       assert.equal(row.browser, rowTests(discovered, texts, row).includes(browserFile), 'Chromium only where the shard needs it');
     }
   }
+  for (const os of systems.slice(1)) assert(!createCiPlan('default', discovered, texts).include.some(row => row.os === os && row.layer === 'system'), `default skips ${os}`);
   // A layer smaller than the shard count never produces empty shards.
   const single = createCiPlan('full', files, sources).include.filter(row => row.layer === 'system');
   for (const row of single) assert.equal(row.shardCount, 1);
-  // Besides the system layer, only the macOS integration groups are split.
+  // Besides the system layer, only the macOS and Linux integration groups are split.
+  const plan = createCiPlan('full', discovered, texts);
   for (const row of plan.include.filter(row => row.layer !== 'system' && !shardedIntegration[row.os]?.[row.suite])) assert.equal(row.shardCount, 1);
 });
 
 test('system shard jobs keep distinct names, result files and timing artifacts', () => {
   const job = workflow.jobs['system-tests'];
-  assert.equal(job.name, '${{ matrix.title }} · full only (${{ matrix.os }})');
+  assert.equal(job.name, '${{ matrix.title }} (${{ matrix.os }})');
   assert.equal(job.env.CI_TEST_RESULTS, 'ci-results/${{ matrix.os }}-${{ matrix.suite }}-${{ matrix.shardIndex }}.json');
   const upload = job.steps.find(step => step.name === 'Preserve test timings');
   assert.equal(upload.with.name, 'timings-${{ matrix.os }}-${{ matrix.suite }}-${{ matrix.shardIndex }}');

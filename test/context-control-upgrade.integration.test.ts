@@ -22,7 +22,24 @@ function removeGraphBusinessFields(entity: string, model: any) {
   }
 }
 
+/** Context continuity (participants, frozen round continuity, Attempt continuity and session wait) is the newest additive change. */
+function removeContinuityFields(entity: string, model: any) {
+  if (entity === "run") delete model.definitions.ReviewConfig.properties.participants;
+  if (entity === "step") delete model.definitions.ReviewConfig.properties.reviewers.additionalProperties.properties.contextContinuity;
+  if (entity === "review") {
+    delete model.definitions.ReviewAttempt.properties.session.properties.continuity;
+    delete model.definitions.ReviewAttempt.properties.sessionWait;
+  }
+}
+
+/** Run labels (tags, origin) precede context continuity. */
+function removeLabelFields(entity: string, model: any) {
+  removeContinuityFields(entity, model);
+  if (entity === "run") for (const field of ["tags", "origin"]) delete model.properties[field];
+}
+
 function removeExplorationFields(entity: string, model: any) {
+  removeLabelFields(entity, model);
   if (entity === "artifact") { delete model.properties.schemaContract; delete model.properties.initialStepReviewConfiguration; }
   if (entity === "step") delete model.properties.reviewConfiguration;
   if (entity === "review") delete model.properties.exploration;
@@ -226,6 +243,33 @@ for (const fixtureName of ["context-control-review-before-job.json", "context-co
   assert.equal((await withModelMaintenance(f.root, () => upgradeContextControlOutputs(f.root)))?.changed, false);
 });
 
+
+test("context continuity upgrade accepts the previous release definitions without rewriting records", async t => {
+  const { readContextControlModels, definitionHash } = await import("../src/context_control/model-assets.js");
+  const f = await businessFixture(t, {}), service = (await openNewContextControl(f.root));
+  const run = await service.start("Before context continuity");
+  const reported = await service.report(run.id, { name: "History", content: textContent("unchanged") });
+  const previousRelease = {
+    run: "cdcf23d320468ae8bfd327b7314493c67d5393bb9d900d1cd168ea0c42ec5026",
+    step: "b3822616c73a901ba2766247d2ea1ccd2512b7b443aa5954cd27093ca1175834",
+    review: "00da1c181fde26db0a5b76323dc6595891f1fd35b1ad5eecb7f2e2d26d8ed75d"
+  };
+  const before = await service.snapshot(run.id);
+  for (const asset of readContextControlModels()) {
+    if (!(asset.entity in previousRelease)) continue;
+    const model = structuredClone(asset.definition);
+    removeContinuityFields(asset.entity, model);
+    assert.equal(definitionHash(model), previousRelease[asset.entity as keyof typeof previousRelease]);
+    assert.equal(asset.baselineSha256, previousRelease[asset.entity as keyof typeof previousRelease]);
+    await publishFixtureDefinition(f.root, asset.id, JSON.stringify(model));
+  }
+  // An unbound previous release is refreshed by initialization; a bound one needs the explicit upgrade.
+  await assert.rejects(openContextControl(f.root), { code: "MODEL_INCOMPATIBLE" });
+  assert.deepEqual(await withModelMaintenance(f.root, () => upgradeContextControlOutputs(f.root)), { changed: true, records: 0 });
+  const reopened = (await openContextControl(f.root))!;
+  assert.deepEqual(await reopened.snapshot(run.id), before);
+  assert.equal((await reopened.readArtifact(run.id, reported.artifact.id)).bytes.toString(), "unchanged");
+});
 
 for(const entity of ["run","review"] as const)test(`Tracked Job name upgrade preserves ${entity} records from the preceding enrolled-Job schema`,async t=>{
  const f=await businessFixture(t,{}),service=(await openNewContextControl(f.root)),run=await service.start("enrolled job model");

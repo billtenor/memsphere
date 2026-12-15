@@ -12,6 +12,7 @@ import { contextOnlyCommand, type Options } from "./context-control.js";
 import { isGraphRun } from "../context_control/graph-runtime.js";
 import { requireEffectiveStep } from "../context_control/graph-rewind.js";
 import { graphReviewHandle } from "../context_control/review-repository.js";
+import { roundRunnerSelfCheck } from "../context_control/graph-review.js";
 import { parseCli, registerCliOutputRouter } from "./cli-errors.js";
 import { cliLocale } from "./output.js";
 import { renderPrompt } from "../prompts/renderer.js";
@@ -47,6 +48,8 @@ const operations: Array<[string[], string, string[]]> = [
   [["finish"], "finish", ["artifact", "authorization", "output"]],
   [["abandon"], "abandon", ["reason", "reasonFile", "output"]]
 ];
+/** Node commands a graph Runner self-check uses through Continue. */
+const selfCheckOperations = ["review-show", "review-list", "review-report", "review-update", "review-comment-add", "review-comment-update", "review-comment-delete", "review-submit"];
 /** Shares native option parsers and the same business handler; never shells out to another CLI. */
 export function registerContinueCommand(program: Command, nativeRun: Command) {
   const continuation = program.command("continue [command...]").description("Continue production in an existing free exploration Run or graph Step; use native run commands to read it.").helpOption(false).allowUnknownOption();
@@ -57,7 +60,8 @@ export function registerContinueCommand(program: Command, nativeRun: Command) {
   const help = async (target: Command) => {
     const context = await load();
     const commands = operations.filter(([path, operation]) => {
-      if (context.graph) return operation === "step-show" || /^(schema-|review-(wait|vote|retry|resolve|submit-for-human)$)/.test(operation) || path.join(" ") === "report";
+      if (context.graph) return operation === "step-show" || /^(schema-|review-(wait|vote|retry|resolve|submit-for-human)$)/.test(operation) || path.join(" ") === "report"
+        || context.selfCheck && selfCheckOperations.includes(operation);
       return context.parameters.review
         ? /^review-(show|report|update|comment-|submit|wait|retry)/.test(operation)
         : !/^review-(wait|vote|resolve|submit|retry|show|report|update|comment)/.test(operation);
@@ -91,7 +95,10 @@ export function registerContinueCommand(program: Command, nativeRun: Command) {
     const step = stepId ? graph ? (await service.inspect(run.id)).steps.find(s => s.id === stepId) : await service.explorationStep(run.id, stepId) : undefined;
     if (stepId && !step) throw failure("NOT_FOUND", "CommandState Step not found");
     if (graph && stepId) requireEffectiveStep(run, stepId);
-    return { ...row.value, row, graph, scope: { config, service }, roundId: step?.reviewRounds?.at(-1)?.id, runStatus: graph ? step?.status ?? run.status : run.status, available: row.value.status === "active" && run.status === "running" && (!graph || step?.status !== "done") };
+    const round = graph ? step?.reviewRounds?.at(-1) : undefined;
+    return { ...row.value, row, graph, scope: { config, service }, roundId: step?.reviewRounds?.at(-1)?.id,
+      // The bound graph Step's current round has the Runner bound as reviewer: its self-check uses the node commands.
+      selfCheck: Boolean(round && step?.status === "awaiting_review" && roundRunnerSelfCheck(round)), runStatus: graph ? step?.status ?? run.status : run.status, available: row.value.status === "active" && run.status === "running" && (!graph || step?.status !== "done") };
   };
   let context: ReturnType<typeof loadContext> | undefined;
   const load = () => context ??= loadContext();
@@ -167,6 +174,10 @@ export function registerContinueCommand(program: Command, nativeRun: Command) {
         else if (operation === "review-retry") return commands.runReviewRetryCommand({ ...options, review });
         else if (operation === "review-resolve") return commands.runReviewResolveCommand({ ...options, review, round: context.roundId } as Parameters<typeof commands.runReviewResolveCommand>[0]);
         else return commands.runReviewSubmitForHumanFacts({ ...options, run: context.groupId, review, round: context.roundId } as Parameters<typeof commands.runReviewSubmitForHumanFacts>[0]);
+      }
+      if (context.graph && context.selfCheck && selfCheckOperations.includes(operation)) {
+        return reviewNodeCommand(operation.slice(7), { ...(options as ReviewNodeOptions), run: context.groupId,
+          review: graphReviewHandle(context.groupId, context.parameters.step!), sessionRow: context.row }, context.scope);
       }
       if (context.graph && operation !== "report" && !operation.startsWith("schema-")) throw failure("INVALID_ARGUMENT", "Use the Step report or review commands shown by its current prompt");
       if (context.graph && operation === "schema-enter" && (options.step || options.schemaName || options.revisedFrom || options.name || options.contentType)) throw failure("INVALID_ARGUMENT", "The graph Step already fixes the Schema");

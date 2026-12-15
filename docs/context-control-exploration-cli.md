@@ -67,6 +67,19 @@ memsphere continue finish --authorization "用户已检查当前成果并明确�
 
 Run 页提供流程视角与产物视角。两处均可打开同一 Step 的执行信息、草稿或已提交 Artifact，并从已提交版本查阅评审记录。
 
+### graph Run 中 Runner 自检
+
+graph Procedure Run 的 Review Slot 可以绑定 Runner（`run binding update --run R --slot S --actor runner`，或在启动预检中给 `{"actors":["runner"]}`），可单独绑定，也可与其他 Actor 混合。Runner 需要 `artifact.read` 与 `decision.decide`。绑定 Runner 的轮次不派发外部评审，Runner 在 Step 的评审句柄 `graph-review-R__S` 上逐节点自检，节点树与 Agent Reviewer 相同：
+
+| 操作 | 原生命令 | Continue（已绑定该 Step） |
+|---|---|---|
+| 查看节点 | `run review show --run R --review graph-review-R__S` | `continue review show` |
+| 保存节点 | `run review report --run R --review graph-review-R__S --artifact '{"applicable":true}'` | `continue review report --artifact '{"applicable":true}'` |
+| 编辑节点或意见 | `run review update --node N ...`、`run review comment add/update/delete ...` | `continue review update ...`、`continue review comment ...` |
+| 提交自检 | `run review submit --run R --review graph-review-R__S --artifact '{"vote":"approve","summary":"结论"}'` | `continue review submit --artifact ...` |
+
+节点判断可以在 Agent 评审期间先记录；`submit` 需等全部 Agent 意见提交，否则返回 `REVIEW_NOT_READY`。自检提交的投票就是本轮 Runner 决定票，该轮 `run review vote` 在提交前后都返回 `RUNNER_VOTE_IN_SELF_CHECK`。未提交自检时，不带 `--round` 的 `run review show` 给自检节点；提交后给轮次摘要，摘要中的 Runner 记录含进度、投票和总结。改绑只影响下一轮；旧 flow Run 不支持绑定 Runner。
+
 ## 结束、归档与恢复
 
 Artifact 上报完成后 Run 保持 `running`，用户可继续反馈，Agent 在同一个 Run 中补充探索或提交修订。Agent 应交付当前成果并等待人工确认；结束当前回复不等于结束 Run。

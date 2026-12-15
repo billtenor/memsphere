@@ -40,3 +40,4 @@ asserts:
   - 命令提示当前 Workspace 未绑定 Primary Project 时，Agent 必须告知用户使用 memsphere project bind <project-name> 完成绑定，或在单次命令中显式使用 --project <project-name>；不得自行猜测目标 Project。
   - 列表同时包含 Primary 与 Mounted Project 时必须应用 project_name 和 Revision 来源；同名 Memory 跨 Project 冲突时必须使用 --project 明确选择，不得按挂载顺序静默决定。
   - Memory 发现结果中的 app 标明所属 App、版本、assetKey 和启用状态；未带 app 的 Memory 保持待组织状态。停用不影响阅读，Procedure 新建 Run 的限制遵守 memsphere-app-usage-rules。
+  - 快照 Run 与普通 Run 一样保存源 Run 冻结的 Memory 快照，在快照所在 Project 中用 memory list/read --run <run-id> 读取，不回退源 Project 或当前 Project 的同名 Memory。自由探索 Run 本身不冻结 Memory，其快照同样没有 Memory 快照可读。

@@ -9,11 +9,22 @@ export const runSummarySchema = z.object({
 
 export const runPageSchema = z.object({
   runs: z.array(runSummarySchema),
+  total: z.number().int().nonnegative().optional(),
   nextCursor: z.string().optional()
 }).strict();
 
+/** Where a snapshot Run came from; present only for Runs created by run snapshot create. */
+export const runSnapshotSourceSchema = z.object({
+  sourceProject: z.string(), sourceStoreSet: z.string(), sourceRunId: z.string(),
+  at: z.array(z.object({ artifactId: z.string(), stage: z.string() }).strict()), mode: z.string()
+}).strict();
+export function runSnapshotSource(run: { origin?: { snapshot?: { sourceProject: string; sourceStoreSet: string; sourceRunId: string; at: string; mode: string } } }) {
+  const s = run.origin?.snapshot;
+  return s ? { snapshot: { sourceProject: s.sourceProject, sourceStoreSet: s.sourceStoreSet, sourceRunId: s.sourceRunId, at: JSON.parse(s.at) as Array<{ artifactId: string; stage: string }>, mode: s.mode } } : {};
+}
+
 export const runOverviewSchema = z.object({
-  run: z.object({ id: z.string(), name: z.string(), status: z.string() }).strict(),
+  run: z.object({ id: z.string(), name: z.string(), status: z.string(), snapshot: runSnapshotSourceSchema.optional() }).strict(),
   steps: z.array(z.object({
     id: z.string(), status: z.string(), actionId: z.string().optional(),
     artifactId: z.string().optional(), effective: z.boolean().optional()
@@ -55,6 +66,11 @@ export const runProgressSchema = runSummarySchema.extend({
   completedSteps: z.number().int().nonnegative().optional(),
   eligibleSteps: z.number().int().nonnegative().optional(),
   waitingReviews: z.number().int().nonnegative().optional(),
+  /**
+   * run status only: participants queued for their continuous session in the awaited round; with several reviews
+   * awaited at once, each entry also names the waiting review's step and review.
+   */
+  waitingForSession: z.array(z.object({ actorId: z.string(), stepId: z.string().optional(), reviewHandle: z.string().optional(), holder: z.object({ stepId: z.string(), reviewHandle: z.string(), roundId: z.string(), stepName: z.string().optional(), roundNumber: z.number().int().positive().optional() }).strict(), since: z.string() }).strict()).optional(),
   warningCount: z.number().int().nonnegative().optional(),
   ruleCount: z.number().int().nonnegative().optional(),
   memoryRun: z.string().optional(),

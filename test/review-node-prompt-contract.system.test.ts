@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { cliShell, formatCliLauncher } from "../src/prompts/cli-command.js";
 import { join } from "node:path";
 
 
@@ -12,6 +13,8 @@ import { buildArtifactReviewerPrompt } from "../src/acp/prompt.js";
 import * as reviews from "../src/context_control/review-repository.js";
 
 import { reviewMaterialFixture } from "./helpers/review-node-materials.js";
+
+const CLI = formatCliLauncher("reviewer", cliShell());
 
 test("restricted material CLI preserves both legitimate input Artifact IDs for exact graph anchors", async t => {
   const f = await reviewMaterialFixture(t);
@@ -32,8 +35,8 @@ test("restricted material CLI preserves both legitimate input Artifact IDs for e
     assert.equal(input.artifact.name, name);
     assert.match(input.artifact.value, new RegExp(name));
   }
-  const prompt = await buildArtifactReviewerPrompt({ context: await reviews.readArtifactReviewForActor(f.input), locale: "en", promptVersion: "artifact-review-v3" });
-  assert.ok(prompt.includes(f.result.materials.inputA));
-  assert.ok(prompt.includes(f.result.materials.inputB));
-  assert.equal(prompt.includes(f.result.materials.unrelated), false);
+  const { firstMessage: prompt } = await buildArtifactReviewerPrompt({ context: await reviews.readArtifactReviewForActor(f.input), locale: "en", promptVersion: "artifact-review-v3", permissionControl: "provider_enforced" });
+  // The first message names one command for the premises; the IDs come from that command, not the message.
+  assert.ok(prompt.includes(`${CLI} run review assignment show --assignment ${f.claimed.assignment.id!}`));
+  for (const id of [f.result.materials.inputA, f.result.materials.inputB, f.result.materials.unrelated]) assert.equal(prompt.includes(id), false, id);
 });

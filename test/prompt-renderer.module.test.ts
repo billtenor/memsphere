@@ -7,6 +7,7 @@ import { promptAssetFixture } from "./support/prompt-assets.js";
 const { renderPrompt, validatePromptAssets } = createPromptRenderer(promptAssetFixture());
 
 const acpModel = {
+  unrestricted: false,
   rolePrompts: ["Focus on correctness."],
   contract: {
     actionInstruction: "Produce a report.",
@@ -165,8 +166,8 @@ test("ACP reviewer templates preserve the same contract facts and commands in bo
   assert.match(chinese, /### Action 规则/);
   assert.match(chinese, /逐条覆盖契约规则/);
   assert.doesNotMatch(chinese, /断言/);
-  assert.match(renderPrompt("acp.artifact-review.reminder", "en", {}), /without a formal review submission/);
-  assert.match(renderPrompt("acp.artifact-review.reminder", "zh-CN", {}), /尚未正式提交评审/);
+  assert.match(renderPrompt("acp.artifact-review.reminder", "en", { permissionDenied: false }), /without a formal review submission/);
+  assert.match(renderPrompt("acp.artifact-review.reminder", "zh-CN", { permissionDenied: false }), /尚未正式提交评审/);
 });
 
 test("Chinese Schema overview presents asserts as rules without changing the field model", () => {

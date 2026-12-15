@@ -18,7 +18,7 @@ export type InlineReviewHistory = { roundIds: readonly string[]; selectRound: (r
 export type InlineReview = { id: string; roundId: string; history?: InlineReviewHistory };
 export type InlineReviewNote = { reviewer: { source?: string }; comments: { body: string }[]; createdAt: string };
 type RunWorkflow = { procedure: ProcedureDefinition; work: WorkflowStep[] };
-type Snapshot = { lazy?:boolean; graph?: RunWorkflow; workflow?: RunWorkflow; explorationReviews?: ExplorationReview[]; run: { id: string; status: string; frames?: Array<{ type: string; graphFrame?: JoinFrame }> }; outputArtifactIds: string[]; artifacts: Artifact[]; externals?: Array<{ id: string; source: string }>; steps: Array<{ id: string; createdAt: string }>; completeIds: string[]; reviews: Array<InlineReviewNote & { artifactId: string }> };
+type Snapshot = { lazy?:boolean; graph?: RunWorkflow; workflow?: RunWorkflow; explorationReviews?: ExplorationReview[]; run: { id: string; status: string; participantNames?: Record<string, string>; permissionConfig?: { actors?: Record<string, { name?: string }> }; frames?: Array<{ type: string; graphFrame?: JoinFrame }>; origin?: { snapshot?: { claimExternalId: string } } }; outputArtifactIds: string[]; artifacts: Artifact[]; externals?: Array<{ id: string; source: string }>; steps: Array<{ id: string; createdAt: string }>; completeIds: string[]; reviews: Array<InlineReviewNote & { artifactId: string }> };
 const element = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text?: string): HTMLElementTagNameMap[K] => {
   const node = document.createElement(tag); node.className = className; if (text !== undefined) node.textContent = text; return node;
 };
@@ -64,6 +64,46 @@ export function createContextGraph(ui: ViewUi, request: (path: string, init?: Re
   const definitionBody = element("div", "cc-procedure-definition-body");
   definitionInfo.append(definitionBody);
   let definitionKey = "";
+  // Agent participants' context continuity for this Run; a change applies from the next round.
+  const participantsInfo = element("details", "cc-participants");
+  participantsInfo.append(element("summary", "cc-participants-summary", label("评审参与者上下文", "Reviewer context continuity")));
+  const participantsBody = element("div", "cc-participants-body");
+  participantsInfo.append(participantsBody);
+  let participantsKey = "";
+  const continuityLabels: Record<string, string> = { round: label("每轮新会话", "New session each round"), review: label("同一评审延续", "Continue within a review"), run: label("整个 Run 延续", "Continue across the Run") };
+  async function loadParticipants(run: Snapshot["run"]) {
+    const key = JSON.stringify([run.id, run.status]);
+    participantsKey = key;
+    let payload: { participants?: Record<string, string> };
+    try { payload = await request(`/api/runs/${encodeURIComponent(run.id)}/bindings`); }
+    catch (error) { if (participantsKey === key) participantsBody.replaceChildren(element("div", "cc-state", error instanceof Error ? error.message : String(error))); return; }
+    if (participantsKey !== key || disposed) return;
+    const entries = Object.entries(payload.participants ?? {});
+    participantsInfo.hidden = !entries.length;
+    participantsBody.replaceChildren(element("p", "", label("调整从下一轮开始生效；改为“每轮新会话”时，本轮的重试也会新开会话。", "Changes apply from the next round; switching to a new session each round also makes this round's retries start a new session.")));
+    for (const [actorId, mode] of entries) {
+      // The overview carries only the frozen names; a full Run payload still has its permission configuration.
+      const name = run.participantNames?.[actorId] || run.permissionConfig?.actors?.[actorId]?.name || actorId;
+      if (mode === "unsupported") {
+        const row = element("div", "cc-participant"); row.append(element("strong", "", name), element("span", "", ` · ${label("暂不支持", "Not supported yet")}`));
+        participantsBody.append(row); continue;
+      }
+      const descriptor = { label: { text: name }, value: mode, disabled: run.status !== "running",
+        options: Object.entries(continuityLabels).map(([value, text]) => ({ value, label: { text } })),
+        onChange: async (value: string) => {
+          try {
+            await request(`/api/runs/${encodeURIComponent(run.id)}/bindings`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ participant: actorId, contextContinuity: value }) });
+            descriptor.value = value; field.update(descriptor);
+          } catch (error) {
+            // A rejected change keeps the saved value and says why.
+            field.update({ ...descriptor, error: { text: error instanceof Error ? error.message : String(error) } });
+          }
+        } };
+      const field = ui.select(descriptor);
+      field.root.classList.add("cc-select-field");
+      participantsBody.append(field.root);
+    }
+  }
   let snapshot: Snapshot, history: ReturnType<typeof artifactHistory>, selected: string | undefined, currentId: string | undefined;
   let currentKind: "artifact" | "external" = "artifact";
   let dialog: HTMLDialogElement | undefined, origin: HTMLElement | undefined, generation = 0, disposed = false, layoutGeneration = 0;
@@ -116,7 +156,9 @@ export function createContextGraph(ui: ViewUi, request: (path: string, init?: Re
       stopDrag();
       const referenced = new Set(visible.flatMap(a => a.dependencies.filter(d => d.kind === "external").map(d => d.id)));
       const used = new Set(snapshot.artifacts.filter(a => snapshot.completeIds.includes(a.id)).flatMap(a => a.dependencies.filter(d => d.kind === "external").map(d => d.id)));
-      const externals = (snapshot.externals ?? []).filter(e => referenced.has(e.id) || !selected && snapshot.run.status === "running" && !used.has(e.id));
+      // The snapshot's internal claim record is not material of the Run.
+      const claim = snapshot.run.origin?.snapshot?.claimExternalId;
+      const externals = (snapshot.externals ?? []).filter(e => e.id !== claim && (referenced.has(e.id) || !selected && snapshot.run.status === "running" && !used.has(e.id)));
       const key = (kind: string, id: string) => `${kind}:${id}`;
       artifactCanvas.world.replaceChildren();
       if (!visible.length && !externals.length) { artifactCanvas.world.append(element("div", "cc-state", label("暂无成果", "No outputs"))); return; }
@@ -496,8 +538,9 @@ export function createContextGraph(ui: ViewUi, request: (path: string, init?: Re
             } else body.append(element("p", "", evidence.state === "condition-not-accepted" ? label("最近一次汇合的条件未通过", "The latest join condition was not accepted") : label("暂无可用的汇合记录", "No join evidence available")));
             return body;
           }, onClose:()=>{graphSelection=undefined;}, onAction: action => { void openGraphAction(action); } });
-          work.replaceChildren(definitionInfo, procedureCanvas.element);
+          work.replaceChildren(definitionInfo, participantsInfo, procedureCanvas.element);
         } else procedureCanvas.update(definition);
+        if (JSON.stringify([value.run.id, value.run.status]) !== participantsKey) void loadParticipants(value.run);
       } else { procedureCanvas?.dispose(); procedureCanvas = undefined; work.replaceChildren();artifactCanvas.setStatistics(); }
       syncGraphView();
       const times = new Map(value.steps.map(s => [s.id, s.createdAt]));

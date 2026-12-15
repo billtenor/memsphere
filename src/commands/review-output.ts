@@ -9,6 +9,8 @@ import { registeredWait, reviewReceipts, type ReviewReceiptCommand } from "../pr
 import type { RunProgress } from "./run-result.js";
 
 type Review = ArtifactReview<RunState["events"][number]["artifact"]>;
+/** Public identity of the Runner when it is bound as a graph reviewer. */
+const RUNNER_ACTOR_ID = "runner";
 
 export function reviewReceipt(command: ReviewReceiptCommand, input: {
   project?: string;
@@ -38,6 +40,7 @@ export function reviewReceipt(command: ReviewReceiptCommand, input: {
   else if (progress) action = progress.nextAction;
   else if (opinion && round.assignments.every(assignment => assignment.status === "submitted")) action = undefined;
   else if (result.kind === "wait" && !failed.length) action = { kind: "wait", resume };
+  else if (result.kind === "runner_self_check") action = invoke("review", "show", "--run", run.id, "--review", review.id);
   else if (result.kind === "runner_vote") action = { kind: "choose", choices: [
     invoke("review", "vote", "--review", review.id, "--round", round.id, "--vote", "approve"),
     invoke("review", "vote", "--review", review.id, "--round", round.id, "--vote", "request_changes", "--comment", "<reason>")
@@ -50,16 +53,23 @@ export function reviewReceipt(command: ReviewReceiptCommand, input: {
     "--vote", "<approve|request_changes|abstain>", "--comments-file", "<comments>",
     "--authorization-note-file", "<authorization>"
   ) };
-  else if (failed.length) action = { kind: "choose", choices: failed.slice(0, 10).map(assignment =>
+  else if (failed.length) action = { kind: "choose", choices: failed.slice(0, 10).flatMap(assignment => [
     invoke("review", "retry", "--review", review.id, ...(review.id.startsWith("exploration-review-")
-      ? [] : ["--assignment", artifactReviewAssignmentId(assignment)]))) };
+      ? [] : ["--assignment", artifactReviewAssignmentId(assignment)])),
+    // A continuous session that cannot be resumed is never replaced silently: retry after fixing the Provider, or
+    // switch the participant to round so the retry starts a new session.
+    ...(/^agent_session_resume_(?:unsupported|failed)$/.test(assignment.attempts?.at(-1)?.failure?.code ?? "")
+      ? [invoke("binding", "continuity", "--run", run.id, "--actor", assignment.actorId, "--mode", "round")] : [])
+  ]).slice(0, 10) };
   const summary = {
     runId: run.id, stepId: review.stepId, reviewId: review.id, roundId: round.id,
     candidateId: round.submissionId, scope: opinion ? "opinion" as const : "decision" as const,
     status: opinion ? round.assignments[0]?.status ?? review.status :
       round.id !== review.currentRoundId ? (round.status === "changes_requested" ? "awaiting_revision" : round.status) : review.status,
-    roundStatus: round.status, assignmentCount: round.assignments.length,
-    commentCount: round.assignments.reduce((total, item) => total + (item.submitted?.comments.length ?? 0), 0),
+    // A Runner self-check is listed among the assignments and counts as one of them.
+    roundStatus: round.status, assignmentCount: round.assignments.length + (round.runnerSelfCheck ? 1 : 0),
+    commentCount: round.assignments.reduce((total, item) => total + (item.submitted?.comments.length ?? 0), 0)
+      + (round.runnerSelfCheck?.status === "submitted" ? round.runnerOpinion?.comments.length ?? 0 : 0),
     details: input.fullComments ? undefined : inspect,
     nextAction: action
   };
@@ -67,44 +77,77 @@ export function reviewReceipt(command: ReviewReceiptCommand, input: {
     saved: command === "run review show" || command === "run review wait" && !input.taskId
       ? undefined : { id: input.taskId ?? review.id, inspect } };
   const receipt = { ...summary, outcome: opinion ? undefined : round.result?.status };
+  // Queued continuous sessions are part of the current round's progress, not of a historical read.
+  const waits = input.statusOnly ? [] : round.assignments.flatMap(assignment => {
+    const wait = assignment.attempts?.at(-1)?.waitingForSession;
+    return wait ? [{ actorId: assignment.actorId, ...wait }] : [];
+  });
+  const waitingForSession = waits.length ? waits : undefined;
+  // A wait that offers retries after a continuous session could not be resumed says why, next to the commands.
+  const failures = input.statusOnly || input.taskId ? [] : failed.flatMap(assignment => {
+    const code = assignment.attempts?.at(-1)?.failure?.code;
+    return code && /^agent_session_resume_(?:unsupported|failed)$/.test(code) ? [{ actorId: assignment.actorId, failureCode: code }] : [];
+  });
+  const failedAssignments = failures.length && action && typeof action === "object" && "kind" in action && action.kind === "choose" ? failures : undefined;
   switch (command) {
     case "run review wait":
       if (input.taskId) {
-        return commandFacts(() => registeredWait.parse({ ...summary, taskId: input.taskId, nextAction: { kind: "wait", resume } }), options);
+        return commandFacts(() => registeredWait.parse({ ...summary, waitingForSession, taskId: input.taskId, nextAction: { kind: "wait", resume } }), options);
       }
-      return commandFacts(() => reviewReceipts[command].parse(receipt), { ...options, receiptContext: input.statusOnly ? "historical-round" : undefined });
+      return commandFacts(() => reviewReceipts[command].parse({ ...receipt, waitingForSession, failedAssignments }), { ...options, receiptContext: input.statusOnly ? "historical-round" : undefined });
     case "run review vote":
       return commandFacts(() => reviewReceipts[command].parse({ ...receipt, vote: input.vote! }), options);
     case "run review retry":
       return commandFacts(() => reviewReceipts[command].parse({ ...receipt, assignmentId: input.assignmentId }), options);
     case "run review submit-for-human":
       return commandFacts(() => reviewReceipts[command].parse({ ...receipt, assignmentId: input.assignmentId!, vote: input.vote! }), options);
+    case "run review submit": {
+      const vote = round.votes.find(item => item.subject.kind === "runner");
+      return commandFacts(() => reviewReceipts[command].parse({ ...receipt, vote: vote?.value ?? input.vote!, summary: vote?.comment,
+        progress: round.runnerSelfCheck?.reviewProgress, decisionVote: "included" }), options);
+    }
   }
-  const comments = round.assignments.flatMap(assignment => (assignment.submitted?.comments ?? []).map(item => {
+  const opinionComments = (actorId: string, items: NonNullable<typeof round.runnerOpinion>["comments"]) => items.map(item => {
     const commentId = reviewCommentId(item);
     const preview = input.fullComments ? undefined : previewText(item.body, 96);
     return {
-      commentId, actorId: assignment.actorId, severity: item.severity, body: preview?.text ?? item.body,
+      commentId, actorId, severity: item.severity, body: preview?.text ?? item.body,
       truncated: preview?.truncated,
       disposition: round.commentDispositions?.find(d => d.commentId === commentId)?.disposition
     };
-  }));
-  const page = input.assignmentPage ?? 1;
-  const assignments = round.assignments.slice((page - 1) * 10, page * 10);
-  const nextPage = input.fullComments && inspect && page * 10 < round.assignments.length
-    ? cliCommand([...inspect.args, "--assignment-page", String(page + 1)]) : undefined;
-  return commandFacts(() => reviewReceipts[command].parse({
-    ...receipt, details: nextPage ?? receipt.details,
-    assignments: assignments.map(assignment => ({
+  });
+  const selfCheck = round.runnerSelfCheck;
+  const comments = [
+    ...round.assignments.flatMap(assignment => opinionComments(assignment.actorId, assignment.submitted?.comments ?? [])),
+    // A Runner bound as reviewer shows its submitted self-check opinions like any reviewer.
+    ...(selfCheck?.status === "submitted" ? opinionComments(RUNNER_ACTOR_ID, round.runnerOpinion?.comments ?? []) : [])
+  ];
+  const runnerVote = round.votes.find(vote => vote.subject.kind === "runner");
+  const summaryText = (value: string | undefined) => value === undefined ? undefined : input.fullComments ? value : previewText(value, 160).text;
+  const entries = [
+    ...round.assignments.map(assignment => ({
       assignmentId: artifactReviewAssignmentId(assignment), actorId: assignment.actorId,
       name: previewText(assignment.actorName, 160).text, kind: assignment.actorKind ?? "human",
       binding: assignment.binding, status: assignment.status, vote: assignment.submitted?.vote,
-      summary: assignment.submitted?.summary === undefined ? undefined : input.fullComments
-        ? assignment.submitted.summary : previewText(assignment.submitted.summary, 160).text,
+      summary: summaryText(assignment.submitted?.summary),
       progress: reviewNodeProgress(assignment, assignment.status),
       failureCode: assignment.status === "failed" && /^[a-z0-9_]{1,64}$/i.test(assignment.attempts?.at(-1)?.failure?.code ?? "")
-        ? assignment.attempts?.at(-1)?.failure?.code : undefined
+        ? assignment.attempts?.at(-1)?.failure?.code : undefined,
+      waitingForSession: assignment.attempts?.at(-1)?.waitingForSession
     })),
+    ...(selfCheck ? [{
+      assignmentId: RUNNER_ACTOR_ID, actorId: RUNNER_ACTOR_ID, name: "Runner", kind: "runner" as const, binding: "decision" as const,
+      status: selfCheck.status, vote: selfCheck.status === "submitted" ? runnerVote?.value : undefined,
+      summary: selfCheck.status === "submitted" ? summaryText(runnerVote?.comment) : undefined, progress: selfCheck.reviewProgress
+    }] : [])
+  ];
+  const page = input.assignmentPage ?? 1;
+  const assignments = entries.slice((page - 1) * 10, page * 10);
+  const nextPage = input.fullComments && inspect && page * 10 < entries.length
+    ? cliCommand([...inspect.args, "--assignment-page", String(page + 1)]) : undefined;
+  return commandFacts(() => reviewReceipts[command].parse({
+    ...receipt, details: nextPage ?? receipt.details,
+    assignments,
     comments: input.fullComments ? comments : comments.slice(0, 8)
   }), { ...options });
 }

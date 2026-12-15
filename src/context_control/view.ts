@@ -10,7 +10,7 @@ import { resolveRuleParts, RuleResolutionError } from "../memory/rules.js";
 import { toEffectiveRuleDisplayTree, type EffectiveRuleDisplayTree } from "../memory/serializer.js";
 import type { RulePart, StatementMemory } from "../memory/ast.js";
 import { createMemoryCatalogForConfig } from "../memory/factory.js";
-import { projectGraphRound } from "./graph-review.js";
+import { projectGraphRound, sessionHolderNames } from "./graph-review.js";
 import { explorationReviewHandle } from "./exploration-review.js";
 import { explorationReviewerOptions } from "./exploration-contract.js";
 import { MEMSPHERE_SCHEMA_MODEL } from "../memory/schema-model.js";
@@ -18,7 +18,8 @@ import { MEMSPHERE_SCHEMA_MODEL } from "../memory/schema-model.js";
 /** Basic list metadata must not depend on any child records. */
 export function contextRunSummary(run: Run & { unavailable?: boolean; error?: string }) {
   return { id:run.id,name:run.name,status:run.status,language:run.language,createdAt:run.createdAt,...(run.unavailable?{unavailable:true,error:run.error}:{}),representation: "context-control", procedureName: "", updatedAt: run.endedAt ?? run.createdAt,
-    archived: Boolean(run.archived), readOnly: Boolean(run.archived || run.unavailable) };
+    archived: Boolean(run.archived), readOnly: Boolean(run.archived || run.unavailable),
+    ...(run.tags?.length ? { tags: run.tags } : {}), ...(run.origin ? { origin: run.origin } : {}) };
 }
 
 
@@ -32,8 +33,9 @@ export function contextRunPayload(snapshot: Snapshot, lightweight = false, actio
     const writing = draft?.writing;
     if (draft && writing) Object.assign(step, { schemaWriting: { phase: writing.submission ? "submitting" : writing.index === writing.items.length ? "awaiting_finalization" : "writing", current: writing.items[writing.index]?.schemaContext?.path, completed: writing.index, total: writing.items.length, skipped: writing.skipped, requirements: run.schemaContracts?.[step.source!.actionId]?.sources } });
   }
+  const holderNames = graph ? sessionHolderNames(snapshot.steps, step => graph.procedure.actions.find(a => a.id === step.source?.actionId)) : undefined;
   const artifactReviewSummaries = graph && !lightweight ? snapshot.steps.filter(s => s.reviewRounds?.length).map(step => {
-    const round = step.reviewRounds!.at(-1)!; const projected = projectGraphRound(run, step, round, snapshot.reviews);
+    const round = step.reviewRounds!.at(-1)!; const projected = projectGraphRound(run, step, round, snapshot.reviews, undefined, undefined, undefined, holderNames);
     return { id: graphReviewHandle(run.id, step.id), stepId: step.id, currentRoundId: round.id, status: projected.status === "changes_requested" ? "awaiting_revision" : projected.status, round: projected };
   }) : [];
   const explorationReviews = graph ? undefined : snapshot.reviews.flatMap(r => r.exploration ? [{ id: explorationReviewHandle(run.id, r.id), roundId: r.roundId!, artifactId: r.artifactId,
@@ -80,6 +82,17 @@ function writingProgress(a: Snapshot["artifacts"][number], snapshot: Snapshot) {
   return { index: writing.index, items: writing.items.map(item => ({ id: item.id, path: item.schemaContext?.path })), skipped: writing.skipped, submitting: Boolean(writing.submission),
     validation: validation?.artifactId === a.id && validation.draftRevision === snapshot.artifactRevisions?.[a.id] ? validation : undefined };
 }
+/**
+ * A lazy projection's response: the Run without its frozen Memory, permission and review configuration. Only the
+ * frozen participant names leave the permission configuration, for the panels that name participants.
+ */
+export function lazyRunPayload(payload: Awaited<ReturnType<typeof contextRunDetailPayload>>) {
+  const { memorySnapshot: _memorySnapshot, permissionConfig, reviewConfig: _reviewConfig, ...base } = payload;
+  const { memorySnapshot: _memory, permissionConfig: _permissions, reviewConfig: _reviews, ...run } = payload.context.run;
+  const participantNames = Object.fromEntries(Object.entries(permissionConfig?.actors ?? {}).flatMap(([actorId, actor]) => actor.name ? [[actorId, actor.name]] : []));
+  return { ...base, context: { ...payload.context, run: { ...run, participantNames }, lazy: true } };
+}
+
 export async function contextRunDetailPayload(snapshot: Snapshot, lightweight = false, projection?: { surface: 'overview' | 'artifacts' | 'action'; actionId?: string }, config?: MemsphereConfig) {
   const actionId = projection?.surface === "action" ? projection.actionId : undefined;
   const payload = contextRunPayload(snapshot, lightweight, actionId);

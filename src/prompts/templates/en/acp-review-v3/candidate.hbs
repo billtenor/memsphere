@@ -1,0 +1,13 @@
+## Candidate
+{{#with candidate}}
+{{> acp-review-v3/artifact}}
+{{/with}}
+{{#if revision}}
+
+This is a revised version. Revision summary:
+{{revision.body}}
+{{/if}}
+{{#if premiseCount}}
+
+Premise materials: {{premiseCount}}. For the list and read commands, use {{cli}} run review assignment show.
+{{/if}}

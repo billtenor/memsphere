@@ -5,7 +5,9 @@ import { Readable, Writable } from "node:stream";
 import type * as acp from "@agentclientprotocol/sdk";
 import type { AgentReviewProviderLaunch } from "./provider.js";
 import { spawnCommand, terminateProcessTree } from "../platform-process.js";
-import { assertClaudeAdapter, authorizeClaudeTool, claudeReviewerSession } from "./claude-reviewer.js";
+import { answerReviewerPermission, effectiveSessionMode, requiredModeFailure } from "./reviewer-permission.js";
+import type { AgentReviewProviderRuntime } from "./provider.js";
+import type { SessionContinuity } from "../control-plane/index.js";
 import { assertSessionModelApplied, modelInvalid, modelRequestFailed, resolveSessionModelOption, type SessionModelChoice } from "./session-model.js";
 
 export type AgentReviewAcpSession = {
@@ -17,22 +19,48 @@ export type AgentReviewAcpSession = {
   stderr: string;
 };
 
+/**
+ * `system`: instructions delivered through the ACP session system prompt rather than a turn.
+ * `follow-up`: the first message of a resumed continuous session, in place of `initial`.
+ */
+export type AgentReviewPromptKind = "system" | "initial" | "follow-up" | "reminder";
+
+/** How a continuous session is entered: created anew, or resumed from an earlier Attempt. */
+export type AgentReviewContinuity = { mode: SessionContinuity; resume?: { sessionId: string } };
+
 export async function runAgentReviewAcpSession(input: {
   launch: AgentReviewProviderLaunch;
   signal?: AbortSignal;
   prompt: string;
-  reminder: string;
+  /**
+   * Session-level instructions delivered exactly once: as the ACP `session/new` system prompt
+   * (append mode, keeping the Agent's own base prompt) when the Agent declares
+   * `sessionCapabilities.systemPrompt`, otherwise placed ahead of `prompt`. Never repeated in reminders.
+   */
+  systemPrompt?: string;
+  /** Reminder for a turn that ended unsubmitted; told whether a permission request was denied in it. */
+  reminder: string | ((context: { permissionDenied: boolean }) => string);
   workspaceRoot: string;
+  /**
+   * A continuous session (`review`/`run`). The Agent must declare `sessionCapabilities.resume`, checked before any
+   * session is created. With `resume`, the session is resumed through ACP `session/resume`; `prompt` is then the
+   * follow-up message and `systemPrompt` is not sent again.
+   */
+  continuity?: AgentReviewContinuity;
   isSubmitted(): Promise<boolean>;
   assertLaunchValid?(): Promise<void>;
   waitForSubmission?(): Promise<void>;
   onBeforeStop?(providerPid: number | undefined): Promise<void>;
   onSession(metadata: Omit<AgentReviewAcpSession, "stopReason" | "stderr">): Promise<void>;
   onUpdate?(update: acp.SessionUpdate): void | Promise<void>;
-  onPrompt?(kind: "initial" | "reminder", prompt: string): void | Promise<void>;
+  onPrompt?(kind: AgentReviewPromptKind, prompt: string): void | Promise<void>;
+  /** Provider diagnostics worth keeping with the Attempt (adapter identity, denials, mode changes). */
+  onDiagnostic?(kind: string, message: string): void;
   onModelSelected?(choice: SessionModelChoice): void | Promise<void>;
 }, dependencies: { spawn?: typeof spawnAgent } = {}): Promise<AgentReviewAcpSession> {
   input.signal?.throwIfAborted();
+  // Every launch must declare how the Provider governs out-of-directory operations; never default to approve-all.
+  if (!input.launch.runtime?.permissionControl) throw new Error("agent_provider_runtime_missing: Agent review launch must declare the Provider permission control");
   const acp = await import("@agentclientprotocol/sdk");
   if (isAbsolute(input.launch.command)) await assertAbsoluteLaunchCommand(input.launch.command);
   await input.assertLaunchValid?.();
@@ -123,22 +151,53 @@ export async function runAgentReviewAcpSession(input: {
   try {
     await waitForSpawn(process, startupSignal);
     await input.assertLaunchValid?.();
-    const stream = acp.ndJsonStream(
+    const runtime = input.launch.runtime;
+    const sessionHooks = runtime.permissionControl === "provider_enforced" ? runtime.session : undefined;
+    let reviewSessionId: string | undefined;
+    let permissionDenied = false;
+    // Turn output seen so far; a resumed session whose first prompt fails before any is treated as not resumed.
+    let turnUpdates = 0;
+    // Mode updates per session, recorded from the framed message stream before
+    // the SDK dispatches them: the SDK resolves a response as soon as it is read
+    // but hands notifications to asynchronous handlers, so an update sent just
+    // before a set_mode response could otherwise be recorded after it.
+    const reportedModes = new Map<string, string>();
+    const rawStream = acp.ndJsonStream(
       Writable.toWeb(process.stdin) as WritableStream<Uint8Array>,
       Readable.toWeb(process.stdout) as ReadableStream<Uint8Array>
     );
-    const claude = input.launch.provider === "claude";
-    let reviewSessionId: string | undefined;
+    const stream = {
+      writable: rawStream.writable,
+      readable: rawStream.readable.pipeThrough(new TransformStream<acp.AnyMessage, acp.AnyMessage>({
+        transform(message, controller) {
+          const mode = currentModeUpdate(message);
+          if (mode) {
+            if (reviewSessionId && mode.sessionId === reviewSessionId && reportedModes.get(mode.sessionId) !== mode.modeId) {
+              input.onDiagnostic?.("mode_changed", `Provider session switched to permission mode '${mode.modeId}'`);
+            }
+            reportedModes.set(mode.sessionId, mode.modeId);
+          }
+          controller.enqueue(message);
+        }
+      }))
+    };
     const result = await acp
       .client({ name: "memsphere" })
       .onRequest(acp.methods.client.session.requestPermission, ({ params }) => {
         markActivity();
-        return claude
-          ? authorizeClaudeTool(params, input.workspaceRoot, reviewSessionId)
-          : approveAgentPermission(params.options);
+        const answer = answerReviewerPermission(runtime, params, reviewSessionId);
+        if (answer.denied) {
+          permissionDenied = true;
+          const tool = params.toolCall.title ?? params.toolCall.toolCallId;
+          input.onDiagnostic?.("permission_denied", answer.denied.optionId === null
+            ? `Permission request for '${tool}' answered as cancelled: ${answer.denied.reason}`
+            : `Permission request for '${tool}' denied with option '${answer.denied.optionId}'`);
+        }
+        return answer.response;
       })
       .onNotification(acp.methods.client.session.update, async ({ params }) => {
         markActivity();
+        if (!sessionMetadataUpdates.has(params.update.sessionUpdate)) turnUpdates += 1;
         await input.onUpdate?.(params.update);
       })
       .onRequest(acp.methods.client.fs.readTextFile, ({ params }) => {
@@ -154,27 +213,68 @@ export async function runAgentReviewAcpSession(input: {
         if (initialized.protocolVersion !== acp.PROTOCOL_VERSION) {
           throw new Error(`acp_protocol_mismatch: expected ${acp.PROTOCOL_VERSION}, received ${initialized.protocolVersion}`);
         }
+        input.onDiagnostic?.("agent", `ACP adapter ${initialized.agentInfo?.name ?? "(unnamed)"} ${initialized.agentInfo?.version ?? "(no version)"}`);
         const cwd = resolve(input.launch.cwd);
-        if (claude) assertClaudeAdapter(initialized.agentInfo);
-        const builder = claude
-          ? context.buildSession(claudeReviewerSession(cwd, input.launch.model))
-          : context.buildSession(cwd);
-        return builder.withSession(async (session) => {
-          if (claude) {
-            if (!session.modes?.availableModes.some(mode => mode.id === "default")) {
-              throw new Error("agent_provider_unsupported: Claude Reviewer default permission mode is unavailable");
-            }
-            if (session.modes.currentModeId !== "default") {
+        sessionHooks?.assertAgent?.(initialized.agentInfo);
+        if (input.continuity && !acceptsSessionResume(initialized.agentCapabilities)) {
+          throw new Error(`agent_session_resume_unsupported: ACP Agent ${initialized.agentInfo?.name ?? input.launch.provider} does not declare sessionCapabilities.resume; context continuity ${input.continuity.mode} needs it`);
+        }
+        const resumed = input.continuity?.resume;
+        const providerRequest = sessionHooks?.newSessionRequest?.(cwd, input.launch.model);
+        const sessionSystemPrompt = !resumed && input.systemPrompt !== undefined && acceptsSessionSystemPrompt(initialized.agentCapabilities)
+          ? input.systemPrompt
+          : undefined;
+        const sessionRequest: acp.NewSessionRequest = sessionSystemPrompt === undefined
+          ? providerRequest ?? { cwd, mcpServers: [] }
+          : withSessionSystemPrompt(providerRequest ?? { cwd, mcpServers: [] }, sessionSystemPrompt);
+        const firstMessage = !resumed && input.systemPrompt !== undefined && sessionSystemPrompt === undefined
+          ? `${input.systemPrompt}\n\n${input.prompt}`
+          : input.prompt;
+        if (!resumed && input.systemPrompt !== undefined) {
+          input.onDiagnostic?.("system_prompt", sessionSystemPrompt === undefined
+            ? "Agent does not declare session system prompts; delivered ahead of the first message"
+            : "Delivered as the ACP session system prompt");
+        }
+        // Turns are driven with session/prompt directly: a resumed session has no SDK ActiveSession,
+        // and session/update notifications are handled by the connection-wide handler above.
+        let session: { sessionId: string; modes?: acp.SessionModeState | null; configOptions?: acp.SessionConfigOption[] | null };
+        if (resumed) {
+          const request = resumeSessionRequest(sessionHooks, cwd, input.launch.model, resumed.sessionId);
+          try {
+            const response = await context.request(acp.methods.agent.session.resume, request, { cancellationSignal: startupSignal });
+            session = { sessionId: resumed.sessionId, modes: response.modes, configOptions: response.configOptions };
+          } catch (error) {
+            if (!(error instanceof acp.RequestError)) throw error;
+            throw new Error(`agent_session_resume_failed: the Provider could not resume session ${resumed.sessionId}: ${error.message}`, { cause: error });
+          }
+          input.onDiagnostic?.("session_resumed", `Resumed ACP session ${resumed.sessionId}`);
+        } else {
+          const response = await context.request(acp.methods.agent.session.new, sessionRequest, { cancellationSignal: startupSignal });
+          session = { sessionId: response.sessionId, modes: response.modes, configOptions: response.configOptions };
+        }
+        {
+          const requiredMode = sessionHooks?.requiredMode;
+          if (requiredMode) {
+            // A resumed session may come back in another mode; the Provider's required mode is enforced again.
+            const failure = (effectiveMode?: string) => requiredModeFailure({
+              provider: input.launch.provider, requiredMode, hint: sessionHooks.requiredModeHint, effectiveMode
+            });
+            if (!session.modes?.availableModes.some(mode => mode.id === requiredMode)) throw failure(session.modes?.currentModeId);
+            let assumed = session.modes.currentModeId;
+            if (assumed !== requiredMode) {
+              reportedModes.delete(session.sessionId);
               await context.request(acp.methods.agent.session.setMode, {
-                sessionId: session.sessionId, modeId: "default"
+                sessionId: session.sessionId, modeId: requiredMode
               }, { cancellationSignal: startupSignal });
+              assumed = requiredMode;
             }
-            reviewSessionId = session.sessionId;
+            const effective = effectiveSessionMode(reportedModes.get(session.sessionId), assumed);
+            if (effective !== requiredMode) throw failure(effective);
           }
           if (input.launch.modelSelection === "session_config_option" && input.launch.model) {
             // Part of startup: bounded by the startup timeout and Attempt
             // cancellation, and completed before any prompt is sent.
-            const choice = resolveSessionModelOption(session.newSessionResponse.configOptions, input.launch.model);
+            const choice = resolveSessionModelOption(session.configOptions, input.launch.model);
             let response: acp.SetSessionConfigOptionResponse;
             try {
               response = await context.request(acp.methods.agent.session.setConfigOption, {
@@ -196,6 +296,7 @@ export async function runAgentReviewAcpSession(input: {
             await input.onModelSelected?.(choice);
           }
           startupSignal.throwIfAborted();
+          reviewSessionId = session.sessionId;
           startupTimeout.dispose();
           idleTimeout = input.launch.idleTimeoutMs === null ? undefined : createTimeoutWatchdog(
             input.launch.idleTimeoutMs,
@@ -212,22 +313,37 @@ export async function runAgentReviewAcpSession(input: {
             agentVersion: initialized.agentInfo?.version
           };
           await input.onSession(metadata);
+          if (sessionSystemPrompt !== undefined) await input.onPrompt?.("system", sessionSystemPrompt);
           idleTimeout?.touch();
+          const turn = (prompt: string, signal: AbortSignal) => context.request(acp.methods.agent.session.prompt, {
+            sessionId: session.sessionId, prompt: [{ type: "text", text: prompt }]
+          }, { cancellationSignal: signal });
+          const updatesBeforePrompt = turnUpdates;
           let outcome = await promptUntilSubmission(
-            session,
-            input.prompt,
-            "initial",
+            turn,
+            firstMessage,
+            resumed ? "follow-up" : "initial",
             runtimeSignal,
             input.waitForSubmission,
             input.onPrompt
-          );
+          ).catch((error: unknown) => {
+            // Some Providers accept session/resume and only find the session missing on the first prompt. A prompt
+            // that fails before any turn output is a failed resume; the Provider's own message is kept.
+            if (!resumed || runtimeSignal.aborted || turnUpdates !== updatesBeforePrompt || !(error instanceof Error)) throw error;
+            const data = error instanceof acp.RequestError && error.data !== undefined ? ` ${JSON.stringify(error.data)}` : "";
+            throw new Error(`agent_session_resume_failed: the Provider could not continue resumed session ${resumed.sessionId}: ${error.message}${data}`, { cause: error });
+          });
           if (outcome.submitted) return { ...metadata, stopReason: "submitted" };
           let response = outcome.response;
           if (!(await input.isSubmitted())) {
             idleTimeout?.touch();
+            const reminder = typeof input.reminder === "string"
+              ? input.reminder
+              : input.reminder({ permissionDenied });
+            permissionDenied = false;
             outcome = await promptUntilSubmission(
-              session,
-              input.reminder,
+              turn,
+              reminder,
               "reminder",
               runtimeSignal,
               input.waitForSubmission,
@@ -237,10 +353,11 @@ export async function runAgentReviewAcpSession(input: {
             response = outcome.response;
           }
           if (!(await input.isSubmitted())) {
-            throw new Error(`agent_submission_missing: ACP Agent ended with ${response.stopReason} without run review submit`);
+            const denial = permissionDenied ? " after a permission request was denied" : "";
+            throw new Error(`agent_submission_missing: ACP Agent ended with ${response.stopReason}${denial} without run review submit`);
           }
           return { ...metadata, stopReason: response.stopReason };
-        });
+        }
       });
     return { ...result, stderr };
   } catch (error) {
@@ -364,31 +481,62 @@ async function waitForSpawn(process: ChildProcessWithoutNullStreams, signal: Abo
   });
 }
 
-async function promptTurn(
-  session: acp.ActiveSession,
-  prompt: string,
-  signal: AbortSignal
-): Promise<acp.PromptResponse> {
-  return session.prompt(prompt, { cancellationSignal: signal });
+type PromptTurn = (prompt: string, signal: AbortSignal) => Promise<acp.PromptResponse>;
+
+/** Session updates that describe the session rather than a turn's output. */
+const sessionMetadataUpdates = new Set<string>(["available_commands_update", "current_mode_update", "config_option_update", "session_info_update", "usage_update"]);
+
+/** The `session/resume` request: the adapter's own, or derived from its `session/new` request so its options apply again. */
+export function resumeSessionRequest(hooks: AgentReviewProviderRuntime["session"] | undefined, cwd: string, model: string | undefined, sessionId: string): acp.ResumeSessionRequest {
+  const own = hooks?.resumeSessionRequest?.(cwd, model, sessionId);
+  if (own) return own;
+  const created = hooks?.newSessionRequest?.(cwd, model) ?? { cwd, mcpServers: [] };
+  return {
+    sessionId, cwd: created.cwd, mcpServers: created.mcpServers,
+    ...(created.additionalDirectories ? { additionalDirectories: created.additionalDirectories } : {}),
+    ...(created._meta ? { _meta: created._meta } : {})
+  };
+}
+
+/** Whether the Agent declares ACP `session/resume`; `loadSession` alone does not count. */
+export function acceptsSessionResume(capabilities: acp.AgentCapabilities | undefined): boolean {
+  return capabilities?.sessionCapabilities?.resume != null;
+}
+
+/**
+ * ACP `session/new.systemPrompt` and its `sessionCapabilities.systemPrompt` advertisement are
+ * not yet in the SDK types; an Agent that declares the capability accepts at least `append`.
+ */
+type NewSessionRequestWithSystemPrompt = acp.NewSessionRequest & {
+  systemPrompt: { mode: "append"; content: Array<{ type: "text"; text: string }> };
+};
+
+function withSessionSystemPrompt(request: acp.NewSessionRequest, text: string): NewSessionRequestWithSystemPrompt {
+  return { ...request, systemPrompt: { mode: "append", content: [{ type: "text", text }] } };
+}
+
+function acceptsSessionSystemPrompt(capabilities: acp.AgentCapabilities | undefined): boolean {
+  const sessionCapabilities = capabilities?.sessionCapabilities as { systemPrompt?: unknown } | null | undefined;
+  return sessionCapabilities?.systemPrompt != null;
 }
 
 async function promptUntilSubmission(
-  session: acp.ActiveSession,
+  promptTurn: PromptTurn,
   prompt: string,
-  kind: "initial" | "reminder",
+  kind: "initial" | "follow-up" | "reminder",
   timeoutSignal: AbortSignal,
   waitForSubmission: (() => Promise<void>) | undefined,
-  onPrompt: ((kind: "initial" | "reminder", prompt: string) => void | Promise<void>) | undefined
+  onPrompt: ((kind: AgentReviewPromptKind, prompt: string) => void | Promise<void>) | undefined
 ): Promise<{ submitted: true } | { submitted: false; response: acp.PromptResponse }> {
   timeoutSignal.throwIfAborted();
   await onPrompt?.(kind, prompt);
   timeoutSignal.throwIfAborted();
   if (!waitForSubmission) {
-    return { submitted: false, response: await promptTurn(session, prompt, timeoutSignal) };
+    return { submitted: false, response: await promptTurn(prompt, timeoutSignal) };
   }
   const turn = new AbortController();
   const signal = AbortSignal.any([timeoutSignal, turn.signal]);
-  const response = promptTurn(session, prompt, signal).then((value) => ({ kind: "response" as const, value }));
+  const response = promptTurn(prompt, signal).then((value) => ({ kind: "response" as const, value }));
   const submitted = waitForSubmission().then(() => ({ kind: "submitted" as const }));
   const outcome = await Promise.race([response, submitted]);
   if (outcome.kind === "response") return { submitted: false, response: outcome.value };
@@ -454,12 +602,13 @@ function timeoutReason(...watchdogs: Array<TimeoutWatchdog | undefined>): AgentT
   return undefined;
 }
 
-export function approveAgentPermission(options: acp.PermissionOption[]): acp.RequestPermissionResponse {
-  const allow = options.find((option) => option.kind === "allow_always")
-    ?? options.find((option) => option.kind === "allow_once");
-  return allow
-    ? { outcome: { outcome: "selected", optionId: allow.optionId } }
-    : { outcome: { outcome: "cancelled" } };
+function currentModeUpdate(message: unknown): { sessionId: string; modeId: string } | undefined {
+  if (!message || typeof message !== "object") return undefined;
+  const { method, params } = message as { method?: unknown; params?: unknown };
+  if (method !== "session/update" || !params || typeof params !== "object") return undefined;
+  const { sessionId, update } = params as { sessionId?: unknown; update?: { sessionUpdate?: unknown; currentModeId?: unknown } };
+  if (typeof sessionId !== "string" || update?.sessionUpdate !== "current_mode_update" || typeof update.currentModeId !== "string") return undefined;
+  return { sessionId, modeId: update.currentModeId };
 }
 
 async function readWorkspaceTextFile(

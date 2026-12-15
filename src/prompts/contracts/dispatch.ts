@@ -87,13 +87,15 @@ function allowed(scope: OutputScope, entry: ReceiptCase, value: Record<string, u
   }
   if (key === "run review show") {
     const restricted = scope.role.startsWith("reviewer");
+    // A Reviewer's own earlier round: --round without a fixed confirmation target.
+    if (restricted && is(5)) return Boolean(options.round) && !options.review && !options.artifact;
     const allNodes = options.all || !explicit && value.nodes !== undefined &&
       value.comments === undefined && (value.progress as { phase?: string } | undefined)?.phase === "reviewing";
     if (is(3)) return Boolean(allNodes);
     if (is(2)) return !options.all;
     if (is(restricted ? 4 : 5)) return !allNodes && (value.progress as { phase?: string } | undefined)?.phase !== "reviewing";
   }
-  if (key === "run review list" && !scope.role.startsWith("reviewer")) return is(options.progressive ? 2 : 1);
+  if ((key === "run review list" || key === "continue review list") && !scope.role.startsWith("reviewer")) return is(value.tree !== undefined ? 3 : options.progressive ? 2 : 1);
   if (!explicit) return true;
   if (key === "model read") return is(options.part === "all" ? 3 : options.part === "registration" ? 2 : 1);
   if (key === "model validate") return is(options.checkData ? 2 : 1);

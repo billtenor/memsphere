@@ -39,20 +39,16 @@ import {
 import {
   ArtifactValidationFailure,
   type ArtifactReportSource,
-  type ArtifactValidationPlan,
-  type ArtifactValidatorRegistration,
   type ArtifactValidationResult,
   type CompiledArtifactContract,
   type PreparedArtifactCandidate,
   compileArtifactContract,
-  createBuiltInArtifactValidatorRegistry,
   prepareArtifactCandidate
 } from "../artifact-validation.js";
 import {
   authorizeArtifactOperation,
   controlPlaneSnapshotSchema,
   createControlPlaneSnapshot,
-  listDecisionPolicyDefinitions,
   permissionIds,
   renderPermissionGuidance,
   resolveArtifactControlPlane,
@@ -69,7 +65,6 @@ import { appProcedureFileSource } from "../app/run.js";
 import { appOwnershipSchema, type AppOwnership } from "../app/ownership.js";
 import { memoryKinds } from "../memory/kinds.js";
 import { currentMemorySyntax, type MemorySyntaxVersion } from "../memory/syntax.js";
-import { inheritSchemaFormat, resolveSchemaContract } from "../memory/schema.js";
 import {
   flattenEffectiveRules,
   resolveRuleParts,
@@ -102,11 +97,14 @@ import {
 export { builtInArtifactFormats, stepActors };
 export type { ArtifactFormatSpec, ArtifactReportSource, StepActor };
 
-const artifactValidatorRegistry = createBuiltInArtifactValidatorRegistry();
+// Compiled step types, Review preflight and Schema step compilation are shared with graph and live in neutral
+// modules; this flow store re-exports them so existing callers keep their imports.
+import type { RunProcedureTemplate, RunReviewPreflight, RunSchemaContract, RunSchemaNode, RunStep, SchemaConstraintSource, SchemaStepContext } from "../procedure-steps/types.js";
+import { buildRunReviewPreflight, flattenRunSteps, RunReviewConfigurationRequired, RunReviewControlPlaneRequired, validateRunReviewConfiguration } from "../control-plane/review-preflight.js";
+import { artifactValidatorRegistry, compileRepeatBody, compileSchemaSteps, registerArtifactValidator } from "../context_control/schema-steps.js";
+export type { RunProcedureTemplate, RunReviewPreflight, RunSchemaContract, RunSchemaNode, RunStep, SchemaConstraintSource, SchemaStepContext };
+export { buildRunReviewPreflight, compileRepeatBody, compileSchemaSteps, registerArtifactValidator, RunReviewConfigurationRequired, validateRunReviewConfiguration };
 
-export function registerArtifactValidator(registration: ArtifactValidatorRegistration): void {
-  artifactValidatorRegistry.register(registration);
-}
 
 export class ArtifactAuthorizationFailure extends Error {
   constructor(
@@ -140,24 +138,7 @@ export type RunAbandonment = {
   };
 };
 
-export type SchemaConstraintSource = {
-  path: string;
-  reviewSource?: ReviewSource;
-  type: string;
-  format: ArtifactFormatSpec;
-  defines?: string[];
-  asserts?: string[];
-  suggests?: string[];
-  /** Frozen authority; asserts/suggests above are derived render caches. */
-  assertTree?: EffectiveRuleTree;
-  suggestTree?: EffectiveRuleTree;
-};
 
-export type SchemaStepContext = {
-  rootName: string;
-  path: string;
-  sources: SchemaConstraintSource[];
-};
 
 export type SchemaDraftState = {
   stepId: string;
@@ -189,58 +170,8 @@ export type RunFrame = {
   eventStartIndex?: number;
 };
 
-export type RunStep = {
-  store?: string;
-  model?: string;
-  stepExecutionId?: string;
-  modelDataId?: string;
-  id: string;
-  kind?: "action" | "branch" | "loop" | "call" | "repeat";
-  instruction: string;
-  actor?: StepActor;
-  artifact?: string;
-  type?: string;
-  format?: ArtifactFormatSpec;
-  schema?: RunSchemaContract;
-  validationPlan?: ArtifactValidationPlan;
-  final?: boolean;
-  reviewSlots?: string[];
-  reviewPolicy?: string;
-  optional?: boolean;
-  asserts?: string[];
-  suggests?: string[];
-  /** Frozen authorities; asserts/suggests are derived render caches. */
-  assertTree?: EffectiveRuleTree;
-  suggestTree?: EffectiveRuleTree;
-  details?: string[];
-  schemaContext?: SchemaStepContext;
-  controlPlane?: ArtifactControlPlane;
-  target?: string;
-  branches?: {
-    truthy: RunStep[];
-    falsy: RunStep[];
-  };
-  loop?: {
-    body: RunStep[];
-  };
-  repeat?: {
-    parentPath: string;
-    fieldIndex: number;
-    body: StaticSchemaField[];
-    min: number;
-    max?: number;
-  };
-};
 
-export type RunSchemaContract =
-  | { kind: "external"; name: string; node?: RunSchemaNode }
-  | { kind: "inline"; id: string; node: RunSchemaNode };
 
-export type RunSchemaNode = SchemaNode & {
-  reviewSource?: ReviewSource;
-  assertTree?: EffectiveRuleTree;
-  suggestTree?: EffectiveRuleTree;
-};
 
 export type RunEvent = {
   at: string;
@@ -266,14 +197,6 @@ export type RunEvent = {
   };
 };
 
-export type RunProcedureTemplate = {
-  memoryName: string;
-  defines?: string[];
-  asserts?: string[];
-  /** Frozen authority; asserts is derived from this tree. */
-  assertTree?: EffectiveRuleTree;
-  steps: RunStep[];
-};
 
 export type RunSlotBindingValue =
   | { actorIds: string[] }
@@ -391,39 +314,8 @@ export type RunBindingSnapshot = {
   changes: RunBindingChange[];
 };
 
-export type RunReviewPreflight = {
-  reviews: Array<{
-    scope: string;
-    artifact: string;
-    slots: string[];
-    policies: string[];
-  }>;
-  slots: Array<{
-    key: string;
-    procedure: string;
-    name: string;
-  }>;
-  actors: Array<{
-    id: string;
-    name: string;
-    kind: "human" | "agent";
-    permissions: string[];
-  }>;
-  example: {
-    reviews: Record<string, { policy: string }>;
-    slots: Record<string, { actors: string[] } | { skip: true }>;
-  };
-};
 
-export class RunReviewConfigurationRequired extends Error {
-  constructor(readonly preflight: RunReviewPreflight) {
-    super(`Review configuration is required:\n${JSON.stringify(preflight, null, 2)}`);
-  }
-}
 
-class RunReviewControlPlaneRequired extends Error {
-  readonly code = "CONTROL_PLANE_REQUIRED";
-}
 
 const artifactFormatSpecSchema = z.object({
   name: z.string().min(1),
@@ -3583,109 +3475,7 @@ function collectCallTargets(steps: readonly RunStep[]): string[] {
   return [...new Set(targets)];
 }
 
-export function buildRunReviewPreflight(
-  procedureSnapshots: Record<string, RunProcedureTemplate>,
-  snapshot: ControlPlaneSnapshot | undefined
-): RunReviewPreflight {
-  const templates = [...new Map(
-    Object.values(procedureSnapshots).map((template) => [template.memoryName, template])
-  ).values()];
-  const reviews: RunReviewPreflight["reviews"] = [];
-  const slots = new Map<string, RunReviewPreflight["slots"][number]>();
-  const policies = (snapshot?.decisionPolicyCatalog.definitions ?? listDecisionPolicyDefinitions())
-    .map((policy) => policy.id);
-  for (const template of templates) {
-    for (const step of flattenRunSteps(template.steps)) {
-      if (!step.artifact || !step.reviewSlots?.length) continue;
-      const scope = `${template.memoryName}#${step.id}`;
-      reviews.push({ scope, artifact: step.artifact, slots: [...step.reviewSlots], policies });
-      for (const name of step.reviewSlots) {
-        const key = `${template.memoryName}::${name}`;
-        slots.set(key, { key, procedure: template.memoryName, name });
-      }
-    }
-  }
-  const actors = Object.entries(snapshot?.actors ?? {}).map(([id, actor]) => ({
-    id,
-    name: actor.name,
-    kind: actor.kind,
-    permissions: [...actor.permissions]
-  }));
-  const defaultPolicy = policies[0] ?? "artifact_acceptance.unanimous";
-  const defaultActor = actors[0]?.id;
-  return {
-    reviews: reviews.sort((left, right) => left.scope.localeCompare(right.scope)),
-    slots: [...slots.values()].sort((left, right) => left.key.localeCompare(right.key)),
-    actors,
-    example: {
-      reviews: Object.fromEntries(reviews.map((review) => [
-        review.scope,
-        { policy: defaultPolicy }
-      ])),
-      slots: Object.fromEntries([...slots.keys()].map((key) => [
-        key,
-        defaultActor ? { actors: [defaultActor] } : { skip: true }
-      ]))
-    }
-  };
-}
 
-export function validateRunReviewConfiguration(
-  preflight: RunReviewPreflight,
-  configuration: RunReviewConfiguration | undefined,
-  snapshot: ControlPlaneSnapshot | undefined,
-  actorErrors?: ReadonlyMap<string, string>
-): RunReviewConfiguration | undefined {
-  if (!preflight.reviews.length) return undefined;
-  if (!configuration) throw new RunReviewConfigurationRequired(preflight);
-  const issues: string[] = [];
-  const requiredReviews = new Map(preflight.reviews.map((review) => [review.scope, review]));
-  const requiredSlots = new Set(preflight.slots.map((slot) => slot.key));
-  for (const [scope, preflightReview] of requiredReviews) {
-    const review = configuration.reviews[scope];
-    if (!review) {
-      issues.push(`reviews.${scope}: required`);
-      continue;
-    }
-    if (!preflightReview.policies.includes(review.policy)) {
-      issues.push(`reviews.${scope}.policy: unknown Decision Policy id ${review.policy}`);
-    }
-  }
-  for (const scope of Object.keys(configuration.reviews)) {
-    if (!requiredReviews.has(scope)) issues.push(`reviews.${scope}: unknown Review scope`);
-  }
-  const actorBoundSlots: string[] = [];
-  for (const key of requiredSlots) {
-    const binding = configuration.slots[key];
-    if (!binding) {
-      issues.push(`slots.${key}: bind actors or set skip`);
-      continue;
-    }
-    if ("actorIds" in binding) {
-      actorBoundSlots.push(key);
-      if (!binding.actorIds.length) issues.push(`slots.${key}.actors: at least one Actor is required`);
-      const seenActorIds = new Set<string>();
-      for (const [index, actorId] of binding.actorIds.entries()) {
-        if (seenActorIds.has(actorId)) {
-          issues.push(`slots.${key}.actors[${index}]: duplicate Actor id ${actorId}`);
-          continue;
-        }
-        seenActorIds.add(actorId);
-        if (snapshot && !Object.hasOwn(snapshot.actors, actorId)) {
-          issues.push(`slots.${key}.actors: ${actorErrors?.get(actorId) ?? `unknown Actor id ${actorId}`}`);
-        }
-      }
-    }
-  }
-  for (const key of Object.keys(configuration.slots)) {
-    if (!requiredSlots.has(key)) issues.push(`slots.${key}: unknown Review Slot`);
-  }
-  if (issues.length) throw Object.assign(new Error(`Invalid Review configuration:\n- ${issues.join("\n- ")}`), { code: "INVALID_ARGUMENT" });
-  if (!snapshot && actorBoundSlots.length) {
-    throw new RunReviewControlPlaneRequired(`control_plane config is required for Actor-bound Review Slots:\n- ${actorBoundSlots.join("\n- ")}`);
-  }
-  return structuredClone(configuration);
-}
 
 function futureRunReviewScopesBySlot(run: RunState): Map<string, string[]> {
   const scopesBySlot = new Map<string, Set<string>>();
@@ -3838,18 +3628,6 @@ function updateStoredRunReviewSteps(
   }
 }
 
-function flattenRunSteps(steps: readonly RunStep[]): RunStep[] {
-  const flattened: RunStep[] = [];
-  for (const step of steps) {
-    flattened.push(step);
-    if (step.branches) {
-      flattened.push(...flattenRunSteps(step.branches.truthy));
-      flattened.push(...flattenRunSteps(step.branches.falsy));
-    }
-    if (step.loop) flattened.push(...flattenRunSteps(step.loop.body));
-  }
-  return flattened;
-}
 
 function instantiateProcedureTemplate(
   template: RunProcedureTemplate,
@@ -4033,10 +3811,6 @@ function compileArtifactStep(
   };
 }
 
-function assertSchemaNode(value: SchemaNode | MemoryRefNode, path: string): SchemaNode {
-  if (value.tag === "!schema") return value;
-  throw new Error(`unresolved Memory reference at ${path}: ${value.target}`);
-}
 
 async function compileIfStep(
   node: IfNode,
@@ -4381,251 +4155,11 @@ function contentTypeForFormat(format: ArtifactFormatSpec): string | undefined {
   }
 }
 
-export function compileSchemaSteps(
-  schema: SchemaNode,
-  rootName: string,
-  parentContract: CompiledArtifactContract,
-  controlPlane?: ArtifactControlPlane
-): RunStep[] {
-  const steps: RunStep[] = [];
-  walkSchema(schema, rootName, steps, parentContract, controlPlane, rootName, []);
-  return steps;
-}
-
-function schemaStepContract(
-  schema: SchemaNode,
-  parent: CompiledArtifactContract,
-  name: string
-): CompiledArtifactContract {
-  const resolved = resolveSchemaContract(schema, parent.format);
-  return {
-    name,
-    type: resolved.type,
-    format: structuredClone(resolved.format),
-    final: false
-  };
-}
-
-function walkSchema(
-  node: SchemaNode,
-  path: string,
-  steps: RunStep[],
-  parentContract: CompiledArtifactContract,
-  controlPlane: ArtifactControlPlane | undefined,
-  rootName: string,
-  ancestors: SchemaConstraintSource[]
-): void {
-  const contract = schemaStepContract(node, parentContract, path);
-  const sources = [...ancestors, schemaConstraintSource(node, path, contract)];
-  steps.push(compileSchemaValueStep({
-    id: `schema:${path}`,
-    instruction: `Write ${path}`,
-    artifact: path,
-    contract,
-    controlPlane,
-    details: definitionDetails(node.defines),
-    schemaContext: { rootName, path, sources },
-    optional: node.optional === true
-  }));
-
-  if (!(contract.type === "object" && contract.format.name === "markdown" && contract.format.options.layout === "outline")) {
-    return;
-  }
-
-  for (const [fieldIndex, child] of (node.fields ?? []).entries()) {
-    if (typeof child === "string") {
-      const childPath = `${path}.${child}`;
-      steps.push(compileStringSchemaStep(
-        childPath,
-        contract,
-        controlPlane,
-        stringSchemaStepContext(rootName, childPath, contract, sources)
-      ));
-      continue;
-    }
-    if (child.tag === "!repeat") {
-      steps.push(compileRepeatStep(child, path, fieldIndex, controlPlane, {
-        rootName,
-        path: `${path}.fields[${fieldIndex + 1}].repeat`,
-        sources
-      }));
-      continue;
-    }
-    const childSchema = assertSchemaNode(child, `${path}.fields[${fieldIndex}]`);
-    walkSchema(childSchema, `${path}.${childSchema.names[0]}`, steps, contract, controlPlane, rootName, sources);
-  }
-}
-
-function compileStringSchemaStep(
-  path: string,
-  parent: CompiledArtifactContract,
-  controlPlane?: ArtifactControlPlane,
-  schemaContext?: SchemaStepContext
-): RunStep {
-  return compileSchemaValueStep({
-    id: `schema:${path}`,
-    instruction: `Write ${path}`,
-    artifact: path,
-    controlPlane,
-    contract: {
-      name: path,
-      type: "string",
-      format: inheritSchemaFormat(parent.format, "string"),
-      final: false
-    },
-    schemaContext
-  });
-}
-
-function compileSchemaValueStep(input: {
-  id: string;
-  instruction: string;
-  artifact: string;
-  contract: CompiledArtifactContract;
-  details?: string[];
-  schemaContext?: SchemaStepContext;
-  controlPlane?: ArtifactControlPlane;
-  optional?: boolean;
-}): RunStep {
-  const contract = input.contract;
-  return {
-    id: input.id,
-    instruction: input.instruction,
-    actor: "agent",
-    artifact: input.artifact,
-    type: contract.type,
-    format: contract.format,
-    validationPlan: artifactValidatorRegistry.resolvePlan(contract),
-    details: input.details,
-    schemaContext: input.schemaContext ? structuredClone(input.schemaContext) : undefined,
-    controlPlane: input.controlPlane ? structuredClone(input.controlPlane) : undefined,
-    optional: input.optional || undefined
-  };
-}
-
-function compileRepeatStep(
-  node: RepeatNode,
-  parentPath: string,
-  fieldIndex: number,
-  controlPlane?: ArtifactControlPlane,
-  schemaContext?: SchemaStepContext
-): RunStep {
-  const min = node.limit?.min ?? 0;
-  const max = node.limit?.max;
-  return {
-    id: `schema:${parentPath}.fields[${fieldIndex + 1}].repeat`,
-    kind: "repeat",
-    instruction: `Choose how many times to repeat the field group in ${parentPath}`,
-    actor: "agent",
-    details: [
-      `min: ${min}`,
-      `max: ${max === undefined ? "unbounded" : max}`,
-      `body fields: ${node.body.length}`
-    ],
-    schemaContext: schemaContext ? structuredClone(schemaContext) : undefined,
-    controlPlane: controlPlane ? structuredClone(controlPlane) : undefined,
-    repeat: {
-      parentPath,
-      fieldIndex,
-      body: JSON.parse(JSON.stringify(node.body)) as StaticSchemaField[],
-      min,
-      max
-    }
-  };
-}
-
-export function compileRepeatBody(
-  repeat: NonNullable<RunStep["repeat"]>,
-  count: number,
-  controlPlane?: ArtifactControlPlane,
-  schemaContext?: SchemaStepContext
-): RunStep[] {
-  const steps: RunStep[] = [];
-  for (let iteration = 1; iteration <= count; iteration += 1) {
-    for (const child of repeat.body) {
-      if (typeof child === "string") {
-        const childPath = `${repeat.parentPath}.${child}[${iteration}]`;
-        const parentContract = {
-          name: repeat.parentPath,
-          type: "object",
-          format: { name: "markdown", options: { layout: "outline" } },
-          final: false
-        } satisfies CompiledArtifactContract;
-        steps.push(compileStringSchemaStep(
-          childPath,
-          parentContract,
-          controlPlane,
-          stringSchemaStepContext(
-            schemaContext?.rootName ?? repeat.parentPath,
-            childPath,
-            parentContract,
-            schemaContext?.sources ?? []
-          )
-        ));
-      } else {
-        const childSchema = assertSchemaNode(child, `${repeat.parentPath}.repeat[${iteration}]`);
-        walkSchema(childSchema, `${repeat.parentPath}.${childSchema.names[0]}[${iteration}]`, steps, {
-          name: repeat.parentPath,
-          type: "object",
-          format: { name: "markdown", options: { layout: "outline" } },
-          final: false
-        }, controlPlane, schemaContext?.rootName ?? repeat.parentPath, schemaContext?.sources ?? []);
-      }
-    }
-  }
-  return steps;
-}
-
-function schemaConstraintSource(
-  node: SchemaNode,
-  path: string,
-  contract: CompiledArtifactContract
-): SchemaConstraintSource {
-  const defines = definitionDetails(node.defines);
-  const frozen = node as RunSchemaNode;
-  const asserts = frozen.assertTree
-    ? flattenEffectiveRules(frozen.assertTree).map((rule) => rule.text)
-    : undefined;
-  const suggests = frozen.suggestTree
-    ? flattenEffectiveRules(frozen.suggestTree).map((rule) => rule.text)
-    : undefined;
-  return {
-    path,
-    reviewSource: frozen.reviewSource,
-    type: contract.type,
-    format: structuredClone(contract.format),
-    defines: defines.length ? defines : undefined,
-    asserts,
-    suggests,
-    assertTree: frozen.assertTree ? structuredClone(frozen.assertTree) : undefined,
-    suggestTree: frozen.suggestTree ? structuredClone(frozen.suggestTree) : undefined
-  };
-}
-
-function stringSchemaStepContext(
-  rootName: string,
-  path: string,
-  parent: CompiledArtifactContract,
-  ancestors: SchemaConstraintSource[]
-): SchemaStepContext {
-  return {
-    rootName,
-    path,
-    sources: [...ancestors, {
-      path,
-      type: "string",
-      format: inheritSchemaFormat(parent.format, "string")
-    }]
-  };
-}
 
 function cloneSchema(schema: SchemaNode): SchemaNode {
   return JSON.parse(JSON.stringify(schema)) as SchemaNode;
 }
 
-function definitionDetails(defines: DefinitionPart[]): string[] {
-  return defines.map((definition) => `defines: ${definition}`);
-}
 
 type RunMemoryLookup = (
   kind: "procedures" | "schemas" | "statements",

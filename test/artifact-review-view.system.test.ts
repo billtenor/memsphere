@@ -467,6 +467,15 @@ flow:
     });
     assert.equal(invalid.status, 400);
     assert.match(await invalid.text(), /unknown frozen Actor/);
+
+    // Only graph Runs may bind the Runner; a flow Run keeps treating it as an unknown Actor.
+    const runner = await fetch(endpoint, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: new URL(endpoint).origin },
+      body: JSON.stringify({ slot: "view-handoff::owner", actorIds: ["runner"] })
+    });
+    assert.equal(runner.status, 400);
+    assert.match(await runner.text(), /unknown frozen Actor/);
   } finally {
     server.close();
     await once(server, "close");

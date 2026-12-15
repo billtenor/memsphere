@@ -1,4 +1,5 @@
 export * from "./catalog.js";
+export * from "./context-continuity.js";
 export * from "./guidance.js";
 export * from "./model.js";
 export * from "./resolver.js";

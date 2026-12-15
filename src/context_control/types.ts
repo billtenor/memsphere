@@ -1,7 +1,7 @@
 import type { BusinessDestination, BusinessReceipt, BusinessTarget } from "./business-artifact.js";
 import type { ReviewNodes } from "../review-nodes.js";
 import type { GraphArtifactSpec, GraphProcedureMemory } from "../memory/ast.js";
-import type { ControlPlaneActor, DecisionPolicyDefinitionSnapshot, PermissionId, RunReviewConfiguration } from "../control-plane/index.js";
+import type { ContextContinuity, ControlPlaneActor, DecisionPolicyDefinitionSnapshot, PermissionId, RunReviewConfiguration, SessionContinuity } from "../control-plane/index.js";
 import type { EffectiveRuleTree } from "../memory/rules.js";
 import type { AppOwnership } from "../app/ownership.js";
 
@@ -23,8 +23,23 @@ export type Run = {
     decisionPolicies: Record<string, Omit<DecisionPolicyDefinitionSnapshot, "version">>;
     runner: { permissions: PermissionId[] }; actors: Record<string, ControlPlaneActor>;
   };
-  reviewConfig?: { reviewPolicies: RunReviewConfiguration["reviews"]; reviewBindings: RunReviewConfiguration["slots"] };
+  reviewConfig?: {
+    reviewPolicies: RunReviewConfiguration["reviews"]; reviewBindings: RunReviewConfiguration["slots"];
+    /** Context continuity each Agent participant uses from the next round on; frozen at start, adjustable while running. Absent means `round`. */
+    participants?: Record<string, { contextContinuity: ContextContinuity }>;
+  };
   frames?: Array<{ id: string; type: "graph"; graphFrame: GraphFrame }>;
+  /** Free-form caller tags; Memsphere does not interpret them. */
+  tags?: string[];
+  origin?: RunOrigin;
+};
+export type RunOrigin = {
+  snapshot?: {
+    sourceProject: string; sourceStoreSet: string; sourceRunId: string; sourceStores: Record<string, string>;
+    /** The requested cut list (JSON, sorted by Artifact ID) and the snapshot mode. */
+    at: string; mode: "full" | "direct";
+    claimExternalId: string; claimDigest: string; requestDigest: string;
+  };
 };
 export type StepResult = { mode: "produce"; id: string } | { mode: "collect"; items: Record<string, string[]> };
 export type StepReviewConfiguration = {
@@ -69,7 +84,10 @@ export type ReviewAttempt = {
   id: string; createdAt: string; startedAt?: string; workerPid?: number; cliReadyAt?: string; promptVersion?: string;
   workerIdentity?: { pid: number; started: string; group: number };
   workerMembers?: Array<{ pid: number; started: string; group: number }>;
-  session?: { provider?: string; id?: string; protocolVersion?: number; agentName?: string; agentVersion?: string; model?: string };
+  /** `continuity` is the continuous mode this Attempt runs in; absent means `round`. */
+  session?: { provider?: string; id?: string; protocolVersion?: number; agentName?: string; agentVersion?: string; model?: string; continuity?: SessionContinuity };
+  /** The Attempt waits for its continuous session, which another review currently holds. */
+  sessionWait?: { since: string; holder: { stepId: string; roundId: string } };
   completion?: { at: string; kind: "completed" | "failed" | "cancelled"; stopReason?: string; failure?: { stage: string; code: string; message: string; category?: string } };
 };
 export type ReviewRound = {
@@ -77,7 +95,8 @@ export type ReviewRound = {
   reviewConfig: {
     policy: Omit<DecisionPolicyDefinitionSnapshot, "version">;
     bindings: Record<string, { actorIds: string[]; skipped?: boolean }>;
-    reviewers: Record<string, { id: string; kind: "human" | "agent"; name: string; permissions: PermissionId[] }>;
+    /** `contextContinuity` is frozen when the round opens; absent means `round`. */
+    reviewers: Record<string, { id: string; kind: "human" | "agent"; name: string; permissions: PermissionId[]; contextContinuity?: SessionContinuity }>;
     runner: { permissions: PermissionId[] };
   };
   resolutionSummary?: string;

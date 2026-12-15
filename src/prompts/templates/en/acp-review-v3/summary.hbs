@@ -1,4 +1,23 @@
-## Final review
-All required nodes, including open review, have been reported. Recheck the overview and use show --node or show --all as needed. Edits do not rewind progress. Repair incomplete reasons before submission.
-{{data}}
-Decide vote independently; rule outcomes and severity do not generate a vote. Use "$MEMSPHERE_CLI" continue submit --artifact '{"vote":"approve","summary":"Review conclusion"}', or "$MEMSPHERE_CLI" run review submit --assignment A --artifact '{"vote":"approve","summary":"Review conclusion"}'. request_changes/abstain require a comment or explanation under existing rules. Submit the existing comments once, without a second opinion collection.
+{{> acp-review-v3/progress}}
+
+{{#ifEq progress.phase "final_review"}}
+{{> acp-review-v3/summary}}
+{{else}}
+Saved review results:
+{{#each nodes}}
+{{> acp-review-v3/node-line}}
+{{/each}}
+{{#if comments.length}}
+Other comments:
+{{#each comments}}
+{{> acp-review-v3/comment}}
+{{/each}}
+{{/if}}
+{{/ifEq}}
+{{#if vote}}
+Vote: {{> acp-review-v3/word value=vote.value}}{{#if vote.summary}}, {{vote.summary}}{{/if}}
+{{/if}}
+{{#if summary}}
+Conclusion: {{summary}}
+{{/if}}
+{{> acp-review-v3/action}}

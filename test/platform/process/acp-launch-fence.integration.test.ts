@@ -15,7 +15,7 @@ test("ACP launch fence rejects invalidation at check 2 and leaves no provider", 
   await assert.rejects(runAgentReviewAcpSession({
     launch: { provider: "test", command: process.execPath, args: ["-e", "setInterval(()=>{},1000)"],
       cwd: tmpdir(), env: process.env, startupTimeoutMs: 5000, idleTimeoutMs: null,
-      maxRuntimeMs: null, promptVersion: "artifact-review-v1" },
+      maxRuntimeMs: null, promptVersion: "artifact-review-v1", runtime: { permissionControl: "unrestricted" } },
     prompt: "review", reminder: "submit", workspaceRoot: tmpdir(),
     isSubmitted: async () => false, onSession: async () => assert.fail("stale provider connected"),
     assertLaunchValid: async () => {
@@ -37,7 +37,7 @@ test("ACP preserves missing-executable diagnostics when lifecycle capture also f
   let captured = false;
   let closed:Promise<void>|undefined;
   await assert.rejects(runAgentReviewAcpSession({
-    launch:{provider:"test",command:`missing-provider-${process.pid}`,args:[],cwd:tmpdir(),env:process.env,startupTimeoutMs:5000,idleTimeoutMs:null,maxRuntimeMs:null,promptVersion:"artifact-review-v1"},
+    launch:{provider:"test",command:`missing-provider-${process.pid}`,args:[],cwd:tmpdir(),env:process.env,startupTimeoutMs:5000,idleTimeoutMs:null,maxRuntimeMs:null,promptVersion:"artifact-review-v1", runtime: { permissionControl: "unrestricted" }},
     prompt:"review",reminder:"submit",workspaceRoot:tmpdir(),isSubmitted:async()=>false,onSession:async()=>assert.fail("failed provider connected"),
     onBeforeStop:async pid=>{captured=true;assert.equal(typeof pid,process.platform==="win32"?"number":"undefined");throw Error("capture unavailable");}
   },{spawn:launch=>{

@@ -1,6 +1,6 @@
 import { action, bool, content, either, integer, list, literal, map, oneOf, text } from "./types.js";
 import { yes } from "./types.js";
-import { publicAction, publicBinding, publicRunBindingShowNextroundValue, publicRunBindingShowRoundsItem, publicRunBindingShowSlotsItem, publicRunBindingUpdateBindings, publicRunReportDependenciesItem, publicRunReportReceipt, publicRunShowRun, publicRunShowStepsItem, publicRunStartActorsItem, publicRunStartExample, publicRunStartMaterialsItem, publicRunStartReviewsItem, publicRunStartRulesItem, publicRunStartSlotsItem, publicRunStatusRunsItem, publicRunStepShowConfiguration, publicRunStepShowReviewersItem, publicRunStepShowStep, publicRunStepShowStep2, publicRunTryRunEntryItem, publicSlotsValue2, bindingActor } from "./fields.js";
+import { publicAction, publicBinding, publicParticipantContinuity, publicSessionWaitsItem, publicParallelSessionWaitsItem, publicRunBindingShowNextroundValue, publicRunBindingShowRoundsItem, publicRunBindingShowSlotsItem, publicRunBindingUpdateBindings, publicRunReportDependenciesItem, publicRunReportReceipt, publicRunShowRun, publicRunShowRunWithSource, publicRunShowStepsItem, publicRunStartActorsItem, publicRunStartCandidatesItem, publicRunStartExample, publicRunStartMaterialsItem, publicRunStartReviewsItem, publicRunStartRulesItem, publicRunStartSlotsItem, publicRunStatusRunsItem, publicRunStepShowConfiguration, publicRunStepShowReviewersItem, publicRunStepShowStep, publicRunStepShowStep2, publicRunTryRunEntryItem, publicSlotsValue2, bindingActor } from "./fields.js";
 import { receipt } from "./types.js";
 
 export const runStateContracts = {
@@ -90,7 +90,7 @@ export const runStateContracts = {
       status: literal("review_configuration_required"),
       reviews: list(publicRunStartReviewsItem),
       slots: list(publicRunStartSlotsItem),
-      actors: list(publicRunStartActorsItem),
+      actors: list(publicRunStartCandidatesItem),
       example: publicRunStartExample,
       nextAction: action.optional(),
     }),
@@ -174,8 +174,8 @@ export const runStateContracts = {
   ],
   "run show": [
     receipt("cli-run-show-1", "按 Run 分页查看",
-      { counts: { stepCount: "steps", outputArtifactCount: "outputArtifactIds" }, rule: "普通调用分页给步骤/输出摘要；Reviewer 只给冻结可见的步骤。" }, {
-      run: publicRunShowRun,
+      { counts: { stepCount: "steps", outputArtifactCount: "outputArtifactIds" }, rule: "普通调用分页给步骤/输出摘要，快照 Run 另给快照来源；Reviewer 只给冻结可见的步骤。" }, {
+      run: publicRunShowRunWithSource,
       steps: list(publicRunShowStepsItem),
       stepCount: integer,
       outputArtifactIds: list(text),
@@ -185,10 +185,11 @@ export const runStateContracts = {
   ],
   "run binding show": [
     receipt("cli-run-binding-show-1", "graph · 当前及下轮绑定",
-      { rule: "graph 只给当前轮及下轮绑定；flow 给可读角色、权限和槽。" }, {
+      { rule: "graph 只给当前轮及下轮绑定，以及 Agent 参与者下轮及各轮冻结的上下文连续性；flow 给可读角色、权限和槽。" }, {
       runId: text,
       nextRound: map(publicRunBindingShowNextroundValue),
       rounds: list(publicRunBindingShowRoundsItem),
+      participants: map(publicParticipantContinuity),
     }),
     receipt("cli-run-binding-show-2", "历史 flow 绑定",
       { items: { actors: { schema: bindingActor, select(row) {
@@ -208,6 +209,7 @@ export const runStateContracts = {
       runId: text,
       nextRound: map(publicRunBindingShowNextroundValue),
       rounds: list(publicRunBindingShowRoundsItem),
+      participants: map(publicParticipantContinuity),
     }),
     receipt("cli-run-binding-update-2", "历史 flow 绑定更新",
       { rule: "graph 显示生效轮次；flow 增加 changeId、slot、nextBinding。" }, {
@@ -215,6 +217,15 @@ export const runStateContracts = {
       slot: text,
       nextBinding: either(publicBinding, publicSlotsValue2),
       bindings: publicRunBindingUpdateBindings,
+    }),
+  ],
+  "run binding continuity": [
+    receipt("cli-run-binding-continuity-1", "graph · 参与者上下文连续性",
+      { rule: "graph 显示生效轮次，以及 Agent 参与者下轮及各轮冻结的上下文连续性。" }, {
+      runId: text,
+      nextRound: map(publicRunBindingShowNextroundValue),
+      rounds: list(publicRunBindingShowRoundsItem),
+      participants: map(publicParticipantContinuity),
     }),
   ],
   "run try-run": [
@@ -385,6 +396,7 @@ export const runStateContracts = {
       eligibleSteps: integer.optional(),
       completedSteps: integer.optional(),
       waitingReviews: integer.optional(),
+      waitingForSession: list(publicParallelSessionWaitsItem).optional(),
       reason: text.optional(),
       details: publicAction.optional(),
       nextAction: action.optional(),
@@ -419,6 +431,7 @@ export const runStateContracts = {
       stepStatus: text.optional(),
       roundId: text.optional(),
       waitingReviews: integer.optional(),
+      waitingForSession: list(publicSessionWaitsItem).optional(),
       details: publicAction.optional(),
       nextAction: action.optional(),
     }),
@@ -453,6 +466,7 @@ export const runStateContracts = {
     receipt("cli-run-status-7", "不指定 Run · 列表页",
       { rule: "无 --run 返回 Run 列表页。指定 Run 按下文状态规则选择当前事实。" }, {
       runs: list(publicRunStatusRunsItem),
+      total: integer.optional(),
       nextCursor: text.optional(),
     }),
   ],

@@ -36,7 +36,7 @@ test("ACP Client reports a missing Provider executable as a process startup fail
       startupTimeoutMs: 2_000,
       idleTimeoutMs: 2_000,
       maxRuntimeMs: 2_000,
-      promptVersion: "artifact-review-v1"
+      promptVersion: "artifact-review-v1", runtime: { permissionControl: "unrestricted" }
     },
     prompt: "Review",
     reminder: "Submit",
@@ -87,7 +87,7 @@ function fakeClientLaunch(
     args: [fakeReviewer, mode],
     cwd: tmpdir(),
     env: launcherEnv(),
-    promptVersion: "artifact-review-v1",
+    promptVersion: "artifact-review-v1", runtime: { permissionControl: "unrestricted" },
     ...timeouts
   };
 }

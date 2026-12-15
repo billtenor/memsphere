@@ -1,7 +1,7 @@
 import { nativeResultRoute, resultPresentation } from "../prompts/contracts/presentation.js";
 import { withActionScope } from "../prompts/contracts/actions.js";
 import { acceptsPublicError } from "../prompts/contracts/errors.js";
-import { publicReceipt, commandCases, type OutputScope, type ReceiptContext, cliProtocol } from "../prompts/contracts/dispatch.js";
+import { selectReceipt, commandCases, type OutputScope, type ReceiptContext, cliProtocol } from "../prompts/contracts/dispatch.js";
 import { writeCliChunk } from "../cli-transport.js";
 import { paginateItems, type CursorScope, type PaginationOptions } from "../pagination.js";
 import { isDeepStrictEqual } from "node:util";
@@ -14,6 +14,7 @@ import { homePaths, resolveMemsphereHome } from "../home.js";
 import { type CliAction, type CliHelpPrompt, type CliResultPrompt, cliCommandSchema, cliErrorPromptSchema } from "../prompts/cli-output.js";
 import { defaultPromptLocale, resolvePromptLocale, type PromptLocale } from "../prompts/locale.js";
 import { renderPrompt } from "../prompts/renderer.js";
+import { reviewerReceiptPrompt } from "../prompts/reviewer-receipts.js";
 import { formatCliCommand, type CliCommand } from "../prompts/cli-command.js";
 export { formatCliCommand, type CliCommand };
 
@@ -145,6 +146,10 @@ export function inline(value: unknown): string {
   return escapeDisplayControls(JSON.stringify(value) ?? "");
 }
 
+/** graph Run binding receipts, whose text words each participant's context continuity. */
+const runBindingReceipts = new Set(["cli-run-binding-show-1", "cli-run-binding-update-1", "cli-run-binding-continuity-1"]);
+const continuityEntries = (value: Record<string, string> | undefined) => Object.entries(value ?? {}).map(([actorId, mode]) => ({ actorId, mode }));
+
 function displayValue(value: unknown): string {
   const command = cliCommandSchema.safeParse(value);
   return command.success ? formatCliCommand(command.data) : inline(value);
@@ -207,6 +212,8 @@ type ResultOptions = {
   daemonView?: boolean;
   maximumBytes?: number;
   saved?: { id: string; inspect?: CliCommand };
+  /** Selected public scenario; reviewer scenarios with a dedicated template render their own text. */
+  receiptId?: string;
 };
 
 type CommandResultOptions = Pick<ResultOptions, "receiptContext" | "locale" | "saved" | "format">;
@@ -285,28 +292,32 @@ export function standaloneCommand<Args extends unknown[]>(route: string, handler
   };
 }
 
-export function validateCommandResult(command: string, value: unknown, saved?: ResultOptions["saved"], receiptContext?: ReceiptContext) {
+function selectCommandResult(command: string, value: unknown, saved?: ResultOptions["saved"], receiptContext?: ReceiptContext) {
   const state = invocation.getStore();
   const scope = state?.scope;
   try {
     if (scope && state.program) {
       return withActionScope({ program: state.program, reviewer: scope.role.startsWith("reviewer"),
-        protocol: state.reviewerProtocol, project: process.env.MEMSPHERE_PROJECT }, () => publicReceipt(scope, value, true, receiptContext));
+        protocol: state.reviewerProtocol, project: process.env.MEMSPHERE_PROJECT }, () => selectReceipt(scope, value, true, receiptContext));
     }
-    return publicReceipt(scope ?? { route: command, role: "native", options: {}, args: [] }, value, scope !== undefined, receiptContext);
+    return selectReceipt(scope ?? { route: command, role: "native", options: {}, args: [] }, value, scope !== undefined, receiptContext);
   } catch (error) {
     throw new CliOutputError(saved, error);
   }
 }
 
+export function validateCommandResult(command: string, value: unknown, saved?: ResultOptions["saved"], receiptContext?: ReceiptContext) {
+  return selectCommandResult(command, value, saved, receiptContext).data;
+}
+
 export function renderCommandResult(command: string, value: unknown, options: CommandResultOptions = {}): string {
   try {
-    const selected = validateCommandResult(command, typeof value === "function" ? value() : value, options.saved, options.receiptContext);
+    const selected = selectCommandResult(command, typeof value === "function" ? value() : value, options.saved, options.receiptContext);
     const scope = invocation.getStore()?.scope;
     const target = scope ?? { route: command, role: "native" as const, options: {}, args: [] };
-    const presentation = resultPresentation(target, selected);
-    return renderCliResult(target.route, z.record(z.unknown()), selected, { ...options, ...presentation,
-      format: scope ? cliFormat() : options.format });
+    const presentation = resultPresentation(target, selected.data);
+    return renderCliResult(target.route, z.record(z.unknown()), selected.data, { ...options, ...presentation,
+      receiptId: selected.id, format: scope ? cliFormat() : options.format });
   } catch (error) {
     if (error instanceof CliOutputError) throw error;
     throw new CliOutputError(options.saved, error);
@@ -349,8 +360,17 @@ export function renderCliResult<Schema extends z.ZodTypeAny>(
           value: displayValue(value)
         }));
       const render = invocation.getStore()?.render ?? renderPrompt;
-      output = render("cli.result", options.locale ?? cliLocale(), {
-        command, facts, items: (items ?? []).map(itemText),
+      const scene = reviewerReceiptPrompt(options.receiptId, details, commands);
+      if (scene) output = render(scene.template, options.locale ?? cliLocale(), scene.input as never) + "\n";
+      else if (options.receiptId && runBindingReceipts.has(options.receiptId)) output = render("cli.run-binding", options.locale ?? cliLocale(), {
+        command, facts: facts.filter(fact => fact.label !== "rounds" && fact.label !== "participants"),
+        rounds: ((details.rounds ?? []) as Array<{ stepId: string; roundId: string; bindings: unknown; participants?: Record<string, string> }>).map(round => ({
+          stepId: round.stepId, roundId: round.roundId, bindings: inline(round.bindings), participants: continuityEntries(round.participants) })),
+        participants: continuityEntries(details.participants), action: commands
+      }) + "\n";
+      else output = render("cli.result", options.locale ?? cliLocale(), {
+        command, facts: facts.filter(fact => fact.label !== "failedAssignments"), items: (items ?? []).map(itemText),
+        ...(Array.isArray(details.failedAssignments) ? { failures: (details.failedAssignments as Array<{ actorId: string; failureCode: string }>).map(item => ({ actorId: item.actorId, code: item.failureCode })) } : {}),
         content: options.contentStream ? "" : content === undefined ? undefined : inline(content),
         action: commands
       }) + "\n";

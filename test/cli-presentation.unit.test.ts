@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { z } from "zod";
 import { CliOutputError, cliCommand, formatCliCommand, previewText, renderCliError, renderCliResult } from "../src/commands/output.js";
-import { unpackCliArgv } from "../src/prompts/cli-command.js";
+import { formatEnvReference, unpackCliArgv } from "../src/prompts/cli-command.js";
 import { nextAction } from "../src/prompts/cli-output.js";
 
 const resultSchema = z.object({
@@ -37,6 +37,12 @@ test("reviewer commands select the injected shell launcher and quote one file ar
   assert.equal(formatCliCommand(action, "bash"), '"$MEMSPHERE_CLI" run artifact show --out \'report notes.md\'');
   assert.equal(formatCliCommand(action, "powershell"), "& $env:MEMSPHERE_CLI run artifact show --out 'report notes.md'");
   assert.equal(formatCliCommand(action, "cmd"), '"%MEMSPHERE_CLI%" run artifact show --out "report notes.md"');
+});
+
+test("injected environment variable references use the selected shell's syntax", () => {
+  assert.equal(formatEnvReference("MEMSPHERE_REVIEW_ROUND", "bash"), '"$MEMSPHERE_REVIEW_ROUND"');
+  assert.equal(formatEnvReference("MEMSPHERE_REVIEW_ROUND", "powershell"), "$env:MEMSPHERE_REVIEW_ROUND");
+  assert.equal(formatEnvReference("MEMSPHERE_REVIEW_ROUND", "cmd"), '"%MEMSPHERE_REVIEW_ROUND%"');
 });
 
 test("each data read case checks presence of the authorized content independently of its truthiness", async () => {
@@ -98,4 +104,12 @@ test("previews count Unicode characters, including astral ones, and truncate onl
     assert.equal(Array.from(preview.text).length, Math.min(length, 200));
   }
   assert.deepEqual(previewText("", 200), { text: "", truncated: false });
+});
+
+test("snapshot errors that a retry can finish tell the user to reuse the request ID", () => {
+  for (const code of ["SNAPSHOT_RESULT_UNKNOWN", "SNAPSHOT_STORE_SET_CHANGED"]) {
+    assert.match(renderCliError({ code }, "text", "zh-CN"), /相同的 --request-id 重试/);
+    assert.match(renderCliError({ code }, "text", "en"), /same --request-id/);
+  }
+  assert.match(renderCliError({ code: "SNAPSHOT_CUT_INVALID" }, "text", "en"), /cut list/);
 });

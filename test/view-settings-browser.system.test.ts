@@ -185,7 +185,7 @@ test("Settings browser preserves omitted sections and stays responsive", async (
     assert.equal(await page.getByRole("button", { name: "重新检测", exact: true }).count(), 0);
     assert.equal(
       await traexProvider.locator(".settings-provider-preview").textContent(),
-      "实际启动：traex --sandbox workspace-write --ask-for-approval never -c 'model=\"<参与者模型>\"' --verbose acp serve"
+      "实际启动：traex --sandbox workspace-write --ask-for-approval never -c sandbox_workspace_write.network_access=true -c 'model=\"<参与者模型>\"' --verbose acp serve"
     );
     await resetProvider.click();
     traexProvider = page.locator(".settings-provider").filter({ hasText: "traex" }).first();
@@ -201,16 +201,17 @@ test("Settings browser preserves omitted sections and stays responsive", async (
     assert.equal(
       await codexProvider.locator(".settings-provider-preview").textContent(),
       "实际启动：'CODEX_CONFIG={\"model\":\"<参与者模型>\"}' NO_BROWSER=1 "
-        + "INITIAL_AGENT_MODE=read-only codex-acp"
+        + "INITIAL_AGENT_MODE=agent codex-acp"
     );
 
     let deepseekProvider = page.locator('[data-provider-id="deepseek"]');
     await deepseekProvider.locator("summary").click();
     await deepseekProvider.getByLabel("参数（每行一个）", { exact: true }).fill("--patch\n/home/user/routes.yml");
     deepseekProvider = page.locator('[data-provider-id="deepseek"]');
-    assert.equal(
-      await deepseekProvider.locator(".settings-provider-preview").textContent(),
-      "实际启动：dsh --profile acp --patch /home/user/routes.yml --patch '<Memsphere 评审沙箱补丁>' · 模型在 ACP 会话中设置"
+    // The managed sandbox patch is the installed package file, so only its name is fixed.
+    assert.match(
+      await deepseekProvider.locator(".settings-provider-preview").textContent() ?? "",
+      /^实际启动：dsh --profile acp --patch \/home\/user\/routes\.yml --patch '?\S*deepseek-reviewer\.patch\.yml'? · 模型在 ACP 会话中设置$/
     );
     await deepseekProvider.getByRole("button", { name: "恢复默认值", exact: true }).click();
 

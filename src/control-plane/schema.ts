@@ -11,6 +11,7 @@ import {
   validateAcpProviderConfiguration
 } from "../acp/validation.js";
 import { isPermissionId, type PermissionId } from "./catalog.js";
+import { contextContinuityModes, contextContinuityUnsupportedReason, providerSupportsContextContinuity } from "./context-continuity.js";
 import type { ControlPlaneActor, ControlPlaneConfig, ControlPlaneSnapshot, RunnerAuthority } from "./model.js";
 
 const idPattern = /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/;
@@ -133,23 +134,15 @@ function providerInstanceInputSchema(type: AcpProviderType) {
   });
 }
 
-export const acpProviderConfigSchema = z.object({
-  traex: providerInstanceFileSchema("traex").optional(),
-  qwen: providerInstanceFileSchema("qwen").optional(),
-  kimi: providerInstanceFileSchema("kimi").optional(),
-  codex: providerInstanceFileSchema("codex").optional(),
-  claude: providerInstanceFileSchema("claude").optional(),
-  deepseek: providerInstanceFileSchema("deepseek").optional()
-}).strict();
+function providerKeyedSchema<T extends z.ZodTypeAny>(entry: (type: AcpProviderType) => T) {
+  return z.object(Object.fromEntries(
+    acpProviderTypes.map(type => [type, entry(type).optional()])
+  ) as Record<AcpProviderType, z.ZodOptional<T>>).strict();
+}
 
-const providerInstancesInputSchema = z.object({
-  traex: providerInstanceInputSchema("traex").optional(),
-  qwen: providerInstanceInputSchema("qwen").optional(),
-  kimi: providerInstanceInputSchema("kimi").optional(),
-  codex: providerInstanceInputSchema("codex").optional(),
-  claude: providerInstanceInputSchema("claude").optional(),
-  deepseek: providerInstanceInputSchema("deepseek").optional()
-}).strict();
+export const acpProviderConfigSchema = providerKeyedSchema(providerInstanceFileSchema);
+
+const providerInstancesInputSchema = providerKeyedSchema(providerInstanceInputSchema);
 
 export function resolveAcpProviders(config: Record<string, unknown> = {}) {
   const providers = defaultAcpProviderInstances();
@@ -175,7 +168,8 @@ export function resolveAcpProviders(config: Record<string, unknown> = {}) {
 
 const agentRuntimeInputSchema = z.object({
   provider: providerIdSchema.optional(),
-  model: nonEmptyString.optional()
+  model: nonEmptyString.optional(),
+  context_continuity: z.enum(contextContinuityModes).optional()
 }).strict();
 
 const actorInputSchema = z.discriminatedUnion("kind", [
@@ -221,9 +215,18 @@ function resolveActor(
       model: actor.agent.model,
       startupTimeoutMs: instance.startupTimeoutMs,
       idleTimeoutMs: instance.idleTimeoutMs,
-      maxRuntimeMs: instance.maxRuntimeMs
+      maxRuntimeMs: instance.maxRuntimeMs,
+      ...(actor.agent.context_continuity ? { contextContinuity: actor.agent.context_continuity } : {})
     }
   };
+}
+
+/** A continuous mode on a Provider that does not support it yet; undefined when the configuration is allowed. */
+function unsupportedContinuity(actorId: string, actor: ActorInput, providers: Record<string, AcpProviderInstance>): string | undefined {
+  if (actor.kind !== "agent" || !actor.agent.context_continuity || actor.agent.context_continuity === "round") return undefined;
+  const instance = providers[actor.agent.provider ?? "traex"];
+  if (!instance || providerSupportsContextContinuity(instance.type)) return undefined;
+  return contextContinuityUnsupportedReason(actorId, instance.type);
 }
 
 const runnerFileSchema = z.object({
@@ -267,7 +270,10 @@ const controlPlaneInputSchema = z.object({
         path: ["actors", actorId, "agent", "provider"],
         message: `Unknown ACP Provider id: ${provider}`
       });
+      continue;
     }
+    const unsupported = unsupportedContinuity(actorId, actor, providers);
+    if (unsupported) context.addIssue({ code: z.ZodIssueCode.custom, path: ["actors", actorId, "agent", "context_continuity"], message: unsupported });
   }
 }).transform((controlPlane): ControlPlaneConfig => {
   const acpProviders = { ...defaultAcpProviderInstances(), ...(controlPlane.acp_providers ?? {}) };
@@ -330,6 +336,11 @@ export function resolveAvailableProjectControlPlane(
       if (!Object.hasOwn(providers, provider)) {
         const reason = providerErrors.get(provider) ?? `Unknown ACP Provider id: ${provider}`;
         actorErrors.set(id, `control_plane.actors.${id}.agent.provider: ${reason}`);
+        continue;
+      }
+      const unsupported = unsupportedContinuity(id, actor, providers);
+      if (unsupported) {
+        actorErrors.set(id, `control_plane.actors.${id}.agent.context_continuity: ${unsupported}`);
         continue;
       }
     }

@@ -76,7 +76,8 @@ export async function writeAgentReviewDebugArtifacts(input: {
     const prompt = await buildArtifactReviewerPrompt({
       context,
       promptVersion: assignment.nodeTree ? "artifact-review-v3" : attempt.promptVersion ?? launch.promptVersion,
-      locale: resolvePromptLocale(input.run.language)
+      locale: resolvePromptLocale(input.run.language),
+      permissionControl: launch.runtime.permissionControl
     });
     const directory = join(
       input.config.debug.root,
@@ -111,9 +112,12 @@ export async function writeAgentReviewDebugArtifacts(input: {
       model: launch.model,
       ...(launch.modelSelection ? { modelSelection: launch.modelSelection } : {}),
       cliSource,
-      promptFile: "prompt.md"
+      promptFile: "prompt.md",
+      // Delivered as the ACP session system prompt when the Agent declares support; otherwise
+      // the session places it ahead of prompt.md. try-run never contacts the Agent, so both apply.
+      ...(prompt.systemPrompt === undefined ? {} : { systemPrompt: prompt.systemPrompt })
     }, null, 2)}\n`, "utf8");
-    await writeFile(promptPath, `${prompt}\n`, "utf8");
+    await writeFile(promptPath, `${prompt.firstMessage}\n`, "utf8");
     generated.push({ assignmentId, directory, promptPath, launchPath });
   }
   return generated;

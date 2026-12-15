@@ -1,2 +1,9 @@
-Your result is submitted. Read it with show; do not vote again.
-{{data}}
+The review has been formally submitted; do not vote again.
+Vote: {{> acp-review-v3/word value=vote.value}}
+{{#if vote.summary}}
+Conclusion: {{vote.summary}}
+{{/if}}
+{{#if summary}}
+Conclusion: {{summary}}
+{{/if}}
+{{> acp-review-v3/progress}}

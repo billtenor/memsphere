@@ -120,6 +120,8 @@ export type ArtifactReviewAgentAttempt = {
   model?: string;
   stopReason?: string;
   failure?: ArtifactReviewAgentFailure;
+  /** A running Attempt queued for its participant's continuous session, and the review holding that session. */
+  waitingForSession?: { holder: { stepId: string; reviewHandle: string; roundId: string; stepName?: string; roundNumber?: number }; since: string };
 };
 
 export type ArtifactReviewAssignment = {
@@ -136,6 +138,21 @@ export type ArtifactReviewAssignment = {
   draft: ArtifactReviewDraft;
   attempts?: ArtifactReviewAgentAttempt[];
   submitted?: ArtifactReviewSubmittedOpinion;
+};
+
+/**
+ * Progress of a Runner self-check in a graph round whose Slot binds the Runner.
+ * The self-check vote itself is the Runner decision vote in `votes`; this only
+ * projects who is checking which Slots and how far the node judgments are.
+ * `cancelled` is derived when the round reached a result before the Runner submitted.
+ */
+export type ArtifactReviewRunnerSelfCheck = {
+  id: string;
+  slotIds: string[];
+  status: "running" | "submitted" | "cancelled";
+  reviewProgress?: ReturnType<typeof reviewNodeProgress>;
+  nodeTree?: ReviewNodes["nodeTree"];
+  nodeStates?: ReviewNodes["nodeStates"];
 };
 
 export type ArtifactReviewVote = {
@@ -195,6 +212,7 @@ export type ArtifactReviewRound = {
   assignments: ArtifactReviewAssignment[];
   reviewProgress?: ReturnType<typeof reviewNodeProgress>;
   runnerOpinion?: ArtifactReviewSubmittedOpinion;
+  runnerSelfCheck?: ArtifactReviewRunnerSelfCheck;
   votes: ArtifactReviewVote[];
   commentDispositions?: ArtifactReviewCommentDisposition[];
   result?: ArtifactReviewRoundResult;

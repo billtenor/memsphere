@@ -635,6 +635,11 @@
       "run binding update",
       "cli-run-binding-update-2"
     ],
+    "cli-run-binding-continuity-1": [
+      "native",
+      "run binding continuity",
+      "cli-run-binding-show-1"
+    ],
     "cli-run-try-run-1": [
       "native",
       "run try-run",
@@ -1058,7 +1063,7 @@
     "cli-run-status-2": [
       "native",
       "run status",
-      "cli-run-start-2"
+      "cli-run-status-2"
     ],
     "cli-run-status-3": [
       "native",
@@ -1068,7 +1073,7 @@
     "cli-run-status-4": [
       "native",
       "run status",
-      "cli-run-start-4"
+      "cli-run-status-4"
     ],
     "cli-run-status-5": [
       "native",
@@ -1155,6 +1160,11 @@
       "migrate procedure-flow-graph",
       "cli-migrate-procedure-flow-graph-1"
     ],
+    "cli-migrate-run-flow-graph-1": [
+      "native",
+      "migrate run-flow-graph",
+      "cli-migrate-run-flow-graph-1"
+    ],
     "cli-migrate-syntax-1": [
       "native",
       "migrate syntax",
@@ -1188,7 +1198,7 @@
     "cli-run-review-wait-3": [
       "native",
       "run review wait",
-      "cli-run-review-wait-2"
+      "cli-run-review-wait-3"
     ],
     "cli-run-review-show-5": [
       "native",
@@ -1278,7 +1288,7 @@
     "reviewer-run-review-comment-delete-1": [
       "reviewer",
       "run review comment delete",
-      "reviewer-run-review-comment-add-1"
+      "reviewer-run-review-comment-delete-1"
     ],
     "reviewer-run-review-submit-2": [
       "reviewer",
@@ -1303,12 +1313,17 @@
     "reviewer-run-review-update-1": [
       "reviewer",
       "run review update",
-      "reviewer-run-review-report-1"
+      "reviewer-run-review-update-1"
     ],
     "reviewer-run-review-show-4": [
       "reviewer",
       "run review show",
       "reviewer-run-review-show-4"
+    ],
+    "reviewer-run-review-show-5": [
+      "reviewer",
+      "run review show",
+      "reviewer-run-review-show-5"
     ],
     "runner-continue-enter-schema-1": [
       "runnerContinue",
@@ -1578,7 +1593,7 @@
     "reviewer-continue-continue-update-1": [
       "reviewerContinue",
       "continue update",
-      "reviewer-run-review-report-1"
+      "reviewer-run-review-update-1"
     ],
     "reviewer-continue-continue-comment-add-1": [
       "reviewerContinue",
@@ -1593,7 +1608,7 @@
     "reviewer-continue-continue-comment-delete-1": [
       "reviewerContinue",
       "continue comment delete",
-      "reviewer-run-review-comment-add-1"
+      "reviewer-run-review-comment-delete-1"
     ],
     "reviewer-continue-continue-list-1": [
       "reviewerContinue",
@@ -1674,6 +1689,51 @@
       "native",
       "data store-set deactivate",
       "cli-data-store-set-deactivate-2"
+    ],
+    "cli-run-snapshot-create-1": [
+      "native",
+      "run snapshot create",
+      "cli-run-snapshot-create-1"
+    ],
+    "cli-run-export-1": [
+      "native",
+      "run export",
+      "cli-run-export-1"
+    ],
+    "cli-run-export-verify-1": [
+      "native",
+      "run export verify",
+      "cli-run-export-verify-1"
+    ],
+    "cli-run-tag-add-1": [
+      "native",
+      "run tag add",
+      "cli-run-tag-add-1"
+    ],
+    "cli-run-tag-remove-1": [
+      "native",
+      "run tag remove",
+      "cli-run-tag-remove-1"
+    ],
+    "cli-run-review-list-3": [
+      "native",
+      "run review list",
+      "cli-run-review-list-3"
+    ],
+    "runner-continue-review-list-3": [
+      "runnerContinue",
+      "continue review list",
+      "cli-run-review-list-3"
+    ],
+    "cli-run-review-submit-2": [
+      "native",
+      "run review submit",
+      "cli-run-review-submit-2"
+    ],
+    "runner-continue-review-submit-2": [
+      "runnerContinue",
+      "continue review submit",
+      "cli-run-review-submit-2"
     ]
   },
   "fields": {
@@ -2338,7 +2398,7 @@
       "status": "\"review_configuration_required\"",
       "reviews": "[{artifact:string,policies:[string],scope:string,slots:[string]}]",
       "slots": "[{key:string,name:string,procedure:string}]",
-      "actors": "[{id:string,kind:\"agent\"|\"human\",name:string,permissions:[string]}]",
+      "actors": "[{contextContinuity?:\"review\"|\"round\"|\"run\"|\"unsupported\",id:string,kind:\"agent\"|\"human\"|\"runner\",name:string,permissions:[string]}]",
       "example": "{reviews:map<{policy:string}>,slots:map<{actors:[string]}|{skip:true}>}",
       "nextAction?": "Action"
     },
@@ -2404,7 +2464,7 @@
       "nextAction?": "Action"
     },
     "cli-run-show-1": {
-      "run": "{id:string,name:string,status:string}",
+      "run": "{id:string,name:string,snapshot?:{at:[{artifactId:string,stage:string}],mode:string,sourceProject:string,sourceRunId:string,sourceStoreSet:string},status:string}",
       "steps": "[{actionId?:string,artifactId?:string,effective?:boolean,id:string,status:string}]",
       "stepCount": "int",
       "outputArtifactIds": "[string]",
@@ -2426,7 +2486,8 @@
     "cli-run-binding-show-1": {
       "runId": "string",
       "nextRound": "map<{actorIds:[string],skipped:boolean}>",
-      "rounds": "[{bindings:map<{actorIds:[string],skipped:boolean}>,roundId:string,stepId:string}]"
+      "rounds": "[{bindings:map<{actorIds:[string],skipped:boolean}>,participants:map<\"review\"|\"round\"|\"run\"|\"unsupported\">,roundId:string,stepId:string}]",
+      "participants": "map<\"review\"|\"round\"|\"run\"|\"unsupported\">"
     },
     "cli-run-binding-show-2": {
       "runId": "string",
@@ -2685,7 +2746,8 @@
       "commentCount": "int",
       "taskId": "string",
       "nextAction": "Action",
-      "details?": "Command"
+      "details?": "Command",
+      "waitingForSession?": "[{actorId:string,holder:{reviewHandle:string,roundId:string,roundNumber?:int,stepId:string,stepName?:string},since:string}]"
     },
     "cli-run-review-wait-2": {
       "runId": "string",
@@ -2700,7 +2762,9 @@
       "commentCount": "int",
       "outcome?": "string",
       "details?": "Command",
-      "nextAction?": "Action"
+      "nextAction?": "Action",
+      "waitingForSession?": "[{actorId:string,holder:{reviewHandle:string,roundId:string,roundNumber?:int,stepId:string,stepName?:string},since:string}]",
+      "failedAssignments?": "[{actorId:string,failureCode:string}]"
     },
     "cli-run-review-wait-status-1": {
       "items": "[{currentRound:boolean,id:string,roundId:string,stage?:\"cancel\"|\"recovery\"|\"render\"|\"send\"|\"wait\",status:\"cancelled\"|\"completed\"|\"failed\"|\"queued\"|\"running\"}]",
@@ -2873,7 +2937,8 @@
       "node?": "{applicable?:boolean,assertCount?:int,asserts?:[{rulePath:string,text:string}],commentIds:[string],comments?:[{anchor?:{context?:string,location?:string,sourceHash?:string,submissionId?:string,target?:string,targetRef?:{id:string,kind:\"artifact\"|\"external\"}},body:string,commentId?:string,createdAt?:string,id?:string,severity?:string,updatedAt?:string}],complete:boolean,defines?:[string],hasContent:boolean,isCurrent:boolean,kind?:\"open_review\",name:string,nodeId:string,path?:[string],reasonCommentId?:string,reported:boolean,requiresReport:boolean,ruleResults?:[{commentIds:[string],result:\"not_satisfied\"|\"undetermined\",rulePath:string}],source?:{kind:\"procedure\"|\"schema\"|\"statement\"|\"step\",memoryRef?:string,path:string},suggestCount?:int,suggests?:[{rulePath:string,text:string}]}",
       "vote?": "string|{summary?:string,value:string}",
       "summary?": "string",
-      "nextAction?": "Action"
+      "nextAction?": "Action",
+      "guidance?": "string"
     },
     "cli-run-review-show-3": {
       "status": "string",
@@ -2899,7 +2964,7 @@
       "roundStatus": "string",
       "assignmentCount": "int",
       "commentCount": "int",
-      "assignments": "[{actorId:string,assignmentId:string,binding:\"advisory\"|\"decision\",failureCode?:string,kind:\"agent\"|\"human\",name:string,progress?:{phase:string,processed:int,total:int},status:string,summary?:string,vote?:string}]≤10",
+      "assignments": "[{actorId:string,assignmentId:string,binding:\"advisory\"|\"decision\",failureCode?:string,kind:\"agent\"|\"human\"|\"runner\",name:string,progress?:{phase:string,processed:int,total:int},status:string,summary?:string,vote?:string,waitingForSession?:{holder:{reviewHandle:string,roundId:string,roundNumber?:int,stepId:string,stepName?:string},since:string}}]≤10",
       "comments": "[{actorId:string,body:string,commentId:string,disposition?:string,severity?:string,truncated?:boolean}]",
       "outcome?": "string",
       "details?": "Command",
@@ -2940,7 +3005,8 @@
     },
     "cli-run-status-7": {
       "runs": "[{name:string,runId:string,status:string}]",
-      "nextCursor?": "string"
+      "nextCursor?": "string",
+      "total?": "int"
     },
     "cli-run-enter-1": {
       "runId": "string",
@@ -3008,6 +3074,14 @@
       "issues": "[{code:string,detail?:string,path:string}]",
       "noticeCount": "int",
       "notices": "[{code:string,message:string,paths:[string]}]",
+      "nextAction?": "Action"
+    },
+    "cli-migrate-run-flow-graph-1": {
+      "mode": "\"check\"|\"write\"",
+      "target": "{project:string,storeSet:string}",
+      "runCount": "int",
+      "summary": "{blocked:int,converted:int,failed:int,ready?:int}",
+      "runs": "[{archived?:true,graphPublished?:\"unknown\"|boolean,issues:[{code:string,detail?:string,path?:string}],nextAction?:Action,notices:[{code:string,message:string,paths:[string]}],reused?:true,runId:string,stage?:\"check\"|\"publish\",status:\"blocked\"|\"converted\"|\"failed\"|\"ready\",targetRunId?:string}]",
       "nextAction?": "Action"
     },
     "cli-migrate-syntax-1": {
@@ -3087,15 +3161,26 @@
       "operation": "string",
       "savedNodeId": "string",
       "savedCommentIds?": "[string]",
+      "guidance?": "string",
       "nextAction?": "Action"
     },
     "reviewer-run-review-show-4": {
       "progress": "{phase:string,processed:int,total:int}",
       "nodes": "[{applicable?:boolean,assertCount?:int,asserts?:[{rulePath:string,text:string}],commentIds:[string],comments?:[{anchor?:{context?:string,location?:string,sourceHash?:string,submissionId?:string,target?:string,targetRef?:{id:string,kind:\"artifact\"|\"external\"}},body:string,commentId?:string,createdAt?:string,id?:string,severity?:string,updatedAt?:string}],complete:boolean,defines?:[string],hasContent:boolean,isCurrent:boolean,kind?:\"open_review\",name:string,nodeId:string,path?:[string],reasonCommentId?:string,reported:boolean,requiresReport:boolean,ruleResults?:[{commentIds:[string],result:\"not_satisfied\"|\"undetermined\",rulePath:string}],source?:{kind:\"procedure\"|\"schema\"|\"statement\"|\"step\",memoryRef?:string,path:string},suggestCount?:int,suggests?:[{rulePath:string,text:string}]}]",
+      "guidance?": "string",
       "status?": "string",
       "comments?": "[{anchor?:{context?:string,location?:string,sourceHash?:string,submissionId?:string,target?:string,targetRef?:{id:string,kind:\"artifact\"|\"external\"}},body:string,commentId?:string,createdAt?:string,id?:string,severity?:string,updatedAt?:string}]",
       "vote?": "string|{summary?:string,value:string}",
       "summary?": "string"
+    },
+    "reviewer-run-review-show-5": {
+      "roundId": "string",
+      "sequence": "int",
+      "comments": "[{body:string,commentId?:string,disposition?:string,note?:string,severity?:string,validationSummary?:string}]",
+      "requestChanges": "[string]",
+      "vote?": "string",
+      "summary?": "string",
+      "runnerDecision?": "string"
     },
     "cli-run-schema-report-2": {
       "runId": "string",
@@ -3244,6 +3329,126 @@
       "warnings": "{apps:{ids:[string],reason?:string,status:string},procedures:{ids:[string],reason?:string,status:string},runs:{ids:[string],reason?:string,status:string}}",
       "noChange?": "boolean",
       "nextAction?": "Action"
+    },
+    "cli-run-snapshot-create-1": {
+      "runId": "string",
+      "project": "string",
+      "storeSet": "string",
+      "reused": "boolean",
+      "mode": "string",
+      "nextAction?": "Action"
+    },
+    "cli-run-export-1": {
+      "runId": "string",
+      "digest": "string",
+      "materialCount": "int"
+    },
+    "cli-run-export-verify-1": {
+      "runId": "string",
+      "digest": "string",
+      "materialCount": "int",
+      "valid": "boolean"
+    },
+    "cli-run-tag-add-1": {
+      "runId": "string",
+      "tags": "[string]",
+      "changed": "boolean"
+    },
+    "cli-run-tag-remove-1": {
+      "runId": "string",
+      "tags": "[string]",
+      "changed": "boolean"
+    },
+    "cli-run-review-list-3": {
+      "runId": "string",
+      "stepId": "string",
+      "reviewId": "string",
+      "roundId": "string",
+      "artifactId": "string",
+      "status": "string",
+      "progress": "{phase:string,processed:int,total:int}",
+      "tree": "{applicable?:boolean,assertCount:int,children:[self],commentIds:[string],complete:boolean,hasContent:boolean,isCurrent:boolean,kind?:\"open_review\",name:string,nodeId:string,reasonCommentId?:string,reported:boolean,requiresReport:boolean,suggestCount:int}",
+      "vote?": "string|{summary?:string,value:string}",
+      "summary?": "string",
+      "nextAction?": "Action"
+    },
+    "cli-run-review-submit-2": {
+      "runId": "string",
+      "stepId": "string",
+      "reviewId": "string",
+      "roundId": "string",
+      "candidateId": "string",
+      "scope": "\"decision\"|\"opinion\"",
+      "status": "string",
+      "roundStatus": "string",
+      "assignmentCount": "int",
+      "commentCount": "int",
+      "vote": "string",
+      "progress": "{phase:string,processed:int,total:int}",
+      "decisionVote": "\"included\"",
+      "summary?": "string",
+      "outcome?": "string",
+      "details?": "Command",
+      "nextAction?": "Action"
+    },
+    "reviewer-run-review-update-1": {
+      "status": "string",
+      "progress": "{phase:string,processed:int,total:int}",
+      "operation": "string",
+      "savedNodeId": "string",
+      "savedCommentIds?": "[string]",
+      "nextAction?": "Action"
+    },
+    "reviewer-run-review-comment-delete-1": {
+      "status": "string",
+      "progress": "{phase:string,processed:int,total:int}",
+      "operation": "string",
+      "commentId": "string",
+      "savedCommentIds?": "[string]",
+      "nextAction?": "Action",
+      "savedNodeId?": "string",
+      "keptRuleResult?": "{result:\"not_satisfied\"|\"undetermined\",rulePath:string}",
+      "reasonMissing?": "boolean"
+    },
+    "cli-run-status-4": {
+      "runId": "string",
+      "name": "string",
+      "status": "string",
+      "reviewId": "string",
+      "stepId?": "string",
+      "stepStatus?": "string",
+      "roundId?": "string",
+      "waitingReviews?": "int",
+      "waitingForSession?": "[{actorId:string,holder:{reviewHandle:string,roundId:string,roundNumber?:int,stepId:string,stepName?:string},since:string}]",
+      "details?": "Command",
+      "nextAction?": "Action"
+    },
+    "cli-run-review-wait-3": {
+      "runId": "string",
+      "stepId": "string",
+      "reviewId": "string",
+      "roundId": "string",
+      "candidateId": "string",
+      "scope": "\"decision\"|\"opinion\"",
+      "status": "string",
+      "roundStatus": "string",
+      "assignmentCount": "int",
+      "commentCount": "int",
+      "outcome?": "string",
+      "details?": "Command",
+      "nextAction?": "Action"
+    },
+    "cli-run-status-2": {
+      "runId": "string",
+      "name": "string",
+      "status": "string",
+      "eligibleSteps?": "int",
+      "completedSteps?": "int",
+      "waitingReviews?": "int",
+      "reason?": "string",
+      "details?": "Command",
+      "nextAction?": "Action",
+      "waitingForSession?": "[{actorId:string,holder:{reviewHandle:string,roundId:string,roundNumber?:int,stepId:string,stepName?:string},reviewHandle:string,since:string,stepId:string}]"
     }
   },
   "outputOverrides": [
@@ -3553,7 +3758,8 @@
         "cli-run-review-wait-3",
         "cli-run-review-vote-1",
         "cli-run-review-retry-1",
-        "cli-run-review-submit-for-human-1"
+        "cli-run-review-submit-for-human-1",
+        "cli-run-review-submit-2"
       ],
       "fields": {
         "stepId": "?string",
@@ -3702,7 +3908,8 @@
         "runner-continue-review-wait-2",
         "runner-continue-review-vote-1",
         "runner-continue-review-submit-for-human-1",
-        "runner-continue-review-retry-1"
+        "runner-continue-review-retry-1",
+        "runner-continue-review-submit-2"
       ],
       "fields": {
         "runId": "?string",
@@ -3749,6 +3956,16 @@
       "fields": {
         "runId": "?string",
         "name": null
+      }
+    },
+    {
+      "cases": [
+        "runner-continue-review-list-3"
+      ],
+      "fields": {
+        "runId": "?string",
+        "stepId": "?string",
+        "reviewId": "?string"
       }
     }
   ]

@@ -2,6 +2,9 @@
 {{#each facts}}
 {{label}}: {{value}}
 {{/each}}
+{{#if failures}}
+failedAssignments: {{#each failures}}{{#unless @first}}; {{/unless}}{{actorId}}: {{> cli/failure-reason}}{{/each}}
+{{/if}}
 {{#each items}}
 - {{this}}
 {{/each}}

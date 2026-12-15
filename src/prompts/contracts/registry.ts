@@ -1,4 +1,5 @@
 import { daemonContracts } from "./daemon.js";
+import { snapshotContracts } from "./snapshot.js";
 import { runnerContracts } from "./runner.js";
 import { modelContracts } from "./model.js";
 import { dataContracts } from "./data.js";
@@ -21,7 +22,7 @@ import { runnerContinueContracts } from "./runnerContinue.js";
 import { reviewerContinueContracts } from "./reviewerContinue.js";
 
 export const commandContracts = {
-  native: { ...daemonContracts, ...runnerContracts, ...modelContracts, ...dataContracts, ...debugThreadIdContracts, ...projectContracts, ...appContracts, ...cliContracts, ...validateContracts, ...memoryContracts, ...viewContracts, ...skillContracts, ...runStateContracts, ...runWorkContracts, ...runReviewContracts, ...nativeContracts, ...migrateContracts, ...archiveContracts },
+  native: { ...daemonContracts, ...runnerContracts, ...modelContracts, ...dataContracts, ...debugThreadIdContracts, ...projectContracts, ...appContracts, ...cliContracts, ...validateContracts, ...memoryContracts, ...viewContracts, ...skillContracts, ...runStateContracts, ...runWorkContracts, ...runReviewContracts, ...nativeContracts, ...migrateContracts, ...archiveContracts, ...snapshotContracts },
   reviewer: { ...reviewerContracts },
   runnerContinue: { ...runnerContinueContracts },
   reviewerContinue: { ...reviewerContinueContracts },

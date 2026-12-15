@@ -5,6 +5,8 @@ import { PassThrough } from "node:stream";
 import { tmpdir } from "node:os";
 import test from "node:test";
 import { runAgentReviewAcpSession } from "../src/acp/client.js";
+import { claude } from "../src/acp/providers/claude.js";
+import { codex } from "../src/acp/providers/codex.js";
 import { spawnCommand, terminateProcessTree } from "../src/platform-process.js";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -16,7 +18,7 @@ test("ACP attributes a launcher error after stdout EOF to the original spawn fai
   lateErrorObserved=true;provider.emit("error",new Error("ENOENT controlled launcher failure"));provider.exitCode=-1;provider.emit("exit",-1,null);provider.emit("close",-1,null);
  }));
  await assert.rejects(runAgentReviewAcpSession({
-  launch:{provider:"test",command:"controlled-launcher",args:[],cwd:tmpdir(),env:process.env,startupTimeoutMs:1000,idleTimeoutMs:null,maxRuntimeMs:null,promptVersion:"artifact-review-v1"},
+  launch:{provider:"test",command:"controlled-launcher",args:[],cwd:tmpdir(),env:process.env,startupTimeoutMs:1000,idleTimeoutMs:null,maxRuntimeMs:null,promptVersion:"artifact-review-v1", runtime: { permissionControl: "unrestricted" }},
   prompt:"review",reminder:"submit",workspaceRoot:tmpdir(),isSubmitted:async()=>false,onSession:async()=>assert.fail("failed launcher connected")
  },{spawn:()=>{queueMicrotask(()=>{provider.emit("spawn");provider.stdout.end();});return provider as unknown as ChildProcessWithoutNullStreams;}}),/agent_process_spawn: ENOENT controlled launcher failure/);
  assert.equal(lateErrorObserved,true);
@@ -30,7 +32,7 @@ test("ACP launch fence rejects invalidation at check 1 and leaves no provider", 
   await assert.rejects(runAgentReviewAcpSession({
     launch: { provider: "test", command: process.execPath, args: ["-e", "setInterval(()=>{},1000)"],
       cwd: tmpdir(), env: process.env, startupTimeoutMs: 5000, idleTimeoutMs: null,
-      maxRuntimeMs: null, promptVersion: "artifact-review-v1" },
+      maxRuntimeMs: null, promptVersion: "artifact-review-v1", runtime: { permissionControl: "unrestricted" } },
     prompt: "review", reminder: "submit", workspaceRoot: tmpdir(),
     isSubmitted: async () => false, onSession: async () => assert.fail("stale provider connected"),
     assertLaunchValid: async () => {
@@ -61,7 +63,7 @@ process.stdin.on("data", function receive(chunk) {
   process.stderr.write("provider configuration rejected\n", () => process.exit(7));
 });`;
   await assert.rejects(runAgentReviewAcpSession({
-    launch:{provider:"test",command:process.execPath,args:["-e",exitAfterRequest],cwd:tmpdir(),env:process.env,startupTimeoutMs:5000,idleTimeoutMs:null,maxRuntimeMs:null,promptVersion:"artifact-review-v1"},
+    launch:{provider:"test",command:process.execPath,args:["-e",exitAfterRequest],cwd:tmpdir(),env:process.env,startupTimeoutMs:5000,idleTimeoutMs:null,maxRuntimeMs:null,promptVersion:"artifact-review-v1", runtime: { permissionControl: "unrestricted" }},
     prompt:"review",reminder:"submit",workspaceRoot:tmpdir(),isSubmitted:async()=>false,onSession:async()=>assert.fail("failed provider connected"),
     onBeforeStop:async()=>{captured=true;throw Error("capture unavailable");}
   },{spawn:launch=>{
@@ -81,7 +83,7 @@ process.stdin.on("data", function receive(chunk) {
   assert.equal(captured,true);
 });
 
-test("Claude ACP accepts compatible adapter releases and requires default mode before prompting", { timeout: 30000 }, async t => {
+test("Claude ACP accepts compatible adapter releases and requires effective auto mode before prompting", { timeout: 30000 }, async t => {
   const traceDir = await mkdtemp(join(tmpdir(), "memsphere-claude-acp-trace-"));
   t.after(() => rm(traceDir, { recursive: true, force: true }));
   const fixture = String.raw`
@@ -89,7 +91,7 @@ const assert = require("node:assert/strict");
 const { appendFileSync } = require("node:fs");
 const { createInterface } = require("node:readline");
 const [fixtureMode, version, tracePath] = process.argv.slice(1);
-let permissionMode = "auto";
+let permissionMode = "default";
 createInterface({ input: process.stdin }).on("line", line => {
   const { id, method, params } = JSON.parse(line);
   if (id === undefined) return;
@@ -106,21 +108,30 @@ createInterface({ input: process.stdin }).on("line", line => {
     assert.deepEqual(params.mcpServers, []);
     const options = params._meta.claudeCode.options;
     assert.equal(Object.hasOwn(options, "settingSources"), false);
-    assert.deepEqual(options.tools, ["Bash", "Read"]);
+    assert.equal(options.tools, undefined);
+    assert.equal(options.settings, undefined);
     assert.equal(options.model, "fixture-claude-model");
     assert.equal(options.allowDangerouslySkipPermissions, false);
     result = { sessionId: "fixture", modes: {
       currentModeId: permissionMode,
-      availableModes: fixtureMode === "missing-mode" ? [{ id: "auto", name: "Auto" }]
+      availableModes: fixtureMode === "missing-mode" ? [{ id: "default", name: "Default" }]
         : [{ id: "auto", name: "Auto" }, { id: "default", name: "Default" }]
     } };
   } else if (method === "session/set_mode") {
     assert.equal(params.sessionId, "fixture");
-    assert.equal(params.modeId, "default");
+    assert.equal(params.modeId, "auto");
     if (fixtureMode === "mode-rejected") error = { code: -32603, message: "Mode change rejected" };
-    else { permissionMode = "default"; result = {}; }
+    else if (fixtureMode === "mode-downgraded") {
+      // claude-agent-acp 0.109.1 reports the downgrade before answering set_mode;
+      // both go out in one write so the client reads them back to back.
+      permissionMode = "acceptEdits";
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: {
+        sessionId: "fixture", update: { sessionUpdate: "current_mode_update", currentModeId: "acceptEdits" }
+      } }) + "\n" + JSON.stringify({ jsonrpc: "2.0", id, result: {} }) + "\n");
+      return;
+    } else { permissionMode = "auto"; result = {}; }
   } else if (method === "session/prompt") {
-    assert.equal(permissionMode, "default");
+    assert.equal(permissionMode, "auto");
     result = { stopReason: "end_turn" };
   }
   process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result, error }) + "\n");
@@ -133,7 +144,7 @@ createInterface({ input: process.stdin }).on("line", line => {
     launch: {
       provider: "claude", command: process.execPath, args: ["-e", fixture, mode, version, tracePath(mode, version)], cwd: tmpdir(),
       env: process.env, startupTimeoutMs: 5000, idleTimeoutMs: 5000, maxRuntimeMs: null,
-      promptVersion: "artifact-review-v1", model: "fixture-claude-model"
+      promptVersion: "artifact-review-v1", model: "fixture-claude-model", runtime: claude
     },
     prompt: "review", reminder: "submit", workspaceRoot: tmpdir(),
     isSubmitted: async () => true, onSession: async () => undefined
@@ -141,8 +152,9 @@ createInterface({ input: process.stdin }).on("line", line => {
   const failures = [
     { mode: "wrong-protocol", error: /acp_protocol_mismatch/, methods: ["initialize"] },
     { mode: "wrong-adapter", error: /agent_provider_unsupported: Claude Reviewer requires the @agentclientprotocol\/claude-agent-acp adapter/, methods: ["initialize"] },
-    { mode: "missing-mode", error: /default permission mode is unavailable/, methods: ["initialize", "session/new"] },
-    { mode: "mode-rejected", error: /Mode change rejected/, methods: ["initialize", "session/new", "session/set_mode"] }
+    { mode: "missing-mode", error: /permission mode 'auto' is unavailable/, methods: ["initialize", "session/new"] },
+    { mode: "mode-rejected", error: /Mode change rejected/, methods: ["initialize", "session/new", "session/set_mode"] },
+    { mode: "mode-downgraded", error: /permission mode 'auto' is unavailable.*effective mode: acceptEdits/, methods: ["initialize", "session/new", "session/set_mode"] }
   ];
   for (const { mode, error, methods } of failures) {
     await assert.rejects(run(mode, "0.113.0"), error);
@@ -154,4 +166,81 @@ createInterface({ input: process.stdin }).on("line", line => {
     assert.equal(result.agentVersion, version);
     assert.deepEqual(await readTrace("ready", version), ["initialize", "session/new", "session/set_mode", "session/prompt"]);
   }
+});
+
+test("provider-enforced sessions require the declared mode, deny human confirmations and tell the reminder about the denial", { timeout: 30000 }, async t => {
+  const traceDir = await mkdtemp(join(tmpdir(), "memsphere-enforced-acp-trace-"));
+  t.after(() => rm(traceDir, { recursive: true, force: true }));
+  // Mirrors codex-acp 2.12.1: the initial mode comes from INITIAL_AGENT_MODE
+  // and silently falls back when unavailable; a file-change confirmation only
+  // offers `cancel`, which ends the turn.
+  const fixture = String.raw`
+const { appendFileSync } = require("node:fs");
+const { createInterface } = require("node:readline");
+const [fixtureMode, tracePath] = process.argv.slice(1);
+const send = message => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
+let prompts = 0, pendingPrompt;
+createInterface({ input: process.stdin }).on("line", line => {
+  const message = JSON.parse(line);
+  if (message.method === undefined) {
+    appendFileSync(tracePath, "permission:" + (message.result.outcome.optionId ?? message.result.outcome.outcome) + "\n");
+    send({ method: "session/update", params: { sessionId: "fixture", update: { sessionUpdate: "current_mode_update", currentModeId: "read-only" } } });
+    send({ id: pendingPrompt, result: { stopReason: "end_turn" } });
+    return;
+  }
+  const { id, method, params } = message;
+  if (id === undefined) return;
+  appendFileSync(tracePath, method + "\n");
+  if (method === "initialize") {
+    send({ id, result: { protocolVersion: 1, agentCapabilities: {}, agentInfo: { name: "codex-acp", version: "2.12.1" } } });
+  } else if (method === "session/new") {
+    const available = fixtureMode === "no-agent" ? ["read-only", "workspace-write"] : ["read-only", "agent"];
+    send({ id, result: { sessionId: "fixture", modes: { currentModeId: available.includes("agent") ? "agent" : "read-only",
+      availableModes: available.map(mode => ({ id: mode, name: mode })) } } });
+  } else if (method === "session/prompt") {
+    prompts += 1;
+    appendFileSync(tracePath, "prompt:" + params.prompt[0].text + "\n");
+    if (prompts > 1) return send({ id, result: { stopReason: "end_turn" } });
+    pendingPrompt = id;
+    send({ id: "perm-other", method: "session/request_permission", params: { sessionId: "other", toolCall: { toolCallId: "x" },
+      options: [{ optionId: "allow_once", name: "Yes", kind: "allow_once" }] } });
+    send({ id: "perm", method: "session/request_permission", params: { sessionId: "fixture", toolCall: { toolCallId: "edit", title: "Edit /outside" },
+      options: [{ optionId: "allow_once", name: "Yes", kind: "allow_once" }, { optionId: "cancel", name: "No, and tell Codex", kind: "reject_once" }] } });
+  }
+});
+`;
+  const tracePath = (mode: string) => join(traceDir, mode);
+  const readTrace = async (mode: string) => (await readFile(tracePath(mode), "utf8")).trimEnd().split("\n");
+  const run = (mode: string, diagnostics: string[] = [], submittedAfter = 1) => {
+    let checks = 0;
+    return runAgentReviewAcpSession({
+      launch: {
+        provider: "codex", command: process.execPath, args: ["-e", fixture, mode, tracePath(mode)], cwd: tmpdir(),
+        env: process.env, startupTimeoutMs: 5000, idleTimeoutMs: 5000, maxRuntimeMs: null,
+        promptVersion: "artifact-review-v1", runtime: codex
+      },
+      prompt: "review",
+      reminder: ({ permissionDenied }) => permissionDenied ? "submit-after-denial" : "submit",
+      workspaceRoot: tmpdir(),
+      isSubmitted: async () => ++checks > submittedAfter,
+      onSession: async () => undefined,
+      onDiagnostic: (kind, message) => { diagnostics.push(`${kind}: ${message}`); }
+    });
+  };
+
+  await assert.rejects(run("no-agent"), /agent_provider_unsupported: codex Reviewer permission mode 'agent' is unavailable \(effective mode: read-only\)/);
+  assert.deepEqual(await readTrace("no-agent"), ["initialize", "session/new"]);
+
+  const diagnostics: string[] = [];
+  const result = await run("deny", diagnostics);
+  assert.equal(result.stopReason, "end_turn");
+  const trace = await readTrace("deny");
+  assert.deepEqual(trace.filter(entry => entry.startsWith("permission:")), ["permission:cancelled", "permission:cancel"]);
+  assert.deepEqual(trace.filter(entry => entry.startsWith("prompt:")), ["prompt:review", "prompt:submit-after-denial"]);
+  assert.ok(diagnostics.includes("agent: ACP adapter codex-acp 2.12.1"), diagnostics.join("\n"));
+  assert.ok(diagnostics.includes("permission_denied: Permission request for 'Edit /outside' denied with option 'cancel'"), diagnostics.join("\n"));
+  // A mode change while reviewing is recorded, not fatal.
+  assert.ok(diagnostics.includes("mode_changed: Provider session switched to permission mode 'read-only'"), diagnostics.join("\n"));
+
+  await assert.rejects(run("unsubmitted", [], 99), /agent_submission_missing: ACP Agent ended with end_turn without run review submit/);
 });

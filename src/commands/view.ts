@@ -1,4 +1,5 @@
 import { canonicalAppConfig } from "../app/state.js";
+import { decodeRunListCursor, encodeRunListCursor, filterRuns, parseRunListFilter, type RunListFilter } from "../context_control/run-query.js";
 import { appSettingsCompositions } from "../app/settings-composition.js";
 import { VIEW_SDK_VERSION } from "../view/view-sdk.js";
 import { listAppSettings, readAppSettings, previewAppSettings } from "../app/settings.js";
@@ -14,7 +15,7 @@ import { readRun } from "../run/store.js";
 import { isGraphRun } from "../context_control/graph-runtime.js";
 import { isModelReviewHandle } from "../context_control/exploration-review.js";
 import { openContextControl } from "../project/context-control.js";
-import { contextRunDetailPayload, contextRunPayload, contextRunSummaries, contextRunSummary, assertUniqueRunSources } from "../context_control/view.js";
+import { contextRunDetailPayload, lazyRunPayload, contextRunPayload, contextRunSummaries, contextRunSummary, assertUniqueRunSources } from "../context_control/view.js";
 import { createContextRunReader } from "../project/context-run-summaries.js";
 import { closeRunCommandStates } from "../home/command-state-store.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -1454,26 +1455,34 @@ async function handleRequest(
 
   if (request.method === "GET" && url.pathname === "/api/runs") {
     if (url.searchParams.get("representation") === "summary") {
-      const status = url.searchParams.get("status")?.trim();
-      if (status && !["running", "done", "abandoned"].includes(status)) {
-        sendJson(response, 400, { error: "unsupported Run status" });
-        return;
-      }
-      const archived = url.searchParams.get("archived") === "true";
+      let filter: RunListFilter;
+      try {
+        filter = parseRunListFilter({
+          status: url.searchParams.get("status")?.trim() || undefined,
+          archived: url.searchParams.get("archived") === "true",
+          tags: url.searchParams.getAll("tag").filter(Boolean),
+          search: url.searchParams.get("q") ?? undefined
+        });
+      } catch (error) { sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) }); return; }
       const activeLegacy = await listRunSummaries(config.runsRoot);
       const archivedLegacy = (await listRunSummaries(join(config.archiveRoot, "runs"))).map(run => ({ ...run, archived: true, readOnly: true }));
+      // Legacy flow Runs have no tags; a tag filter never matches them.
       const legacyRuns = [...activeLegacy, ...archivedLegacy];
       const contextRuns = await viewCache.contextRunSummaries(config);
       assertUniqueRunSources(legacyRuns, contextRuns);
       const runs = [...legacyRuns, ...contextRuns].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-      const filtered=runs.filter(run => Boolean("archived" in run && run.archived) === archived && (!status || run.status === status));
+      const filtered = filterRuns(runs.map(run => ({ ...run, name: run.name ?? run.id, archived: Boolean("archived" in run && run.archived) })), filter);
+      const total = filtered.length;
       const rawLimit=url.searchParams.get("limit");
       if(rawLimit!==null){
         const limit=Number(rawLimit);if(!Number.isInteger(limit)||limit<1||limit>100){sendJson(response,400,{error:"limit must be 1–100"});return;}
-        const cursor=url.searchParams.get("cursor");const offset=cursor?filtered.findIndex(run=>run.id===cursor)+1:0;
-        if(cursor&&!offset){sendJson(response,400,{error:"Run list changed; refresh the list"});return;}
-        const page=filtered.slice(offset,offset+limit);sendJson(response,200,{runs:page,...(offset+limit<filtered.length?{nextCursor:page.at(-1)!.id}:{})});
-      }else sendJson(response,200,{runs:filtered});
+        // The cursor is bound to the filter it was issued for; another filter rejects it instead of skipping rows.
+        const cursor=url.searchParams.get("cursor");let after:string|undefined;
+        if(cursor){try{after=decodeRunListCursor(cursor,filter);}catch(error){sendJson(response,400,{error:error instanceof Error?error.message:String(error),code:"INVALID_ARGUMENT"});return;}}
+        const offset=after?filtered.findIndex(run=>run.id===after)+1:0;
+        if(after&&!offset){sendJson(response,400,{error:"Run list changed; refresh the list"});return;}
+        const page=filtered.slice(offset,offset+limit);sendJson(response,200,{runs:page,total,...(offset+limit<filtered.length?{nextCursor:encodeRunListCursor(page.at(-1)!.id,filter)}:{})});
+      }else sendJson(response,200,{runs:filtered,total});
       return;
     }
     sendJson(response, 200, { runs: await loadRunPayload(config) });
@@ -1497,6 +1506,53 @@ async function handleRequest(
       const content = previewable ? Buffer.from(value.bytes).toString("utf8") : "";
       sendJson(response, 200, { contentType: value.contentType, content, previewable, ...(value.contentType === "text/markdown" ? { renderedContent: renderMarkdownContent(content) } : {}) });
     } catch (error) { sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) }); }
+    return;
+  }
+
+  const runTagsMatch = url.pathname.match(/^\/api\/runs\/([^/]+)\/tags$/);
+  if (request.method === "POST" && runTagsMatch) {
+    // Same write gate as Settings: loopback, or a valid operator token off loopback.
+    if (!authorizeSettingsRequest(request, response, config, options, true)) return;
+    if (!contextLocation) { sendJson(response, 404, { error: "Only Store-backed Runs have tags", code: "NOT_FOUND" }); return; }
+    try {
+      const body = await readJsonBody<{ add?: unknown; remove?: unknown }>(request);
+      const list = (value: unknown, name: string) => { if (value === undefined) return undefined; if (!Array.isArray(value) || value.some(v => typeof v !== "string")) throw Object.assign(new Error(`${name} must be a list of tags`), { code: "INVALID_ARGUMENT" }); return value as string[]; };
+      const extra = Object.keys(body).filter(key => key !== "add" && key !== "remove");
+      if (extra.length) throw Object.assign(new Error(`Unknown request fields: ${extra.join(", ")}`), { code: "INVALID_ARGUMENT" });
+      const result = await contextLocation.service.setTags(contextLocation.run.id, { add: list(body.add, "add"), remove: list(body.remove, "remove") });
+      sendJson(response, 200, { runId: result.run.id, tags: result.run.tags ?? [], changed: result.changed });
+    } catch (error) { sendJson(response, 400, { error: error instanceof Error ? error.message : String(error), code: (error as { code?: string }).code }); }
+    return;
+  }
+
+  if (request.method === "POST" && url.pathname === "/api/run-snapshots") {
+    if (!authorizeSettingsRequest(request, response, config, options, true)) return;
+    try {
+      const body = await readJsonBody<Record<string, unknown>>(request);
+      const snapshots = await import("../snapshot/service.js");
+      // Same request schema and service function as the CLI. This Project's View only writes into this Project.
+      const snapshotRequest = snapshots.parseSnapshotCreateRequest(body);
+      if (snapshotRequest.to?.project !== undefined && snapshotRequest.to.project !== config.project?.name) throw Object.assign(new Error("A View writes snapshots only into its own Project"), { code: "PERMISSION_DENIED" });
+      const created = await snapshots.createSnapshot({ home: config.homeRoot, currentProject: config.project?.name, now: new Date().toISOString(), ...snapshotRequest });
+      const summary = snapshots.summarizeClaim(created.claim);
+      sendJson(response, 200, { runId: created.runId, project: created.project, storeSet: created.storeSet, reused: created.reused, mode: summary.mode });
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      sendJson(response, code === "PERMISSION_DENIED" ? 403 : code === "NOT_FOUND" || code === "SNAPSHOT_SOURCE_NOT_FOUND" || code === "SNAPSHOT_PROJECT_NOT_FOUND" ? 404 : 400, { error: error instanceof Error ? error.message : String(error), code });
+    }
+    return;
+  }
+
+  const runExportMatch = url.pathname.match(/^\/api\/runs\/([^/]+)\/export$/);
+  if (request.method === "GET" && runExportMatch) {
+    if (!contextLocation) { sendJson(response, 404, { error: "Only Store-backed Runs can be exported", code: "NOT_FOUND" }); return; }
+    try {
+      const { exportManifest, readRunForExport } = await import("../context_control/run-export.js");
+      const manifest = exportManifest(await withContextControlViewRead(config.scopeRoot, () => readRunForExport(contextLocation.service.stores, contextLocation.run.id)));
+      // Each material is read through the Run's ordinary content endpoints.
+      const base = requestedPathname.slice(0, -"/export".length);
+      sendJson(response, 200, { ...manifest, bodies: manifest.bodies.map(body => ({ ...body, url: `${base}/${body.kind}s/${encodeURIComponent(body.id)}/content?download=1` })) });
+    } catch (error) { const code = (error as { code?: string }).code; sendJson(response, code === "NOT_FOUND" ? 404 : 400, { error: error instanceof Error ? error.message : String(error), code }); }
     return;
   }
 
@@ -1559,7 +1615,15 @@ async function handleRequest(
           sendJson(response, 403, { code: "request_origin_rejected", error: rejection });
           return;
         }
-        const body = await readJsonBody<{ slot?: unknown; actorIds?: unknown; skip?: unknown }>(request);
+        const body = await readJsonBody<{ slot?: unknown; actorIds?: unknown; skip?: unknown; participant?: unknown; contextContinuity?: unknown }>(request);
+        if (body.participant !== undefined || body.contextContinuity !== undefined) {
+          // A participant's context continuity for later rounds; graph Runs only.
+          if (!contextLocation || !isGraphRun(contextLocation.run)) throw new Error("Context continuity applies to graph Runs only");
+          if (typeof body.participant !== "string" || typeof body.contextContinuity !== "string") throw new Error("participant and contextContinuity are required");
+          const participant = body.participant, mode = body.contextContinuity;
+          const snapshot = await contextLocation.service.withGraph(g => g.updateContinuity(runId, participant, mode as never));
+          sendJson(response, 200, { bindings: snapshot }); return;
+        }
         const slot = typeof body.slot === "string" ? body.slot : "";
         const actorIds = Array.isArray(body.actorIds) && body.actorIds.every((actor) => typeof actor === "string")
           ? body.actorIds as string[]
@@ -1769,7 +1833,7 @@ async function handleRequest(
         note: typeof body.note === "string" ? body.note : undefined,
         validationSummary: typeof body.validationSummary === "string" ? body.validationSummary : undefined
       });
-      sendJson(response, 200, { review: artifactReviewSummary(context.review, context.run.controlPlane) });
+      sendJson(response, 200, { review: artifactReviewSummary(context.review, context.run.controlPlane, context.run.language) });
     } catch (error) {
       sendArtifactReviewError(response, error);
     }
@@ -1795,9 +1859,7 @@ async function handleRequest(
         const projection=await withContextControlViewRead(config.scopeRoot,()=>contextLocation.service.viewProjection(runId,representation as "overview"|"artifacts"|"action",url.searchParams.get("action")??undefined));
         if(projection){
           const payload=await contextRunDetailPayload(projection,true,{surface:representation as "overview"|"artifacts"|"action",actionId:url.searchParams.get("action")??undefined});
-          const {memorySnapshot,permissionConfig,reviewConfig,...base}=payload;
-          const {memorySnapshot:_memory,permissionConfig:_permissions,reviewConfig:_reviews,...run}=payload.context.run;
-          sendJson(response,200,{run:{...base,context:{...payload.context,run,lazy:true}}});return;
+          sendJson(response,200,{run:lazyRunPayload(payload)});return;
         }
       }
       const action = representation === "action" ? { surface: "action" as const, actionId: url.searchParams.get("action") ?? undefined } : undefined;
@@ -2385,7 +2447,7 @@ async function toViewRunPayload(runsRoot: string, run: RunState, lightweight=fal
   const review = currentArtifactReview(hydrated);
   const schemaWriting = await schemaWritingPayload(runsRoot, hydrated);
   const summary=(candidate:NonNullable<RunState["artifactReviews"]>[number])=>{
-    const value=artifactReviewSummary(candidate,hydrated.controlPlane) as {id:string;stepId?:string;status:string;artifactName:string;currentRoundId:string;policyId?:string;round?:{id:string;sequence:number;total:number;submitted:number}};
+    const value=artifactReviewSummary(candidate,hydrated.controlPlane,hydrated.language) as {id:string;stepId?:string;status:string;artifactName:string;currentRoundId:string;policyId?:string;round?:{id:string;sequence:number;total:number;submitted:number}};
     if(!lightweight)return value;
     const {id,stepId,status,artifactName,currentRoundId,policyId,round}=value;
     return {id,stepId,status,artifactName,currentRoundId,policyId,round:round?{id:round.id,sequence:round.sequence,total:round.total,submitted:round.submitted}:undefined};
@@ -2434,7 +2496,8 @@ async function schemaWritingPayload(runsRoot: string, run: RunState): Promise<un
 
 function artifactReviewSummary(
   review: NonNullable<RunState["artifactReviews"]>[number],
-  controlPlane: RunState["controlPlane"]
+  controlPlane: RunState["controlPlane"],
+  locale?: RunState["language"]
 ): unknown {
   const round = review.rounds.find((candidate) => candidate.id === review.currentRoundId);
   const runnerVote = round?.votes.find((vote) => vote.subject.kind === "runner");
@@ -2478,10 +2541,13 @@ function artifactReviewSummary(
       sequence: round.sequence,
       revision: round.revision,
       status: round.status,
-      submitted: round.assignments.filter((assignment) => assignment.status === "submitted").length,
-      total: round.assignments.length,
+      // A Runner self-check is one of the round's reviewers alongside the Assignments.
+      submitted: round.assignments.filter((assignment) => assignment.status === "submitted").length
+        + (round.runnerSelfCheck?.status === "submitted" ? 1 : 0),
+      total: round.assignments.length + (round.runnerSelfCheck ? 1 : 0),
       reviewProgress: round.reviewProgress,
-      decisionReady: round.assignments.every((assignment) => assignment.status === "submitted"),
+      decisionReady: round.assignments.every((assignment) => assignment.status === "submitted")
+        && (!round.runnerSelfCheck || round.runnerSelfCheck.status === "submitted"),
       bindingSource: round.bindingSource,
       severity,
       unresolvedBlocking: advisoryComments.filter((comment) => comment.severity === "blocking" && !resolvedCommentIds.has(reviewCommentId(comment))).length,
@@ -2502,13 +2568,15 @@ function artifactReviewSummary(
         vote: assignment.submitted?.vote,
         summary: assignment.submitted?.summary
       })),
-      runner: runnerCanDecide || runnerVote ? {
-        actorName: "Runner",
+      runner: runnerCanDecide || runnerVote || round.runnerSelfCheck ? {
+        actorName: formatViewMessage(locale, "review.runner"),
         binding: "decision",
-        status: runnerVote ? "submitted" : "pending",
+        status: round.runnerSelfCheck?.status ?? (runnerVote ? "submitted" : "pending"),
         vote: runnerVote?.value,
         automatic: runnerVote?.automatic ?? false,
-        comment: runnerVote?.comment
+        comment: runnerVote?.comment,
+        // A Runner bound as reviewer shows its self-check like an Agent: slots and node progress.
+        ...(round.runnerSelfCheck ? { slotNames: artifactReviewSlotNames(round.runnerSelfCheck.slotIds), reviewProgress: round.runnerSelfCheck.reviewProgress } : {})
       } : undefined,
       result: round.result
     } : undefined
@@ -2619,7 +2687,7 @@ async function artifactReviewContextPayload(
     return {
       ...item,
       reviewContext: review&&(!compact||material===`context:${index}`) ? {
-        review: artifactReviewSummary(review, context.run.controlPlane),
+        review: artifactReviewSummary(review, context.run.controlPlane, context.run.language),
         rounds: publicArtifactReviewRounds(review,compact?review.outcome?.roundId:undefined,opinionActor)
       } : undefined
     };
@@ -2631,7 +2699,7 @@ async function artifactReviewContextPayload(
     item.artifact = publicContextArtifact as typeof item.artifact;
   }
   return {
-    review: compact?(()=>{const summary=artifactReviewSummary(context.review,context.run.controlPlane) as Record<string,any>;return {...summary,round:summary.round?{...summary.round,assignments:undefined}:undefined};})():artifactReviewSummary(context.review, context.run.controlPlane),
+    review: compact?(()=>{const summary=artifactReviewSummary(context.review,context.run.controlPlane,context.run.language) as Record<string,any>;return {...summary,round:summary.round?{...summary.round,assignments:undefined}:undefined};})():artifactReviewSummary(context.review, context.run.controlPlane, context.run.language),
     submission: {
       id: submission.id,
       digest: submission.digest,
@@ -2685,6 +2753,8 @@ function publicArtifactReviewRounds(review: ArtifactReviewContext["review"],sele
     })),
     votes: round.votes.map(vote=>selectedRoundId?{subject:vote.subject,binding:vote.binding,value:vote.value,automatic:vote.automatic,submittedAt:vote.submittedAt}:publicArtifactReviewVote(vote)),
     runnerOpinion: publicArtifactReviewOpinion(round.runnerOpinion),
+    runnerSelfCheck: round.runnerSelfCheck ? { status: round.runnerSelfCheck.status, slotNames: artifactReviewSlotNames(round.runnerSelfCheck.slotIds),
+      reviewProgress: round.runnerSelfCheck.reviewProgress } : undefined,
     result: round.result,
     commentDispositions: structuredClone(round.commentDispositions ?? []),
     revisionSummary: review.submissions.find((submission) => submission.id === round.submissionId)?.revisionSummary
@@ -2713,6 +2783,7 @@ function publicArtifactReviewAttempt(attempt: ArtifactReviewAgentAttempt | undef
     sequence: attempt.sequence,
     status: attempt.status,
     provider: attempt.provider,
+    waitingForSession: attempt.waitingForSession,
     failure: attempt.failure ? {
       stage: attempt.failure.stage,
       code: attempt.failure.code,

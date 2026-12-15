@@ -17,8 +17,11 @@ const osContractSuites = ["platform-process", "platform-locks", "platform-cli", 
  * One runner has a fixed CPU count, so the system layer is split across runners.
  * Counts follow each platform's relative cost and the account's concurrent-job
  * limits (macOS has the fewest slots); they are not derived from a duration table.
+ * Linux also runs the system layer in default, which makes PR CI about a minute
+ * longer. Its shards keep the slowest one as short as the Linux job budget allows;
+ * the heaviest single file (about 2.5 minutes) sets the floor that more shards cannot lower.
  */
-export const systemShards = { "ubuntu-24.04": 3, "macos-latest": 2, "windows-latest": 4 };
+export const systemShards = { "ubuntu-24.04": 7, "macos-latest": 2, "windows-latest": 4 };
 /**
  * Test files are organized by business responsibility; CI jobs are grouped by
  * execution policy (OS, profile, deadline) and sharded by capacity.
@@ -26,17 +29,26 @@ export const systemShards = { "ubuntu-24.04": 3, "macos-latest": 2, "windows-lat
  *   OS contracts (default and full) and its portable integration (full only)
  *   each run as one group; shard counts live in the table below.
  * - Linux runs all integration in default and full under one deadline, so it is a
- *   single group, sharded as widely as its former per-responsibility jobs.
+ *   single group. Its files are short, so few shards suffice and the runner slots
+ *   go to the Linux system layer, which default also runs.
  * Windows keeps its per-responsibility jobs until its shard balance is measured.
  */
 export const shardedIntegration = {
   "macos-latest": { platform: 1, "integration-portable": 1 },
-  "ubuntu-24.04": { integration: 14 }
+  "ubuntu-24.04": { integration: 6 }
 };
 const defaultIntegration = { "macos-latest": ["platform"], "ubuntu-24.04": ["integration"] };
 const integrationSuites = (os, profile) => shardedIntegration[os]
   ? Object.keys(shardedIntegration[os]).filter(suite => profile === "full" || defaultIntegration[os].includes(suite))
   : [...osContractSuites, ...(profile === "full" ? portableSuites : [])];
+/**
+ * Default runs every layer on Linux, so a change that breaks a system or
+ * end-to-end test fails before merge. Other systems run these layers only in
+ * full, keeping PR CI short.
+ */
+const defaultSystemAndE2eLayers = { "ubuntu-24.04": ["system", "e2e"] };
+/** Job deadlines: fast layers, system and end-to-end layers that default runs, and full-only additions. */
+const timeouts = { fast: 5, systemAndE2e: 10, fullOnly: 30 };
 const shardCount = (os, suite) => suite === "system" ? systemShards[os] : shardedIntegration[os]?.[suite] ?? 1;
 
 /** The files a matrix row executes: its suite selection, narrowed to its shard. */
@@ -50,15 +62,17 @@ export function createCiPlan(profile, files, sources) {
   if (!selectTests(files, sources, "unit").length) throw new Error("No unit tests discovered");
   const unknown = files.filter(file => !isUnitTest(file) && !isModuleTest(file) && !isIntegrationTest(file) && !isSystemTest(file) && !isE2ETest(file));
   if (unknown.length) throw new Error(`Tests need an explicit layer suffix: ${unknown.join(", ")}`);
-  const include = systems.flatMap(os => ["unit", "module", ...(profile === "full" ? ["system", "e2e"] : []), ...integrationSuites(os, profile)].flatMap(suite => {
+  const include = systems.flatMap(os => ["unit", "module", ...(profile === "full" ? ["system", "e2e"] : defaultSystemAndE2eLayers[os] ?? []), ...integrationSuites(os, profile)].flatMap(suite => {
     const selected = selectTests(files, sources, suite);
     if (!selected.length) return [];
-    const runsInDefault = ["unit", "module"].includes(suite) || osContractSuites.includes(suite) || (defaultIntegration[os] ?? []).includes(suite);
+    const systemOrE2e = ["system", "e2e"].includes(suite);
+    const runsInDefault = ["unit", "module"].includes(suite) || osContractSuites.includes(suite) || (defaultIntegration[os] ?? []).includes(suite) || (defaultSystemAndE2eLayers[os] ?? []).includes(suite);
     const layer = ["unit", "module", "system", "e2e"].includes(suite) ? suite : "integration";
+    const timeoutMinutes = !runsInDefault ? timeouts.fullOnly : systemOrE2e ? timeouts.systemAndE2e : timeouts.fast;
     const count = Math.min(shardCount(os, suite), selected.length);
     return Array.from({ length: count }, (_, position) => {
-      const row = { os, suite, layer, title: testSuites[suite].title + (count > 1 ? ` ${position + 1}/${count}` : ""),
-        shardIndex: position + 1, shardCount: count, timeoutMinutes: runsInDefault ? 5 : 30 };
+      const row = { os, suite, layer, title: testSuites[suite].title + (count > 1 ? ` ${position + 1}/${count}` : "") + (systemOrE2e && !runsInDefault ? " · full only" : ""),
+        shardIndex: position + 1, shardCount: count, timeoutMinutes };
       // Chromium is installed only for rows whose own files drive a browser.
       row.browser = !["unit", "module"].includes(suite) && rowTests(files, sources, row).some(file => sources[file].includes("helpers/browser") || /from ["']playwright["']/.test(sources[file]));
       return row;
@@ -68,7 +82,7 @@ export function createCiPlan(profile, files, sources) {
   for (const os of systems) {
     const runsPackagedTests = profile === "full" && os === "windows-latest";
     const expected = files.filter(file => isWindowsPackageSmokeTest(file) ? runsPackagedTests
-      : profile === "full" || (!isSystemTest(file) && !isE2ETest(file) && (os === "ubuntu-24.04" || isUnitTest(file) || isModuleTest(file) || isPlatformTest(file)))).sort();
+      : profile === "full" || os === "ubuntu-24.04" || (!isSystemTest(file) && !isE2ETest(file) && (isUnitTest(file) || isModuleTest(file) || isPlatformTest(file)))).sort();
     const assigned = include.filter(row => row.os === os).flatMap(row => rowTests(files, sources, row));
     if (runsPackagedTests) assigned.push(...packagedTests);
     assigned.sort();
