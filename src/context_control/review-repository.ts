@@ -94,7 +94,7 @@ async function project(runsRoot: string, snapshot: Snapshot, selected?: string, 
     const run = snapshot.run;
     if(viewRoundId==="current")viewRoundId=snapshot.steps.find(s=>s.id===selected)?.reviewRounds?.at(-1)?.id;
     const rules = await g.rules(run);
-    const holderNames = g.sessionHolderNames(run, snapshot.steps);
+    const holderNames = await g.reviewSessionHolderNames(run, snapshot.steps, snapshot.reviews);
     const reviews: ArtifactReview<legacy.RunEvent["artifact"]>[] = [];
     for (const step of snapshot.steps.filter(s => s.reviewRounds?.length&&(!selected||s.id===selected))) {
       const rounds: ArtifactReviewRound[] = [], submissions = [];

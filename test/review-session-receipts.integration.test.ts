@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import * as reviews from "../src/context_control/review-repository.js";
 import { reviewReceipt } from "../src/commands/review-output.js";
 import { reviewNodeFixture } from "./helpers/review-nodes.js";
@@ -43,4 +45,33 @@ test("the Runner sees a queued Attempt's session holder, and a failed resume off
   assert.ok(commands.includes(`run binding continuity --run ${runId} --actor agent --mode round`), commands.join("\n"));
   // The receipt names why the retry is offered.
   assert.deepEqual(failed.failedAssignments, [{ actorId: "agent", failureCode: "agent_session_resume_failed" }]);
+});
+
+// Parallel Steps queue on each other: a holder outside the reviewed Step is read once to name it, only while one waits.
+test("a queued Attempt names a holder in an unrelated parallel Step; an unreadable holder keeps its IDs", async t => {
+  const f = await reviewNodeFixture(t, true, false, { reuseService: false, parallelStep: true });
+  const attempt = f.bound, runId = f.runId, other = f.parallel!;
+  const holder = { stepId: other.id, roundId: other.reviewRounds![0].id };
+  await reviews.recordArtifactReviewAgentSessionWait({ ...attempt, holder });
+  const named = { ...holder, reviewHandle: `graph-review-${runId}__${other.id}`, stepName: "Other result", roundNumber: 1 };
+  const receipts = async () => {
+    const context = await reviews.readArtifactReviewForRunner({ runsRoot: f.input.runsRoot, reviewId: f.input.reviewId });
+    const args = { run: context.run, review: context.review, round: context.round };
+    // The View's review round reads the same projection for one round.
+    const view = await reviews.findArtifactReview({ runsRoot: f.input.runsRoot, reviewId: f.input.reviewId, viewRoundId: f.input.roundId });
+    const round = view.review.rounds.find(r => r.id === f.input.roundId)!;
+    return {
+      wait: facts(reviewReceipt("run review wait", args)).waitingForSession[0].holder,
+      show: facts(reviewReceipt("run review show", args)).assignments.find((a: { actorId: string }) => a.actorId === "agent").waitingForSession.holder,
+      view: round.assignments.find(a => a.actorId === "agent")!.attempts!.at(-1)!.waitingForSession!.holder
+    };
+  };
+  assert.deepEqual(await receipts(), { wait: named, show: named, view: named });
+
+  // The holder Step record cannot be read: every view still answers, naming the holder by its IDs.
+  const ids = { ...holder, reviewHandle: named.reviewHandle };
+  const stepFiles = (await readdir(f.root, { recursive: true })).filter(path => path.includes("steps") && path.includes(other.id) && path.endsWith(".json"));
+  assert.equal(stepFiles.length, 1, stepFiles.join("\n"));
+  await writeFile(join(f.root, stepFiles[0]), "{not json");
+  assert.deepEqual(await receipts(), { wait: ids, show: ids, view: ids });
 });

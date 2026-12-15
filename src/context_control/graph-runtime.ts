@@ -168,7 +168,23 @@ export class GraphRuntime {
   }
   /** Names session holders among `steps` of this Run by their Actions (see `sessionHolderNames`). */
   sessionHolderNames(run: Run, steps: readonly Step[]): SessionHolderNames {
-    return sessionHolderNames(steps, step => step.source?.actionId ? this.action(run, step) : undefined);
+    return sessionHolderNames(steps, step => {
+      if (!step.source?.actionId) return undefined;
+      try { return this.action(run, step); } catch { return undefined; } // display only: an unresolvable Step keeps its IDs
+    });
+  }
+  /**
+   * Holder names for a partial snapshot (one review's Steps): holders of waiting Attempts outside `steps` are read once
+   * each, only for display. A holder that cannot be read keeps its IDs; no wait means no extra read.
+   */
+  async reviewSessionHolderNames(run: Run, steps: readonly Step[], reviews: readonly Review[]): Promise<SessionHolderNames> {
+    const missing = new Set(reviews.flatMap(review => {
+      const holder = review.attempts?.at(-1)?.sessionWait?.holder;
+      return holder && !steps.some(step => step.id === holder.stepId) ? [holder.stepId] : [];
+    }));
+    const extra = (await Promise.all([...missing].map(id => this.records.get<Step>("step", run.id, id).then(row => row?.value, () => undefined))))
+      .filter((step): step is Step => !!step);
+    return this.sessionHolderNames(run, [...steps, ...extra]);
   }
   private authorize(run: Run, permission: PermissionId) {
     if (run.permissionConfig && !run.permissionConfig.runner.permissions.includes(permission)) throw failure("PERMISSION_DENIED", `Runner requires ${permission}`);
