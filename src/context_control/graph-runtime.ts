@@ -24,7 +24,7 @@ import type { Arrival, Artifact, Body, ContentRef, External, GraphFrame, GraphJo
 import { Records } from "./records.js";
 import { failure } from "./errors.js";
 import { graphBody, mimeType, decodeGraphContent, validateGraphBody, validateGraphSpec } from "./graph-content.js";
-import { createGraphRound, graphPermissionConfig, graphReviewId, graphScope, pendingGraphReviews, projectGraphRound, requireGraphVote, roundRunnerSelfCheck, RUNNER_REVIEWER, storeGraphComments } from "./graph-review.js";
+import { createGraphRound, graphPermissionConfig, graphReviewId, graphScope, pendingGraphReviews, projectGraphRound, requireGraphVote, roundRunnerSelfCheck, RUNNER_REVIEWER, sessionHolderNames, storeGraphComments, type SessionHolderNames } from "./graph-review.js";
 import { deriveOutputs } from "./outputs.js";
 import { assertContextControlRecord } from "./invariants.js";
 import { collectMemberTriggerIds, collectReplayReady, effectiveStep, mergeArrivals, planRewind, requireEffectiveStep, triggerArrivals } from "./graph-rewind.js";
@@ -165,6 +165,10 @@ export class GraphRuntime {
     const action = this.procedure(run).actions.find(a => a.id === step.source!.actionId);
     if (!action) throw failure("INVALID_STATE", `Unknown Step Action: ${step.source?.actionId}`);
     return { ...action, ...(action.artifact ? { artifact: resolvedArtifact(run, action.id, action.artifact) } : {}) } as GraphAction & { artifact?: ResolvedArtifactSpec };
+  }
+  /** Names session holders among `steps` of this Run by their Actions (see `sessionHolderNames`). */
+  sessionHolderNames(run: Run, steps: readonly Step[]): SessionHolderNames {
+    return sessionHolderNames(steps, step => step.source?.actionId ? this.action(run, step) : undefined);
   }
   private authorize(run: Run, permission: PermissionId) {
     if (run.permissionConfig && !run.permissionConfig.runner.permissions.includes(permission)) throw failure("PERMISSION_DENIED", `Runner requires ${permission}`);
@@ -833,17 +837,6 @@ export class GraphRuntime {
       requestChanges: projected.assignments.filter(a => a.submitted?.vote === "request_changes").map(a => a.actorName),
       ...(projected.votes.find(v => v.subject.kind === "runner") ? { runnerDecision: projected.votes.find(v => v.subject.kind === "runner")!.value } : {})
     };
-  }
-  /**
-   * The review holding a continuous session, named as the Run shows its Step (Artifact name, else Action description)
-   * with the round's number; a Step that cannot be read keeps its IDs only.
-   */
-  async sessionHolder(runId: string, holder: { stepId: string; roundId: string }) {
-    const run = (await this.run(runId)).value, step = (await this.records.get<Step>("step", runId, holder.stepId))?.value;
-    if (!step?.source?.actionId) return holder;
-    const action = this.action(run, step), index = step.reviewRounds?.findIndex(round => round.id === holder.roundId) ?? -1;
-    const stepName = action.artifact?.name || action.description;
-    return { ...holder, ...(stepName ? { stepName } : {}), ...(index >= 0 ? { roundNumber: index + 1 } : {}) };
   }
   /** Best effort: a session that cannot be cleaned now stays pending for the next sweep. */
   private async sweepReviewSessions(runId: string) {

@@ -486,9 +486,7 @@
               "description": "当前占用该会话的评审。",
               "properties": {
                 "stepId": { "$ref": "#/definitions/Id", "title": "步骤标识", "description": "占用会话的评审所属 Step。" },
-                "roundId": { "$ref": "#/definitions/Id", "title": "轮次标识", "description": "占用会话的评审轮次。" },
-                "stepName": { "type": "string", "title": "步骤名称", "description": "占用会话的 Step 的显示名：Artifact 名称，否则 Action 描述；记录时找不到该 Step 则省略。" },
-                "roundNumber": { "type": "integer", "minimum": 1, "title": "轮次序号", "description": "占用会话的评审轮次在该 Step 中的序号（从 1 开始）；记录时找不到该轮次则省略。" }
+                "roundId": { "$ref": "#/definitions/Id", "title": "轮次标识", "description": "占用会话的评审轮次。" }
               },
               "required": ["stepId", "roundId"],
               "additionalProperties": false

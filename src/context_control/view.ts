@@ -10,7 +10,7 @@ import { resolveRuleParts, RuleResolutionError } from "../memory/rules.js";
 import { toEffectiveRuleDisplayTree, type EffectiveRuleDisplayTree } from "../memory/serializer.js";
 import type { RulePart, StatementMemory } from "../memory/ast.js";
 import { createMemoryCatalogForConfig } from "../memory/factory.js";
-import { projectGraphRound } from "./graph-review.js";
+import { projectGraphRound, sessionHolderNames } from "./graph-review.js";
 import { explorationReviewHandle } from "./exploration-review.js";
 import { explorationReviewerOptions } from "./exploration-contract.js";
 import { MEMSPHERE_SCHEMA_MODEL } from "../memory/schema-model.js";
@@ -33,8 +33,9 @@ export function contextRunPayload(snapshot: Snapshot, lightweight = false, actio
     const writing = draft?.writing;
     if (draft && writing) Object.assign(step, { schemaWriting: { phase: writing.submission ? "submitting" : writing.index === writing.items.length ? "awaiting_finalization" : "writing", current: writing.items[writing.index]?.schemaContext?.path, completed: writing.index, total: writing.items.length, skipped: writing.skipped, requirements: run.schemaContracts?.[step.source!.actionId]?.sources } });
   }
+  const holderNames = graph ? sessionHolderNames(snapshot.steps, step => graph.procedure.actions.find(a => a.id === step.source?.actionId)) : undefined;
   const artifactReviewSummaries = graph && !lightweight ? snapshot.steps.filter(s => s.reviewRounds?.length).map(step => {
-    const round = step.reviewRounds!.at(-1)!; const projected = projectGraphRound(run, step, round, snapshot.reviews);
+    const round = step.reviewRounds!.at(-1)!; const projected = projectGraphRound(run, step, round, snapshot.reviews, undefined, undefined, undefined, holderNames);
     return { id: graphReviewHandle(run.id, step.id), stepId: step.id, currentRoundId: round.id, status: projected.status === "changes_requested" ? "awaiting_revision" : projected.status, round: projected };
   }) : [];
   const explorationReviews = graph ? undefined : snapshot.reviews.flatMap(r => r.exploration ? [{ id: explorationReviewHandle(run.id, r.id), roundId: r.roundId!, artifactId: r.artifactId,

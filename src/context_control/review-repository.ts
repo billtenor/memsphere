@@ -94,6 +94,7 @@ async function project(runsRoot: string, snapshot: Snapshot, selected?: string, 
     const run = snapshot.run;
     if(viewRoundId==="current")viewRoundId=snapshot.steps.find(s=>s.id===selected)?.reviewRounds?.at(-1)?.id;
     const rules = await g.rules(run);
+    const holderNames = g.sessionHolderNames(run, snapshot.steps);
     const reviews: ArtifactReview<legacy.RunEvent["artifact"]>[] = [];
     for (const step of snapshot.steps.filter(s => s.reviewRounds?.length&&(!selected||s.id===selected))) {
       const rounds: ArtifactReviewRound[] = [], submissions = [];
@@ -112,7 +113,7 @@ async function project(runsRoot: string, snapshot: Snapshot, selected?: string, 
           if (!target) throw failure("INVALID_STATE", `Review anchor material is missing: ${targetId}`);
           materialDigests.set(targetId, targetId === artifact.id && body ? hash : digest((await service.body(target)).bytes));
         }
-        rounds.push(projectGraphRound(run, step, round, personalReviews, hash, materialDigests));
+        rounds.push(projectGraphRound(run, step, round, personalReviews, hash, materialDigests, undefined, holderNames));
         const contextArtifacts: import("../artifact-review.js").ArtifactReviewContextArtifact<legacy.RunEvent["artifact"]>[] = [];
         for (const id of new Set((viewRoundId && round.id !== viewRoundId ? [] : artifact.dependencies).filter(r => r.kind === "artifact").map(r => r.id))) {
           const material = snapshot.artifacts.find(a => a.id === id);
@@ -309,10 +310,8 @@ export async function recordArtifactReviewAgentContinuity(input: AttemptInput & 
 }
 /** Saves (or clears) which review holds the continuous session this Attempt waits for. */
 export async function recordArtifactReviewAgentSessionWait(input: AttemptInput & { holder?: { stepId: string; roundId: string } }) {
-  // The holder's Step name and round number are captured once here, so every read shows them without more queries.
-  const holder = input.holder && identity(input.reviewId) ? await use(input, (g, id) => g.sessionHolder(id.runId, input.holder!)) : input.holder;
   return mutateAttempt(input, (_r, a, now) => {
-    if (holder) a.sessionWait = { since: a.sessionWait?.since ?? now(), holder };
+    if (input.holder) a.sessionWait = { since: a.sessionWait?.since ?? now(), holder: input.holder };
     else delete a.sessionWait;
   });
 }

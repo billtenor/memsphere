@@ -25,7 +25,7 @@ import { assertSessionTarget, currentCommandState, createCommandState, findComma
 import { assertReportExecutionCapability } from "../report-execution.js";
 import { graphReviewHandle } from "../context_control/review-repository.js";
 import { artifactReviewAgentsSubmitted, type ArtifactReview, type ArtifactReviewRound } from "../artifact-review.js";
-import { roundRunnerSelfCheck, roundSessionWaits } from "../context_control/graph-review.js";
+import { roundRunnerSelfCheck, roundSessionWaits, type SessionHolderNames } from "../context_control/graph-review.js";
 import type { ContextCommandScope, Options } from "./context-control.js";
 import { appProcedureFileSource } from "../app/run.js";
 import { join } from "node:path";
@@ -186,11 +186,11 @@ export async function graphNext(g: GraphRuntime, snapshot: Snapshot, project: st
  * Queues form only when reviews run in parallel: every awaited round's queued Attempts, each with the step and review
  * it waits in, so `run status` shows them while several reviews are awaited.
  */
-export function parallelSessionWaits(snapshot: Pick<Snapshot, "run" | "steps">, reviews: Review[]) {
+export function parallelSessionWaits(snapshot: Pick<Snapshot, "run" | "steps">, reviews: Review[], names?: SessionHolderNames) {
   const { run } = snapshot;
   const waits = snapshot.steps.filter(step => effectiveStep(run, step.id) && step.status === "awaiting_review").flatMap(step => {
     const roundId = step.reviewRounds?.at(-1)?.id;
-    return (roundId && roundSessionWaits(run.id, reviews.filter(review => review.roundId === roundId)) || [])
+    return (roundId && roundSessionWaits(run.id, reviews.filter(review => review.roundId === roundId), names) || [])
       .map(wait => ({ actorId: wait.actorId, stepId: step.id, reviewHandle: graphReviewHandle(run.id, step.id), holder: wait.holder, since: wait.since }));
   });
   return waits.length ? waits : undefined;
@@ -356,10 +356,10 @@ export async function graphCommand(operation: string, input: object, scope?: Con
       const snapshot = await g.advance(run.id);
       const result = await graphNext(g, snapshot, project, !await currentIdentity(), true);
       if (result.reviewId && result.roundId) {
-        const waitingForSession = roundSessionWaits(run.id, (await g.records.list<Review>("review", run.id)).filter(review => review.roundId === result.roundId));
+        const waitingForSession = roundSessionWaits(run.id, (await g.records.list<Review>("review", run.id)).filter(review => review.roundId === result.roundId), g.sessionHolderNames(snapshot.run, snapshot.steps));
         if (waitingForSession) result.waitingForSession = waitingForSession;
       } else if (result.waitingReviews) {
-        const waitingForSession = parallelSessionWaits(snapshot, await g.records.list<Review>("review", run.id));
+        const waitingForSession = parallelSessionWaits(snapshot, await g.records.list<Review>("review", run.id), g.sessionHolderNames(snapshot.run, snapshot.steps));
         if (waitingForSession) result.waitingForSession = waitingForSession;
       }
       return printProgress("run status", result, run);

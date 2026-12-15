@@ -24,7 +24,7 @@ test("the Runner sees a queued Attempt's session holder, and a failed resume off
   assert.deepEqual(waiting.waitingForSession[0].holder, expected.holder);
   const shown = facts(reviewReceipt("run review show", { run: context.run, review: context.review, round: context.round }));
   assert.deepEqual(shown.assignments.find((a: { actorId: string }) => a.actorId === "agent").waitingForSession.holder, expected.holder);
-  // A holder Step on the Run is recorded with its name (Artifact name) and round number, which every receipt carries.
+  // A holder Step the receipt can see is named on read (Artifact name) with its round number; the record keeps IDs only.
   const stepId = f.input.reviewId.split("__").pop()!, roundId = f.input.roundId!;
   await reviews.recordArtifactReviewAgentSessionWait({ ...attempt, holder: { stepId, roundId } });
   context = await read();
