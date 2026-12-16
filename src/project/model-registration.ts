@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { access, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
-import { join, resolve, dirname } from "node:path";
+import { join, relative, resolve, dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { Context } from "../data/api/context.js";
 import type { ValueStore } from "../data/api/value-store.js";
@@ -22,7 +22,6 @@ import {
   DEFAULT_MODEL_REGISTRATION_CONFIG, SYSTEM_JSON_SCHEMA_MODELS_STORE,
   modelDefinitionHash, validateModelRegistration, type ModelOrigin, type ModelRegistration, type ModelRegistrationConfig, type ProjectModelInput
 } from "./model-registration-contract.js";
-import { isContextControlStore } from "./context-control-access.js";
 import { readBundledSystemModels } from "../reserved/models.js";
 import { modelDefinitionStore } from "./system-model-store.js";
 import { validateJsonSchemaDefinition } from "../data/extensions/json-schema-metamodel/index.js";
@@ -141,8 +140,8 @@ export async function readModelRegistrations(context: Context, input: ProjectMod
   if (await pathExists(join(paths.registrationDirectory, "system"))) {
     const expected = new Set(readBundledSystemModels().map(model => model.registration.modelRef));
     const registered = new Set(records.filter(record => record.origin === "system").map(record => record.registration.modelRef));
-    // A model that a newer CLI bundles may still be a Project model until project upgrade takes it over.
-    const awaitingUpgrade = new Set(records.filter(record => record.origin === "project").map(record => record.registration.modelRef));
+    // A model that a newer CLI bundles may still be a Project model; project upgrade reports it as a conflict.
+    const awaitingUpgrade = new Set(records.filter(record => record.origin !== "system").map(record => record.registration.modelRef));
     for (const modelRef of expected) if (!registered.has(modelRef) && !awaitingUpgrade.has(modelRef))
       diagnostics.push({ id: `system/${modelRef}`, modelRef, origin: "system", message: `Installed system model registration is missing: ${modelRef}; run memsphere project upgrade` });
     for (const modelRef of registered) if (!expected.has(modelRef)) diagnostics.push({ id: `system/${modelRef}`, modelRef, origin: "system", message: `Unexpected system model registration: ${modelRef}` });
@@ -385,8 +384,6 @@ export type ModelInitializationOptions = {
   config?: { path: string; value: Record<string, unknown> };
   afterSystemInstall?: () => Promise<void>;
   afterRegistrations?: () => Promise<void>;
-  /** Interruption point after each published file, for recovery tests. */
-  afterFile?: (index: number) => Promise<void>;
 };
 export type ModelInitializationResult = {
   created: number; retained: number; diagnostics: RegistrationDiagnostic[]; config: ModelRegistrationConfig;
@@ -395,7 +392,6 @@ export type ModelInitializationResult = {
 export type ModelUpgradeResult = Omit<ModelInitializationResult, "system"> & {
   changed: boolean; updated: number;
   system: { status: "installed" | "upgraded" | "unchanged"; created: number; updated: number; retained: number };
-  contextControl: { status: "upgraded" | "unchanged"; records: number; recordConversion?: "not_applicable" };
 };
 /** Maintenance admission is owned by the recovery journal. */
 export async function initializeProjectModelRegistrations(context: Context, input: ProjectModelInput, options: ModelInitializationOptions = {}) {
@@ -414,9 +410,9 @@ async function planProjectModelRegistrations(context: Context, input: ProjectMod
   const records: Array<{ id: string; registration: ModelRegistration; origin: ModelOrigin; path: string }> = [];
   const upgrade = (ref: string) => MODEL_ID_UPGRADES[ref] ?? (ref.endsWith(".json") ? ref : `${ref}.json`);
   const jsonBytes = (value: unknown) => Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
-  const put = async (path: string, after: Buffer | undefined) => {
+  const put = async (path: string, after: Buffer) => {
     const before = await optionalFileBytes(path);
-    if (after === undefined ? before !== undefined : !before?.equals(after)) {
+    if (!before?.equals(after)) {
       const prior = changes.findIndex(change => change.path === path);
       if (prior >= 0) changes[prior] = { path, before, after };
       else changes.push({ path, before, after });
@@ -451,17 +447,19 @@ async function planProjectModelRegistrations(context: Context, input: ProjectMod
       records.push({ id: envelope.id, registration, origin, path });
     }
   }
-  // The context_control models moved from Project models to system models. Their takeover and any
-  // known record conversion are committed in this same operation, before the system install below.
-  let contextControl: Awaited<ReturnType<typeof import("./context-control-upgrade.js").planContextControlModelUpgrade>> | undefined;
-  if (upgrading) {
-    const { planContextControlModelUpgrade } = await import("./context-control-upgrade.js");
-    contextControl = await planContextControlModelUpgrade(input.root, records, paths);
-    for (const change of contextControl.changes) await put(change.path, change.after);
-    for (const path of contextControl.releasedRegistrations) records.splice(records.findIndex(record => record.path === path), 1);
-  }
-  const released = new Set(contextControl?.changes.filter(change => change.after === undefined).map(change => change.path));
   const bundled = readBundledSystemModels();
+  // A Project or Market model may already use the ID of a system model that this CLI installs. Nothing is
+  // taken over: the install stops and names every such model, which the user deletes before retrying.
+  const definitionFiles = new Map<string, string>();
+  for (const [directory, excluded] of [[paths.modelsDirectory, paths.excludedDirectories], [join(root, "imported-definitions"), [] as string[]]] as const)
+    for (const id of await discoverModelIds(context, directory, excluded)) if (!definitionFiles.has(id)) definitionFiles.set(id, join(directory, id));
+  const conflicts = bundled.map(model => model.registration.modelRef).flatMap(ref => {
+    const record = records.find(item => item.registration.modelRef === ref && item.origin !== "system");
+    const file = definitionFiles.get(ref) ?? record?.path;
+    return file ? [{ model: ref, file: relative(input.root, file) }] : [];
+  });
+  if (conflicts.length) throw Object.assign(new TypeError(`Models in this Project use system model IDs: ${conflicts.map(item => `${item.model} (${item.file})`).join(", ")}. `
+    + `Delete each with memsphere model delete <model-ref> (business data is kept), then rerun memsphere project upgrade`), { code: "SYSTEM_MODEL_CONFLICT", details: { systemModelConflicts: conflicts } });
   const installed = await pathExists(systemRoot);
   let systemCreated = 0;
   const systemUpdated = new Set<string>();
@@ -481,7 +479,7 @@ async function planProjectModelRegistrations(context: Context, input: ProjectMod
     allowedDefinitions.add(definitionPath);
     const saved = await optionalFileBytes(definitionPath);
     const existing = records.find(record => record.registration.modelRef === model.registration.modelRef);
-    if (existing && existing.origin !== "system") throw new TypeError(`System model identity conflict: ${model.registration.modelRef}${upgrading ? "" : "; run memsphere project upgrade"}`);
+    if (existing && existing.origin !== "system") throw new TypeError(`System model identity conflict: ${model.registration.modelRef}`);
     if (upgrading) {
       if (existing && (existing.registration.storage !== "store" || existing.registration.store_id !== model.registration.store_id))
         throw new TypeError(`Installed system model binding conflicts: ${model.registration.modelRef}`);
@@ -541,7 +539,6 @@ async function planProjectModelRegistrations(context: Context, input: ProjectMod
   let created = 0, retained = 0;
   for (const [directory, origin, storeId] of [[paths.modelsDirectory, "project", "models/json-schema/draft-07"], [join(root, "imported-definitions"), "market", IMPORTED_MODEL_DEFINITIONS_STORE]] as const) {
     for (const id of await discoverModelIds(context, directory, origin === "project" ? paths.excludedDirectories : [])) {
-      if (released.has(join(directory, id))) continue;
       await assertModelPath(directory, id, origin === "project" ? paths.excludedDirectories : []);
       const source = (await readFile(join(directory, id))).toString("utf8");
       const definition: unknown = JSON.parse(source.replace(/^\uFEFF/, ""));
@@ -597,12 +594,9 @@ async function planProjectModelRegistrations(context: Context, input: ProjectMod
   }
   if (upgrading) await validateUpgradeCandidate(context, input, options, records, changes, candidateRuntimes);
   let systemHookCalled = false;
-  // Context record conversions use the journal kind whose recovery admits the context record roots.
-  const kind = !upgrading ? "initialize" : contextControl?.result.records ? "context-control.outputs-upgrade" : "upgrade";
-  await commitModelOperation(input.root, kind, changes, {
+  await commitModelOperation(input.root, upgrading ? "upgrade" : "initialize", changes, {
     afterPending: async () => { if (systemEnd === 0) { await options.afterSystemInstall?.(); systemHookCalled = true; } },
     afterFile: async index => {
-      await options.afterFile?.(index);
       if (index + 1 === systemEnd && !systemHookCalled) { await options.afterSystemInstall?.(); systemHookCalled = true; }
       if (index + 1 === changes.length) await options.afterRegistrations?.();
     }
@@ -616,7 +610,7 @@ async function planProjectModelRegistrations(context: Context, input: ProjectMod
   }
   if (!upgrading) return { created, retained, diagnostics: [], config,
     system: { status: installed ? "unchanged" as const : "installed" as const, created: systemCreated, retained: installed ? bundled.length : 0 } };
-  return { created, retained, diagnostics: [], config, changed: changes.length > 0, contextControl: contextControl!.result,
+  return { created, retained, diagnostics: [], config, changed: changes.length > 0,
     updated: changes.filter(change => change.before !== undefined).length,
     system: { status: !installed ? "installed" as const : systemCreated || systemUpdated.size ? "upgraded" as const : "unchanged" as const,
       created: systemCreated, updated: systemUpdated.size, retained: bundled.length - systemCreated - systemUpdated.size } };
@@ -670,8 +664,6 @@ async function validateUpgradeCandidate(context: Context, input: ProjectModelInp
     const { FilesystemDataStoreFactory } = await import("../data/extensions/filesystem-datastore/index.js");
     const { assertJsonDescriptor } = await import("../data/extensions/json-serializer/index.js");
     for (const [id, binding] of Object.entries(validated.dataStores ?? {})) {
-      // Old context_control records were checked against the bundled models while planning their conversion.
-      if (isContextControlStore(id)) continue;
       const runtime = await runtimeFor(binding.model);
       if (binding.kind === "value") assertJsonDescriptor(runtime.descriptor.root);
       if (binding.factory === "memsphere/tos-json") {

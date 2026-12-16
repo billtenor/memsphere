@@ -118,7 +118,7 @@ test("Initialization preserves a canonical project definition conflicting with a
   const records = await createModelRegistrationStore({}, "project", join(root, "models/registrations/project"));
   await records.create({}, "existing-registration", { modelRef: "memsphere/model-registration.json", storage: "store", store_id: "models/json-schema/draft-07", name: "Existing model" });
   const before = await snapshot(root);
-  await assert.rejects(initializeProjectModelRegistrations({}, { root }), /conflict/i);
+  await assert.rejects(initializeProjectModelRegistrations({}, { root }), { code: "SYSTEM_MODEL_CONFLICT" });
   assert.deepEqual(await snapshot(root), before);
   assert.equal(await readFile(join(directory, "memsphere/model-registration.json"), "utf8"), source);
 }));

@@ -156,7 +156,7 @@ test("Embedded upgrade CLI rolls back Memory when dedicated record creation fail
   }
 });
 
-test("Embedded upgrade CLI from the upgrade worktree also takes over a previous context control model", async () => {
+test("Embedded upgrade CLI from the upgrade worktree installs the system context models after the same-ID Project models are deleted", async () => {
   const f = await fixture();
   try {
     const { project } = await embeddedFixture(f);
@@ -167,12 +167,17 @@ test("Embedded upgrade CLI from the upgrade worktree also takes over a previous 
     assert.match(stale.stderr, /MODEL_INCOMPATIBLE/);
     const linked = join(f.root, "upgrade-worktree");
     f.git(["worktree", "add", "-b", "upgrade/system", linked, "master"]);
+    const first = f.upgrade("embedded", [], linked);
+    assert.deepEqual(first.value.failure, { stage: "models", code: "SYSTEM_MODEL_CONFLICT" }, JSON.stringify(first.value));
+    assert.deepEqual(first.value.models.contextControl, { status: "upgraded", records: 0 });
+    for (const { model } of first.value.models.conflicts as Array<{ model: string }>) {
+      const deleted = f.run(["--project", "embedded", "model", "delete", model, "--output", "json"]);
+      assert.equal(deleted.status, 0, deleted.stderr);
+    }
     const { result, value } = f.upgrade("embedded", [], linked);
     assert.equal(result.status, 0, JSON.stringify(value));
-    assert.deepEqual(value.models.contextControl, { status: "upgraded", records: 0 });
     const started = f.run(["--project", "embedded", "run", "start", "--name", "after upgrade", "--output", "json"]);
-    const diagnosis = started.status === 0 ? "" : f.run(["--project", "embedded", "run", "start", "--name", "diagnosis", "--output", "text"]).stderr;
-    assert.equal(started.status, 0, `project upgrade alone must leave Runs startable: ${started.stderr}\n${diagnosis}`);
+    assert.equal(started.status, 0, started.stderr);
     assert.equal(JSON.parse(started.stdout).status, "running");
   } finally { await f.cleanup(); }
 });

@@ -79,7 +79,7 @@ test("A canonical system filename already owned by a project model is preserved 
   const filename = join(directory, "memsphere/model-registration.json");
   await writeFile(filename, source);
   await writeFile(join(directory, "one.json"), '{"type":"string"}');
-  await assert.rejects(initializeProjectModelRegistrations({}, { root }), /identity conflict/i);
+  await assert.rejects(initializeProjectModelRegistrations({}, { root }), { code: "SYSTEM_MODEL_CONFLICT" });
   assert.equal(await readFile(filename, "utf8"), source);
   await assert.rejects(readFile(join(root, "models/registrations/initialized.json")), { code: "ENOENT" });
 }));

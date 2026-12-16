@@ -28,12 +28,33 @@ export async function publishLegacyContextModel(root: string, ref: string, sourc
   await publishFixtureDefinition(root, ref, source);
 }
 
-/** The context model part of `project upgrade`: the model stage with its takeover and record conversion. */
-export async function upgradeContextModels(root: string, afterFile?: (index: number) => Promise<void>) {
+/** The model stage of `project upgrade`: convert known earlier context records while the models are still Project models. */
+export async function convertContextRecords(root: string, afterFile?: (index: number) => Promise<void>) {
+  const { upgradeContextControlOutputs } = await import("../../src/project/context-control-upgrade.js");
+  return upgradeContextControlOutputs(root, afterFile ? { afterFile } : {});
+}
+
+/** The model stage of `project upgrade`: install the system models; Project models with system model IDs conflict. */
+export async function upgradeSystemModels(root: string) {
   const { upgradeProjectModelRegistrations } = await import("../../src/project/model-registration.js");
-  const result = await upgradeProjectModelRegistrations({}, { root, memoryRoot: join(root, "memory") }, afterFile ? { afterFile } : {});
-  return { changed: result.contextControl.status === "upgraded", records: result.contextControl.records,
-    ...(result.contextControl.recordConversion ? { recordConversion: result.contextControl.recordConversion } : {}) };
+  return upgradeProjectModelRegistrations({}, { root, memoryRoot: join(root, "memory") });
+}
+
+/**
+ * What a user does to move an earlier layout to the system context models: project upgrade (converting
+ * known earlier records first), delete each Project model it reports as a conflict, then upgrade again.
+ */
+export async function upgradeContextModels(root: string, afterFile?: (index: number) => Promise<void>) {
+  const { mutateModel } = await import("../../src/project/model-service.js");
+  const outputs = await convertContextRecords(root, afterFile);
+  try { await upgradeSystemModels(root); }
+  catch (error) {
+    const conflicts = (error as { code?: string; details?: { systemModelConflicts?: Array<{ model: string }> } });
+    if (conflicts.code !== "SYSTEM_MODEL_CONFLICT") throw error;
+    for (const { model } of conflicts.details!.systemModelConflicts!) await mutateModel({}, root, "delete", model);
+    await upgradeSystemModels(root);
+  }
+  return { changed: outputs?.changed ?? false, records: outputs?.records ?? 0 };
 }
 
 /** Open context_control the way a created Project does: the default local StoreSet is active. */

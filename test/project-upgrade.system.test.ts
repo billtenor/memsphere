@@ -141,7 +141,7 @@ test("project upgrade CLI preserves a failed Memory publication after models suc
   } finally { await f.cleanup(); }
 });
 
-test("project upgrade CLI brings a previous context control model to the bundled version so Runs start without another command", async () => {
+test("project upgrade CLI converts a previous context control release, names the same-ID Project models, and installs the system models after they are deleted", async () => {
   const f = await fixture();
   try {
     const project = f.create("context-models");
@@ -152,19 +152,27 @@ test("project upgrade CLI brings a previous context control model to the bundled
     const stale = f.run(["--project", "context-models", "run", "start", "--name", "before upgrade", "--output", "json"]);
     assert.notEqual(stale.status, 0, "precondition: a previous context model blocks Runs");
     assert.match(stale.stderr, /MODEL_INCOMPATIBLE/);
+    const first = f.upgrade("context-models");
+    assert.notEqual(first.result.status, 0, JSON.stringify(first.value));
+    assert.deepEqual(first.value.failure, { stage: "models", code: "SYSTEM_MODEL_CONFLICT" });
+    assert.deepEqual(first.value.models.contextControl, { status: "upgraded", records: 0 });
+    const ids = readContextControlModels().map(asset => asset.id);
+    assert.deepEqual(first.value.models.conflicts, ids.map(model => ({ model, file: join("models/json-schema/draft-07", model) })));
+    for (const id of ids) {
+      const deleted = f.run(["--project", "context-models", "model", "delete", id, "--output", "json"]);
+      assert.equal(deleted.status, 0, deleted.stderr);
+    }
     const { result, value } = f.upgrade("context-models");
     assert.equal(result.status, 0, JSON.stringify(value));
-    assert.equal(value.overall, "upgraded", "a stale context model is upgrade work, not an unchanged Project");
+    assert.equal(value.overall, "upgraded");
     assert.equal(value.validation, "passed");
-    assert.deepEqual(value.models.contextControl, { status: "upgraded", records: 0 });
     const started = f.run(["--project", "context-models", "run", "start", "--name", "after upgrade", "--output", "json"]);
-    const diagnosis = started.status === 0 ? "" : f.run(["--project", "context-models", "run", "start", "--name", "diagnosis", "--output", "text"]).stderr;
-    assert.equal(started.status, 0, `project upgrade alone must leave Runs startable: ${started.stderr}\n${diagnosis}`);
+    assert.equal(started.status, 0, started.stderr);
     assert.equal(JSON.parse(started.stdout).status, "running");
   } finally { await f.cleanup(); }
 });
 
-test("project upgrade CLI names a context model changed in this Project and keeps its file", async () => {
+test("project upgrade CLI names a context model changed in this Project as a same-ID conflict and keeps its file", async () => {
   const f = await fixture();
   try {
     const project = f.create("context-conflict");
@@ -175,9 +183,9 @@ test("project upgrade CLI names a context model changed in this Project and keep
     const { result, value } = f.upgrade("context-conflict");
     assert.notEqual(result.status, 0, JSON.stringify(value));
     assert.equal(value.overall, "failed");
-    assert.deepEqual(value.failure, { stage: "models", code: "MODEL_INCOMPATIBLE" });
+    assert.deepEqual(value.failure, { stage: "models", code: "SYSTEM_MODEL_CONFLICT" });
     assert.equal(value.models.status, "failed");
-    assert.deepEqual(value.models.conflict, { model: review.id, file });
+    assert.ok(value.models.conflicts.some((item: { model: string; file: string }) => item.model === review.id && item.file === file), JSON.stringify(value.models));
     assert.equal(await readFile(join(project, file), "utf8"), before, "the changed definition is kept");
   } finally { await f.cleanup(); }
 });
