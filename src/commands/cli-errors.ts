@@ -41,6 +41,11 @@ function identifier(value: unknown): string | undefined {
   return typeof value === "string" && /^[\w.:-]{1,160}$/u.test(value) ? value : undefined;
 }
 
+/** Store IDs are namespaced with "/" (for example context_control/runs); each segment is a plain identifier. */
+function storeIdentifier(value: unknown): string | undefined {
+  return typeof value === "string" && value.length <= 160 && value.split("/").every(segment => /^[\w.:-]+$/u.test(segment) && segment !== "." && segment !== "..") ? value : undefined;
+}
+
 function diagnostics(issues: unknown[]): { code: string; path: string[] }[] {
   return issues.slice(0, 10).flatMap(issue => {
     const value = record(issue);
@@ -116,13 +121,13 @@ export function publicCommandError(error: unknown, project?: string): PublicCliE
     return { code, details: modelRef || path ? { modelRef, path } : undefined };
   }
   if (code === "MODEL_IN_USE" && Array.isArray(details.storeIds)) {
-    const storeIds = details.storeIds.slice(0, 10).map(identifier).filter((id): id is string => id !== undefined);
+    const storeIds = details.storeIds.slice(0, 10).map(storeIdentifier).filter((id): id is string => id !== undefined);
     return { code, details: { storeIds } };
   }
   if (code === "DATA_VALIDATION_FAILED" && Array.isArray(details.data)) {
     const data = details.data.slice(0, 10).flatMap(item => {
       const store = record(item);
-      const storeId = identifier(store.storeId);
+      const storeId = storeIdentifier(store.storeId);
       const checked = typeof store.checked === "number" && Number.isSafeInteger(store.checked) ? store.checked : 0;
       if (!storeId || !Array.isArray(store.failures)) return [];
       const failures = store.failures.slice(0, 10).flatMap(entry => {

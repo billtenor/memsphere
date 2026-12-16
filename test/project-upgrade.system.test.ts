@@ -161,7 +161,7 @@ test("project upgrade CLI converts a previous context control release, names the
       ids.map(model => [model, join("models/json-schema/draft-07", model), 1]));
     // A bound model cannot be deleted directly; the listed steps release its StoreSet first.
     const direct = f.run(["--project", "context-models", "model", "delete", ids[0]!, "--output", "json"]);
-    assert.match(direct.stderr, /MODEL_IN_USE/);
+    assert.deepEqual(JSON.parse(direct.stderr).error, { code: "MODEL_IN_USE", details: { storeIds: ["context_control/runs"] } });
     const steps = first.value.models.steps as Array<{ args: string[] }>;
     assert.deepEqual(steps.map(step => step.args.slice(2, 5).join(" ")), [
       "data store-set deactivate", ...ids.map(id => `model delete ${id}`), "project upgrade context-models", "data store-set activate"]);
