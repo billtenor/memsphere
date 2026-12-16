@@ -86,8 +86,8 @@ function mergeRegistration(base: ModelRegistration, input: ModelChanges): ModelR
   return value;
 }
 export async function mutateModel(context: Context, root: string, operation: "create" | "update" | "delete", ref: string, input: ModelChanges = {}) {
-  // A Project or Market model that uses a system model ID blocks project upgrade; deleting it is the way out.
-  const systemId = readBundledSystemModels().some(model => model.registration.modelRef === ref);
+  // Deletion removes the model the Project holds; read-only is decided by its origin below, so a Project model
+  // that uses a system model ID (blocking project upgrade) can be deleted like any other.
   if (operation === "delete") assertModelRef(ref); else assertWritableModelRef(ref);
   if (operation === "create" && input.source === undefined) throw serviceError("INVALID_ARGUMENT", "Model creation requires definition-file");
   if (operation === "update" && input.source === undefined && !Object.keys(input.fields ?? {}).length && !input.unset?.length) throw serviceError("INVALID_ARGUMENT", "Provide at least one model change");
@@ -95,11 +95,7 @@ export async function mutateModel(context: Context, root: string, operation: "cr
     const { project, host, stamp } = await hostFor(context, root);
     await validateBusinessBindings(root, project);
     const state = await readModelRegistrations(context, { root, ...project });
-    // A system model that project upgrade has yet to install (for example after an earlier same-ID delete) does not block further deletes.
-    const pendingSystem = (item: { origin?: string; modelRef?: string }) => operation === "delete" && item.origin === "system" && item.modelRef !== undefined
-      && readBundledSystemModels().some(model => model.registration.modelRef === item.modelRef) && !state.records.some(record => record.registration.modelRef === item.modelRef);
-    const damaged = state.diagnostics.filter(item => !pendingSystem(item));
-    if (damaged.length) throw serviceError("MODEL_REGISTRATION_INVALID", "Model registration state is damaged", damaged);
+    if (state.diagnostics.length) throw serviceError("MODEL_REGISTRATION_INVALID", "Model registration state is damaged", state.diagnostics);
     const summaries = await host.list();
     const existing = summaries.find(model => model.id === ref);
     if (operation === "create" && existing) throw serviceError("ALREADY_EXISTS", `Model already exists: ${ref}`);
@@ -126,8 +122,7 @@ export async function mutateModel(context: Context, root: string, operation: "cr
     const registration = operation === "delete" ? original : { ...mergeRegistration(original, input), definition_sha256: modelDefinitionHash(source) };
     if (operation !== "delete") await checkModelDefinition(context, { modelRef: ref, metaModel: previous?.metaModel, source, definition });
     const inUse = [...resolveEffectiveBindings(project).bindings.values()].filter(item => item.binding.model === ref).map(item => item.id);
-    // The system model that project upgrade then installs serves those Stores; their data stays untouched.
-    if (inUse.length && (operation === "delete" ? !systemId : previous && !isDeepStrictEqual(previous.definition, definition)))
+    if (inUse.length && (operation === "delete" || previous && !isDeepStrictEqual(previous.definition, definition)))
       throw serviceError("MODEL_IN_USE", `Model is used by business Stores: ${ref}`, { storeIds: inUse });
     for (const record of state.records) if (record.registration.modelRef !== ref && registration.package && record.registration.package === registration.package
       && registration.package_name && record.registration.package_name && registration.package_name !== record.registration.package_name)

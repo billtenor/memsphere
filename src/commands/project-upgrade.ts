@@ -12,7 +12,7 @@ import { readSystemMemoryUpgradeTargets, prepareEmbeddedSystemMemoryRepair, appl
 import { errorCode } from "./cli-errors.js";
 import { z } from "zod";
 import { savedResult, cliCommand, commandFacts } from "./output.js";
-import { nextAction } from "../prompts/cli-output.js";
+import { cliCommandSchema, nextAction } from "../prompts/cli-output.js";
 
 const require = createRequire(import.meta.url);
 const version: string = (require("../../package.json") as { version: string }).version;
@@ -27,7 +27,8 @@ const upgradeResult = z.object({
     status: phase, created: count.optional(), updated: count.optional(), retained: count.optional(),
     system: z.object({ status: z.enum(["installed", "upgraded", "unchanged"]), created: count, updated: count, retained: count }).strict().optional(),
     contextControl: z.object({ status: z.enum(["upgraded", "unchanged"]), records: count }).strict().optional(),
-    conflicts: z.array(z.object({ model: z.string(), file: z.string() }).strict()).optional()
+    conflicts: z.array(z.object({ model: z.string(), file: z.string(), storeIds: z.array(z.string()).optional() }).strict()).optional(),
+    steps: z.array(cliCommandSchema).optional()
   }).strict(),
   storeBindings: z.object({ status: phase, case: z.enum(["legacy-default", "zero-binding"]).optional(),
     blocked: z.object({ missing: z.array(z.string()).optional(), modelMismatch: z.array(z.string()).optional(), locationNotDefault: z.array(z.string()).optional(), otherFactory: z.array(z.string()).optional() }).strict().optional(),
@@ -53,10 +54,12 @@ export async function projectUpgradeCommand(name?: string, options: { output?: "
     cliVersion: version, overall: "failed", models: { status: "not_run" }, storeBindings: { status: "not_run" }, memory: { status: "not_run" }, validation: "not_run"
   };
   let stage = "target";
+  let projectRoot: string | undefined;
   try {
     if (name !== undefined) process.env.MEMSPHERE_PROJECT = assertProjectName(name.trim());
     let context = await resolveProjectContext({ project: process.env.MEMSPHERE_PROJECT });
     result.project = context.primary.name;
+    projectRoot = context.primary.paths.root;
     result.storeType = context.primary.config.store.type;
     stage = "preflight";
     await assertSystemUpgradeWorkspace(context, options.change);
@@ -149,9 +152,9 @@ export async function projectUpgradeCommand(name?: string, options: { output?: "
     ]);
     if (stage === "models") {
       result.models.status = "failed";
-      // Models in this Project that use system model IDs: the user deletes them before retrying.
+      // Models in this Project that use system model IDs: list them with the Stores bound to them and the commands that resolve it.
       const conflicts = (error as { details?: { systemModelConflicts?: Array<{ model: string; file: string }> } }).details?.systemModelConflicts;
-      if (conflicts) result.models.conflicts = conflicts;
+      if (conflicts && result.project && projectRoot) Object.assign(result.models, await conflictRecovery(projectRoot, result.project, conflicts));
     }
     if (stage === "storeBindings") {
       result.storeBindings.status = "failed";
@@ -169,4 +172,31 @@ export async function projectUpgradeCommand(name?: string, options: { output?: "
     else process.env.MEMSPHERE_PROJECT = previous;
   }
   return commandFacts(() => upgradeResult.parse(result), { saved: result.project && result.overall === "upgraded" ? savedResult(result.project, ["project", "show", result.project]) : undefined });
+}
+
+/**
+ * A Store bound to a model keeps it from being deleted, so the steps first release the StoreSets that provide such
+ * Stores, delete each conflicting model, rerun the upgrade, then activate those StoreSets again. Stores from legacy
+ * dataStores entries are only named: their entries are removed by editing the configuration.
+ */
+async function conflictRecovery(root: string, project: string, conflicts: Array<{ model: string; file: string }>) {
+  const { readBusinessProject } = await import("../project/business-stores.js");
+  const { resolveEffectiveBindings } = await import("../project/store-sets/effective.js");
+  const bindings = [...resolveEffectiveBindings(await readBusinessProject(root)).bindings.values()];
+  const bound = (model: string) => bindings.filter(item => item.binding.model === model);
+  const storeSets = [...new Set(conflicts.flatMap(item => bound(item.model)).map(item => item.source)
+    .filter(source => source.startsWith("storeSet:")).map(source => source.slice("storeSet:".length)))];
+  const run = (...args: string[]) => cliCommand(["--project", project, ...args]);
+  return {
+    conflicts: conflicts.map(item => {
+      const storeIds = bound(item.model).map(binding => binding.id);
+      return storeIds.length ? { ...item, storeIds } : item;
+    }),
+    steps: [
+      ...storeSets.map(id => run("data", "store-set", "deactivate", id, "--dry-run")),
+      ...conflicts.map(item => run("model", "delete", item.model)),
+      run("project", "upgrade", project),
+      ...storeSets.map(id => run("data", "store-set", "activate", id, "--dry-run"))
+    ]
+  };
 }

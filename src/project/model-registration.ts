@@ -140,10 +140,8 @@ export async function readModelRegistrations(context: Context, input: ProjectMod
   if (await pathExists(join(paths.registrationDirectory, "system"))) {
     const expected = new Set(readBundledSystemModels().map(model => model.registration.modelRef));
     const registered = new Set(records.filter(record => record.origin === "system").map(record => record.registration.modelRef));
-    // A model that a newer CLI bundles may still be a Project model; project upgrade reports it as a conflict.
-    const awaitingUpgrade = new Set(records.filter(record => record.origin !== "system").map(record => record.registration.modelRef));
-    for (const modelRef of expected) if (!registered.has(modelRef) && !awaitingUpgrade.has(modelRef))
-      diagnostics.push({ id: `system/${modelRef}`, modelRef, origin: "system", message: `Installed system model registration is missing: ${modelRef}; run memsphere project upgrade` });
+    // A bundled system model that is not installed yet (a newer CLI, or a same-ID Project model deleted before the
+    // install) is not damage: project upgrade installs it.
     for (const modelRef of registered) if (!expected.has(modelRef)) diagnostics.push({ id: `system/${modelRef}`, modelRef, origin: "system", message: `Unexpected system model registration: ${modelRef}` });
   }
   const duplicates = new Set<string>();

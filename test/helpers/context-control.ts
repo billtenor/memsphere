@@ -41,18 +41,37 @@ export async function upgradeSystemModels(root: string) {
 }
 
 /**
- * What a user does to move an earlier layout to the system context models: project upgrade (converting
- * known earlier records first), delete each Project model it reports as a conflict, then upgrade again.
+ * The steps project upgrade lists for Project models that use system model IDs: deactivate the StoreSets whose
+ * Stores are bound to them, delete each model, upgrade, then activate those StoreSets again.
+ */
+export async function resolveSystemModelConflicts(root: string, models: string[]) {
+  const { mutateModel } = await import("../../src/project/model-service.js");
+  const { readBusinessProject } = await import("../../src/project/business-stores.js");
+  const { resolveEffectiveBindings } = await import("../../src/project/store-sets/effective.js");
+  const { previewStoreSet, executeStoreSet } = await import("../../src/project/store-sets/activation.js");
+  const { createActivationDeps } = await import("../../src/project/store-sets/runtime-deps.js");
+  const deps = createActivationDeps();
+  const apply = async (request: Parameters<typeof previewStoreSet>[2]) =>
+    executeStoreSet({}, root, request, (await previewStoreSet({}, root, request, deps)).preview.digest, deps);
+  const storeSets = [...new Set([...resolveEffectiveBindings(await readBusinessProject(root)).bindings.values()]
+    .filter(item => models.includes(item.binding.model) && item.source.startsWith("storeSet:")).map(item => item.source.slice("storeSet:".length)))];
+  for (const id of storeSets) await apply({ kind: "deactivate", storeSetId: id });
+  for (const model of models) await mutateModel({}, root, "delete", model);
+  await upgradeSystemModels(root);
+  for (const id of storeSets) await apply({ kind: "activate", storeSetId: id });
+}
+
+/**
+ * What a user does to move an earlier layout to the system context models: project upgrade (converting known
+ * earlier records first), then the steps it lists for the Project models that use system model IDs.
  */
 export async function upgradeContextModels(root: string, afterFile?: (index: number) => Promise<void>) {
-  const { mutateModel } = await import("../../src/project/model-service.js");
   const outputs = await convertContextRecords(root, afterFile);
   try { await upgradeSystemModels(root); }
   catch (error) {
-    const conflicts = (error as { code?: string; details?: { systemModelConflicts?: Array<{ model: string }> } });
-    if (conflicts.code !== "SYSTEM_MODEL_CONFLICT") throw error;
-    for (const { model } of conflicts.details!.systemModelConflicts!) await mutateModel({}, root, "delete", model);
-    await upgradeSystemModels(root);
+    const conflict = error as { code?: string; details?: { systemModelConflicts?: Array<{ model: string }> } };
+    if (conflict.code !== "SYSTEM_MODEL_CONFLICT") throw error;
+    await resolveSystemModelConflicts(root, conflict.details!.systemModelConflicts!.map(item => item.model));
   }
   return { changed: outputs?.changed ?? false, records: outputs?.records ?? 0 };
 }

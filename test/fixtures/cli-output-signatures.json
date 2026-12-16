@@ -1938,7 +1938,7 @@
     "cli-project-upgrade-1": {
       "cliVersion": "string",
       "overall": "\"failed\"|\"not_run\"|\"unchanged\"|\"upgraded\"",
-      "models": "{conflicts?:[{file:string,model:string}],contextControl?:{records:int,status:\"unchanged\"|\"upgraded\"},created?:int,retained?:int,status:\"failed\"|\"not_run\"|\"unchanged\"|\"upgraded\",system?:{created:int,retained:int,status:\"installed\"|\"unchanged\"|\"upgraded\",updated:int},updated?:int}",
+      "models": "{conflicts?:[{file:string,model:string,storeIds?:[string]}],contextControl?:{records:int,status:\"unchanged\"|\"upgraded\"},created?:int,retained?:int,status:\"failed\"|\"not_run\"|\"unchanged\"|\"upgraded\",steps?:[Command],system?:{created:int,retained:int,status:\"installed\"|\"unchanged\"|\"upgraded\",updated:int},updated?:int}",
       "storeBindings": "{blocked?:{locationNotDefault?:[string],missing?:[string],modelMismatch?:[string],otherFactory?:[string]},case?:\"legacy-default\"|\"zero-binding\",recovery?:\"fix_configuration_then_retry\"|\"move_records_then_retry\"|\"unsupported_backend\",status:\"failed\"|\"not_run\"|\"unchanged\"|\"upgraded\"}",
       "memory": "{branch?:string,changeSet?:{checkpointDigest?:string,id:string,intent:\"system_upgrade\",status:string,validation:\"not_run\"|\"passed\",view:string},created?:int,deleted?:int,integrationStatus?:\"pending\",revision?:string,status:\"failed\"|\"not_run\"|\"unchanged\"|\"upgraded\",updated?:int,worktree?:string}",
       "validation": "\"failed\"|\"not_run\"|\"passed\"",
@@ -3336,7 +3336,7 @@
         "cli-project-upgrade-1"
       ],
       "fields": {
-        "models": "{conflicts?:[{file:string,model:string}],contextControl?:{records:int,status:\"unchanged\"|\"upgraded\"},created?:int,retained?:int,status:\"failed\"|\"not_run\"|\"unchanged\"|\"upgraded\",system?:{created?:int,retained?:int,status:\"installed\"|\"unchanged\"|\"upgraded\",updated?:int},updated?:int}"
+        "models": "{conflicts?:[{file:string,model:string,storeIds?:[string]}],contextControl?:{records:int,status:\"unchanged\"|\"upgraded\"},created?:int,retained?:int,status:\"failed\"|\"not_run\"|\"unchanged\"|\"upgraded\",steps?:[Command],system?:{created?:int,retained?:int,status:\"installed\"|\"unchanged\"|\"upgraded\",updated?:int},updated?:int}"
       }
     },
     {

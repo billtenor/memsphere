@@ -5,7 +5,7 @@ import test from "node:test";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { businessFixture, publishFixtureDefinition, snapshotTree } from "./helpers/business-data.js";
-import { convertContextRecords, openNewContextControl, publishLegacyContextModel, upgradeContextModels, upgradeSystemModels } from "./helpers/context-control.js";
+import { convertContextRecords, openNewContextControl, publishLegacyContextModel, resolveSystemModelConflicts, upgradeContextModels, upgradeSystemModels } from "./helpers/context-control.js";
 import { openContextControl } from "../src/project/context-control.js";
 import { readContextControlModels } from "../src/context_control/model-assets.js";
 import { listModels, mutateModel } from "../src/project/model-service.js";
@@ -39,16 +39,20 @@ test("project upgrade names every Project model that uses a system model ID and 
   assert.deepEqual(await snapshotTree(join(f.root, "data/context_control")), records);
 });
 
-test("deleting the conflicting Project models keeps the records; project upgrade then installs read-only system models", async t => {
+test("a Project model with a bound Store cannot be deleted, even when it uses a system model ID", async t => {
+  const f = await legacyLayout(t);
+  const models = await snapshotTree(join(f.root, "models"));
+  await assert.rejects(mutateModel({}, f.root, "delete", ids[0]!), { code: "MODEL_IN_USE" });
+  assert.deepEqual(await snapshotTree(join(f.root, "models")), models);
+});
+
+test("after the listed steps the records are untouched and the context models are read-only system models", async t => {
   const f = await legacyLayout(t);
   const bytes = await readFile(f.recordPath, "utf8");
-  // Business Stores use these models; the delete is allowed because the system model serves them after the upgrade.
-  for (const id of ids) await mutateModel({}, f.root, "delete", id);
+  await resolveSystemModelConflicts(f.root, ids);
   assert.deepEqual(await originOf(f.root, "project"), []);
-  for (const id of ids) await assert.rejects(readFile(join(f.root, "models/json-schema/draft-07", id)), { code: "ENOENT" });
-  assert.equal(await readFile(f.recordPath, "utf8"), bytes);
-  await upgradeSystemModels(f.root);
   assert.deepEqual(await originOf(f.root, "system"), [...ids].sort());
+  for (const id of ids) await assert.rejects(readFile(join(f.root, "models/json-schema/draft-07", id)), { code: "ENOENT" });
   assert.equal(await readFile(f.recordPath, "utf8"), bytes);
   const service = (await openContextControl(f.root))!;
   assert.equal((await service.findRun(f.run.id))?.name, "before upgrade");

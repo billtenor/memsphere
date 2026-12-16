@@ -76,7 +76,7 @@ export const projectContracts = {
   ],
   "project upgrade": [
     receipt("cli-project-upgrade-1", "成功",
-      { rule: "各阶段保留状态、非零计数及 system 范围；失败给 stage/code 和恢复动作；与系统模型同 ID 的 Project 模型逐个列在 conflicts（model/file）。", nested: {
+      { rule: "各阶段保留状态、非零计数及 system 范围；失败给 stage/code 和恢复动作；与系统模型同 ID 的 Project 模型逐个列在 conflicts（model/file，有 Store 绑定时给 storeIds），steps 按顺序给出解决命令。", nested: {
         models: { schema: projectedUpgradeModels, select: phase => ({ ...upgradePhase(phase),
           ...(phase.system ? { system: upgradePhase(phase.system as Record<string, unknown>) } : {}) }) },
         memory: { schema: publicProjectUpgradeMemory, select: upgradePhase }

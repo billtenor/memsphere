@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { publishLegacyContextModel } from "./helpers/context-control.js";
 import { definitionHash, readContextControlModels } from "../src/context_control/model-assets.js";
-import { alterDefinition, definitionPath, fixture, managedDrift, memoryPath, registrations, systemModel } from "./helpers/project-upgrade.js";
+import { alterDefinition, definitionPath, fixture, managedDrift, memoryPath, registrations, runSteps, systemModel } from "./helpers/project-upgrade.js";
 
 test("project upgrade CLI upgrades both Managed resources through dedicated publication and repeats without writes", async () => {
   const f = await fixture();
@@ -157,15 +157,16 @@ test("project upgrade CLI converts a previous context control release, names the
     assert.deepEqual(first.value.failure, { stage: "models", code: "SYSTEM_MODEL_CONFLICT" });
     assert.deepEqual(first.value.models.contextControl, { status: "upgraded", records: 0 });
     const ids = readContextControlModels().map(asset => asset.id);
-    assert.deepEqual(first.value.models.conflicts, ids.map(model => ({ model, file: join("models/json-schema/draft-07", model) })));
-    for (const id of ids) {
-      const deleted = f.run(["--project", "context-models", "model", "delete", id, "--output", "json"]);
-      assert.equal(deleted.status, 0, deleted.stderr);
-    }
-    const { result, value } = f.upgrade("context-models");
-    assert.equal(result.status, 0, JSON.stringify(value));
-    assert.equal(value.overall, "upgraded");
-    assert.equal(value.validation, "passed");
+    assert.deepEqual(first.value.models.conflicts.map((item: { model: string; file: string; storeIds?: string[] }) => [item.model, item.file, item.storeIds?.length]),
+      ids.map(model => [model, join("models/json-schema/draft-07", model), 1]));
+    // A bound model cannot be deleted directly; the listed steps release its StoreSet first.
+    const direct = f.run(["--project", "context-models", "model", "delete", ids[0]!, "--output", "json"]);
+    assert.match(direct.stderr, /MODEL_IN_USE/);
+    const steps = first.value.models.steps as Array<{ args: string[] }>;
+    assert.deepEqual(steps.map(step => step.args.slice(2, 5).join(" ")), [
+      "data store-set deactivate", ...ids.map(id => `model delete ${id}`), "project upgrade context-models", "data store-set activate"]);
+    runSteps(f, steps);
+    assert.deepEqual(f.upgrade("context-models").value.overall, "unchanged");
     const started = f.run(["--project", "context-models", "run", "start", "--name", "after upgrade", "--output", "json"]);
     assert.equal(started.status, 0, started.stderr);
     assert.equal(JSON.parse(started.stdout).status, "running");

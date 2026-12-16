@@ -3,7 +3,7 @@ import { chmod, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { applyEmbeddedSystemMemoryRepair, prepareEmbeddedSystemMemoryRepair } from "../src/commands/project.js";
-import { alterDefinition, definitionPath, embeddedFixture, fixture, memoryPath } from "./helpers/project-upgrade.js";
+import { alterDefinition, definitionPath, embeddedFixture, fixture, memoryPath, runSteps } from "./helpers/project-upgrade.js";
 import { publishLegacyContextModel } from "./helpers/context-control.js";
 
 test("Embedded upgrade CLI isolates original user differences in a dedicated ChangeSet", async () => {
@@ -170,12 +170,8 @@ test("Embedded upgrade CLI from the upgrade worktree installs the system context
     const first = f.upgrade("embedded", [], linked);
     assert.deepEqual(first.value.failure, { stage: "models", code: "SYSTEM_MODEL_CONFLICT" }, JSON.stringify(first.value));
     assert.deepEqual(first.value.models.contextControl, { status: "upgraded", records: 0 });
-    for (const { model } of first.value.models.conflicts as Array<{ model: string }>) {
-      const deleted = f.run(["--project", "embedded", "model", "delete", model, "--output", "json"]);
-      assert.equal(deleted.status, 0, deleted.stderr);
-    }
-    const { result, value } = f.upgrade("embedded", [], linked);
-    assert.equal(result.status, 0, JSON.stringify(value));
+    // The upgrade step runs from the upgrade worktree, as the first attempt did.
+    runSteps(f, first.value.models.steps, linked);
     const started = f.run(["--project", "embedded", "run", "start", "--name", "after upgrade", "--output", "json"]);
     assert.equal(started.status, 0, started.stderr);
     assert.equal(JSON.parse(started.stdout).status, "running");
