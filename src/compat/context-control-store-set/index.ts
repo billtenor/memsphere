@@ -8,7 +8,7 @@
  * format is checked read-only; the models stage of `project upgrade` is the record upgrader.
  */
 import { isDeepStrictEqual } from "node:util";
-import { readContextControlModels } from "../../context_control/model-assets.js";
+import { findStaleContextModel } from "../../context_control/model-assets.js";
 import { readBusinessProject } from "../../project/business-stores.js";
 import { createProjectModelHost } from "../../project/models.js";
 import { readModelOperationStamp } from "../../project/model-operation.js";
@@ -56,11 +56,8 @@ export async function upgradeStoreBindings(root: string, options: { signal?: Abo
   // Read-only checks: no pending maintenance and records already in the current format.
   // Throws MODEL_OPERATION_PENDING only for an unfinished operation; a committed stamp from earlier model work is normal.
   await readModelOperationStamp(root);
-  const host = await createProjectModelHost({}, { root, ...project });
-  for (const asset of readContextControlModels()) {
-    if (!(await host.has(asset.id)) || !isDeepStrictEqual((await host.definition(asset.id)).definition, asset.definition))
-      throw serviceError("CONTEXT_RECORDS_UPGRADE_REQUIRED", "context_control models are not current; resolve the models stage failure, then rerun memsphere project upgrade", { model: asset.id });
-  }
+  const stale = await findStaleContextModel(await createProjectModelHost({}, { root, ...project }));
+  if (stale) throw serviceError("CONTEXT_RECORDS_UPGRADE_REQUIRED", "context_control models are not current; resolve the models stage failure, then rerun memsphere project upgrade", { model: stale });
   try { await commitBindingChange(root, draft => {
     // Admission above ran outside the lock: re-check under it against the same five entries.
     if (draft.storeSetsMigration === 1) throw alreadyMigrated();

@@ -668,6 +668,28 @@ test("Artifact Review normalizes invalid Round and Material URLs and syncs mater
   }
 });
 
+test("Artifact Review shows the error of a frozen contract that cannot be read instead of the raw material", async () => {
+  const fixture = await createSingleActorReviewFixture();
+  const reason = "Artifact Review frozen Step is unavailable: fixture";
+  try {
+    await withReviewBrowser(fixture.config, { width: 1440, height: 900 }, async (page, origin) => {
+      // Only damaged Run records make the contract unreadable; the response stands in for one.
+      await page.route(url => url.pathname.includes("/artifact-reviews/") && url.pathname.includes("/rounds/"), async route => {
+        const response = await route.fetch();
+        const body = await response.json();
+        if (body?.submission?.contractArtifact) body.submission.contractArtifact = { name: "Frozen Review Contract", type: "object", format: { name: "json", options: {} }, storage: "inline", contentError: reason };
+        await route.fulfill({ response, json: body });
+      });
+      await page.goto(`${origin}/tasks/${fixture.runId}/artifact-reviews/${fixture.review.id}?material=contract`);
+      const content = page.locator("#artifact-review-modal #artifact-review-artifact-pane .artifact-review-artifact-content pre");
+      await content.filter({ hasText: reason }).waitFor();
+      assert.equal(await content.innerText(), reason);
+    });
+  } finally {
+    await rm(fixture.dir, { recursive: true, force: true });
+  }
+});
+
 test("completed Artifact Review isolates dialog scrolling without mutating Host page state", async () => {
   const fixture = await createSingleActorReviewFixture();
   try {

@@ -18,7 +18,6 @@ import type { Artifact, Review, Run, Snapshot, Step } from "./types.js";
 import { failure, runNotFound } from "./errors.js";
 import { effectiveStep } from "./graph-rewind.js";
 import { MEMSPHERE_SCHEMA_MODEL } from "../memory/schema-model.js";
-import { resolvedArtifact } from "./schema-contract.js";
 import type { ContextControl } from "./service.js";
 import { ExplorationReviews, explorationReviewHandle, explorationReviewIdentity, isModelReviewHandle, mutateModelReviewNode } from "./exploration-review.js";
 const digest = (text: string | Uint8Array) => createHash("sha256").update(text).digest("hex");
@@ -146,8 +145,7 @@ async function project(runsRoot: string, snapshot: Snapshot, selected?: string, 
 /** The Action's frozen Schema, checked and copied exactly as `run artifact contract show` does. */
 function frozenSchema(run: Run, action: ReturnType<GraphRuntime["action"]>): { frozenSchema?: unknown } {
   if (action.artifact?.model.definedBy !== MEMSPHERE_SCHEMA_MODEL) return {};
-  // A broken frozen contract fails in contract show itself; review reads must stay available.
-  try { resolvedArtifact(run, action.id, action.artifact); } catch { return {}; }
+  // GraphRuntime.action has already resolved this Action's frozen contract, so it exists and is supported.
   return { frozenSchema: structuredClone(run.schemaContracts![action.id]) };
 }
 export async function readRun(runsRoot: string, id: string): Promise<legacy.RunState> {

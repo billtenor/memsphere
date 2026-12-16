@@ -115,7 +115,8 @@ const upgradeModels = {
   updated: integer.optional(),
   retained: integer.optional(),
   system: publicSystem.optional(),
-  contextControl: publicProjectUpgradeContextControl.optional()
+  contextControl: publicProjectUpgradeContextControl.optional(),
+  conflict: object({ model: text, file: text }).optional()
 };
 export const publicProjectUpgradeModels: z.ZodTypeAny = object(upgradeModels);
 export const projectedUpgradeModels = object({ ...upgradeModels, system: object({

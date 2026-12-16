@@ -42,9 +42,11 @@ test("project upgrade takes over current Project context models as read-only sys
 test("a repeated project upgrade after the takeover changes nothing", async t => {
   const f = await legacyLayout(t);
   assert.deepEqual(await upgradeContextModels(f.root), { changed: true, records: 0 });
-  const registrations = await originOf(f.root, "system");
+  const models = await snapshotTree(join(f.root, "models"));
+  const records = await snapshotTree(join(f.root, "data/context_control"));
   assert.deepEqual(await upgradeContextModels(f.root), { changed: false, records: 0 });
-  assert.deepEqual(await originOf(f.root, "system"), registrations);
+  assert.deepEqual(await snapshotTree(join(f.root, "models")), models, "definitions and registrations keep their bytes");
+  assert.deepEqual(await snapshotTree(join(f.root, "data/context_control")), records, "records keep their bytes");
 });
 
 test("before project upgrade, current definitions in the earlier layout keep Runs working", async t => {
@@ -58,8 +60,13 @@ test("a context model changed in the Project blocks the upgrade as a conflict an
   const review = readContextControlModels().find(asset => asset.entity === "review")!;
   await publishLegacyContextModel(f.root, review.id, JSON.stringify({ ...review.definition as object, description: "locally changed" }));
   const before = await snapshotTree(join(f.root, "models"));
-  await assert.rejects(upgradeContextModels(f.root), (error: { code?: string; message?: string }) =>
-    error.code === "MODEL_INCOMPATIBLE" && /read-only system model/.test(error.message ?? "") && error.message!.includes(review.id));
+  await assert.rejects(upgradeContextModels(f.root), (error: { code?: string; message?: string; details?: unknown }) => {
+    assert.equal(error.code, "MODEL_INCOMPATIBLE");
+    assert.match(error.message ?? "", /read-only system model/);
+    // The receipt names the conflicting model and its file relative to the Project root.
+    assert.deepEqual(error.details, { contextModelConflict: { model: review.id, file: join("models/json-schema/draft-07", review.id) } });
+    return true;
+  });
   assert.deepEqual(await snapshotTree(join(f.root, "models")), before);
 });
 

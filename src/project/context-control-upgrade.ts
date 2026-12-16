@@ -1,6 +1,6 @@
 import { deriveBindings } from "./store-sets/effective.js";
 import { automaticOutputs, outputOverrides } from "../context_control/outputs.js";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { stat } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import { readBusinessProject, openBusinessStore, getBusinessBinding } from "./business-stores.js";
@@ -30,8 +30,10 @@ export type ContextControlModelUpgrade = {
   releasedRegistrations: string[];
   result: { status: "upgraded" | "unchanged"; records: number; recordConversion?: "not_applicable" };
 };
-const conflict = (id: string, location: string) => Object.assign(failure("MODEL_INCOMPATIBLE",
-  `Context control model ${id} at ${location} differs from every known release; it is now a read-only system model. Move the changes to a model with another ID or restore the file, then rerun memsphere project upgrade`), { details: { model: id, file: location } });
+/** A definition changed in this Project: the upgrade stops, keeps every file and names the model and file (relative to the Project root). */
+const conflict = (root: string, id: string, location: string) => Object.assign(failure("MODEL_INCOMPATIBLE",
+  `Context control model ${id} at ${location} differs from every known release; it is now a read-only system model. Move the changes to a model with another ID or restore the file, then rerun memsphere project upgrade`),
+  { details: { contextModelConflict: { model: id, file: relative(root, location) } } });
 
 /**
  * Plan, without writing, the takeover of the five context_control models by the system model area.
@@ -52,13 +54,13 @@ export function planContextControlModelUpgrade(root: string, records: InstalledR
       const projectPath = join(paths.modelsDirectory, asset.id);
       const projectBytes = await optionalFileBytes(projectPath);
       if (record?.origin === "system") {
-        if (projectBytes) throw conflict(asset.id, projectPath);
+        if (projectBytes) throw conflict(root, asset.id, projectPath);
         const systemPath = join(paths.registrationDirectory, "system/definitions/json-schema/draft-07", asset.id);
         const systemBytes = await optionalFileBytes(systemPath);
         if (systemBytes) installed.set(asset.id, systemBytes.toString("utf8"));
         continue;
       }
-      if (record && record.origin !== "project") throw conflict(asset.id, record.path);
+      if (record && record.origin !== "project") throw conflict(root, asset.id, record.path);
       if (!projectBytes) {
         if (record) throw failure("MODEL_INCOMPATIBLE", `Context control model registration has no definition: ${asset.id}`);
         continue;
@@ -81,7 +83,7 @@ export function planContextControlModelUpgrade(root: string, records: InstalledR
       const archiveCandidate = asset.entity === "run" && hash === "a40aab6755c9b48e29a453125d71f96c5bea758552d46e3ab761003550b814a7";
       const archiveCompatible = asset.entity === "run" && hash === "afbb72e1e4ad2a4f66b39d0f1a2ccd10d26a5b9dab668cc62cfefd0e8fe8b396";
       if (!archiveCandidate && !archiveCompatible && (!(asset.entity in previous) || !previous[asset.entity as keyof typeof previous].includes(hash)))
-        throw conflict(asset.id, records.find(item => item.registration.modelRef === asset.id)?.origin === "system"
+        throw conflict(root, asset.id, records.find(item => item.registration.modelRef === asset.id)?.origin === "system"
           ? join(paths.registrationDirectory, "system/definitions/json-schema/draft-07", asset.id) : join(paths.modelsDirectory, asset.id));
       if (archiveCandidate) oldArchive = true;
       if (asset.entity === "run" && !archiveCompatible && !archiveCandidate) oldRun = true;

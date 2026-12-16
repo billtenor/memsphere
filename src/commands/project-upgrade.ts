@@ -26,7 +26,8 @@ const upgradeResult = z.object({
   models: z.object({
     status: phase, created: count.optional(), updated: count.optional(), retained: count.optional(),
     system: z.object({ status: z.enum(["installed", "upgraded", "unchanged"]), created: count, updated: count, retained: count }).strict().optional(),
-    contextControl: z.object({ status: z.enum(["upgraded", "unchanged"]), records: count, recordConversion: z.literal("not_applicable").optional() }).strict().optional()
+    contextControl: z.object({ status: z.enum(["upgraded", "unchanged"]), records: count, recordConversion: z.literal("not_applicable").optional() }).strict().optional(),
+    conflict: z.object({ model: z.string(), file: z.string() }).strict().optional()
   }).strict(),
   storeBindings: z.object({ status: phase, case: z.enum(["legacy-default", "zero-binding"]).optional(),
     blocked: z.object({ missing: z.array(z.string()).optional(), modelMismatch: z.array(z.string()).optional(), locationNotDefault: z.array(z.string()).optional(), otherFactory: z.array(z.string()).optional() }).strict().optional(),
@@ -142,7 +143,12 @@ export async function projectUpgradeCommand(name?: string, options: { output?: "
     if (result.memory.changeSet && result.project) result.nextAction = cliCommand([
       "--project", result.project, "project", "upgrade", result.project, "--change", result.memory.changeSet.id
     ]);
-    if (stage === "models") result.models.status = "failed";
+    if (stage === "models") {
+      result.models.status = "failed";
+      // A context model changed in this Project: name it so the user can move the change or restore the file before retrying.
+      const conflict = (error as { details?: { contextModelConflict?: { model: string; file: string } } }).details?.contextModelConflict;
+      if (conflict) result.models.conflict = conflict;
+    }
     if (stage === "storeBindings") {
       result.storeBindings.status = "failed";
       const blocked = (error as { details?: { blocked?: StoreBindingsBlocked } }).details?.blocked;

@@ -114,6 +114,31 @@ test("graph View Review contract material shows the same frozen rules the Agent 
   } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
 });
 
+test("graph View Review contract material stays available after the Run is abandoned", { timeout: 60000 }, async t => {
+  const f = await businessFixture(t, {}), service = (await openNewContextControl(f.root));
+  const procedure: GraphProcedureMemory = { tag: "!procedure", syntax: graphMemorySyntax, names: ["view-ended"], mode: "graph", defines: ["View ended"], asserts: ["Procedure rule P1"],
+    actions: [{ tag: "!action", id: "A", description: "Produce A", asserts: ["Action rule A1"], dependencies: [{ tag: "!dependency", from: "START" }],
+      artifact: { name: "A result", model: { definedBy: "raw.json", definition: "{}" }, payload: { contentType: "text/markdown" }, review: ["human"] } }] };
+  const snapshot = await service.withGraph(async g => {
+    const start = await g.start({ name: "View ended", procedure, controlPlane: { runner: { permissions: ["artifact.read", "artifact.submit", "decision.decide"] }, actors: { human: { kind: "human", name: "Human", permissions: ["artifact.read", "decision.decide"] } }, acpProviders: {} }, reviewConfiguration: { reviews: { "view-ended#actions[A]": { policy: "artifact_acceptance.unanimous" } }, slots: { "view-ended::human": { actorIds: ["human"] } } } });
+    const step = start.steps[0]; await g.enter(start.run.id, step.id); await g.report(start.run.id, step.id, { text: "# A content" });
+    return g.snapshot(start.run.id);
+  });
+  const step = snapshot.steps[0], handle = graphReviewHandle(snapshot.run.id, step.id), round = step.reviewRounds![0];
+  await service.abandon(snapshot.run.id, "stopped");
+  const config = await readProjectConfig("test-project", f.home), server = createViewServer(config);
+  await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
+  const api = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/projects/test-project`;
+  try {
+    const response = await fetch(`${api}/runs/${snapshot.run.id}/artifact-reviews/${encodeURIComponent(handle)}/rounds/${round.id}?view=compact&material=contract&actor_id=human`);
+    assert.equal(response.status, 200, await response.clone().text());
+    const material = (await response.json()).submission.contractArtifact;
+    assert.equal(material.contentError, undefined, material.contentError);
+    assert.deepEqual(material.value.procedure.asserts, ["Procedure rule P1"]);
+    assert.deepEqual(material.value.action.asserts, ["Action rule A1"]);
+  } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+});
+
 for (const mode of ['missing', 'malformed', 'wrong-kind', 'cycle'] as const) test(`display-only frozen rule ${mode} cannot hide a Run or fail a successful abandon response`, {timeout:60000}, async t=>{
  const {serializeMemoryYaml}=await import('../src/memory/serializer.js');
  const f=await businessFixture(t,{}),service=(await openNewContextControl(f.root));

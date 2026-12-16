@@ -7,7 +7,7 @@ export function renderArtifactValue(artifact: Json): HTMLElement {
   else {
     const pre = document.createElement("pre");
     pre.className = "run-pre pre";
-    const value = artifact?.storage === "file" ? (artifact.content ?? artifact.contentError ?? artifact.path) : (artifact?.value ?? artifact?.content ?? artifact);
+    const value = artifact?.storage === "file" ? (artifact.content ?? artifact.contentError ?? artifact.path) : (artifact?.value ?? artifact?.content ?? artifact?.contentError ?? artifact);
     pre.textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2);
     wrap.append(pre);
   }

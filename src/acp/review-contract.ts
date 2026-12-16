@@ -42,10 +42,11 @@ export function buildAgentReviewContract(context: ArtifactReviewContext): AgentR
     return buildReviewContract({ procedureName: "", procedureRules: [], artifactName: artifact.name,
       step: { instruction: artifact.name, artifact: artifact.name, type: artifact.type, format: artifact.format } });
   }
-  const step = currentStep(context.run);
+  // The reviewed Step by its id, not the current one: a Review stays readable after its Run ended.
   const frame = currentFrame(context.run);
+  const step = frame?.steps.find(item => item.id === context.review.stepId);
   const scope = (context.round.controlPlane ?? context.review.controlPlane).artifactScope;
-  if (!step || step.id !== context.review.stepId) {
+  if (!step) {
     throw failure("REVIEW_CONTEXT_INVALID", `Artifact Review frozen Step is unavailable: ${scope}`);
   }
   const contract = buildReviewContract({

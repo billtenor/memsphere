@@ -3,7 +3,7 @@ import { chmod, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { publishLegacyContextModel } from "./helpers/context-control.js";
-import { definitionHash } from "../src/context_control/model-assets.js";
+import { definitionHash, readContextControlModels } from "../src/context_control/model-assets.js";
 import { alterDefinition, definitionPath, fixture, managedDrift, memoryPath, registrations, systemModel } from "./helpers/project-upgrade.js";
 
 test("project upgrade CLI upgrades both Managed resources through dedicated publication and repeats without writes", async () => {
@@ -161,5 +161,23 @@ test("project upgrade CLI brings a previous context control model to the bundled
     const diagnosis = started.status === 0 ? "" : f.run(["--project", "context-models", "run", "start", "--name", "diagnosis", "--output", "text"]).stderr;
     assert.equal(started.status, 0, `project upgrade alone must leave Runs startable: ${started.stderr}\n${diagnosis}`);
     assert.equal(JSON.parse(started.stdout).status, "running");
+  } finally { await f.cleanup(); }
+});
+
+test("project upgrade CLI names a context model changed in this Project and keeps its file", async () => {
+  const f = await fixture();
+  try {
+    const project = f.create("context-conflict");
+    const review = readContextControlModels().find(asset => asset.entity === "review")!;
+    await publishLegacyContextModel(project, review.id, JSON.stringify({ ...review.definition as object, description: "locally changed" }));
+    const file = join("models/json-schema/draft-07", review.id);
+    const before = await readFile(join(project, file), "utf8");
+    const { result, value } = f.upgrade("context-conflict");
+    assert.notEqual(result.status, 0, JSON.stringify(value));
+    assert.equal(value.overall, "failed");
+    assert.deepEqual(value.failure, { stage: "models", code: "MODEL_INCOMPATIBLE" });
+    assert.equal(value.models.status, "failed");
+    assert.deepEqual(value.models.conflict, { model: review.id, file });
+    assert.equal(await readFile(join(project, file), "utf8"), before, "the changed definition is kept");
   } finally { await f.cleanup(); }
 });

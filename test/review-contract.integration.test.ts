@@ -1,5 +1,6 @@
-// The Agent Review contract of a graph candidate carries the Action's frozen Schema, exactly as
-// `run artifact contract show` returns it (a copy of the Run's frozen Schema contract).
+// The frozen Review contract of a graph candidate, as the Agent Reviewer and the View read it:
+// it carries the Action's frozen Schema exactly as `run artifact contract show` returns it, and it
+// stays readable after the Run ends.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { join } from 'node:path';
@@ -12,7 +13,8 @@ import type { Run } from '../src/context_control/types.js';
 import * as reviews from '../src/context_control/review-repository.js';
 import { buildAgentReviewContract } from '../src/acp/review-contract.js';
 
-test('graph Agent Review contract carries the candidate frozen Schema like contract show', async t => {
+/** A graph Run whose reviewed candidate Action produces a memsphere/schema.json Artifact. */
+async function schemaReview(t: test.TestContext) {
   const f = await initializedContextFixture(t), service = (await openContextControl(f.root))!;
   const ids = ['upstream', 'candidate'];
   const schema = (id: string) => `!schema\nsyntax: ${graphMemorySyntax}\nnames: [${id}]\ndefines: [${id} frozen definition]\ntype: object\nfields: [summary]\nasserts: [${id} frozen requirement]\n`;
@@ -33,8 +35,20 @@ test('graph Agent Review contract carries the candidate frozen Schema like contr
   await produce('upstream');
   const candidate = await produce('candidate');
   const input = { service, runsRoot: join(f.root, 'runs'), reviewId: reviews.graphReviewHandle(run, candidate.step.id), roundId: candidate.step.reviewRounds![0].id, actorId: 'reader' };
-  const contract = buildAgentReviewContract(await reviews.readArtifactReviewForActor(input));
+  return { service, run, read: () => reviews.readArtifactReviewForActor(input) };
+}
+
+test('graph Agent Review contract carries the candidate frozen Schema like contract show', async t => {
+  const { service, run, read } = await schemaReview(t);
+  const contract = buildAgentReviewContract(await read());
   const frozen = ((await service.findRun(run)) as Run).schemaContracts!.candidate;
   assert.equal((contract.artifact.schema as typeof frozen).sources.source.memoryRef, 'schemas/candidate');
   assert.deepEqual(contract.artifact.schema, frozen);
+});
+
+test('a Review keeps its frozen contract after the Run is abandoned', async t => {
+  const { service, run, read } = await schemaReview(t);
+  const before = buildAgentReviewContract(await read());
+  await service.abandon(run, 'stopped');
+  assert.deepEqual(buildAgentReviewContract(await read()), before);
 });
