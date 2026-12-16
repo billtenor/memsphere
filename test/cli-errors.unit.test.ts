@@ -78,3 +78,13 @@ test("public Store errors keep namespaced Store IDs and drop unsafe ones", () =>
   const invalid = Object.assign(new Error("invalid"), { code: "DATA_VALIDATION_FAILED", details: { data: [{ storeId: "biz/expenses", checked: 2, failures: [{ id: "r1" }] }] } });
   assert.deepEqual(publicCommandError(invalid), { code: "DATA_VALIDATION_FAILED", details: { data: [{ storeId: "biz/expenses", checked: 2, failureCount: 1, failures: [{ id: "r1" }] }] } });
 });
+
+test("system model conflicts keep each model and its Project-relative file", () => {
+  const conflict = Object.assign(new Error("conflict"), { code: "SYSTEM_MODEL_CONFLICT", details: { systemModelConflicts: [
+    { model: "memsphere/context_control/run.json", file: "models/memsphere/context_control/run.json" },
+    { model: "memsphere/context_control/step.json", file: "/abs/../escape" }
+  ] } });
+  assert.deepEqual(publicCommandError(conflict), { code: "SYSTEM_MODEL_CONFLICT", details: { systemModelConflicts: [
+    { model: "memsphere/context_control/run.json", file: "models/memsphere/context_control/run.json" }
+  ] } });
+});

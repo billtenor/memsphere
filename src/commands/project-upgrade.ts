@@ -87,20 +87,35 @@ export async function projectUpgradeCommand(name?: string, options: { output?: "
       plan = { targets, created: targets.filter(t => t.operation === "create").length, updated: targets.filter(t => t.operation === "update").length, deleted: targets.filter(t => t.operation === "delete").length };
     } else plan = await readSystemMemoryUpgradeTargets(context.primary.name);
     stage = "models";
+    // Known earlier context_control releases are converted while their models are still Project models.
+    const { upgradeContextControlOutputs } = await import("../project/context-control-upgrade.js");
+    const outputs = await upgradeContextControlOutputs(context.primary.paths.root);
+    if (outputs) result.models.contextControl = { status: outputs.changed ? "upgraded" : "unchanged", records: outputs.records };
+    // Pre-StoreSet context_control entries become the default StoreSet before system models are installed, so a model
+    // conflict is always released through StoreSets (config only, no records). Zero-binding Projects convert after the install.
+    const { upgradeStoreBindings } = await import("../compat/context-control-store-set/index.js");
+    const { CONTEXT_CONTROL_STORE_IDS } = await import("../project/store-sets/definitions.js");
+    let converted: Awaited<ReturnType<typeof upgradeStoreBindings>> | undefined;
+    const legacy = projectConfigSchema.parse(JSON.parse(await readFile(context.primary.paths.configPath, "utf8")));
+    if (legacy.storeSetsMigration !== 1 && CONTEXT_CONTROL_STORE_IDS.some(id => legacy.dataStores && Object.hasOwn(legacy.dataStores, id))) {
+      stage = "storeBindings";
+      // A context_control model changed in this Project is not current: the system model install below names it as a conflict.
+      try {
+        converted = await upgradeStoreBindings(context.primary.paths.root);
+        result.storeBindings = { status: converted.status, ...(converted.case ? { case: converted.case } : {}) };
+      }
+      catch (error) { if ((error as { code?: string }).code !== "CONTEXT_RECORDS_UPGRADE_REQUIRED") throw error; }
+      stage = "models";
+    }
     const models = await withModelRegistrationMaintenance(context.primary.paths.root, async () => {
-      // Known earlier context_control releases are converted while their models are still Project models.
-      const { upgradeContextControlOutputs } = await import("../project/context-control-upgrade.js");
-      const outputs = await upgradeContextControlOutputs(context.primary.paths.root);
-      if (outputs) result.models.contextControl = { status: outputs.changed ? "upgraded" : "unchanged", records: outputs.records };
       const config = projectConfigSchema.parse(JSON.parse(await readFile(context.primary.paths.configPath, "utf8")));
       return upgradeProjectModelRegistrations({}, { root: context.primary.paths.root, memoryRoot: context.primary.memoryRoot, modelsDirectory: config.modelsDirectory, modelRegistration: config.modelRegistration }, { config: { path: context.primary.paths.configPath, value: config } });
     });
     result.models = { status: models.changed || result.models.contextControl?.status === "upgraded" ? "upgraded" : "unchanged",
       created: models.created, updated: models.updated, retained: models.retained, system: models.system, contextControl: result.models.contextControl };
-    // Models are ready; convert pre-StoreSet context_control configuration (config only, no records).
+    // Models are ready; convert a zero-binding Project to the default StoreSet (config only, no records).
     stage = "storeBindings";
-    const { upgradeStoreBindings } = await import("../compat/context-control-store-set/index.js");
-    const converted = await upgradeStoreBindings(context.primary.paths.root);
+    converted ??= await upgradeStoreBindings(context.primary.paths.root);
     result.storeBindings = { status: converted.status, ...(converted.case ? { case: converted.case } : {}) };
     // Settings writes invalidate the prior config; resolve again before publication.
     context = await resolveProjectContext({ project: context.primary.name });
@@ -176,27 +191,29 @@ export async function projectUpgradeCommand(name?: string, options: { output?: "
 
 /**
  * A Store bound to a model keeps it from being deleted, so the steps first release the StoreSets that provide such
- * Stores, delete each conflicting model, rerun the upgrade, then activate those StoreSets again. Stores from legacy
- * dataStores entries are only named: their entries are removed by editing the configuration.
+ * Stores, delete each conflicting model, rerun the upgrade, then activate those StoreSets again with their parameters.
+ * When a bound Store is not provided by a StoreSet, or the bindings cannot be read, only the conflicts are listed.
  */
 async function conflictRecovery(root: string, project: string, conflicts: Array<{ model: string; file: string }>) {
-  const { readBusinessProject } = await import("../project/business-stores.js");
-  const { resolveEffectiveBindings } = await import("../project/store-sets/effective.js");
-  const bindings = [...resolveEffectiveBindings(await readBusinessProject(root)).bindings.values()];
-  const bound = (model: string) => bindings.filter(item => item.binding.model === model);
-  const storeSets = [...new Set(conflicts.flatMap(item => bound(item.model)).map(item => item.source)
-    .filter(source => source.startsWith("storeSet:")).map(source => source.slice("storeSet:".length)))];
-  const run = (...args: string[]) => cliCommand(["--project", project, ...args]);
-  return {
-    conflicts: conflicts.map(item => {
-      const storeIds = bound(item.model).map(binding => binding.id);
-      return storeIds.length ? { ...item, storeIds } : item;
-    }),
-    steps: [
-      ...storeSets.map(id => run("data", "store-set", "deactivate", id, "--dry-run")),
-      ...conflicts.map(item => run("model", "delete", item.model)),
-      run("project", "upgrade", project),
-      ...storeSets.map(id => run("data", "store-set", "activate", id, "--dry-run"))
-    ]
-  };
+  try {
+    const { readBusinessProject } = await import("../project/business-stores.js");
+    const { bindingsUsingModel } = await import("../project/store-sets/effective.js");
+    const config = await readBusinessProject(root);
+    const bound = conflicts.map(item => ({ ...item, bindings: bindingsUsingModel(config, item.model) }));
+    const listed = bound.map(({ bindings, ...item }) => bindings.length ? { ...item, storeIds: bindings.map(binding => binding.id) } : item);
+    const sources = bound.flatMap(item => item.bindings.map(binding => binding.source));
+    if (sources.some(source => !source.startsWith("storeSet:"))) return { conflicts: listed };
+    const storeSets = [...new Set(sources.map(source => source.slice("storeSet:".length)))];
+    const run = (...args: string[]) => cliCommand(["--project", project, ...args]);
+    const vars = (id: string) => Object.entries(config.activeStoreSets?.[id]?.vars ?? {}).flatMap(([name, value]) => ["--var-json", `${name}=${JSON.stringify(value)}`]);
+    return {
+      conflicts: listed,
+      steps: [
+        ...storeSets.map(id => run("data", "store-set", "deactivate", id, "--dry-run")),
+        ...conflicts.map(item => run("model", "delete", item.model)),
+        run("project", "upgrade", project),
+        ...storeSets.map(id => run("data", "store-set", "activate", id, ...vars(id), "--dry-run"))
+      ]
+    };
+  } catch { return { conflicts }; }
 }

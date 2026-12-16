@@ -457,7 +457,7 @@ async function planProjectModelRegistrations(context: Context, input: ProjectMod
     return file ? [{ model: ref, file: relative(input.root, file) }] : [];
   });
   if (conflicts.length) throw Object.assign(new TypeError(`Models in this Project use system model IDs: ${conflicts.map(item => `${item.model} (${item.file})`).join(", ")}. `
-    + `Delete each with memsphere model delete <model-ref> (business data is kept), then rerun memsphere project upgrade`), { code: "SYSTEM_MODEL_CONFLICT", details: { systemModelConflicts: conflicts } });
+    + `Run memsphere project upgrade: its models.steps lists the commands in order (deactivate StoreSets bound to them, delete each model, upgrade again, activate those StoreSets)`), { code: "SYSTEM_MODEL_CONFLICT", details: { systemModelConflicts: conflicts } });
   const installed = await pathExists(systemRoot);
   let systemCreated = 0;
   const systemUpdated = new Set<string>();

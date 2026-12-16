@@ -37,6 +37,7 @@ const detailsByCode: Record<string, z.ZodTypeAny> = {
   DATA_DELETED: z.object({ revision: id }).strict(),
   MODEL_DEFINITION_INVALID: model, MODEL_RUNTIME_UNSUPPORTED: model,
   MODEL_IN_USE: z.object({ storeIds: idList }).strict(),
+  SYSTEM_MODEL_CONFLICT: z.object({ systemModelConflicts: z.array(z.object({ model: id, file: id }).strict()).max(10) }).strict(),
   DATA_VALIDATION_FAILED: z.object({ data: z.array(z.object({
     storeId: id, checked: count, failureCount: count, failures: z.array(z.object({ id }).strict()).max(10)
   }).strict()).max(10) }).strict(),

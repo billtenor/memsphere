@@ -42,6 +42,7 @@ function identifier(value: unknown): string | undefined {
 }
 
 /** Store IDs are namespaced with "/" (for example context_control/runs); each segment is a plain identifier. */
+/** A Store ID, model reference or Project-relative path: slash-separated safe segments. */
 function storeIdentifier(value: unknown): string | undefined {
   return typeof value === "string" && value.length <= 160 && value.split("/").every(segment => /^[\w.:-]+$/u.test(segment) && segment !== "." && segment !== "..") ? value : undefined;
 }
@@ -123,6 +124,14 @@ export function publicCommandError(error: unknown, project?: string): PublicCliE
   if (code === "MODEL_IN_USE" && Array.isArray(details.storeIds)) {
     const storeIds = details.storeIds.slice(0, 10).map(storeIdentifier).filter((id): id is string => id !== undefined);
     return { code, details: { storeIds } };
+  }
+  if (code === "SYSTEM_MODEL_CONFLICT" && Array.isArray(details.systemModelConflicts)) {
+    // Each Project model using a system model ID, with its definition file relative to the Project root.
+    const systemModelConflicts = details.systemModelConflicts.slice(0, 10).flatMap(item => {
+      const conflict = record(item); const model = storeIdentifier(conflict.model); const file = storeIdentifier(conflict.file);
+      return model && file ? [{ model, file }] : [];
+    });
+    return { code, details: { systemModelConflicts } };
   }
   if (code === "DATA_VALIDATION_FAILED" && Array.isArray(details.data)) {
     const data = details.data.slice(0, 10).flatMap(item => {

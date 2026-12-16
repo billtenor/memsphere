@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { resolveEffectiveBindings } from "./store-sets/effective.js";
+import { bindingsUsingModel, resolveEffectiveBindings } from "./store-sets/effective.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -121,7 +121,7 @@ export async function mutateModel(context: Context, root: string, operation: "cr
     const original = previous?.registration ?? { modelRef: ref, storage: "store" as const, store_id: MODEL_DEFINITIONS_STORE };
     const registration = operation === "delete" ? original : { ...mergeRegistration(original, input), definition_sha256: modelDefinitionHash(source) };
     if (operation !== "delete") await checkModelDefinition(context, { modelRef: ref, metaModel: previous?.metaModel, source, definition });
-    const inUse = [...resolveEffectiveBindings(project).bindings.values()].filter(item => item.binding.model === ref).map(item => item.id);
+    const inUse = bindingsUsingModel(project, ref).map(item => item.id);
     if (inUse.length && (operation === "delete" || previous && !isDeepStrictEqual(previous.definition, definition)))
       throw serviceError("MODEL_IN_USE", `Model is used by business Stores: ${ref}`, { storeIds: inUse });
     for (const record of state.records) if (record.registration.modelRef !== ref && registration.package && record.registration.package === registration.package

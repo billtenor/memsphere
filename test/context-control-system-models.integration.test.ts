@@ -26,7 +26,7 @@ async function legacyLayout(t: test.TestContext) {
 
 const rejectsWithConflicts = (promise: Promise<unknown>, refs: string[]) => assert.rejects(promise, (error: { code?: string; message?: string; details?: unknown }) => {
   assert.equal(error.code, "SYSTEM_MODEL_CONFLICT");
-  assert.match(error.message ?? "", /memsphere model delete/);
+  assert.match(error.message ?? "", /models\.steps/);
   assert.deepEqual(error.details, { systemModelConflicts: conflictsOf(refs) });
   return true;
 });

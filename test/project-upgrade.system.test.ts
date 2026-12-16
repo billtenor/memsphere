@@ -173,6 +173,36 @@ test("project upgrade CLI converts a previous context control release, names the
   } finally { await f.cleanup(); }
 });
 
+test("project upgrade CLI converts pre-StoreSet context_control entries before listing same-ID Project models, so the steps release StoreSets", async () => {
+  const f = await fixture();
+  try {
+    const project = f.create("legacy-context");
+    const previous = await readFile(new URL("./fixtures/context-control-run-before-participants.json", import.meta.url), "utf8");
+    await publishLegacyContextModel(project, "memsphere/context_control/run.json", previous);
+    // A pre-StoreSet Project: the five context_control Stores configured directly in dataStores at the default directories.
+    const configPath = join(project, "config.json");
+    const config = JSON.parse(await readFile(configPath, "utf8"));
+    const names = ["runs", "steps", "artifacts", "externals", "reviews"];
+    config.dataStores = { ...config.dataStores, ...Object.fromEntries(names.map(name => [`context_control/${name}`, {
+      model: `memsphere/context_control/${name.replace(/s$/, "")}.json`, kind: "value", factory: "memsphere/filesystem-json",
+      registrationId: config.storeBindings[`context_control/${name}`].generation, config: { directory: `data/context_control/${name}` } }])) };
+    for (const key of ["storeSets", "activeStoreSets", "storeBindings", "lastBindingOperation", "contextControlLocationHistory", "storeSetsMigration"]) delete config[key];
+    await writeFile(configPath, JSON.stringify(config));
+    const first = f.upgrade("legacy-context");
+    assert.deepEqual(first.value.failure, { stage: "models", code: "SYSTEM_MODEL_CONFLICT" }, JSON.stringify(first.value));
+    assert.deepEqual(first.value.storeBindings, { status: "upgraded", case: "legacy-default" });
+    const steps = first.value.models.steps as Array<{ args: string[] }>;
+    assert.deepEqual(steps.map(step => step.args.slice(2, 6).join(" ")).filter(step => step.startsWith("data")), [
+      "data store-set deactivate context_control-local", "data store-set activate context_control-local"]);
+    runSteps(f, steps);
+    const repeat = f.upgrade("legacy-context");
+    assert.equal(repeat.value.overall, "unchanged", JSON.stringify(repeat.value));
+    assert.deepEqual(repeat.value.storeBindings, { status: "unchanged" });
+    const started = f.run(["--project", "legacy-context", "run", "start", "--name", "after upgrade", "--output", "json"]);
+    assert.equal(started.status, 0, started.stderr);
+  } finally { await f.cleanup(); }
+});
+
 test("project upgrade CLI names a context model changed in this Project as a same-ID conflict and keeps its file", async () => {
   const f = await fixture();
   try {
