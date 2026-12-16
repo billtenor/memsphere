@@ -203,6 +203,30 @@ test("project upgrade CLI converts pre-StoreSet context_control entries before l
   } finally { await f.cleanup(); }
 });
 
+test("project upgrade CLI steps reactivate a StoreSet bound to a same-ID model with its activation parameters", async () => {
+  const f = await fixture();
+  try {
+    const project = f.create("context-vars");
+    const previous = await readFile(new URL("./fixtures/context-control-run-before-participants.json", import.meta.url), "utf8");
+    await publishLegacyContextModel(project, "memsphere/context_control/run.json", previous);
+    // A custom StoreSet with a parameter whose member binds the conflicting run model.
+    const definition = join(project, "..", "notes-set.json");
+    await writeFile(definition, JSON.stringify({ template: { factory: "memsphere/filesystem-json", model: "memsphere/context_control/run.json",
+      config: { directory: "data/{{area}}/{{name}}" } }, members: { "biz/notes": { name: "notes" } } }));
+    const created = f.run(["--project", "context-vars", "data", "store-set", "create", "notes", "--file", definition, "--output", "json"]);
+    assert.equal(created.status, 0, created.stderr);
+    runSteps(f, [{ args: ["--project", "context-vars", "data", "store-set", "activate", "notes", "--var-json", 'area="biz"', "--dry-run"] }]);
+    const first = f.upgrade("context-vars");
+    assert.deepEqual(first.value.failure, { stage: "models", code: "SYSTEM_MODEL_CONFLICT" }, JSON.stringify(first.value));
+    const steps = first.value.models.steps as Array<{ args: string[] }>;
+    assert.deepEqual(steps.at(-1)!.args.slice(2), ["data", "store-set", "activate", "notes", "--var-json", 'area="biz"', "--dry-run"]);
+    runSteps(f, steps);
+    const config = JSON.parse(await readFile(join(project, "config.json"), "utf8"));
+    assert.deepEqual(config.activeStoreSets.notes, { vars: { area: "biz" } });
+    assert.equal(f.upgrade("context-vars").value.overall, "unchanged");
+  } finally { await f.cleanup(); }
+});
+
 test("project upgrade CLI names a context model changed in this Project as a same-ID conflict and keeps its file", async () => {
   const f = await fixture();
   try {

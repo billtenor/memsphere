@@ -21,6 +21,11 @@ export type StoreBindingsUpgrade = { status: "upgraded" | "unchanged"; case?: "l
 /** Why a pre-StoreSet layout cannot be converted, by Store: configuration-only fixes vs. data that lives elsewhere. */
 export type StoreBindingsBlocked = { missing?: string[]; modelMismatch?: string[]; locationNotDefault?: string[]; otherFactory?: string[] };
 
+/** A Project not yet on StoreSets whose context_control Stores are configured directly in dataStores. */
+export function hasLegacyContextControlEntries(project: { storeSetsMigration?: 1; dataStores?: Record<string, unknown> }) {
+  return project.storeSetsMigration !== 1 && CONTEXT_CONTROL_STORE_IDS.some(id => project.dataStores && Object.hasOwn(project.dataStores, id));
+}
+
 export async function upgradeStoreBindings(root: string, options: { signal?: AbortSignal } = {}): Promise<StoreBindingsUpgrade> {
   const project = await readBusinessProject(root);
   if (project.storeSetsMigration === 1) return { status: "unchanged" };

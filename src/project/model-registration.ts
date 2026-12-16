@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { access, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
-import { join, relative, resolve, dirname } from "node:path";
+import { join, relative, resolve, dirname, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { Context } from "../data/api/context.js";
 import type { ValueStore } from "../data/api/value-store.js";
@@ -454,7 +454,7 @@ async function planProjectModelRegistrations(context: Context, input: ProjectMod
   const conflicts = bundled.map(model => model.registration.modelRef).flatMap(ref => {
     const record = records.find(item => item.registration.modelRef === ref && item.origin !== "system");
     const file = definitionFiles.get(ref) ?? record?.path;
-    return file ? [{ model: ref, file: relative(input.root, file) }] : [];
+    return file ? [{ model: ref, file: relative(input.root, file).split(sep).join("/") }] : [];
   });
   if (conflicts.length) throw Object.assign(new TypeError(`Models in this Project use system model IDs: ${conflicts.map(item => `${item.model} (${item.file})`).join(", ")}. `
     + `Run memsphere project upgrade: its models.steps lists the commands in order (deactivate StoreSets bound to them, delete each model, upgrade again, activate those StoreSets)`), { code: "SYSTEM_MODEL_CONFLICT", details: { systemModelConflicts: conflicts } });

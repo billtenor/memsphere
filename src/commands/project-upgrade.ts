@@ -93,11 +93,9 @@ export async function projectUpgradeCommand(name?: string, options: { output?: "
     if (outputs) result.models.contextControl = { status: outputs.changed ? "upgraded" : "unchanged", records: outputs.records };
     // Pre-StoreSet context_control entries become the default StoreSet before system models are installed, so a model
     // conflict is always released through StoreSets (config only, no records). Zero-binding Projects convert after the install.
-    const { upgradeStoreBindings } = await import("../compat/context-control-store-set/index.js");
-    const { CONTEXT_CONTROL_STORE_IDS } = await import("../project/store-sets/definitions.js");
+    const { hasLegacyContextControlEntries, upgradeStoreBindings } = await import("../compat/context-control-store-set/index.js");
     let converted: Awaited<ReturnType<typeof upgradeStoreBindings>> | undefined;
-    const legacy = projectConfigSchema.parse(JSON.parse(await readFile(context.primary.paths.configPath, "utf8")));
-    if (legacy.storeSetsMigration !== 1 && CONTEXT_CONTROL_STORE_IDS.some(id => legacy.dataStores && Object.hasOwn(legacy.dataStores, id))) {
+    if (hasLegacyContextControlEntries(projectConfigSchema.parse(JSON.parse(await readFile(context.primary.paths.configPath, "utf8"))))) {
       stage = "storeBindings";
       // A context_control model changed in this Project is not current: the system model install below names it as a conflict.
       try {

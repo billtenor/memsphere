@@ -41,9 +41,8 @@ function identifier(value: unknown): string | undefined {
   return typeof value === "string" && /^[\w.:-]{1,160}$/u.test(value) ? value : undefined;
 }
 
-/** Store IDs are namespaced with "/" (for example context_control/runs); each segment is a plain identifier. */
 /** A Store ID, model reference or Project-relative path: slash-separated safe segments. */
-function storeIdentifier(value: unknown): string | undefined {
+function segmentedIdentifier(value: unknown): string | undefined {
   return typeof value === "string" && value.length <= 160 && value.split("/").every(segment => /^[\w.:-]+$/u.test(segment) && segment !== "." && segment !== "..") ? value : undefined;
 }
 
@@ -122,13 +121,13 @@ export function publicCommandError(error: unknown, project?: string): PublicCliE
     return { code, details: modelRef || path ? { modelRef, path } : undefined };
   }
   if (code === "MODEL_IN_USE" && Array.isArray(details.storeIds)) {
-    const storeIds = details.storeIds.slice(0, 10).map(storeIdentifier).filter((id): id is string => id !== undefined);
+    const storeIds = details.storeIds.slice(0, 10).map(segmentedIdentifier).filter((id): id is string => id !== undefined);
     return { code, details: { storeIds } };
   }
   if (code === "SYSTEM_MODEL_CONFLICT" && Array.isArray(details.systemModelConflicts)) {
     // Each Project model using a system model ID, with its definition file relative to the Project root.
     const systemModelConflicts = details.systemModelConflicts.slice(0, 10).flatMap(item => {
-      const conflict = record(item); const model = storeIdentifier(conflict.model); const file = storeIdentifier(conflict.file);
+      const conflict = record(item); const model = segmentedIdentifier(conflict.model); const file = segmentedIdentifier(conflict.file);
       return model && file ? [{ model, file }] : [];
     });
     return { code, details: { systemModelConflicts } };
@@ -136,7 +135,7 @@ export function publicCommandError(error: unknown, project?: string): PublicCliE
   if (code === "DATA_VALIDATION_FAILED" && Array.isArray(details.data)) {
     const data = details.data.slice(0, 10).flatMap(item => {
       const store = record(item);
-      const storeId = storeIdentifier(store.storeId);
+      const storeId = segmentedIdentifier(store.storeId);
       const checked = typeof store.checked === "number" && Number.isSafeInteger(store.checked) ? store.checked : 0;
       if (!storeId || !Array.isArray(store.failures)) return [];
       const failures = store.failures.slice(0, 10).flatMap(entry => {
