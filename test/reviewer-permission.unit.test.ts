@@ -16,10 +16,10 @@ const request = (options: acp.PermissionOption[], sessionId = "review"): acp.Req
 const selected = (optionId: string) => ({ outcome: { outcome: "selected", optionId } });
 const cancelled = { outcome: { outcome: "cancelled" } };
 
-test("every Provider declares a permission class: Claude, codex and traex are provider-enforced, kimi and qwen unrestricted", () => {
+test("every Provider declares a permission class: Claude, codex, traex and DeepSeek Harness are provider-enforced, kimi and qwen unrestricted", () => {
   assert.deepEqual(
     Object.fromEntries(acpProviderAdapters.map(adapter => [adapter.id, adapter.permissionControl])),
-    { traex: "provider_enforced", qwen: "unrestricted", kimi: "unrestricted", codex: "provider_enforced", claude: "provider_enforced" }
+    { traex: "provider_enforced", qwen: "unrestricted", kimi: "unrestricted", codex: "provider_enforced", claude: "provider_enforced", deepseek: "provider_enforced" }
   );
 });
 
@@ -112,7 +112,10 @@ test("settings launch previews match real launch arguments and never carry host 
     const definitions = listAcpProviderDefinitions();
     assert.doesNotMatch(JSON.stringify(definitions), /host-secret-key|\/host\/profile/);
     for (const definition of definitions) {
-      const args = definition.type === "traex" ? ["--verbose"] : definition.type === "claude" ? [] : ["--extra"];
+      const args = definition.type === "traex" ? ["--verbose"]
+        : definition.type === "claude" ? []
+        : definition.type === "deepseek" ? []
+        : ["--extra"];
       const launch = buildProviderLaunch(requireAcpProviderAdapter(definition.type), launchInput(definition.type, args, "the-model"));
       const fill = (value: string) => value.replaceAll(acpLaunchPreviewModelToken, "the-model");
       assert.equal(definition.launchPreview.modelToken, acpLaunchPreviewModelToken);

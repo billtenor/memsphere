@@ -8,6 +8,7 @@ import { spawnCommand, terminateProcessTree } from "../platform-process.js";
 import { answerReviewerPermission, effectiveSessionMode, requiredModeFailure } from "./reviewer-permission.js";
 import type { AgentReviewProviderRuntime } from "./provider.js";
 import type { SessionContinuity } from "../control-plane/index.js";
+import { assertSessionModelApplied, modelInvalid, modelRequestFailed, resolveSessionModelOption, type SessionModelChoice } from "./session-model.js";
 
 export type AgentReviewAcpSession = {
   protocolVersion: number;
@@ -55,6 +56,7 @@ export async function runAgentReviewAcpSession(input: {
   onPrompt?(kind: AgentReviewPromptKind, prompt: string): void | Promise<void>;
   /** Provider diagnostics worth keeping with the Attempt (adapter identity, denials, mode changes). */
   onDiagnostic?(kind: string, message: string): void;
+  onModelSelected?(choice: SessionModelChoice): void | Promise<void>;
 }, dependencies: { spawn?: typeof spawnAgent } = {}): Promise<AgentReviewAcpSession> {
   input.signal?.throwIfAborted();
   // Every launch must declare how the Provider governs out-of-directory operations; never default to approve-all.
@@ -235,12 +237,12 @@ export async function runAgentReviewAcpSession(input: {
         }
         // Turns are driven with session/prompt directly: a resumed session has no SDK ActiveSession,
         // and session/update notifications are handled by the connection-wide handler above.
-        let session: { sessionId: string; modes?: acp.SessionModeState | null };
+        let session: { sessionId: string; modes?: acp.SessionModeState | null; configOptions?: acp.SessionConfigOption[] | null };
         if (resumed) {
           const request = resumeSessionRequest(sessionHooks, cwd, input.launch.model, resumed.sessionId);
           try {
             const response = await context.request(acp.methods.agent.session.resume, request, { cancellationSignal: startupSignal });
-            session = { sessionId: resumed.sessionId, modes: response.modes };
+            session = { sessionId: resumed.sessionId, modes: response.modes, configOptions: response.configOptions };
           } catch (error) {
             if (!(error instanceof acp.RequestError)) throw error;
             throw new Error(`agent_session_resume_failed: the Provider could not resume session ${resumed.sessionId}: ${error.message}`, { cause: error });
@@ -248,7 +250,7 @@ export async function runAgentReviewAcpSession(input: {
           input.onDiagnostic?.("session_resumed", `Resumed ACP session ${resumed.sessionId}`);
         } else {
           const response = await context.request(acp.methods.agent.session.new, sessionRequest, { cancellationSignal: startupSignal });
-          session = { sessionId: response.sessionId, modes: response.modes };
+          session = { sessionId: response.sessionId, modes: response.modes, configOptions: response.configOptions };
         }
         {
           const requiredMode = sessionHooks?.requiredMode;
@@ -269,6 +271,31 @@ export async function runAgentReviewAcpSession(input: {
             const effective = effectiveSessionMode(reportedModes.get(session.sessionId), assumed);
             if (effective !== requiredMode) throw failure(effective);
           }
+          if (input.launch.modelSelection === "session_config_option" && input.launch.model) {
+            // Part of startup: bounded by the startup timeout and Attempt
+            // cancellation, and completed before any prompt is sent.
+            const choice = resolveSessionModelOption(session.configOptions, input.launch.model);
+            let response: acp.SetSessionConfigOptionResponse;
+            try {
+              response = await context.request(acp.methods.agent.session.setConfigOption, {
+                sessionId: session.sessionId, configId: choice.configId, value: choice.value
+              }, { cancellationSignal: startupSignal });
+            } catch (error) {
+              // Cancellation, timeout and transport loss keep their own failure.
+              if (startupSignal.aborted) throw error;
+              // Only an invalid-params answer is the Provider refusing this value.
+              if (error instanceof acp.RequestError && error.code === -32602) {
+                throw modelInvalid(`the Provider rejected model ${choice.label}: ${error.message}`);
+              }
+              throw modelRequestFailed(choice.label, error);
+            }
+            // A cancelled request may still resolve when the Provider answers
+            // the cancellation with a result; startup has failed regardless.
+            startupSignal.throwIfAborted();
+            assertSessionModelApplied(response.configOptions, choice);
+            await input.onModelSelected?.(choice);
+          }
+          startupSignal.throwIfAborted();
           reviewSessionId = session.sessionId;
           startupTimeout.dispose();
           idleTimeout = input.launch.idleTimeoutMs === null ? undefined : createTimeoutWatchdog(

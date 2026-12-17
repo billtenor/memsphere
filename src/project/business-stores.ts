@@ -104,6 +104,16 @@ export async function getBusinessBinding(root: string, id: string) {
   return state;
 }
 
+/** Several bindings taken from one validated snapshot; ids without a binding are omitted. */
+export async function getBusinessBindingsFromSnapshot(root: string, ids: readonly string[]) {
+  ids.forEach(assertBusinessStoreId);
+  const snapshot = await readBusinessBindings(root);
+  if (ids.some(isReservedContextControlId)) await assertContextControlLocationGroup(root, snapshot);
+  const states = ids.filter(id => snapshot.effective.bindings.has(id)).map(id => ({ id, ...selectBusinessBinding(snapshot, id) }));
+  await assertModelOperationStamp(root, snapshot.stamp);
+  return states;
+}
+
 export function openBusinessStore(context: Context, root: string, id: string, options: { write?: boolean; runtime?: ModelRuntime } = {}) {
   return withConsistentModelRead(async () => {
     const state = await getBusinessBinding(root, id);

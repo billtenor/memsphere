@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import type { AgentReviewProviderLaunch } from "../src/acp/provider.js";
 import { runAgentReviewAcpSession } from "../src/acp/client.js";
+import { classifyAgentFailure } from "../src/acp/review-worker.js";
 
 const testDirectory = fileURLToPath(new URL("./", import.meta.url));
 
@@ -168,5 +169,119 @@ test("ACP Client separates startup, idle, and maximum runtime timeouts", async (
     isSubmitted: async () => false,
     onSession: async () => undefined
   }), /agent_max_runtime_timeout: total runtime exceeded 100ms/);
+});
+
+async function runModelSelectionSession(behavior: string, options: { model?: string; startupTimeoutMs?: number; cancelAfterRequest?: boolean } = {}) {
+  const directory = await mkdtemp(join(tmpdir(), "memsphere-session-model-"));
+  const log = join(directory, "model.log");
+  const selected: string[] = [];
+  const launch = {
+    ...fakeClientLaunch("progress", { startupTimeoutMs: options.startupTimeoutMs ?? 10_000, idleTimeoutMs: 10_000, maxRuntimeMs: null }),
+    env: launcherEnv({ FAKE_MODEL_SET: behavior, FAKE_MODEL_LOG: log }),
+    modelSelection: "session_config_option" as const,
+    ...(options.model ? { model: options.model } : {})
+  };
+  const cancellation = new AbortController();
+  // Cancel the Attempt from outside once the model request has reached the Provider.
+  const watcher = options.cancelAfterRequest ? setInterval(() => {
+    void readFile(log, "utf8").then(text => { if (text.includes("set model=")) cancellation.abort(new Error("attempt cancelled")); }, () => undefined);
+  }, 25) : undefined;
+  try {
+    const outcome = await runAgentReviewAcpSession({
+      signal: cancellation.signal,
+      launch,
+      prompt: "Review",
+      reminder: "Submit",
+      workspaceRoot: tmpdir(),
+      isSubmitted: async () => true,
+      onSession: async () => undefined,
+      onModelSelected: (choice) => { selected.push(choice.label); }
+    }).then(value => ({ value }), (error: unknown) => ({ error: error instanceof Error ? error : new Error(String(error)) }));
+    const events = (await readFile(log, "utf8").catch(() => "")).trim().split("\n").filter(Boolean);
+    return { ...outcome, events, selected };
+  } finally {
+    if (watcher) clearInterval(watcher);
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+test("ACP Client selects the configured session model before the first prompt", async () => {
+  const result = await runModelSelectionSession("ok", { model: "deepseek-v4-pro" });
+  assert.equal("error" in result ? result.error.message : undefined, undefined);
+  assert.deepEqual(result.events, ["set model=[\"volc-coding\",\"deepseek-v4-pro\"]", "prompt"]);
+  assert.deepEqual(result.selected, ["volc-coding/deepseek-v4-pro"]);
+});
+
+test("ACP Client keeps the Provider default model when no model is configured", async () => {
+  const result = await runModelSelectionSession("ok");
+  assert.equal("error" in result ? result.error.message : undefined, undefined);
+  assert.deepEqual(result.events, ["prompt"]);
+});
+
+test("ACP Client fails model selection without prompting when the model cannot be applied", async () => {
+  for (const [behavior, model, message, attempted] of [
+    ["ok", "deepseek-v9", /^agent_provider_model_invalid: model "deepseek-v9" is not offered/, false],
+    ["reject", "deepseek-v4-pro", /^agent_provider_model_invalid: the Provider rejected model volc-coding\/deepseek-v4-pro: .*unknown model option/, true],
+    ["ignore", "deepseek-v4-pro", /^agent_provider_model_invalid: the Provider kept model .* instead of volc-coding\/deepseek-v4-pro/, true]
+  ] as const) {
+    const result = await runModelSelectionSession(behavior, { model });
+    assert("error" in result, behavior);
+    assert.match(result.error.message, message);
+    assert.deepEqual(result.events, attempted ? ["set model=[\"volc-coding\",\"deepseek-v4-pro\"]"] : [], behavior);
+    assert.deepEqual(result.selected, []);
+  }
+});
+
+test("ACP Client keeps a non-rejection model request failure out of the model-invalid class", async () => {
+  const result = await runModelSelectionSession("internal", { model: "deepseek-v4-pro" });
+  assert("error" in result);
+  assert.match(result.error.message, /^agent_session_model_request_failed: .*invalid model registry state/);
+  assert.deepEqual(result.events, ["set model=[\"volc-coding\",\"deepseek-v4-pro\"]"]);
+  assert.deepEqual(result.selected, []);
+});
+
+test("Agent Reviewer files model-selection failures by their cause, not by the Provider's wording", async () => {
+  for (const [behavior, model, code] of [
+    ["noOption", "deepseek-v4-pro", "agent_provider_model_invalid"],
+    ["ok", "deepseek-v9", "agent_provider_model_invalid"],
+    ["reject", "deepseek-v4-pro", "agent_provider_model_invalid"],
+    // The wording mentions an invalid model, yet the request failed for another reason.
+    ["internal", "deepseek-v4-pro", "agent_session_failed"],
+    // Other request failures keep the class of their own cause.
+    ["auth", "deepseek-v4-pro", "agent_provider_auth_required"]
+  ] as const) {
+    const result = behavior === "noOption"
+      ? await runModelSelectionSession("", { model })
+      : await runModelSelectionSession(behavior, { model });
+    assert("error" in result, behavior);
+    const failure = classifyAgentFailure(result.error);
+    assert.equal(failure.code, code, behavior);
+    assert.equal(failure.stage, "session", behavior);
+    assert.equal(failure.category, "provider", behavior);
+    assert.equal(result.events.includes("prompt"), false, behavior);
+  }
+});
+
+test("ACP Client bounds a pending model selection by the startup timeout and never prompts", async () => {
+  const result = await runModelSelectionSession("hang", { model: "deepseek-v4-pro", startupTimeoutMs: 4_000 });
+  assert("error" in result);
+  assert.match(result.error.message, /^agent_startup_timeout: startup exceeded 4000ms/);
+  // The hanging Provider answers the cancellation with the requested model;
+  // that late answer must not let the client continue to the prompt. Where the
+  // Provider survives SIGTERM's grace period (POSIX) the late answer is certain
+  // to be sent; Windows ends the process tree at once, so only no-prompt holds.
+  assert.equal(result.events[0], "set model=[\"volc-coding\",\"deepseek-v4-pro\"]");
+  if (process.platform !== "win32") assert.deepEqual(result.events.slice(1), ["cancelled"]);
+  assert.equal(result.events.includes("prompt"), false);
+  assert.deepEqual(result.selected, []);
+});
+
+test("ACP Client stops a model selection cancelled with the Attempt and never prompts", async () => {
+  const result = await runModelSelectionSession("hang", { model: "deepseek-v4-pro", startupTimeoutMs: 30_000, cancelAfterRequest: true });
+  assert("error" in result);
+  assert.doesNotMatch(result.error.message, /agent_startup_timeout|agent_provider_model_invalid/);
+  assert.equal(result.events[0], "set model=[\"volc-coding\",\"deepseek-v4-pro\"]");
+  assert.equal(result.events.includes("prompt"), false);
+  assert.deepEqual(result.selected, []);
 });
 

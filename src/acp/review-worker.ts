@@ -21,6 +21,7 @@ import {
 import { runAgentReviewAcpSession } from "./client.js";
 import { AgentActivityRecorder } from "./activity.js";
 import { createAgentReviewCliRuntime } from "./cli-runtime.js";
+import { resolveReviewStorageDirectories } from "../project/review-storage-paths.js";
 import { buildArtifactReviewerFollowUp, buildArtifactReviewerPrompt, buildArtifactReviewerReminder } from "./prompt.js";
 import { effectiveContinuity, followUpKind } from "../context_control/review-continuity.js";
 import { ReviewSessionRegistry, reviewSessionKey, type RegisteredSession, type ReviewSessionKey } from "./review-session-registry.js";
@@ -29,6 +30,7 @@ import type { ArtifactReviewAgentContext } from "../run/state.js";
 import type { PromptLocale } from "../prompts/index.js";
 import { getAgentReviewProvider, type AgentReviewProvider } from "./provider.js";
 import { AcpProviderConfigurationError } from "./validation.js";
+import { sessionModelInvalidPrefix, sessionModelRequestFailedPrefix } from "./session-model.js";
 import { resolvePromptLocale } from "../prompts/index.js";
 import { assertWindowsPrerequisites } from "../windows-prerequisites.js";
 
@@ -198,6 +200,7 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
       const launch = provider.buildLaunch({
         actor,
         workspaceRoot,
+        reviewWritableRoots: provider.sandboxesReviewStorage ? await resolveReviewStorageDirectories(config) : [],
         sessionEnv: {
           TMPDIR: workspaceRoot,
           TMP: workspaceRoot,
@@ -241,6 +244,7 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
         },
         onUpdate: (update) => activity.recordSessionUpdate(update),
         onPrompt: (kind, text) => activity.recordPrompt(kind, text),
+        onModelSelected: (choice) => activity.recordLifecycle("model", `Session model set to ${choice.label} (${choice.value})`),
         onDiagnostic: (kind, message) => activity.recordLifecycle(kind, message)
       });
     };
@@ -317,6 +321,18 @@ export function classifyAgentFailure(error: unknown): ArtifactReviewAgentFailure
       message,
       category: "provider"
     };
+  }
+  if (message.startsWith(sessionModelInvalidPrefix)) {
+    return { stage: "session", code: "agent_provider_model_invalid", message, category: "provider" };
+  }
+  if (message.startsWith(sessionModelRequestFailedPrefix)) {
+    // Only an explicit rejection (handled above) means the model is invalid;
+    // any other failure of the request keeps the class of its own cause, so
+    // auth, connection and protocol failures stay distinguishable.
+    const cause = classifyAgentFailure((error as Error).cause);
+    return cause.code === "agent_provider_model_invalid"
+      ? { stage: "session", code: "agent_session_failed", message, category: "provider" }
+      : { ...cause, message };
   }
   // Continuous sessions never fall back to a new session: both codes are final for the Attempt.
   const resumeCode = message.match(/^(agent_session_resume_(?:unsupported|failed)):/)?.[1];

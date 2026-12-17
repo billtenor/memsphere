@@ -39,6 +39,18 @@ export type AcpProviderAdapter<Id extends string = string> = {
   launchArgs(model: string | undefined): ProviderLaunchArgs;
   /** Host environment variables passed through when the Actor does not configure them. */
   inheritEnv?: readonly string[];
+  /**
+   * How the Actor's model reaches the Agent. Absent means `launchArgs` already
+   * carries it; "session_config_option" means the ACP client selects it on the
+   * new session through `session/set_config_option` before the first prompt.
+   */
+  modelSelection?: "session_config_option";
+  /**
+   * Declared by a Provider that sandboxes the Reviewer's writes: Memsphere
+   * resolves the review storage directories its Session launcher writes to and
+   * passes them to the Provider through the returned environment.
+   */
+  reviewStorageEnv?(directories: readonly string[]): Record<string, string>;
   /** Picks the option that denies the request while letting the Reviewer continue. */
   chooseRejection?(options: readonly acp.PermissionOption[]): acp.PermissionOption | undefined;
   session?: {
