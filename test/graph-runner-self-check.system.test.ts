@@ -144,7 +144,9 @@ test("graph rebinding to the Runner affects the next round and the View shows th
       { code: "invalid_enum_value", path: ["comments", "0", "severity"], allowed: ["blocking", "risk", "suggestion"] }] } });
     await f.call("continue", "review", "submit-for-human", "--assignment", "reviewer", "--vote", "request_changes", "--comments-file", comments, "--authorization-note", "Isolated fixture authorization");
     // The revision's next step names the summary it requires, and leaving it out says which options supply it.
-    assert.deepEqual((await f.call("run", "status", "--run", start.runId)).nextAction.args.slice(-4), ["--artifact-file", "<file>", "--revision-summary-file", "<revision-summary>"]);
+    const enter = (await f.call("run", "status", "--run", start.runId)).nextAction.args;
+    assert.deepEqual(enter.slice(2, 5), ["run", "step", "enter"]);
+    assert.deepEqual((await f.call(...enter)).nextAction.args.slice(-4), ["--artifact-file", "<file>", "--revision-summary-file", "<revision-summary>"]);
     const unsummarized = await f.run(["continue", "report", "--artifact", "revised", "--output", "json"], false);
     assert.deepEqual(JSON.parse(unsummarized.stderr).error, { code: "REVISION_SUMMARY_REQUIRED", details: { diagnostics: [
       { code: "exactly_one_required", path: ["--revision-summary", "--revision-summary-file"] }] } });

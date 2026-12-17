@@ -73,7 +73,10 @@ for (const route of ["native", "continue"]) {
       const execute = () => parseCli(createCliProgram(), [
         process.execPath, "memsphere", ...(route === "continue" ? ["continue"] : ["run", "review"]), ...args
       ], { rethrow: true });
-      if (scenario === "conflict") await assert.rejects(execute(), /review_reason_already_exists/);
+      // The concurrent report decides what the add may still record on the fixed node:
+      // a second reason after a skip, or a reason on a node now reported applicable, is rejected.
+      const rejection = { conflict: /review_reason_already_exists/, reason: /review_rule_comment_requires_rule/, rule: undefined }[scenario];
+      if (rejection) await assert.rejects(execute(), rejection);
       else await execute();
       assert.equal(inserted, true, "the concurrent report ran at the repository boundary");
       const actual = (await reviews.readArtifactReviewForActor(f.input)).assignment;
@@ -81,7 +84,7 @@ for (const route of ["native", "continue"]) {
       const open = currentReviewNode(actual)!;
       assert.equal(open.kind, "open_review");
       assert.deepEqual(actual.nodeStates!.find(s => s.nodeId === open.nodeId)!.commentIds, [], "no comment was reinterpreted as an open finding");
-      if (scenario === "conflict") {
+      if (rejection) {
         assert.deepEqual(actual, afterReport, "rejected add preserves the concurrent report without any partial edit");
         assert.equal(receipt, undefined);
       } else {
@@ -91,13 +94,8 @@ for (const route of ["native", "continue"]) {
         assert.deepEqual([receipt.commentId], ids);
         assert.equal(receipt.savedCommentIds, undefined);
         const state = actual.nodeStates!.find(s => s.nodeId === node.nodeId)!;
-        if (scenario === "rule") {
-          assert.deepEqual(state.ruleResults, [{ rulePath: node.asserts[0].rulePath, result: "undetermined", commentIds: ids }]);
-          assert.equal(state.reasonCommentId, undefined);
-        } else {
-          assert.equal(state.reasonCommentId, ids[0]);
-          assert.deepEqual(state.ruleResults, []);
-        }
+        assert.deepEqual(state.ruleResults, [{ rulePath: node.asserts[0].rulePath, result: "undetermined", commentIds: ids }]);
+        assert.equal(state.reasonCommentId, undefined);
         assert.equal(receipt.commentId, ids[0]);
         assert.equal(receipt.progress.processed, 1);
         assert.equal(actual.draft.comments[0].body, body.body);

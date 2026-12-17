@@ -140,19 +140,21 @@ for (const domain of ["model", "data", "store"] as const) {
 test("model/data/Store failures keep stdout empty and wire the shared JSON or readable error protocol", { timeout: 60_000 }, async t => {
   const f = await fixture(t);
   const cases = [
-    [["model", "read", "missing.json"], "MODEL_NOT_FOUND"],
-    [["data", "read", "missing", "--store", "records"], "NOT_FOUND"],
-    [["data", "store", "read", "missing"], "STORE_NOT_FOUND"],
-    // Unknown options share one Commander parse path; one list command keeps its wiring.
-    [["data", "list", "--store", "records", "--unknown-option"], "INVALID_ARGUMENT"]
+    [["model", "read", "missing.json"], { code: "MODEL_NOT_FOUND" }],
+    [["data", "read", "missing", "--store", "records"], { code: "NOT_FOUND" }],
+    [["data", "store", "read", "missing"], { code: "STORE_NOT_FOUND" }],
+    // Unknown options share one Commander parse path; one list command keeps its wiring,
+    // and the diagnostic names only the offending flag.
+    [["data", "list", "--store", "records", "--unknown-option"],
+      { code: "INVALID_ARGUMENT", details: { diagnostics: [{ code: "unknown_option", path: ["--unknown-option"] }] } }]
   ] as const;
-  for (const [index, [args, code]] of cases.entries()) {
+  for (const [index, [args, expected]] of cases.entries()) {
+    const code = expected.code;
     const json = cli(f, [...args], "json");
     assert.equal(json.status, 1);
     assert.equal(json.stdout, "");
     const error = JSON.parse(json.stderr);
-    assert.equal(error.error.code, code);
-    assert.deepEqual(Object.keys(error.error), ["code"]);
+    assert.deepEqual(error.error, expected);
     assert.equal(json.stderr, `${JSON.stringify(error)}\n`);
     // The presentation unit tests exhaust text/default combinations; these calls
     // retain real explicit-text and default-text error dispatch at the CLI boundary.
