@@ -30,7 +30,7 @@ const publishFailure = z.object({
   stage: z.enum(["inspect", "create", "write", "sync", "close", "link"]).optional(),
   cause: optional, temporaryPath: optional
 }).strict();
-const diagnostics = z.array(z.object({ code: id, path: z.array(id).optional() }).strict()).max(10);
+const diagnostics = z.array(z.object({ code: id, path: z.array(id).optional(), allowed: z.array(id).max(20).optional() }).strict()).max(10);
 const detailsByCode: Record<string, z.ZodTypeAny> = {
   ALREADY_EXISTS: run, STEP_SUPERSEDED: run, STEP_FINISHED: run,
   REVISION_CONFLICT: z.union([run, dataConflict]),
@@ -42,6 +42,7 @@ const detailsByCode: Record<string, z.ZodTypeAny> = {
     storeId: id, checked: count, failureCount: count, failures: z.array(z.object({ id }).strict()).max(10)
   }).strict()).max(10) }).strict(),
   INVALID_ARGUMENT: z.union([z.object({ protocol: z.literal("graph") }).strict(), z.object({ diagnostics }).strict()]),
+  REVISION_SUMMARY_REQUIRED: z.object({ diagnostics }).strict(),
   ARTIFACT_VALIDATION_FAILED: z.object({ correctable: z.boolean(), issueCount: count,
     diagnostics: z.array(z.object({ code: id, field: optional }).strict()).max(10) }).strict(),
   HUMAN_CONFIRMATION_REQUIRED: z.object({ runId: id }).strict(),

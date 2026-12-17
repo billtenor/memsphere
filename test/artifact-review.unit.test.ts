@@ -12,6 +12,7 @@ import {
   resolveArtifactControlPlane,
 } from "../src/control-plane/index.js";
 import { parseRunnerDelegatedComments } from "../src/commands/run.js";
+import { publicCommandError } from "../src/commands/cli-errors.js";
 
 function fixture(input?: { runnerDecides?: boolean; humanDecides?: boolean }) {
   const config = parseControlPlaneConfig({
@@ -214,4 +215,24 @@ test("sync and async wait readiness ignores every Human assignment state", async
   }
   round.assignments = [human];
   assert.equal(artifactReviewWaitReady({ status: "pending" }, round), true);
+});
+
+test("an invalid Runner delegated comments file is a caller error that names the field", () => {
+  const rejected = (value: unknown) => {
+    try { parseRunnerDelegatedComments(value); } catch (error) { return publicCommandError(error); }
+    assert.fail("expected the comments file to be rejected");
+  };
+  assert.deepEqual(rejected([{ body: "ok", severity: "major" }]), { code: "INVALID_ARGUMENT", details: { diagnostics: [
+    { code: "invalid_enum_value", path: ["comments", "0", "severity"], allowed: ["blocking", "risk", "suggestion"] }] } });
+  // Structural mistakes keep their own diagnostic code; the contract is the public code and the field path.
+  for (const [value, path] of [
+    [{}, ["comments"]],
+    [[{ body: "ok", extra: true }], ["comments", "0"]],
+    [[{ body: " " }], ["comments", "0", "body"]],
+    [[{ body: "ok", anchor: { target: "x" } }], ["comments", "0", "anchor", "submissionId"]]
+  ] as const) {
+    const error = rejected(value);
+    assert.equal(error.code, "INVALID_ARGUMENT");
+    assert.deepEqual(error.details?.diagnostics?.map(d => d.path), [path]);
+  }
 });

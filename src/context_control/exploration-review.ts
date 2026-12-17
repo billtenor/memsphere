@@ -218,6 +218,6 @@ export function mutateModelReviewNode(review: Review, mutation: NodeMutation, al
       if (ref !== undefined && (!ref || typeof ref !== "object" || Object.keys(ref).some(k => !["kind", "id"].includes(k))
         || !allowed.has(`${(ref as Ref).kind}:${(ref as Ref).id}`))) throw failure("INVALID_ARGUMENT", "Comment anchor is outside the current materials");
     }
-    return { commentId: newCommentId(), body: item.body, severity: item.severity, createdAt: now(), ...(anchor ? { anchor: anchor as NonNullable<Review["comments"][number]["anchor"]> } : {}) };
+    return { commentId: newCommentId(), body: item.body, ...(item.severity ? { severity: item.severity } : {}), createdAt: now(), ...(anchor ? { anchor: anchor as NonNullable<Review["comments"][number]["anchor"]> } : {}) };
   });
 }

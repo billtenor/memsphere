@@ -3,6 +3,7 @@ import test from "node:test";
 import { allReviewNodes, assertReviewNodes, createReviewNodes, currentReviewNode, mutateReviewNode, reviewNodeProgress, reviewNodeView, type NodeComment, type NodeMutation } from "../src/review-nodes.js";
 import { resolveRuleParts } from "../src/memory/rules.js";
 import { renderReviewNodeOutput } from "../src/prompts/review-nodes.js";
+import { publicCommandError } from "../src/commands/cli-errors.js";
 let count = 0;
 function make(body: { body: string; severity: NodeComment["severity"] }): NodeComment { return { ...body, commentId: `c${++count}` }; }
 async function fixture(rules = true) {
@@ -228,4 +229,56 @@ test("en review tree counts use singular for one rule or comment and plural othe
   const list = renderReviewNodeOutput("list", reviewNodeView(f.value, f.comments, { list: true }), "en");
   assert.match(list, /- Node 2 One: [^\n]*, 1 rule, 1 comment\b/);
   assert.match(list, /- Node 3 Two: [^\n]*, 2 rules\b/);
+});
+
+function rejectedEdit(f: Awaited<ReturnType<typeof fixture>>, mutation: NodeMutation) {
+  const before = structuredClone(f);
+  try { edit(f, mutation); } catch (error) { assert.deepEqual(f, before); return publicCommandError(error); }
+  assert.fail(`expected ${mutation.operation} to be rejected`);
+}
+
+test("a rule node reported applicable rejects a comment without a rule as a caller error naming the comment", async () => {
+  const f = await fixture();
+  assert.deepEqual(rejectedEdit(f, { operation: "report", expectedNodeId: "2", artifact: { applicable: true, comments: [{ body: "Finding", severity: "risk" }] } }),
+    { code: "INVALID_ARGUMENT", details: { diagnostics: [{ code: "review_rule_comment_requires_rule", path: ["comments", "0"] }] } });
+});
+
+test("adding a comment without a rule to a node already reported applicable is rejected at once", async () => {
+  const f = await fixture(); report(f);
+  assert.deepEqual(rejectedEdit(f, { operation: "comment-add", nodeId: "2", artifact: { body: "Finding", severity: "risk" } }),
+    { code: "INVALID_ARGUMENT", details: { diagnostics: [{ code: "review_rule_comment_requires_rule", path: [] }] } });
+});
+
+test("rule comment errors point at the comment field that is wrong", async () => {
+  const f = await fixture();
+  assert.deepEqual(rejectedEdit(f, { operation: "report", expectedNodeId: "2", artifact: { applicable: true, comments: [{ rulePath: "actions[0].asserts[0]", result: "not_satisfied", body: "Ok", severity: "risk" }, { rulePath: "actions[0].asserts[9]", result: "not_satisfied", body: "Missing", severity: "risk" }] } }),
+    { code: "INVALID_ARGUMENT", details: { diagnostics: [{ code: "review_rule_result_invalid", path: ["comments", "1", "rulePath"] }] } });
+  assert.deepEqual(rejectedEdit(f, { operation: "report", expectedNodeId: "2", artifact: { applicable: true, comments: [{ rulePath: "actions[0].asserts[0]", body: "Missing", severity: "risk" }] } }),
+    { code: "INVALID_ARGUMENT", details: { diagnostics: [{ code: "review_rule_result_invalid", path: ["comments", "0", "result"] }] } });
+});
+
+test("an inapplicability reason needs no severity", async () => {
+  const f = await fixture();
+  edit(f, { operation: "report", expectedNodeId: "2", artifact: { applicable: false, comments: [{ body: "Outside scope" }] } });
+  report(f); assertReviewNodes(f.value, f.comments, true);
+  assert.equal(f.comments[0].severity, undefined);
+});
+
+test("a comment without a rule on a node not yet reported waits for the report to decide what it is", async () => {
+  const skipped = await fixture();
+  edit(skipped, { operation: "comment-add", nodeId: "2", artifact: { body: "Outside scope" } });
+  edit(skipped, { operation: "report", expectedNodeId: "2", artifact: { applicable: false } });
+  assert.equal(skipped.value.nodeStates[1].reasonCommentId, skipped.comments[0].commentId);
+  const applicable = await fixture();
+  edit(applicable, { operation: "comment-add", nodeId: "2", artifact: { body: "Finding", severity: "risk" } });
+  assert.deepEqual(rejectedEdit(applicable, { operation: "report", expectedNodeId: "2", artifact: { applicable: true } }),
+    { code: "INVALID_ARGUMENT", details: { diagnostics: [{ code: "review_rule_comment_requires_rule", path: [] }] } });
+});
+
+test("rule findings and open review findings still require a severity", async () => {
+  const f = await fixture();
+  const missing = { code: "INVALID_ARGUMENT", details: { diagnostics: [{ code: "invalid_type", path: ["comments", "0", "severity"] }] } };
+  assert.deepEqual(rejectedEdit(f, { operation: "report", expectedNodeId: "2", artifact: { applicable: true, comments: [{ rulePath: "actions[0].asserts[0]", result: "not_satisfied", body: "Missing" }] } }), missing);
+  report(f);
+  assert.deepEqual(rejectedEdit(f, { operation: "report", expectedNodeId: "3", artifact: { applicable: true, comments: [{ body: "Open finding" }] } }), missing);
 });

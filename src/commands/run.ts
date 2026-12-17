@@ -1,4 +1,4 @@
-import { invalidCliOptions } from "./cli-errors.js";
+import { invalidCliOptions, invalidInputField } from "./cli-errors.js";
 import { parseRunClassification } from "../context_control/labels.js";
 import { reviewerAssignment } from "./reviewer-output.js";
 import { z } from "zod";
@@ -447,34 +447,35 @@ export async function runReviewSubmitForHumanFacts(options: ReviewSubmitForHuman
 }
 
 export function parseRunnerDelegatedComments(value: unknown): ArtifactReviewDraftInput["comments"] {
-  if (!Array.isArray(value)) throw new Error("--comments-file must contain a JSON array");
+  if (!Array.isArray(value)) throw invalidInputField("--comments-file must contain a JSON array", "invalid_type", ["comments"]);
   return value.map((item, index) => {
+    const at = ["comments", index] as const;
     if (!item || typeof item !== "object" || Array.isArray(item)) {
-      throw new Error(`comments[${index}] must be an object`);
+      throw invalidInputField(`comments[${index}] must be an object`, "invalid_type", at);
     }
     const record = item as Record<string, unknown>;
-    assertOnlyKeys(record, ["body", "severity", "anchor"], `comments[${index}]`);
+    assertOnlyKeys(record, ["body", "severity", "anchor"], at);
     if (typeof record.body !== "string" || !record.body.trim()) {
-      throw new Error(`comments[${index}].body must be a non-empty string`);
+      throw invalidInputField(`comments[${index}].body must be a non-empty string`, "invalid_value", [...at, "body"]);
     }
-    if (record.severity !== undefined && !["blocking", "risk", "suggestion"].includes(String(record.severity))) {
-      throw new Error(`comments[${index}].severity is invalid`);
+    if (record.severity !== undefined && !reviewSeverities.includes(String(record.severity))) {
+      throw invalidInputField(`comments[${index}].severity is invalid`, "invalid_enum_value", [...at, "severity"], reviewSeverities);
     }
     let anchor: ArtifactReviewDraftInput["comments"][number]["anchor"];
     if (record.anchor !== undefined) {
       if (!record.anchor || typeof record.anchor !== "object" || Array.isArray(record.anchor)) {
-        throw new Error(`comments[${index}].anchor must be an object`);
+        throw invalidInputField(`comments[${index}].anchor must be an object`, "invalid_type", [...at, "anchor"]);
       }
       const raw = record.anchor as Record<string, unknown>;
-      assertOnlyKeys(raw, ["submissionId", "target", "location", "sourceHash", "context"], `comments[${index}].anchor`);
+      assertOnlyKeys(raw, ["submissionId", "target", "location", "sourceHash", "context"], [...at, "anchor"]);
       for (const key of ["submissionId", "target", "sourceHash"] as const) {
         if (typeof raw[key] !== "string" || !raw[key].trim()) {
-          throw new Error(`comments[${index}].anchor.${key} must be a non-empty string`);
+          throw invalidInputField(`comments[${index}].anchor.${key} must be a non-empty string`, "invalid_value", [...at, "anchor", key]);
         }
       }
       for (const key of ["location", "context"] as const) {
         if (raw[key] !== undefined && typeof raw[key] !== "string") {
-          throw new Error(`comments[${index}].anchor.${key} must be a string`);
+          throw invalidInputField(`comments[${index}].anchor.${key} must be a string`, "invalid_type", [...at, "anchor", key]);
         }
       }
       anchor = {
@@ -493,9 +494,11 @@ export function parseRunnerDelegatedComments(value: unknown): ArtifactReviewDraf
   });
 }
 
-function assertOnlyKeys(record: Record<string, unknown>, allowed: readonly string[], path: string): void {
+const reviewSeverities = ["blocking", "risk", "suggestion"];
+
+function assertOnlyKeys(record: Record<string, unknown>, allowed: readonly string[], path: readonly (string | number)[]): void {
   const unknown = Object.keys(record).find((key) => !allowed.includes(key));
-  if (unknown) throw new Error(`${path}.${unknown} is not allowed`);
+  if (unknown) throw invalidInputField(`${path.join(".")}.${unknown} is not allowed`, "unrecognized_keys", path);
 }
 
 const reviewDisposition = z.object({

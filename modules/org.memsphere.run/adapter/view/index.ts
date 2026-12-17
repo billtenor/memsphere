@@ -1249,7 +1249,7 @@ class ArtifactReviewSession {
     }
     const section=document.createElement("section");section.className="artifact-review-opinion-section";const heading=document.createElement("h4");const comments=opinion.comments||[];heading.textContent=`${english?"Specific comments":"具体意见"}（${comments.length}）`;section.append(heading);
     const list=document.createElement("div");list.className="artifact-review-opinion-comments";
-    for(const comment of comments){const card=commentCard(this.#ui,comment,"",tr(this.#config,"locate"),this.reviewDialog??this.#root,()=>this.#locateGraphComment(comment));const severity=document.createElement("span");severity.className="artifact-review-comment-severity";severity.textContent=severityLabel(this.#config,comment.severity);card.prepend(severity);list.append(card);}
+    for(const comment of comments){const card=commentCard(this.#ui,comment,"",tr(this.#config,"locate"),this.reviewDialog??this.#root,()=>this.#locateGraphComment(comment));if(comment.severity){const severity=document.createElement("span");severity.className="artifact-review-comment-severity";severity.textContent=severityLabel(this.#config,comment.severity);card.prepend(severity);}list.append(card);}
     if(!comments.length){const empty=textBlock(english?"No specific comments":"无具体意见");empty.className="artifact-review-opinion-empty";list.append(empty);}section.append(list);wrap.append(section);return wrap;
   }
   async #agentActivity(review: Json, round: Json, assignment: Json, selectedKey: string, isCurrent: () => boolean): Promise<HTMLElement> {
