@@ -512,7 +512,7 @@ registerResultAction(runReview
   .requiredOption("--run <id>", "target run id")
   .requiredOption("--review <id>", "artifact review id")
   .requiredOption("--round <id>", "current artifact review round id")
-  .requiredOption("--assignment <identity-or-assignment-id>", "human identity or assignment id")
+  .requiredOption("--assignment <actor-or-assignment-id>", "Human Actor id (for example actor5) or assignment id")
   .addOption(new Option("--vote <vote>", "Human review vote").choices(["approve", "request_changes", "abstain"]).makeOptionMandatory())
   .requiredOption("--comments-file <path>", "strict JSON array of review comments")
   .option("--summary <text>", "overall review summary")

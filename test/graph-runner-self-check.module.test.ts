@@ -11,7 +11,7 @@ import type { PermissionId } from "../src/control-plane/catalog.js";
 import * as reviews from "../src/context_control/review-repository.js";
 import { reviewReceipt } from "../src/commands/review-output.js";
 
-type Options = { actorIds?: string[]; agent?: boolean; runnerPermissions?: PermissionId[] };
+type Options = { actorIds?: string[]; agent?: boolean; runnerPermissions?: PermissionId[]; asserts?: string[] };
 const procedure: GraphProcedureMemory = { tag: "!procedure", syntax: graphMemorySyntax, mode: "graph", names: ["review-graph"], defines: ["Review"], actions: [{ tag: "!action", id: "A", description: "Deliver", dependencies: [{ tag: "!dependency", from: "START" }], artifact: { name: "Result", model: { definedBy: "raw.json", definition: "{}" }, payload: { contentType: "text/markdown" }, review: ["approval"] } }] };
 const agentActor = { kind: "agent" as const, name: "Agent", permissions: ["artifact.read" as const, "decision.assess" as const], agent: { provider: "test", providerType: "traex" as const, command: process.execPath, args: [fileURLToPath(new URL("./fixtures/fake-acp-reviewer.mjs", import.meta.url)), "approve"], env: {}, startupTimeoutMs: 10000, idleTimeoutMs: 10000 } };
 const humanActor = { kind: "human" as const, name: "Human", permissions: ["artifact.read" as const, "decision.decide" as const] };
@@ -21,7 +21,8 @@ async function fixture(t: test.TestContext, options: Options = {}) {
   const controlPlane = { runner: { permissions: options.runnerPermissions ?? ["artifact.read", "artifact.submit", "decision.decide"] as PermissionId[] },
     actors: { reviewer: options.agent ? agentActor : humanActor }, acpProviders: {} };
   const result = await f.service.withGraph(async g => {
-    const start = await g.start({ name: "review", procedure, controlPlane, reviewConfiguration: { reviews: { "review-graph#actions[A]": { policy: "artifact_acceptance.unanimous" } }, slots: { "review-graph::approval": { actorIds: options.actorIds ?? ["runner"] } } } });
+    const reviewed = options.asserts ? { ...procedure, actions: [{ ...procedure.actions[0], asserts: options.asserts }] } as GraphProcedureMemory : procedure;
+    const start = await g.start({ name: "review", procedure: reviewed, controlPlane, reviewConfiguration: { reviews: { "review-graph#actions[A]": { policy: "artifact_acceptance.unanimous" } }, slots: { "review-graph::approval": { actorIds: options.actorIds ?? ["runner"] } } } });
     await g.enter(start.run.id, start.steps[0].id);
     return g.report(start.run.id, start.steps[0].id, { text: "# Candidate" });
   });
@@ -164,4 +165,15 @@ test("the self-check lists its node tree without opening node content", async t 
   assert.equal(listed.progress?.phase, "reviewing");
   assert.ok(listed.tree, JSON.stringify(listed));
   assert.equal(listed.node, undefined);
+});
+
+test("a node reported as not applicable stores a reason without a severity", async t => {
+  const f = await fixture(t, { asserts: ["The result names its source"] });
+  const view = await reviews.graphSelfCheckView(f.target);
+  const nodeId = (view.node as unknown as { nodeId: string }).nodeId;
+  await reviews.mutateGraphSelfCheck(f.target, { operation: "report", expectedNodeId: nodeId, artifact: { applicable: false, comments: [{ body: "Outside the Runner's role" }] } });
+  const runner = (await f.service.snapshot(f.runId)).reviews.find(r => r.id === graphReviewId(f.roundId, "runner"))!;
+  const reason = runner.comments.find(c => c.commentId === runner.nodeStates!.find(s => s.nodeId === nodeId)!.reasonCommentId)!;
+  assert.equal(reason.body, "Outside the Runner's role");
+  assert.equal("severity" in reason, false);
 });

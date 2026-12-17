@@ -9,7 +9,8 @@ The Session protocol hint is unavailable. Use run review assignment show to insp
 {{/ifEq}}
 {{#ifEq topic "review-report"}}
 Confirms the judgment for the current review node and advances. JSON: {"applicable":true|false,"comments":[comment]}
-- applicable=false means the node does not apply; comments must include one comment giving the reason (no rulePath/result).
+- applicable=false means the node does not apply; comments must include one comment giving the reason (no rulePath/result; severity may be omitted); a node that does not apply has no rule comments.
+- On a rule node with applicable=true, every comment carries rulePath and result.
 - Omit comments to keep saved comments; an array replaces this node's comments; [] means all rules are satisfied, or open review found no further issues.
 Comment: {"body":"…","severity":"blocking|risk|suggestion"}; open-review comments have only these two fields.
 Comment only on rules with problems; rule comments also carry "rulePath" (copied from the rule's label, such as asserts[0]) and "result":
@@ -28,7 +29,7 @@ Example: --artifact '{"vote":"approve","summary":"Review conclusion"}'
 {{/ifEq}}
 {{#ifEq topic "review-update"}}
 Replaces the judgment of the given node; saves without advancing. Same JSON as report: {"applicable":true|false,"comments":[comment]}; omit comments to keep saved comments.
-Example: --node 3 --artifact '{"applicable":false,"comments":[{"body":"Why it does not apply","severity":"suggestion"}]}'
+Example: --node 3 --artifact '{"applicable":false,"comments":[{"body":"Why it does not apply"}]}'
 {{/ifEq}}
 {{#ifEq topic "review-comment-add"}}
 Adds a comment to the current node; saves without advancing. Final review has no current node, so add --node N.

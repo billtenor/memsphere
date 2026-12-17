@@ -8,6 +8,35 @@ export function invalidCliOptions(code: "use_artifact" | "mutually_exclusive" | 
   return Object.assign(new Error(`${code.replaceAll("_", " ")}: ${path.join(", ")}`), { code: "INVALID_ARGUMENT", issues: [{ code, path }] });
 }
 
+/** A caller input field that is wrong: the public diagnostic names the field path and, for a choice, its allowed values. */
+export function invalidInputField(message: string, code: string, path: readonly (string | number)[], allowed?: readonly string[]) {
+  return Object.assign(new Error(message), { code: "INVALID_ARGUMENT", issues: [{ code, path: [...path], ...(allowed ? { allowed: [...allowed] } : {}) }] });
+}
+
+/**
+ * Commander reports a parse failure only in prose; keep its kind and the option it names. The option comes from the
+ * command definition, except an unknown option, which is the caller's own flag token without any `=value`.
+ */
+function commanderIssue(error: CommanderError): { code: string; path: string[]; allowed?: string[] } | undefined {
+  const quoted = [...error.message.matchAll(/'([^']*)'/g)].map(match => match[1]);
+  const flag = (value: string | undefined) => value?.split(/[ =]/)[0];
+  switch (error.code) {
+    case "commander.unknownOption": return { code: "unknown_option", path: [flag(quoted[0])].filter((v): v is string => !!v) };
+    case "commander.missingMandatoryOptionValue": return { code: "missing_mandatory_option", path: [flag(quoted[0])].filter((v): v is string => !!v) };
+    case "commander.optionMissingArgument": return { code: "missing_option_argument", path: [flag(quoted[0])].filter((v): v is string => !!v) };
+    case "commander.invalidArgument": {
+      const choices = /Allowed choices are (.+)\.$/.exec(error.message)?.[1].split(", ");
+      const option = quoted[0]?.startsWith("-") ? flag(quoted[0]) : undefined;
+      return { code: choices ? "invalid_choice" : "invalid_value", path: option ? [option] : [], ...(choices ? { allowed: choices } : {}) };
+    }
+    case "commander.missingArgument": return { code: "missing_argument", path: quoted[0] ? [quoted[0]] : [] };
+    case "commander.excessArguments": return { code: "excess_arguments", path: [] };
+    case "commander.unknownCommand": return { code: "unknown_command", path: [] };
+    case "commander.conflictingOption": return { code: "mutually_exclusive", path: quoted.map(flag).filter((v): v is string => !!v) };
+    default: return undefined;
+  }
+}
+
 /** A review node edit the reviewer can correct; its code is public so the reviewer learns what to change. */
 const reviewNodeInputError = /^(review_open_comment_has_no_rule|review_rule_result_invalid|review_rule_result_conflict|review_reason_already_exists|review_report_current_node_conflict|review_open_node_must_be_completed|review_comment_not_found)$/;
 
@@ -28,7 +57,9 @@ export function errorCode(error: unknown): string {
     MemoryNotFoundError: "NOT_FOUND", MemoryNodeNotFoundError: "NOT_FOUND",
     MemoryAmbiguityError: "AMBIGUOUS_REFERENCE", MemoryReferenceKindError: "INVALID_ARGUMENT",
     InvalidMemoryReferenceError: "INVALID_ARGUMENT", MemoryCatalogDataError: "INVALID_DATA",
-    MemoryFrozenError: "MEMORY_FROZEN", ZodError: "INVALID_ARGUMENT"
+    MemoryFrozenError: "MEMORY_FROZEN", ZodError: "INVALID_ARGUMENT",
+    // A rule reference given by the caller (or a frozen Procedure) that yields no usable rules.
+    RuleResolutionError: "INVALID_REVIEW_RULES"
   };
   return error instanceof Error && Object.hasOwn(names, error.name) ? names[error.name] : "INTERNAL_ERROR";
 }
@@ -46,13 +77,16 @@ function segmentedIdentifier(value: unknown): string | undefined {
   return typeof value === "string" && value.length <= 160 && value.split("/").every(segment => /^[\w.:-]+$/u.test(segment) && segment !== "." && segment !== "..") ? value : undefined;
 }
 
-function diagnostics(issues: unknown[]): { code: string; path: string[] }[] {
+function diagnostics(issues: unknown[]): { code: string; path: string[]; allowed?: string[] }[] {
   return issues.slice(0, 10).flatMap(issue => {
     const value = record(issue);
     const code = identifier(value.code);
+    // zod names an enum's values `options`; our own issues name them `allowed`. Both are fixed by the definition.
+    const choices = Array.isArray(value.allowed) ? value.allowed : Array.isArray(value.options) ? value.options : [];
+    const allowed = choices.slice(0, 20).flatMap(choice => identifier(choice) ?? []);
     return code ? [{ code, path: Array.isArray(value.path)
       ? value.path.slice(0, 12).flatMap(segment => typeof segment === "number" ? [String(segment)] : identifier(segment) ?? [])
-      : [] }] : [];
+      : [], ...(allowed.length ? { allowed } : {}) }] : [];
   });
 }
 
@@ -146,11 +180,18 @@ export function publicCommandError(error: unknown, project?: string): PublicCliE
     });
     return { code, details: { data } };
   }
+  if (code === "REVISION_SUMMARY_REQUIRED") {
+    return { code, details: { diagnostics: [{ code: "exactly_one_required", path: ["--revision-summary", "--revision-summary-file"] }] } };
+  }
   if (code === "INVALID_ARGUMENT") {
+    if (error instanceof CommanderError) {
+      const issue = commanderIssue(error);
+      return issue ? { code, details: { diagnostics: diagnostics([issue]) } } : { code };
+    }
     if (details.protocol === "graph") return { code, details: { protocol: details.protocol } };
-    if (error instanceof Error && reviewNodeInputError.test(error.message)) return { code, details: { diagnostics: [{ code: error.message, path: [] }] } };
     const issues = Array.isArray(source.issues) ? source.issues : Array.isArray(source.details) ? source.details : [];
     if (issues.length) return { code, details: { diagnostics: diagnostics(issues) } };
+    if (error instanceof Error && reviewNodeInputError.test(error.message)) return { code, details: { diagnostics: [{ code: error.message, path: [] }] } };
   }
   if (code === "ARTIFACT_VALIDATION_FAILED") {
     const result = record(source.result);

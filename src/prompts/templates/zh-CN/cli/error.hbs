@@ -1,4 +1,10 @@
 错误 {{code}}
+{{#ifEq code "REVISION_SUMMARY_REQUIRED"}}
+修订已评审过的候选，须同时用 --revision-summary 或 --revision-summary-file 说明本次修订。
+{{/ifEq}}
+{{#ifEq code "INVALID_REVIEW_RULES"}}
+评审规则引用无法展开为可用规则（例如所选 Statement 在 asserts 或 suggests 通道中没有规则、引用无法读取或形成循环），请检查所选的规则 Statement。
+{{/ifEq}}
 {{#ifEq code "INVALID_ARGUMENT"}}
 请核对命令用法和参数。
 {{/ifEq}}

@@ -3,6 +3,7 @@ import test from "node:test";
 import { Command, Option } from "commander";
 import { z } from "zod";
 import { errorCode, invalidCliOptions, publicCommandError, requestedCliOutput } from "../src/commands/cli-errors.js";
+import { RuleResolutionError } from "../src/memory/rules.js";
 
 function program() {
   const root = new Command().option("--project <name>");
@@ -87,4 +88,32 @@ test("system model conflicts keep each model and its Project-relative file", () 
   assert.deepEqual(publicCommandError(conflict), { code: "SYSTEM_MODEL_CONFLICT", details: { systemModelConflicts: [
     { model: "memsphere/context_control/run.json", file: "models/memsphere/context_control/run.json" }
   ] } });
+});
+
+function commanderFailure(args: string[]) {
+  const command = new Command("list").exitOverride().configureOutput({ outputError: () => undefined })
+    .requiredOption("--artifact <id>", "artifact id").option("--run <id>", "run id")
+    .addOption(new Option("--vote <vote>").choices(["approve", "request_changes"]))
+    .argument("[name]").allowExcessArguments(false).action(() => undefined);
+  try { command.parse(args, { from: "user" }); } catch (error) { return publicCommandError(error); }
+  assert.fail(`expected Commander to reject ${args.join(" ")}`);
+}
+
+test("a parse failure names its kind and the offending option instead of a bare INVALID_ARGUMENT", () => {
+  assert.deepEqual(commanderFailure(["--artifact", "A", "--bogus-flag", "x"]), { code: "INVALID_ARGUMENT", details: { diagnostics: [{ code: "unknown_option", path: ["--bogus-flag"] }] } });
+  assert.deepEqual(commanderFailure(["--run", "R"]), { code: "INVALID_ARGUMENT", details: { diagnostics: [{ code: "missing_mandatory_option", path: ["--artifact"] }] } });
+  assert.deepEqual(commanderFailure(["--artifact"]), { code: "INVALID_ARGUMENT", details: { diagnostics: [{ code: "missing_option_argument", path: ["--artifact"] }] } });
+  assert.deepEqual(commanderFailure(["--artifact", "A", "--vote", "maybe"]), { code: "INVALID_ARGUMENT", details: { diagnostics: [{ code: "invalid_choice", path: ["--vote"], allowed: ["approve", "request_changes"] }] } });
+  assert.deepEqual(commanderFailure(["--artifact", "A", "one", "two"]), { code: "INVALID_ARGUMENT", details: { diagnostics: [{ code: "excess_arguments", path: [] }] } });
+});
+
+test("an enum validation failure lists the allowed values", () => {
+  const invalid = z.object({ severity: z.enum(["blocking", "risk", "suggestion"]) }).safeParse({ severity: "major" });
+  assert.equal(invalid.success, false);
+  if (!invalid.success) assert.deepEqual(publicCommandError(invalid.error), { code: "INVALID_ARGUMENT", details: { diagnostics: [
+    { code: "invalid_enum_value", path: ["severity"], allowed: ["blocking", "risk", "suggestion"] }] } });
+});
+
+test("review rules that cannot be resolved from the given Statements are invalid rules, not an internal error", () => {
+  assert.equal(errorCode(new RuleResolutionError('suggests reference target "statements/x" has no effective suggests')), "INVALID_REVIEW_RULES");
 });

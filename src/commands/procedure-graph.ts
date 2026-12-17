@@ -91,6 +91,13 @@ function forRun(project: string, ...args: string[]) {
   return cliCommand(["--project", project, "run", ...args]);
 }
 
+/** Reporting a Step that has already been reviewed submits a revision, which needs its summary. */
+export function stepReportCommand(input: { bound: boolean; project: string; runId: string; stepId: string; revised: boolean }) {
+  const revision = input.revised ? ["--revision-summary-file", "<revision-summary>"] : [];
+  return input.bound ? cliCommand(["continue", "report", "--artifact-file", "<file>", ...revision])
+    : forRun(input.project, "report", "--run", input.runId, "--step", input.stepId, "--artifact-file", "<file>", ...revision);
+}
+
 function printProgress(command: string, result: RunProgress, run: Run, savedId?: string, publicProject?: string) {
   return commandFacts(() => runProgressSchema.parse(result), { locale: run.language, ...(savedId && publicProject ? { saved: { id: savedId, inspect: forRun(publicProject, "show", "--run", run.id) } } : {}) });
 }
@@ -150,8 +157,7 @@ async function stepResult(g: GraphRuntime, snapshot: Snapshot, step: Step, proje
     return { ...base, instruction, artifactName: current.artifactName, details, schemaPhase: writing.phase, nextAction };
   }
 
-  const report = bound ? cliCommand(["continue", "report", "--artifact-file", "<file>"])
-    : forRun(project, "report", ...target, "--artifact-file", "<file>");
+  const report = stepReportCommand({ bound: Boolean(bound), project, runId: run.id, stepId: step.id, revised: Boolean(step.reviewRounds?.length) });
   return { ...current, nextAction: action.actor === "human" ? { kind: "human_confirmation", resume: report } : report };
 }
 
