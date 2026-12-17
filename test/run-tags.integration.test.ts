@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
-import { businessFixture, publishFixtureDefinition } from "./helpers/business-data.js";
+import { businessFixture } from "./helpers/business-data.js";
 import { openContextControl } from "../src/project/context-control.js";
-import { openNewContextControl } from "./helpers/context-control.js";
-import { upgradeContextControlOutputs } from "../src/project/context-control-upgrade.js";
-import { withModelMaintenance } from "../src/project/model-operation.js";
+import { openNewContextControl, publishLegacyContextModel, upgradeContextModels } from "./helpers/context-control.js";
 import { createContextRunReader } from "../src/project/context-run-summaries.js";
 import { filterRuns, parseRunListFilter } from "../src/context_control/run-query.js";
 import type { Run } from "../src/context_control/types.js";
@@ -13,14 +11,14 @@ import type { Run } from "../src/context_control/types.js";
 test("a Project installed with the previous Run model must upgrade before reading; existing Runs then take tags", async t => {
   const f = await businessFixture(t, {}), s = await openNewContextControl(f.root);
   const old = await s.start("before tags");
-  const model = JSON.parse(await readFile(new URL("../reserved-models/context-control/run.json", import.meta.url), "utf8"));
+  const model = JSON.parse(await readFile(new URL("../reserved-models/system-models/context-control/run.json", import.meta.url), "utf8"));
   for (const field of ["tags", "origin"]) delete model.properties[field];
   // The release before tags also predates context continuity.
   delete model.definitions.ReviewConfig.properties.participants;
-  await publishFixtureDefinition(f.root, "memsphere/context_control/run.json", JSON.stringify(model, null, 2) + "\n");
-  await assert.rejects(openContextControl(f.root), (e: { code?: string; message?: string }) => e.code === "MODEL_INCOMPATIBLE" && /project models initialize/.test(e.message ?? ""));
+  await publishLegacyContextModel(f.root, "memsphere/context_control/run.json", JSON.stringify(model, null, 2) + "\n");
+  await assert.rejects(openContextControl(f.root), (e: { code?: string; message?: string }) => e.code === "MODEL_INCOMPATIBLE" && /project upgrade/.test(e.message ?? ""));
   const before = (await s.stores.run.get({}, old.id))!;
-  assert.equal((await withModelMaintenance(f.root, () => upgradeContextControlOutputs(f.root)))?.records, 0);
+  assert.equal((await upgradeContextModels(f.root)).records, 0);
   const reopened = (await openContextControl(f.root))!;
   assert.deepEqual(await reopened.stores.run.get({}, old.id), before, "existing Run records are not rewritten");
   await reopened.setTags(old.id, { add: ["business"] });

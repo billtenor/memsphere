@@ -109,7 +109,7 @@ test("damaged definitions, unknown System resources and user identity collisions
   const collision = join(root, "models/json-schema/draft-07", model.registration.modelRef);
   await mkdir(dirname(collision), { recursive: true });
   await writeFile(collision, '{"type":"string"}');
-  await assert.rejects(upgrade(root), /identity conflict/);
+  await assert.rejects(upgrade(root), { code: "SYSTEM_MODEL_CONFLICT" });
   assert.equal(await readFile(collision, "utf8"), '{"type":"string"}');
 }));
 

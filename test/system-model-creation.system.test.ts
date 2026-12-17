@@ -23,13 +23,14 @@ test("Managed and Embedded project create publish complete persistent system mod
       const project = join(home, "projects", mode);
       const config = JSON.parse(await readFile(join(project, "config.json"), "utf8"));
       const input = { root: project, modelRegistration: config.modelRegistration };
-      assert.equal((await readModelRegistrations({}, input)).records.filter(record => record.origin === "system").length, 5);
+      assert.equal((await readModelRegistrations({}, input)).records.filter(record => record.origin === "system").length, 10);
       const models = await (await createProjectModelHost({}, input)).list();
-      // project create activates context_control-local, which installs its five Project models.
+      // The five context_control models are system models too; project create adds no Project models.
       const system = models.filter(model => model.origin === "system");
-      assert.equal(system.length, 5);
+      assert.equal(system.length, 10);
       assert.ok(system.every(model => model.status === "available" && model.registration?.storage === "store"));
-      assert.deepEqual(models.filter(model => model.origin !== "system").map(model => model.id).sort(), ["artifact", "external", "review", "run", "step"].map(entity => `memsphere/context_control/${entity}.json`));
+      assert.deepEqual(models.filter(model => model.origin !== "system").map(model => model.id), []);
+      assert.deepEqual(system.map(model => model.id).filter(id => id.startsWith("memsphere/context_control/")).sort(), ["artifact", "external", "review", "run", "step"].map(entity => `memsphere/context_control/${entity}.json`));
     }
   } finally { await rm(root, { recursive: true, force: true }); }
 });

@@ -434,6 +434,7 @@ export type PublicCliError = {
     app?: string;
     state?: "running" | "finished" | "archived";
     storeIds?: string[];
+    systemModelConflicts?: Array<{ model: string; file: string }>;
     diagnostics?: { code: string; path?: string[]; field?: string }[];
     correctable?: boolean;
     issueCount?: number;

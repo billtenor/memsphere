@@ -85,7 +85,7 @@ test("all system model writes including metadata and dry-run reject before creat
   const f = await businessFixture(t, {});
   await initializeProjectModelRegistrations({}, { root: f.root });
   const systems = (await listModels({}, f.root, { origin: "system" })).items;
-  assert.equal(systems.length, 5);
+  assert.equal(systems.length, 10);
   const before = await snapshotTree(f.root);
   for (const system of systems) {
     for (const operation of ["create", "update", "delete"] as const) {

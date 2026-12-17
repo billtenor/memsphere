@@ -3,7 +3,8 @@ import { chmod, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { applyEmbeddedSystemMemoryRepair, prepareEmbeddedSystemMemoryRepair } from "../src/commands/project.js";
-import { alterDefinition, definitionPath, embeddedFixture, fixture, memoryPath } from "./helpers/project-upgrade.js";
+import { alterDefinition, definitionPath, embeddedFixture, fixture, memoryPath, runSteps } from "./helpers/project-upgrade.js";
+import { publishLegacyContextModel } from "./helpers/context-control.js";
 
 test("Embedded upgrade CLI isolates original user differences in a dedicated ChangeSet", async () => {
   const f = await fixture();
@@ -153,4 +154,26 @@ test("Embedded upgrade CLI rolls back Memory when dedicated record creation fail
     if (changesRoot) await chmod(changesRoot, 0o755);
     await f.cleanup();
   }
+});
+
+test("Embedded upgrade CLI from the upgrade worktree installs the system context models after the same-ID Project models are deleted", async () => {
+  const f = await fixture();
+  try {
+    const { project } = await embeddedFixture(f);
+    const previous = await readFile(new URL("./fixtures/context-control-run-before-participants.json", import.meta.url), "utf8");
+    await publishLegacyContextModel(project, "memsphere/context_control/run.json", previous);
+    const stale = f.run(["--project", "embedded", "run", "start", "--name", "before upgrade", "--output", "json"]);
+    assert.notEqual(stale.status, 0, "precondition: a previous context model blocks Runs");
+    assert.match(stale.stderr, /MODEL_INCOMPATIBLE/);
+    const linked = join(f.root, "upgrade-worktree");
+    f.git(["worktree", "add", "-b", "upgrade/system", linked, "master"]);
+    const first = f.upgrade("embedded", [], linked);
+    assert.deepEqual(first.value.failure, { stage: "models", code: "SYSTEM_MODEL_CONFLICT" }, JSON.stringify(first.value));
+    assert.deepEqual(first.value.models.contextControl, { status: "upgraded", records: 0 });
+    // The upgrade step runs from the upgrade worktree, as the first attempt did.
+    runSteps(f, first.value.models.steps, linked);
+    const started = f.run(["--project", "embedded", "run", "start", "--name", "after upgrade", "--output", "json"]);
+    assert.equal(started.status, 0, started.stderr);
+    assert.equal(JSON.parse(started.stdout).status, "running");
+  } finally { await f.cleanup(); }
 });

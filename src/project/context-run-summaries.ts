@@ -1,9 +1,8 @@
 import { lstat } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { isDeepStrictEqual } from "node:util";
 import type { ValueStore } from "../data/api/value-store.js";
 import { failure } from "../context_control/service.js";
-import { modelId, readContextControlModels, storeId } from "../context_control/model-assets.js";
+import { findStaleContextModel, modelId, storeId } from "../context_control/model-assets.js";
 import type { Run } from "../context_control/types.js";
 import { openBusinessStore, readBusinessProject } from "./business-stores.js";
 import { contextControlCoverage, resolveEffectiveBindings } from "./store-sets/effective.js";
@@ -31,11 +30,9 @@ export function createContextRunReader(projectRoot: string, options: { isolateCo
       if (coverage.state !== "none") {
         if (coverage.state === "legacy" && project.storeSetsMigration !== 1) throw failure("STORE_SET_MIGRATION_REQUIRED", "This Project's context_control Stores use the old configuration; run memsphere project upgrade");
         if (coverage.state === "invalid") throw failure("CONTEXT_CONTROL_INCOMPLETE", "context_control must be provided completely by one active StoreSet");
-        const host = await createProjectModelHost({}, { root, ...project });
-        const asset = readContextControlModels().find(asset => asset.entity === "run")!;
-        if (!isDeepStrictEqual((await host.definition(asset.id)).definition, asset.definition)) {
-          throw failure("MODEL_INCOMPATIBLE", `Context control models need an explicit upgrade: memsphere project models initialize (${asset.id})`);
-        }
+        // The summary reads only Runs, so only the run model has to be current here.
+        const stale = await findStaleContextModel(await createProjectModelHost({}, { root, ...project }), ["run"]);
+        if (stale) throw failure("MODEL_INCOMPATIBLE", `Context control models are missing or not current; run memsphere project upgrade (${stale})`);
         const result = await openBusinessStore({}, root, storeId("run"));
         if (result.store.kind !== "ValueStore" || result.binding.model !== modelId("run")) {
           throw failure("STORE_INCOMPATIBLE", `Wrong context control Store: ${storeId("run")}`);

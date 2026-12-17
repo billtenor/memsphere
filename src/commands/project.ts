@@ -89,8 +89,7 @@ const projectRepairResult = z.object({
 
 const projectModelsResult = z.object({
   project: z.string(), created: count, retained: count, diagnosticCount: count,
-  system: z.object({ status: z.enum(["installed", "unchanged"]), created: count, retained: count }).strict(),
-  contextControl: z.object({ changed: z.boolean(), records: count }).strict().optional()
+  system: z.object({ status: z.enum(["installed", "unchanged"]), created: count, retained: count }).strict()
 }).strict();
 
 function emitProjectReceipt(operation: "create" | "clone" | "register", project: string, root: string,
@@ -1174,11 +1173,9 @@ export async function projectModelsInitializeCommand(nameInput?: string, options
     return withModelRegistrationMaintenance(context.primary.paths.root, async () => {
       const current = projectConfigSchema.parse(JSON.parse(await readFile(context.primary.paths.configPath, "utf8")));
       const initialized = await initializeProjectModelRegistrations({}, { root: context.primary.paths.root, modelsDirectory: current.modelsDirectory, modelRegistration: current.modelRegistration }, { config: { path: context.primary.paths.configPath, value: current } });
-      const { upgradeContextControlOutputs } = await import("../project/context-control-upgrade.js");
-      const contextControl = await upgradeContextControlOutputs(context.primary.paths.root);
       return {
         project: context.primary.name, created: initialized.created, retained: initialized.retained,
-        diagnosticCount: initialized.diagnostics.length, system: initialized.system, contextControl
+        diagnosticCount: initialized.diagnostics.length, system: initialized.system
       };
     });
   });

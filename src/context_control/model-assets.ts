@@ -1,5 +1,6 @@
-import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import { readBundledSystemModels } from "../reserved/models.js";
 
 export const ENTITIES = ["run", "step", "artifact", "external", "review"] as const;
 export type Entity = typeof ENTITIES[number];
@@ -12,18 +13,27 @@ export function definitionHash(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(normalize(value))).digest("hex");
 }
 
-/** Fixed package paths work from both src and dist; never fall back to a Project. */
+/** The five models are read-only system models from the package catalog; never fall back to a Project. */
 export function readContextControlModels() {
-  const root = new URL("../../reserved-models/context-control/", import.meta.url);
-  const manifest = JSON.parse(readFileSync(new URL("manifest.json", root), "utf8")) as {
-    package: string; name: string; models: Array<{ entity: Entity; id: string; name: string; source: string; baselineSha256: string }>;
-  };
-  if (manifest.package !== "memsphere.context_control" || manifest.models.length !== ENTITIES.length) throw new Error("Invalid context control model manifest");
+  const system = readBundledSystemModels();
   return ENTITIES.map(entity => {
-    const entries = manifest.models.filter(item => item.entity === entity);
-    if (entries.length !== 1 || entries[0].id !== modelId(entity) || entries[0].source !== `${entity}.json`) throw new Error(`Invalid model asset: ${entity}`);
-    const entry = entries[0];
-    const source = readFileSync(new URL(entry.source, root), "utf8");
-    return { ...entry, source, definition: JSON.parse(source) as unknown, package: manifest.package, packageName: manifest.name };
+    const model = system.find(item => item.registration.modelRef === modelId(entity));
+    if (!model) throw new Error(`Missing bundled context control model: ${entity}`);
+    return { entity, id: modelId(entity), name: model.registration.name ?? entity, source: model.source, definition: model.definition };
   });
+}
+
+/** The models a caller reads through: anything that answers whether a model exists and returns its definition. */
+export type ContextModelCatalog = { has(id: string): Promise<boolean>; definition(id: string): Promise<{ definition: unknown }> };
+
+/**
+ * The single judgment that the installed context_control models are the bundled ones. Returns the first
+ * missing or different model of the given entities, or undefined when all are current. Each caller keeps
+ * its own error, because it knows the recovery that applies there.
+ */
+export async function findStaleContextModel(catalog: ContextModelCatalog, entities: readonly Entity[] = ENTITIES): Promise<string | undefined> {
+  for (const asset of readContextControlModels().filter(item => entities.includes(item.entity))) {
+    if (!await catalog.has(asset.id) || !isDeepStrictEqual((await catalog.definition(asset.id)).definition, asset.definition)) return asset.id;
+  }
+  return undefined;
 }

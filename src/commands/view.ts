@@ -123,9 +123,9 @@ import {
   artifactReviewForActor,
   type ArtifactReviewDraftInput,
   type ArtifactReviewContext,
-  type RunState,
-  type RunStep
+  type RunState
 } from "../run/state.js";
+import { buildAgentReviewContract } from "../acp/review-contract.js";
 import {
   renderViewHostHtml,
   viewRuntimeBundlePath,
@@ -2531,32 +2531,17 @@ async function artifactReviewContextPayload(
   if(!compact||material==="candidate")await hydrateArtifactContent(runsRoot, context.run.id, artifact);
   if(compact&&material!=="candidate"){delete artifact.content;delete artifact.renderedContent;delete artifact.value;}
   const { authorization: _authorization, ...publicArtifact } = artifact;
-  const reviewStep = findReviewStep(context.run, context.review.stepId);
+  // Show exactly the frozen contract the Agent Reviewer receives; an unreadable old contract
+  // is reported on this material only, so the rest of the review stays available.
+  let contractValue: unknown, contractError: string | undefined;
+  try { contractValue = buildAgentReviewContract(context as ArtifactReviewContext); }
+  catch (error) { contractError = error instanceof Error ? error.message : String(error); }
   const contractArtifact = {
     name: "Frozen Review Contract",
     type: "object",
     format: { name: "json", options: {} },
     storage: "inline",
-    value: {
-      procedure: {
-        name: context.run.procedureName,
-        asserts: context.run.asserts ?? []
-      },
-      action: {
-        instruction: reviewStep?.instruction ?? "",
-        asserts: reviewStep?.asserts ?? [],
-        suggests: reviewStep?.suggests ?? [],
-        details: reviewStep?.details ?? []
-      },
-      artifact: {
-        name: reviewStep?.artifact ?? context.review.artifactName,
-        type: reviewStep?.type,
-        format: reviewStep?.format,
-        schema: reviewStep?.schema,
-        final: reviewStep?.final ?? false,
-        review: reviewStep?.reviewSlots ?? []
-      }
-    }
+    ...(contractError === undefined ? { value: contractValue } : { contentError: contractError })
   };
   const contextArtifacts = structuredClone(submission.contextArtifacts);
   for (const [index,item] of contextArtifacts.entries()) {
@@ -2626,10 +2611,6 @@ function publicArtifactReviewRounds(review: ArtifactReviewContext["review"],sele
     commentDispositions: structuredClone(round.commentDispositions ?? []),
     revisionSummary: review.submissions.find((submission) => submission.id === round.submissionId)?.revisionSummary
   }));
-}
-
-function findReviewStep(run: RunState, stepId: string): RunStep | undefined {
-  return [...run.stack].reverse().map((frame) => frame.steps.find(step => step.id === stepId)).find(Boolean);
 }
 
 function publicArtifactReviewAttempt(attempt: ArtifactReviewAgentAttempt | undefined): unknown {

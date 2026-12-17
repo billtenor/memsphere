@@ -35,11 +35,11 @@ test("An uninitialized Project model read creates neither directories nor virtua
   assert.deepEqual(await readdir(root), []);
 }));
 
-test("System installation persists five exact definitions and registrations with stable IDs and raw semantics", async () => fixture(async root => {
+test("System installation persists all bundled exact definitions and registrations with stable IDs and raw semantics", async () => fixture(async root => {
   const result = await installBundledSystemModels({}, { root });
-  assert.deepEqual(result, { status: "installed", created: 5, retained: 0 });
+  assert.deepEqual(result, { status: "installed", created: 10, retained: 0 });
   const state = await readModelRegistrations({}, { root });
-  assert.equal(state.records.length, 5);
+  assert.equal(state.records.length, 10);
   assert.ok(state.records.every(record => record.origin === "system" && record.registration.storage === "store"));
   const host = await createProjectModelHost({}, { root });
   for (const asset of readBundledSystemModels()) {
@@ -60,7 +60,7 @@ test("System installation persists five exact definitions and registrations with
       assert.throws(() => runtime.reflect("decoded text"));
     }
   }
-  assert.equal((await host.list()).length, 5);
+  assert.equal((await host.list()).length, 10);
 }));
 
 test("Repeated explicit initialization preserves definitions, management values, record revisions, markers and config bytes", async () => fixture(async root => {
@@ -118,7 +118,7 @@ test("Initialization preserves a canonical project definition conflicting with a
   const records = await createModelRegistrationStore({}, "project", join(root, "models/registrations/project"));
   await records.create({}, "existing-registration", { modelRef: "memsphere/model-registration.json", storage: "store", store_id: "models/json-schema/draft-07", name: "Existing model" });
   const before = await snapshot(root);
-  await assert.rejects(initializeProjectModelRegistrations({}, { root }), /conflict/i);
+  await assert.rejects(initializeProjectModelRegistrations({}, { root }), { code: "SYSTEM_MODEL_CONFLICT" });
   assert.deepEqual(await snapshot(root), before);
   assert.equal(await readFile(join(directory, "memsphere/model-registration.json"), "utf8"), source);
 }));

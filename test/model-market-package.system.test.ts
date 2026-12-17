@@ -38,7 +38,7 @@ test("Packed distribution creates canonical persistent system models and rejects
     const shipped = new Set(packed[0]!.files.map(file => file.path));
     for (const required of ["reserved-models/manifest.json", "scripts/relocate-example-models.mjs", "dist/project/example-relocation.js", "dist/project/example-relocation-baseline.js"]) assert.ok(shipped.has(required), `missing published ${required}`);
     assert.equal([...shipped].some(path => /^(src|examples|changes)\//.test(path)), false);
-    assert.equal([...shipped].filter(path => path.startsWith("reserved-models/system-models/") && path.endsWith(".json")).length, 5);
+    assert.equal([...shipped].filter(path => path.startsWith("reserved-models/system-models/") && path.endsWith(".json")).length, 10);
     assert.equal([...shipped].filter(path => path.startsWith("reserved-models/market-models/") && path.endsWith(".json")).length, 8);
     // Git Bash's GNU tar interprets a Windows drive prefix as a remote host.
     // Windows ships bsdtar; choose it explicitly regardless of the CI shell.
@@ -50,7 +50,7 @@ test("Packed distribution creates canonical persistent system models and rejects
     await symlink(join(repository, "node_modules"), join(packageRoot, "node_modules"), process.platform === "win32" ? "junction" : "dir");
     const catalogModule = await import(pathToFileURL(join(packageRoot, "dist/reserved/models.js")).href) as typeof import("../src/reserved/models.js");
     const catalog = catalogModule.readReservedModelCatalog();
-    assert.equal(catalog.systemModels.length, 5);
+    assert.equal(catalog.systemModels.length, 10);
     assert.deepEqual(catalog.marketPackages.map(pack => [pack.id, pack.models.length]), [["memsphere.examples", 8]]);
     for (const model of [...catalog.systemModels, ...catalog.marketPackages.flatMap(pack => pack.models)]) {
       assert.ok((await realpath(model.sourcePath)).startsWith(join(packageRoot, "reserved-models") + sep));
@@ -97,9 +97,9 @@ test("Packed distribution creates canonical persistent system models and rejects
         const models = await Promise.all((await host.list()).map(model => host.definition(model.id)));
         console.log(JSON.stringify({ records: records.records, models }));
       `, root])) as { records: { origin: string; registration: { modelRef: string; storage: string; store_id: string } }[]; models: { id: string; source: string; origin: string; metaModel: string }[] };
-      assert.equal(reopened.records.filter(record => record.origin === "system").length, 5);
-      // project create activates context_control-local, which installs its five Project models.
-      assert.equal(reopened.models.filter(model => model.origin === "system").length, 5);
+      assert.equal(reopened.records.filter(record => record.origin === "system").length, 10);
+      // The five context_control models are among the system models project create installs.
+      assert.equal(reopened.models.filter(model => model.origin === "system").length, 10);
       assert.equal(reopened.models.filter(model => model.id.startsWith("memsphere/context_control/")).length, 5);
       for (const source of catalog.systemModels) {
         const model = reopened.models.find(model => model.id === source.registration.modelRef)!;

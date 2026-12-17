@@ -71,3 +71,20 @@ test("a review node edit the reviewer can correct reports its reason instead of 
   // Damaged stored state is not something the reviewer can fix, so it stays internal.
   assert.equal(publicCommandError(new Error("review_node_state_missing")).code, "INTERNAL_ERROR");
 });
+
+test("public Store errors keep namespaced Store IDs and drop unsafe ones", () => {
+  const inUse = Object.assign(new Error("in use"), { code: "MODEL_IN_USE", details: { storeIds: ["context_control/runs", "biz/expenses", "../escape", "a//b", "plain"] } });
+  assert.deepEqual(publicCommandError(inUse), { code: "MODEL_IN_USE", details: { storeIds: ["context_control/runs", "biz/expenses", "plain"] } });
+  const invalid = Object.assign(new Error("invalid"), { code: "DATA_VALIDATION_FAILED", details: { data: [{ storeId: "biz/expenses", checked: 2, failures: [{ id: "r1" }] }] } });
+  assert.deepEqual(publicCommandError(invalid), { code: "DATA_VALIDATION_FAILED", details: { data: [{ storeId: "biz/expenses", checked: 2, failureCount: 1, failures: [{ id: "r1" }] }] } });
+});
+
+test("system model conflicts keep each model and its Project-relative file", () => {
+  const conflict = Object.assign(new Error("conflict"), { code: "SYSTEM_MODEL_CONFLICT", details: { systemModelConflicts: [
+    { model: "memsphere/context_control/run.json", file: "models/memsphere/context_control/run.json" },
+    { model: "memsphere/context_control/step.json", file: "/abs/../escape" }
+  ] } });
+  assert.deepEqual(publicCommandError(conflict), { code: "SYSTEM_MODEL_CONFLICT", details: { systemModelConflicts: [
+    { model: "memsphere/context_control/run.json", file: "models/memsphere/context_control/run.json" }
+  ] } });
+});

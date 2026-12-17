@@ -1,7 +1,8 @@
 import { readModelRegistrations, modelDefinitionHash } from "./model-registration.js";
 import { deriveBindings } from "./store-sets/effective.js";
 import { automaticOutputs, outputOverrides } from "../context_control/outputs.js";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { stat } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import { readBusinessProject, openBusinessStore, getBusinessBinding } from "./business-stores.js";
 import { createProjectModelHost } from "./models.js";
@@ -26,16 +27,24 @@ const additiveBaselines = {
   run: ["412b08ac48eb49067a110b5710817b40555f764294e9274ec74c16cebec1d199", "5b99d424f1e60d2ecc6e49c0c85cf175166d2561ceb0fd40e66ec69ece51fdfc", "edc72333e9994d3af34efb5c214c94cccaadf868bd25cc6fc243d3b7901696c3", "f406ca9ffc3115d0f82cde97337a63e82ff5417fa8b0512f3f5ce043b71abd00", "fceec83638157a4968d5d89ffb16518f91049d84733ac059a77d23872756f027", "e5602c2afa9081c9d39abf2cd279216bcd3f4cb68e840c66104bc00d1e86feea", "8b4604ece26b05fc674f5de3ff24a8dc95a9650fbbedbbefcad81783128b676b", "594768274b52adbb4897cb50a84f9346b4784cdfdc58330e1eab51bfc40e5835", "d8e723a1995158102a7d66ead4e8d793d8f6c1f450b88880d0671fcce599d9ba", "7793b68a6e57412971a39ee6b0178ba166afa45db7aa1ab251de61b92693e3c3", "cdcf23d320468ae8bfd327b7314493c67d5393bb9d900d1cd168ea0c42ec5026"],
   step: ["59cc0df1bb0b87a27c4b0e41a67e1f5b67eb228027705804136f222b7e3854b7", "117f80200d4713763b646a31fef72153cb899779f5ae1ece795f01bfd7cab2fc", "8545aa4a0153c87ea9a1e157a0e8542c3bd96c5a566623cca98b3ccde621c480", "6b70cc48053ae663bb848a229fc6e87297df9873784feb3efd8c591aa53ad7ec", "521778e1ee71afeccb41eaa5f07e3b11479baaf676b6a745f70119e463be4b12", "a8bcdf5da03ef45a813c4d956c545067686e49cee99047426fb0a3c4fa63eecd", "9a39b10e98c9d5a3f2d48d4caf8dad5f18e0b1b04cebd45ab8014ffecf295a9a", "43f43c0a5470b3f07f43702a9ac7c6d83a23a7678230a8a2816b989e5ded1053", "7dc7c88dd1d0908628385179c460c523e9ee4ca184156238fd665242c077056c", "b3822616c73a901ba2766247d2ea1ccd2512b7b443aa5954cd27093ca1175834"]
 };
-/** Journal admission protects this known release conversion, not generic schema migration. */
+/**
+ * Converts the records of known earlier context_control releases while their models are still Project
+ * models, and brings those Project definitions to the current release. Journal admission protects this
+ * known release conversion, not generic schema migration. A Project without such models, or a definition
+ * that matches no known release, is left alone: the system model install reports it as a same-name conflict.
+ */
 export function upgradeContextControlOutputs(root: string, hooks: ModelOperationHooks = {}) {
   return withModelMaintenance(root, () => underContextControlAccess(root, async () => {
     const config = await readBusinessProject(root);
+    const registrations = await readModelRegistrations({}, { root, ...config });
+    const projectModels = new Set(registrations.records.filter(record => record.origin === "project").map(record => record.registration.modelRef));
     // Applies to filesystem-json context_control groups only (legacy dataStores or an active StoreSet);
     // TOS groups only ever hold records written in the current format.
     const derived = deriveBindings(config);
     if (!derived.get(storeId("run"))) return undefined;
     if ((["run", "step", "artifact"] as const).some(entity => derived.get(storeId(entity))?.binding.factory !== "memsphere/filesystem-json")) return undefined;
-    const assets = readContextControlModels();
+    const assets = readContextControlModels().filter(asset => projectModels.has(asset.id));
+    if (!assets.length) return undefined;
     const host = await createProjectModelHost({}, { root, ...config });
     const changes: Array<{ path: string; before: Buffer | undefined; after: Buffer }> = [];
     const paths = await validateModelStoragePaths({ root, ...config });
@@ -51,9 +60,10 @@ export function upgradeContextControlOutputs(root: string, hooks: ModelOperation
         continue;
       }
       const archiveCandidate = asset.entity === "run" && definitionHash(installed.definition) === "a40aab6755c9b48e29a453125d71f96c5bea758552d46e3ab761003550b814a7";
-      if (archiveCandidate) oldArchive = true;
       const archiveCompatible = asset.entity === "run" && definitionHash(installed.definition) === "afbb72e1e4ad2a4f66b39d0f1a2ccd10d26a5b9dab668cc62cfefd0e8fe8b396";
-      if (!archiveCandidate && !archiveCompatible && (!(asset.entity in previous) || !previous[asset.entity as keyof typeof previous].includes(definitionHash(installed.definition)))) throw failure("MODEL_INCOMPATIBLE", `Unsupported customized context model: ${asset.id}`);
+      // Changed in this Project: no conversion applies; the system model install names it as a conflict.
+      if (!archiveCandidate && !archiveCompatible && (!(asset.entity in previous) || !previous[asset.entity as keyof typeof previous].includes(definitionHash(installed.definition)))) continue;
+      if (archiveCandidate) oldArchive = true;
       if (asset.entity === "run" && !archiveCompatible && !archiveCandidate) oldRun = true;
       const path = join(paths.modelsDirectory, asset.id);
       changes.push({ path, before: await optionalFileBytes(path), after: Buffer.from(asset.source) });
@@ -62,7 +72,15 @@ export function upgradeContextControlOutputs(root: string, hooks: ModelOperation
     // Publish definitions only after every existing record satisfies the new model.
     // In particular, unsupported historical Step states are never silently renamed.
     let count = 0;
+    // A Store directory that was never created (no Run started yet) holds no records to convert.
+    const created = async (entity: string) => {
+      const directory = (derived.get(storeId(entity as typeof assets[number]["entity"]))?.binding.config as { directory?: string } | undefined)?.directory;
+      if (directory === undefined) return false;
+      try { return (await stat(resolve(root, directory))).isDirectory(); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; }
+    };
     for (const asset of additive) {
+      if (!await created(asset.entity)) continue;
       const oldSource = (await host.source(asset.id)).source;
       const oldModel = await checkModelDefinition({}, { modelRef: asset.id, source: oldSource, definition: JSON.parse(oldSource.replace(/^\uFEFF/, "")) });
       const opened = await openBusinessStore({}, root, storeId(asset.entity), { runtime: oldModel.runtime! });
@@ -91,7 +109,7 @@ export function upgradeContextControlOutputs(root: string, hooks: ModelOperation
         cursor = page.nextCursor;
       } while (cursor);
     }
-    if (oldRun || oldArchive) {
+    if ((oldRun || oldArchive) && await created("run")) {
       // Redo only completes pending Steps, without mutating old or new Run records.
       const service = await openContextControl(root, false, true);
       if (!service) throw failure("INITIALIZATION_INCOMPLETE", "Context control Stores missing");
@@ -146,7 +164,6 @@ export function upgradeContextControlOutputs(root: string, hooks: ModelOperation
         count++;
       }
     }
-    const registrations = await readModelRegistrations({}, { root, ...config });
     for (const asset of assets) {
       const definition = changes.find(change => change.path === join(paths.modelsDirectory, asset.id));
       if (!definition) continue;

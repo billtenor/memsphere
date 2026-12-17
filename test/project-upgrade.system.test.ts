@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { chmod, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { alterDefinition, definitionPath, fixture, managedDrift, memoryPath, registrations, systemModel } from "./helpers/project-upgrade.js";
+import { publishLegacyContextModel } from "./helpers/context-control.js";
+import { definitionHash, readContextControlModels } from "../src/context_control/model-assets.js";
+import { alterDefinition, definitionPath, fixture, managedDrift, memoryPath, registrations, runSteps, systemModel } from "./helpers/project-upgrade.js";
 
 test("project upgrade CLI upgrades both Managed resources through dedicated publication and repeats without writes", async () => {
   const f = await fixture();
@@ -136,5 +138,109 @@ test("project upgrade CLI preserves a failed Memory publication after models suc
     assert.notEqual(JSON.parse(await readFile(configPath, "utf8")).store.published_revision, beforeRevision);
     assert.deepEqual(await readdir(join(project, "changes")), ids, "Retry reuses the dedicated record");
     assert.deepEqual(await registrations(project), registrationsBeforeRetry, "Retry does not rewrite completed model work");
+  } finally { await f.cleanup(); }
+});
+
+test("project upgrade CLI converts a previous context control release, names the same-ID Project models, and installs the system models after they are deleted", async () => {
+  const f = await fixture();
+  try {
+    const project = f.create("context-models");
+    // The run model of the release before context continuity, in that release's layout (five Project models).
+    const previous = await readFile(new URL("./fixtures/context-control-run-before-participants.json", import.meta.url), "utf8");
+    assert.equal(definitionHash(JSON.parse(previous)), "cdcf23d320468ae8bfd327b7314493c67d5393bb9d900d1cd168ea0c42ec5026");
+    await publishLegacyContextModel(project, "memsphere/context_control/run.json", previous);
+    const stale = f.run(["--project", "context-models", "run", "start", "--name", "before upgrade", "--output", "json"]);
+    assert.notEqual(stale.status, 0, "precondition: a previous context model blocks Runs");
+    assert.match(stale.stderr, /MODEL_INCOMPATIBLE/);
+    const first = f.upgrade("context-models");
+    assert.notEqual(first.result.status, 0, JSON.stringify(first.value));
+    assert.deepEqual(first.value.failure, { stage: "models", code: "SYSTEM_MODEL_CONFLICT" });
+    assert.deepEqual(first.value.models.contextControl, { status: "upgraded", records: 0 });
+    const ids = readContextControlModels().map(asset => asset.id);
+    assert.deepEqual(first.value.models.conflicts.map((item: { model: string; file: string; storeIds?: string[] }) => [item.model, item.file, item.storeIds?.length]),
+      ids.map(model => [model, join("models/json-schema/draft-07", model), 1]));
+    // A bound model cannot be deleted directly; the listed steps release its StoreSet first.
+    const direct = f.run(["--project", "context-models", "model", "delete", ids[0]!, "--output", "json"]);
+    assert.deepEqual(JSON.parse(direct.stderr).error, { code: "MODEL_IN_USE", details: { storeIds: ["context_control/runs"] } });
+    const steps = first.value.models.steps as Array<{ args: string[] }>;
+    assert.deepEqual(steps.map(step => step.args.slice(2, 5).join(" ")), [
+      "data store-set deactivate", ...ids.map(id => `model delete ${id}`), "project upgrade context-models", "data store-set activate"]);
+    runSteps(f, steps);
+    assert.deepEqual(f.upgrade("context-models").value.overall, "unchanged");
+    const started = f.run(["--project", "context-models", "run", "start", "--name", "after upgrade", "--output", "json"]);
+    assert.equal(started.status, 0, started.stderr);
+    assert.equal(JSON.parse(started.stdout).status, "running");
+  } finally { await f.cleanup(); }
+});
+
+test("project upgrade CLI converts pre-StoreSet context_control entries before listing same-ID Project models, so the steps release StoreSets", async () => {
+  const f = await fixture();
+  try {
+    const project = f.create("legacy-context");
+    const previous = await readFile(new URL("./fixtures/context-control-run-before-participants.json", import.meta.url), "utf8");
+    await publishLegacyContextModel(project, "memsphere/context_control/run.json", previous);
+    // A pre-StoreSet Project: the five context_control Stores configured directly in dataStores at the default directories.
+    const configPath = join(project, "config.json");
+    const config = JSON.parse(await readFile(configPath, "utf8"));
+    const names = ["runs", "steps", "artifacts", "externals", "reviews"];
+    config.dataStores = { ...config.dataStores, ...Object.fromEntries(names.map(name => [`context_control/${name}`, {
+      model: `memsphere/context_control/${name.replace(/s$/, "")}.json`, kind: "value", factory: "memsphere/filesystem-json",
+      registrationId: config.storeBindings[`context_control/${name}`].generation, config: { directory: `data/context_control/${name}` } }])) };
+    for (const key of ["storeSets", "activeStoreSets", "storeBindings", "lastBindingOperation", "contextControlLocationHistory", "storeSetsMigration"]) delete config[key];
+    await writeFile(configPath, JSON.stringify(config));
+    const first = f.upgrade("legacy-context");
+    assert.deepEqual(first.value.failure, { stage: "models", code: "SYSTEM_MODEL_CONFLICT" }, JSON.stringify(first.value));
+    assert.deepEqual(first.value.storeBindings, { status: "upgraded", case: "legacy-default" });
+    const steps = first.value.models.steps as Array<{ args: string[] }>;
+    assert.deepEqual(steps.map(step => step.args.slice(2, 6).join(" ")).filter(step => step.startsWith("data")), [
+      "data store-set deactivate context_control-local", "data store-set activate context_control-local"]);
+    runSteps(f, steps);
+    const repeat = f.upgrade("legacy-context");
+    assert.equal(repeat.value.overall, "unchanged", JSON.stringify(repeat.value));
+    assert.deepEqual(repeat.value.storeBindings, { status: "unchanged" });
+    const started = f.run(["--project", "legacy-context", "run", "start", "--name", "after upgrade", "--output", "json"]);
+    assert.equal(started.status, 0, started.stderr);
+  } finally { await f.cleanup(); }
+});
+
+test("project upgrade CLI steps reactivate a StoreSet bound to a same-ID model with its activation parameters", async () => {
+  const f = await fixture();
+  try {
+    const project = f.create("context-vars");
+    const previous = await readFile(new URL("./fixtures/context-control-run-before-participants.json", import.meta.url), "utf8");
+    await publishLegacyContextModel(project, "memsphere/context_control/run.json", previous);
+    // A custom StoreSet with a parameter whose member binds the conflicting run model.
+    const definition = join(project, "..", "notes-set.json");
+    await writeFile(definition, JSON.stringify({ template: { factory: "memsphere/filesystem-json", model: "memsphere/context_control/run.json",
+      config: { directory: "data/{{area}}/{{name}}" } }, members: { "biz/notes": { name: "notes" } } }));
+    const created = f.run(["--project", "context-vars", "data", "store-set", "create", "notes", "--file", definition, "--output", "json"]);
+    assert.equal(created.status, 0, created.stderr);
+    runSteps(f, [{ args: ["--project", "context-vars", "data", "store-set", "activate", "notes", "--var-json", 'area="biz"', "--dry-run"] }]);
+    const first = f.upgrade("context-vars");
+    assert.deepEqual(first.value.failure, { stage: "models", code: "SYSTEM_MODEL_CONFLICT" }, JSON.stringify(first.value));
+    const steps = first.value.models.steps as Array<{ args: string[] }>;
+    assert.deepEqual(steps.at(-1)!.args.slice(2), ["data", "store-set", "activate", "notes", "--var-json", 'area="biz"', "--dry-run"]);
+    runSteps(f, steps);
+    const config = JSON.parse(await readFile(join(project, "config.json"), "utf8"));
+    assert.deepEqual(config.activeStoreSets.notes, { vars: { area: "biz" } });
+    assert.equal(f.upgrade("context-vars").value.overall, "unchanged");
+  } finally { await f.cleanup(); }
+});
+
+test("project upgrade CLI names a context model changed in this Project as a same-ID conflict and keeps its file", async () => {
+  const f = await fixture();
+  try {
+    const project = f.create("context-conflict");
+    const review = readContextControlModels().find(asset => asset.entity === "review")!;
+    await publishLegacyContextModel(project, review.id, JSON.stringify({ ...review.definition as object, description: "locally changed" }));
+    const file = join("models/json-schema/draft-07", review.id);
+    const before = await readFile(join(project, file), "utf8");
+    const { result, value } = f.upgrade("context-conflict");
+    assert.notEqual(result.status, 0, JSON.stringify(value));
+    assert.equal(value.overall, "failed");
+    assert.deepEqual(value.failure, { stage: "models", code: "SYSTEM_MODEL_CONFLICT" });
+    assert.equal(value.models.status, "failed");
+    assert.ok(value.models.conflicts.some((item: { model: string; file: string }) => item.model === review.id && item.file === file), JSON.stringify(value.models));
+    assert.equal(await readFile(join(project, file), "utf8"), before, "the changed definition is kept");
   } finally { await f.cleanup(); }
 });

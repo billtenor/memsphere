@@ -81,8 +81,8 @@ export const publicProjectModelsInitializeSystem: z.ZodTypeAny = object({
   retained: integer
 });
 
-export const publicProjectModelsInitializeContextcontrol: z.ZodTypeAny = object({
-  changed: bool,
+export const publicProjectUpgradeContextControl: z.ZodTypeAny = object({
+  status: oneOf("upgraded", "unchanged"),
   records: integer
 });
 
@@ -113,7 +113,10 @@ const upgradeModels = {
   created: integer.optional(),
   updated: integer.optional(),
   retained: integer.optional(),
-  system: publicSystem.optional()
+  system: publicSystem.optional(),
+  contextControl: publicProjectUpgradeContextControl.optional(),
+  conflicts: list(object({ model: text, file: text, storeIds: list(text).optional() })).optional(),
+  steps: list(command).optional()
 };
 export const publicProjectUpgradeModels: z.ZodTypeAny = object(upgradeModels);
 export const projectedUpgradeModels = object({ ...upgradeModels, system: object({

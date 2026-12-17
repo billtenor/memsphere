@@ -20,7 +20,8 @@ after(async () => {
 });
 function copyInstalledBaseline(source: string, destination: string, memory = join(source, "memory")) {
   mkdirSync(destination, { recursive: true });
-  for (const entry of ["config.json", "project.json", "models"]) {
+  // The installed baseline includes the context control Store directories under data/.
+  for (const entry of ["config.json", "project.json", "models", "data"]) {
     cpSync(join(source, entry), join(destination, entry), { recursive: true });
   }
   cpSync(memory, join(destination, "memory"), { recursive: true });
@@ -104,6 +105,17 @@ export async function fixture() {
     return { result, value };
   };
   return { root, home, workspace, env, run, moduleRun, git, create, upgrade, cleanup: () => rm(root, { recursive: true, force: true }) };
+}
+/** Run the steps a failed project upgrade lists, in order; a dry-run step is confirmed through its own next action. */
+export function runSteps(f: Fixture, steps: Array<{ args: string[] }>, upgradeCwd?: string) {
+  for (const step of steps) {
+    const upgrading = step.args.includes("upgrade");
+    const result = f.run([...step.args, "--output", "json"], upgrading ? upgradeCwd : undefined);
+    assert.equal(result.status, 0, `${step.args.join(" ")}: ${result.stderr}${result.stdout}`);
+    if (!step.args.includes("--dry-run")) continue;
+    const confirmed = f.run([...JSON.parse(result.stdout).nextAction.args, "--output", "json"]);
+    assert.equal(confirmed.status, 0, `${step.args.join(" ")} confirm: ${confirmed.stderr}`);
+  }
 }
 export async function alterDefinition(projectRoot: string) {
   const path = join(projectRoot, definitionPath);

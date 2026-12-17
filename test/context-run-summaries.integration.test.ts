@@ -9,8 +9,8 @@ import { createContextRunReader } from "../src/project/context-run-summaries.js"
 import { contextRunSummary } from "../src/context_control/view.js";
 import { textContent } from "../src/context_control/types.js";
 import { FilesystemJsonValueStoreFactory } from "../src/data/extensions/filesystem-json-valuestore/index.js";
-import { mutateModel } from "../src/project/model-service.js";
-import { openNewContextControl, switchContextControl } from "./helpers/context-control.js";
+import { readContextControlModels } from "../src/context_control/model-assets.js";
+import { openNewContextControl, publishLegacyContextModel, switchContextControl } from "./helpers/context-control.js";
 
 test("list summaries read only Run records, include all pages and reuse unchanged summary records while detecting updates", async t => {
   const f = await businessFixture(t, {}), service = (await openNewContextControl(f.root));
@@ -103,14 +103,15 @@ test("cached Run resources reject an incompatible model and recover after a cont
   const f = await businessFixture(t, {}), service = (await openNewContextControl(f.root));
   const run = await service.start("model revision"), read = createContextRunReader(f.root);
   await read();
-  const source = await readFile(join(f.root, "models/json-schema/draft-07/memsphere/context_control/run.json"), "utf8");
+  // System models are read-only; an incompatible definition can only come from an earlier release's Project model layout.
+  const source = readContextControlModels().find(asset => asset.entity === "run")!.source;
   const changed = JSON.parse(source); changed.description = "incompatible definition";
   await switchContextControl(f.root, undefined);
-  await mutateModel({}, f.root, "update", "memsphere/context_control/run.json", { source: JSON.stringify(changed) });
+  await publishLegacyContextModel(f.root, "memsphere/context_control/run.json", JSON.stringify(changed));
   await switchContextControl(f.root, "context_control-local");
-  await assert.rejects(read(), { code: "MODEL_INCOMPATIBLE" });
+  await assert.rejects(read(), (error: { code?: string; message?: string }) => error.code === "MODEL_INCOMPATIBLE" && /project upgrade/.test(error.message ?? ""));
   await switchContextControl(f.root, undefined);
-  await mutateModel({}, f.root, "update", "memsphere/context_control/run.json", { source });
+  await publishLegacyContextModel(f.root, "memsphere/context_control/run.json", source);
   await switchContextControl(f.root, "context_control-local");
   assert.equal((await read())[0].id, run.id);
 });

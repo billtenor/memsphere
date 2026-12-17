@@ -5,10 +5,10 @@
  * - exactly five legacy `dataStores.context_control/*` entries equivalent to the default layout;
  * - no legacy entries at all.
  * Everything else is blocked with a diagnostic. Records are never written here: the records
- * format is checked read-only; `project models initialize` remains the record upgrader.
+ * format is checked read-only; the models stage of `project upgrade` is the record upgrader.
  */
 import { isDeepStrictEqual } from "node:util";
-import { readContextControlModels } from "../../context_control/model-assets.js";
+import { findStaleContextModel } from "../../context_control/model-assets.js";
 import { readBusinessProject } from "../../project/business-stores.js";
 import { createProjectModelHost } from "../../project/models.js";
 import { readModelOperationStamp } from "../../project/model-operation.js";
@@ -20,6 +20,11 @@ import { commitBindingChange } from "../../project/store-sets/ledger.js";
 export type StoreBindingsUpgrade = { status: "upgraded" | "unchanged"; case?: "legacy-default" | "zero-binding" };
 /** Why a pre-StoreSet layout cannot be converted, by Store: configuration-only fixes vs. data that lives elsewhere. */
 export type StoreBindingsBlocked = { missing?: string[]; modelMismatch?: string[]; locationNotDefault?: string[]; otherFactory?: string[] };
+
+/** A Project not yet on StoreSets whose context_control Stores are configured directly in dataStores. */
+export function hasLegacyContextControlEntries(project: { storeSetsMigration?: 1; dataStores?: Record<string, unknown> }) {
+  return project.storeSetsMigration !== 1 && CONTEXT_CONTROL_STORE_IDS.some(id => project.dataStores && Object.hasOwn(project.dataStores, id));
+}
 
 export async function upgradeStoreBindings(root: string, options: { signal?: AbortSignal } = {}): Promise<StoreBindingsUpgrade> {
   const project = await readBusinessProject(root);
@@ -56,11 +61,8 @@ export async function upgradeStoreBindings(root: string, options: { signal?: Abo
   // Read-only checks: no pending maintenance and records already in the current format.
   // Throws MODEL_OPERATION_PENDING only for an unfinished operation; a committed stamp from earlier model work is normal.
   await readModelOperationStamp(root);
-  const host = await createProjectModelHost({}, { root, ...project });
-  for (const asset of readContextControlModels()) {
-    if (!(await host.has(asset.id)) || !isDeepStrictEqual((await host.definition(asset.id)).definition, asset.definition))
-      throw serviceError("CONTEXT_RECORDS_UPGRADE_REQUIRED", "context_control records need the existing record upgrade first; run memsphere project models initialize, then rerun project upgrade", { model: asset.id });
-  }
+  const stale = await findStaleContextModel(await createProjectModelHost({}, { root, ...project }));
+  if (stale) throw serviceError("CONTEXT_RECORDS_UPGRADE_REQUIRED", "context_control models are not current; resolve the models stage failure, then rerun memsphere project upgrade", { model: stale });
   try { await commitBindingChange(root, draft => {
     // Admission above ran outside the lock: re-check under it against the same five entries.
     if (draft.storeSetsMigration === 1) throw alreadyMigrated();

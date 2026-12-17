@@ -62,7 +62,7 @@ export function registerModelCommands(program: Command) {
       }), { saved: options.dryRun ? undefined : savedResult(ref, ["model", "read", ref, "--part", "registration"], config.project?.name) });
     });
   }
-  registerResultAction(output(model.command("delete <model-ref>").description("Delete an unused writable model").option("--dry-run")), async (ref, options) => {
+  registerResultAction(output(model.command("delete <model-ref>").description("Delete a writable model that no Store is bound to").option("--dry-run")), async (ref, options) => {
       const config = await readConfig();
       const result = await mutateModel({}, config.scopeRoot, "delete", ref, { dryRun: options.dryRun });
       return commandFacts(() => modelWriteResult.parse({

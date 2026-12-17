@@ -21,7 +21,7 @@ test("project models initialize CLI resolves the explicit Project, persists defa
     assert.equal(first.status, 0, first.stderr);
     assert.ok(first.stdout.trim(), JSON.stringify(first));
     assert.equal(JSON.parse(first.stdout).created, 1);
-    assert.equal(JSON.parse(first.stdout).system.created, 5);
+    assert.equal(JSON.parse(first.stdout).system.created, 10);
     assert.equal(JSON.parse(await readFile(join(root, "config.json"), "utf8")).modelRegistration.storeId, "memsphere/model-registrations");
     const configBytes = await readFile(join(root, "config.json"));
     const configMtime = (await stat(join(root, "config.json"))).mtimeMs;

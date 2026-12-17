@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { access, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
-import { join, resolve, dirname } from "node:path";
+import { join, relative, resolve, dirname, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { Context } from "../data/api/context.js";
 import type { ValueStore } from "../data/api/value-store.js";
@@ -140,7 +140,8 @@ export async function readModelRegistrations(context: Context, input: ProjectMod
   if (await pathExists(join(paths.registrationDirectory, "system"))) {
     const expected = new Set(readBundledSystemModels().map(model => model.registration.modelRef));
     const registered = new Set(records.filter(record => record.origin === "system").map(record => record.registration.modelRef));
-    for (const modelRef of expected) if (!registered.has(modelRef)) diagnostics.push({ id: `system/${modelRef}`, modelRef, origin: "system", message: `Installed system model registration is missing: ${modelRef}` });
+    // A bundled system model that is not installed yet (a newer CLI, or a same-ID Project model deleted before the
+    // install) is not damage: project upgrade installs it.
     for (const modelRef of registered) if (!expected.has(modelRef)) diagnostics.push({ id: `system/${modelRef}`, modelRef, origin: "system", message: `Unexpected system model registration: ${modelRef}` });
   }
   const duplicates = new Set<string>();
@@ -445,6 +446,18 @@ async function planProjectModelRegistrations(context: Context, input: ProjectMod
     }
   }
   const bundled = readBundledSystemModels();
+  // A Project or Market model may already use the ID of a system model that this CLI installs. Nothing is
+  // taken over: the install stops and names every such model, which the user deletes before retrying.
+  const definitionFiles = new Map<string, string>();
+  for (const [directory, excluded] of [[paths.modelsDirectory, paths.excludedDirectories], [join(root, "imported-definitions"), [] as string[]]] as const)
+    for (const id of await discoverModelIds(context, directory, excluded)) if (!definitionFiles.has(id)) definitionFiles.set(id, join(directory, id));
+  const conflicts = bundled.map(model => model.registration.modelRef).flatMap(ref => {
+    const record = records.find(item => item.registration.modelRef === ref && item.origin !== "system");
+    const file = definitionFiles.get(ref) ?? record?.path;
+    return file ? [{ model: ref, file: relative(input.root, file).split(sep).join("/") }] : [];
+  });
+  if (conflicts.length) throw Object.assign(new TypeError(`Models in this Project use system model IDs: ${conflicts.map(item => `${item.model} (${item.file})`).join(", ")}. `
+    + `Run memsphere project upgrade: its models.steps lists the commands in order (deactivate StoreSets bound to them, delete each model, upgrade again, activate those StoreSets)`), { code: "SYSTEM_MODEL_CONFLICT", details: { systemModelConflicts: conflicts } });
   const installed = await pathExists(systemRoot);
   let systemCreated = 0;
   const systemUpdated = new Set<string>();
@@ -495,7 +508,7 @@ async function planProjectModelRegistrations(context: Context, input: ProjectMod
       }
       if (!existing || !saved) systemCreated++;
     } else if (installed) {
-      if (!existing || !saved) throw new TypeError(`Installed system model is missing: ${model.registration.modelRef}`);
+      if (!existing || !saved) throw new TypeError(`Installed system model is missing: ${model.registration.modelRef}; run memsphere project upgrade`);
       const definition = JSON.parse(saved.toString("utf8").replace(/^\uFEFF/, ""));
       const upgradeIdentityFields = (value: unknown): void => {
         if (!value || typeof value !== "object") return;

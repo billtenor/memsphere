@@ -77,6 +77,11 @@ export function resolveEffectiveBindings(project: ProjectConfigFile): EffectiveB
   return { bindings, snapshotDigest: bindingSnapshotDigest(bindings.values()), migrated };
 }
 
+/** The effective Store bindings that use a model: such a model cannot be deleted or changed incompatibly. */
+export function bindingsUsingModel(project: ProjectConfigFile, model: string): EffectiveBinding[] {
+  return [...resolveEffectiveBindings(project).bindings.values()].filter(item => item.binding.model === model);
+}
+
 export type ContextControlCoverage =
   | { state: "none" }
   | { state: "legacy" }

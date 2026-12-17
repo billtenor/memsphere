@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { runGit } from "../src/git.js";
 import { openContextControl } from "../src/project/context-control.js";
 import { activateDefaultContextControl } from "../src/project/store-sets/bootstrap.js";
+import { installSystemModels } from "./helpers/context-control.js";
 import { businessFixture } from "./helpers/business-data.js";
 import { withCurrentMemorySyntax } from "./helpers/memory.js";
 
@@ -15,6 +16,7 @@ const projectName = "test-project";
 
 async function runStartFixture(t: test.TestContext) {
   const f = await businessFixture(t, {});
+  await installSystemModels(f.root);
   await activateDefaultContextControl(f.root, { writer: "project-create" });
   await runGit(["init", "-b", "master"], { cwd: f.root });
   const configPath = join(f.root, "config.json");

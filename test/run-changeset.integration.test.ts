@@ -16,6 +16,7 @@ import { openContextControl } from "../src/project/context-control.js";
 import { createContextRunReader } from "../src/project/context-run-summaries.js";
 import type { Run } from "../src/context_control/types.js";
 import { activateDefaultContextControl } from "../src/project/store-sets/bootstrap.js";
+import { installSystemModels } from "./helpers/context-control.js";
 
 const procedure = (instruction: string) => `!procedure
 syntax: ${graphMemorySyntax}
@@ -78,7 +79,9 @@ test("Managed Run can start from a validated active ChangeSet without publishing
     process.chdir(workspace);
     // The candidate supplies the procedure and rule frozen by this Run.
     await silently(() => managedProjectFixture("managed", { bind: true, systemMemory: false }));
-    await activateDefaultContextControl((await readProjectRegistry(home)).projects.managed.root, { writer: "project-create" });
+    const managedRoot = (await readProjectRegistry(home)).projects.managed.root;
+    await installSystemModels(managedRoot);
+    await activateDefaultContextControl(managedRoot, { writer: "project-create" });
 
     const edited = await editMemories({
       references: ["procedures/candidate-run", "statements/candidate-rule"],

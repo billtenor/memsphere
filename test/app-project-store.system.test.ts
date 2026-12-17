@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { installSystemModels } from "./helpers/context-control.js";
 import test from "node:test";
 import { appManifestSchema } from "../src/app/contracts.js";
 import type { AppInstallation, AppProject } from "../src/app/state.js";
@@ -534,7 +535,7 @@ test("an App bound to a StoreSet Store keeps its token across a repeated activat
   const {createActivationDeps}=await import("../src/project/store-sets/runtime-deps.js");
   const {inspectModelArtifactTarget}=await import("../src/project/model-artifact.js");
   const root=f.fixture.root,deps=createActivationDeps();
-  await activateDefaultContextControl(root,{writer:"project-create"});
+  await installSystemModels(root); await activateDefaultContextControl(root,{writer:"project-create"});
   const apply=async(request:Parameters<typeof previewStoreSet>[2])=>{const {preview}=await previewStoreSet({},root,request,deps);return executeStoreSet({},root,request,preview.digest,deps);};
   await executeStoreSet({},root,{kind:"create",storeSetId:"biz",definition:{template:{factory:"memsphere/filesystem-json",model:"record.json",config:{directory:"data/{{name}}"}},members:{"biz/expenses":{name:"biz-expenses"}}}},undefined,deps);
   await apply({kind:"activate",storeSetId:"biz"});

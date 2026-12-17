@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { installSystemModels } from "./context-control.js";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { TestContext } from "node:test";
@@ -39,7 +40,7 @@ export function runAction(t: TestContext, fixture: Fixture, action: { launcher: 
 }
 export async function migratedFixture(t: TestContext, schemas: Parameters<typeof businessFixture>[1] = {}) {
   const fixture = await businessFixture(t, schemas);
-  await activateDefaultContextControl(fixture.root, { writer: "project-create" });
+  await installSystemModels(fixture.root); await activateDefaultContextControl(fixture.root, { writer: "project-create" });
   return fixture;
 }
 export const ccDefinition = (root: string, overrides: Record<string, string> = {}) => ({
