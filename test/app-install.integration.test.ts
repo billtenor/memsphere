@@ -286,6 +286,8 @@ for (const embedded of [false, true]) test(`${embedded ? "Embedded" : "Managed"}
   await writeFile(join(app, "app.json"), JSON.stringify(manifest));
   await withOldMemory(app);
   await installApp(context, app);
+  const other = await release(root, app, { manifest: manifest => { manifest.id = "example.other"; manifest.assets = { memories: [] }; manifest.entrypoints = {}; delete manifest.assets.cliDescriptors; } });
+  await installApp(context, other);
   if (embedded) commitAll(root);
   const next = await secondRelease(root, app);
   const interrupt = { afterMemoryPublish: async () => { throw new Error("injected commit failure"); } };
@@ -299,8 +301,10 @@ for (const embedded of [false, true]) test(`${embedded ? "Embedded" : "Managed"}
   await assert.rejects(upgradeApp(context, "example.app", app), { code: "APP_PENDING_CONFLICT" });
   await assert.rejects(upgradeApp(context, "example.app", next, { changed: true }), { code: "APP_PENDING_CONFLICT" });
   assert.deepEqual(invokeCli(root, "app", "uninstall", "example.app").error, { code: "APP_PENDING_CONFLICT", details: { app: "example.app", operation: "upgrade" } });
-  const other = await release(root, app, { manifest: manifest => { manifest.id = "example.other"; manifest.assets = { memories: [] }; manifest.entrypoints = {}; } });
-  assert.deepEqual(invokeCli(root, "app", "install", other).error, { code: "APP_INSTALL_PENDING", details: { app: "example.app", operation: "upgrade" } });
+  // Reinstalling an installed App with the same content stays a read-only `unchanged`, even while another App's operation is unfinished.
+  assert.equal(invokeCli(root, "app", "install", other).result!.status, "unchanged");
+  const third = await release(root, app, { manifest: manifest => { manifest.id = "example.third"; manifest.assets = { memories: [] }; manifest.entrypoints = {}; } });
+  assert.deepEqual(invokeCli(root, "app", "install", third).error, { code: "APP_INSTALL_PENDING", details: { app: "example.app", operation: "upgrade" } });
   if (embedded) {
     // Discard the interrupted writes and move HEAD: the retry rebuilds its ChangeSet on the new revision.
     execFileSync("git", ["checkout", "--", "."], { cwd: root }); execFileSync("git", ["clean", "-fdq", ".memsphere/memory"], { cwd: root });
@@ -315,6 +319,21 @@ for (const embedded of [false, true]) test(`${embedded ? "Embedded" : "Managed"}
   assert.equal(invokeCli(root, "app", "uninstall", "example.app").result!.status, "uninstalled");
   assert.equal(Object.keys((await readAppState(context.primary)).operations).length, 0);
 }, embedded));
+test("Upgrade whose configuration Schema rejects the current configuration needs a valid --config", async () => fixture(async (root, context) => {
+  const first = join(root, "expense"); await cp(expenseExample, first, { recursive: true });
+  const ledger = join(root, "ledger");
+  await installApp(context, first, { ledgerDirectory: ledger });
+  const schema = JSON.parse(await readFile(join(first, "config.schema.json"), "utf8"));
+  schema.properties.currency = { type: "string", minLength: 1 }; schema.required.push("currency");
+  const next = await release(root, first, { version: "0.2.0", files: { "config.schema.json": JSON.stringify(schema) } });
+  const before = JSON.stringify(await readAppState(context.primary));
+  assert.equal(invokeCli(root, "app", "upgrade", "org.memsphere.expense", next).error!.code, "APP_CONFIG_INVALID");
+  assert.equal(JSON.stringify(await readAppState(context.primary)), before);
+  const config = join(root, "config.json"); await writeFile(config, JSON.stringify({ ledgerDirectory: ledger, currency: "CNY" }));
+  const upgraded = invokeCli(root, "app", "upgrade", "org.memsphere.expense", next, "--config", config).result!;
+  assert.deepEqual([upgraded.status, upgraded.toVersion], ["upgraded", "0.2.0"]);
+  assert.deepEqual((await readAppState(context.primary)).installations["org.memsphere.expense"].config, { ledgerDirectory: ledger, currency: "CNY" });
+}));
 async function bindingFile(root: string) {
   const file = join(root, "binding.json"); await writeFile(file, JSON.stringify({ schemaVersion: 1, executable: process.execPath })); return file;
 }
@@ -396,8 +415,12 @@ test("Upgrade replaces derived capabilities, keeps configuration, enabled state 
   await setAppEnabled(context, "org.memsphere.expense", true);
   await invokeAppOperation(context.primary, "org.memsphere.expense", "create", { description: "Kept", amount: 3 });
   const descriptor = JSON.parse(await readFile(join(first, "cli/descriptor.json"), "utf8"));
+  const model = JSON.parse(await readFile(join(first, "models/expense.json"), "utf8"));
+  const viewModule = JSON.parse(await readFile(join(first, "view/module.json"), "utf8"));
   const next = await release(root, first, { version: "0.2.0", manifest: value => { value.description = "Second release"; },
-    files: { "cli/descriptor.json": JSON.stringify({ ...descriptor, description: "Second release CLI" }) } });
+    files: { "cli/descriptor.json": JSON.stringify({ ...descriptor, description: "Second release CLI" }),
+      "models/expense.json": JSON.stringify({ ...model, title: "Second release model" }),
+      "view/module.json": JSON.stringify({ ...viewModule, version: "0.2.0" }) } });
   const upgraded = await upgradeApp(context, "org.memsphere.expense", next);
   assert.equal(upgraded.restartRequired, true);
   assert.deepEqual(upgraded.memory, { created: [], updated: [], removed: [] });
@@ -413,13 +436,18 @@ test("Upgrade replaces derived capabilities, keeps configuration, enabled state 
   const models = async () => (await (await createProjectModelHost({}, { root: context.primary.paths.root, memoryRoot: context.primary.memoryRoot,
     modelsDirectory: context.primary.config.modelsDirectory, modelRegistration: context.primary.config.modelRegistration })).list()).map(model => model.id);
   assert.ok((await models()).includes("example/expense.json"));
+  // Derived Model and View capabilities come from the new release.
+  const { appDataComposition, appViewComposition } = await import("../src/app/composition.js");
+  assert.equal(JSON.parse((await appDataComposition(context.primary)).models.get("example/expense.json")!.source).title, "Second release model");
+  const view = await appViewComposition(await readConfig());
+  assert.equal(view.composition.packages.find(instance => instance.instance_id === "expense")?.version, "0.2.0");
+  assert.ok(view.global.installed.some(record => record.path.startsWith(app.packageRoot)));
   const removed = invokeCli(root, "app", "uninstall", "org.memsphere.expense").result!;
   assert.deepEqual(removed.retainedStores, [{ key: "ledger", directory: ledger }]);
   assert.equal(removed.restartRequired, true);
   assert.deepEqual(removed.nextAction, { kind: "command", launcher: "memsphere", args: ["view", "restart"] });
   assert.ok(!(await models()).includes("example/expense.json"));
   assert.equal((await cliCatalog(context.primary)).registry.descriptors["org.memsphere.expense-cli"], undefined);
-  const { appViewComposition } = await import("../src/app/composition.js");
   assert.equal((await appViewComposition(await readConfig())).apps.size, 0);
   assert.ok((await import("node:fs")).existsSync(ledger));
 }));

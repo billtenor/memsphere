@@ -26,6 +26,7 @@ import { DefaultMemoryCatalog } from "../memory/catalog.js";
 import { AppMemoryProvider } from "./memory-provider.js";
 import { resolveViewPackageComposition } from "../module/package-registry.js";
 import { withSharedStoreLock } from "../project/shared-store-lock.js";
+import { appStoreConfig } from "./composition.js";
 import { projectStoreBinding, updateProjectStoreGenerations, validateProjectStores } from "./project-stores.js";
 
 function bindings(app: AppInstallation, project: AppProject): AppInstallation["bindings"] {
@@ -214,7 +215,6 @@ export async function installApp(context: ProjectContext, directory: string, con
   const configuration = await validateAppConfig(pkg.root, pkg.manifest, config);
   const install = () => withAppLock(project, async () => {
     const state = await readAppState(project);
-    const pending = resumableOperation(state, pkg.manifest.id, "install", operation => operation.packageDigest === pkg.packageDigest);
     const installed = state.installations[pkg.manifest.id];
     if (installed) {
       if (installed.packageDigest !== pkg.packageDigest)
@@ -224,16 +224,16 @@ export async function installApp(context: ProjectContext, directory: string, con
       if (JSON.stringify(installed.config) !== JSON.stringify(configuration)) throw new AppError("APP_CONFIG_CHANGED", "Use app configure to change installation configuration");
       return { id: pkg.manifest.id, status: "unchanged", enabled: installed.enabled };
     }
+    const pending = resumableOperation(state, pkg.manifest.id, "install", operation => operation.packageDigest === pkg.packageDigest);
     const targets = pkg.memories.map(({ source, ...memory }) => ({ operation: "write" as const, ...memory }));
     await assertNoAssetConflicts(project, state, pkg);
     // A retry finds its own interrupted writes in place; only a file it did not write conflicts.
     await assertNoMemoryConflicts(project, pending ? await incompleteTargets(project, targets) : targets);
     await assertValidCandidateMemory(project, targets, new Map(pkg.memories.map(memory => [memory.path, memory.source])));
     const cache = await cachePackage(context, pkg);
-    const operation: AppOperation = pending ?? { id: randomUUID(), kind: "install", packageDigest: pkg.packageDigest,
-      memories: pkg.memories.map(({ source, ...m }) => m), targets };
+    const operation: AppOperation = pending ?? { id: randomUUID(), kind: "install", packageDigest: pkg.packageDigest, targets };
     const app: AppInstallation = { manifest: pkg.manifest, packageDigest: pkg.packageDigest, packageRoot: cache,
-      installedAt: new Date().toISOString(), configurationRevision: randomUUID(), enabled: false, config: configuration, memories: operation.memories,
+      installedAt: new Date().toISOString(), configurationRevision: randomUUID(), enabled: false, config: configuration, memories: pkg.memories.map(({ source, ...memory }) => memory),
       descriptors: pkg.descriptors, bindings: {}, operationId: operation.id };
     updateProjectStoreGenerations(app);
     await validateProjectStores(project, app, true);
@@ -267,12 +267,12 @@ export async function uninstallApp(context: ProjectContext, id: string, options:
     if (dependents.length) throw new AppError("APP_DEPENDED_ON", `Installed Apps depend on ${id}: ${dependents.join(", ")}`, { apps: dependents });
     const targets = app.memories.map(memory => ({ operation: "delete" as const, key: memory.key, path: memory.path, reference: memory.reference }));
     await assertValidCandidateMemory(project, targets, new Map());
-    const operation: AppOperation = pending ?? { id: randomUUID(), kind: "uninstall", packageDigest: app.packageDigest, memories: [], targets };
+    const operation: AppOperation = pending ?? { id: randomUUID(), kind: "uninstall", packageDigest: app.packageDigest, targets };
     const result = await runAppOperation({ context, project, state, id, operation, intent: "app_uninstall", sources: new Map(),
       afterMemoryPublish: options.afterMemoryPublish, commit: next => { delete next.installations[id]; } });
     const retainedStores = app.manifest.stores.map(store => {
-      const config = (() => { try { return resolveConfigValues(store.config, app.config) as Record<string, unknown>; } catch { return {}; } })();
-      return { key: store.key, ...(typeof config.directory === "string" ? { directory: resolve(project.paths.root, config.directory) } : {}) };
+      const config = appStoreConfig(project, app, store);
+      return { key: store.key, ...(typeof config.directory === "string" ? { directory: config.directory } : {}) };
     });
     return { id, version: app.manifest.version, status: "uninstalled" as const, memory: { removed: targets.map(target => target.reference) },
       retainedStores, restartRequired: restartRequired(app), ...result };
@@ -295,7 +295,7 @@ export async function upgradeApp(context: ProjectContext, id: string, directory:
     if (pkg.manifest.id !== id) throw new AppError("APP_ID_MISMATCH", `Directory contains App ${pkg.manifest.id}, not ${id}`, { app: pkg.manifest.id });
     const configuration = await validateAppConfig(pkg.root, pkg.manifest, config ?? installed.config);
     const pending = resumableOperation(state, id, "upgrade", operation => operation.packageDigest === pkg.packageDigest
-      && canonicalAppConfig(operation.config) === canonicalAppConfig(configuration));
+      && canonicalAppConfig(operation.installation?.config) === canonicalAppConfig(configuration));
     const unchanged = { id, fromVersion: installed.manifest.version, toVersion: pkg.manifest.version, enabled: installed.enabled,
       memory: { created: [], updated: [], removed: [] }, restartRequired: false };
     if (!pending && pkg.packageDigest === installed.packageDigest) {
@@ -326,8 +326,7 @@ export async function upgradeApp(context: ProjectContext, id: string, directory:
         const check = await checkApp(project, id, { state: candidate });
         if (check.status !== "available") throw new AppError("APP_NOT_READY", "The new App content is not ready; the App stays at its current version", check);
       }
-      operation = { id: next.operationId, kind: "upgrade", packageDigest: pkg.packageDigest, config: configuration, installation: next,
-        memories: next.memories, targets };
+      operation = { id: next.operationId, kind: "upgrade", packageDigest: next.packageDigest, installation: next, targets };
     }
     const next = operation.installation!;
     const changes = appMemoryChanges(operation.targets, installed.memories);
@@ -448,11 +447,11 @@ export async function configureApp(context: ProjectContext, id: string, config: 
       assertSettingsReadOnly(await readJson(await packagePath(app.packageRoot,app.manifest.configuration)), previous, app.config);
     updateProjectStoreGenerations(app, previous);
     await validateProjectStores(target, app);
-    if (canonicalAppConfig(previous) === canonicalAppConfig(app.config)) return { id, status: "configured", revision, restartRequired: Boolean(app.manifest.backend || app.manifest.entrypoints.view.length), config: app.config };
+    if (canonicalAppConfig(previous) === canonicalAppConfig(app.config)) return { id, status: "configured", revision, restartRequired: restartRequired(app), config: app.config };
     app.configurationRevision = randomUUID();
     app.bindings = boundWithOverrides(app, target);
     await writeAppState(target, state);
-    return { id, status: "configured", revision: appConfigurationRevision(app), config: app.config, restartRequired: Boolean(app.manifest.backend || app.manifest.entrypoints.view.length) };
+    return { id, status: "configured", revision: appConfigurationRevision(app), config: app.config, restartRequired: restartRequired(app) };
   }));
 }
 export async function setAppEnabled(context: ProjectContext, id: string, enabled: boolean, target = context.primary) {
@@ -463,6 +462,6 @@ export async function setAppEnabled(context: ProjectContext, id: string, enabled
     if (enabled) { const check = await checkApp(target, id); if (check.status !== "available") throw new AppError("APP_NOT_READY", "App dependencies are not ready", check); }
     app.enabled = enabled;
     await writeAppState(target, state);
-    return { id, enabled, restartRequired: Boolean(app.manifest.backend || app.manifest.entrypoints.view.length) };
+    return { id, enabled, restartRequired: restartRequired(app) };
   }));
 }

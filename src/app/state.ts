@@ -20,16 +20,19 @@ const operationTarget = z.object({
   operation: z.enum(["write", "delete"]), key: z.string(), path: z.string(), reference: z.string(), digest: z.string().optional()
 }).strict();
 /**
- * An unfinished App operation is the authoritative input of its retry. Records written before upgrade and
- * uninstall existed have no kind and no targets: they are installations that create every Memory asset.
+ * An unfinished App operation is the authoritative input of its retry: the release it applies, its Memory targets
+ * and, for an upgrade, the complete installation it commits (configuration included). Records written before
+ * upgrade and uninstall existed have no kind and list `memories` instead of targets: they are installations that
+ * create every Memory asset.
  */
 const operationSchema = z.object({
   id: z.string(), kind: z.enum(["install", "upgrade", "uninstall"]).default("install"), packageDigest: z.string(),
-  memories: z.array(memoryAsset), targets: z.array(operationTarget).optional(),
-  config: z.record(z.unknown()).optional(), installation: installationSchema.optional(),
+  memories: z.array(memoryAsset).optional(), targets: z.array(operationTarget).optional(),
+  installation: installationSchema.optional(),
   changeId: z.string().optional(), error: z.string().optional()
-}).strict().transform(operation => ({ ...operation,
-  targets: operation.targets ?? operation.memories.map(memory => ({ operation: "write" as const, ...memory })) }));
+}).strict().refine(operation => operation.targets || operation.memories, "An App operation lists its Memory targets")
+  .transform(({ memories, ...operation }) => ({ ...operation,
+    targets: operation.targets ?? memories!.map(memory => ({ operation: "write" as const, ...memory })) }));
 export const appStateSchema = z.object({
   schemaVersion: z.literal(1), revision: z.number().int().nonnegative(), memoryRoot: z.string(),
   installations: z.record(installationSchema),

@@ -36,7 +36,7 @@ test("a target is complete only when every observed location holds its result", 
 test("an operation recorded before upgrade and uninstall existed reads as an installation of every Memory asset", () => {
   const state = appStateSchema.parse({ schemaVersion: 1, revision: 3, memoryRoot: "/m", installations: {},
     operations: { "example.app": { id: "op-1", packageDigest: "p", memories: [asset("intro", "d")], changeId: "c" } } });
-  assert.deepEqual(state.operations["example.app"], { id: "op-1", kind: "install", packageDigest: "p", memories: [asset("intro", "d")],
+  assert.deepEqual(state.operations["example.app"], { id: "op-1", kind: "install", packageDigest: "p",
     changeId: "c", targets: [{ operation: "write", ...asset("intro", "d") }] });
 });
 
