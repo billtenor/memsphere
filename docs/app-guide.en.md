@@ -196,5 +196,9 @@ The Agent invokes the external program directly with the returned fixed argument
 | Invalid configuration | Correct the file against the Schema. For an installed App, run `app configure <id> --config <file>`, then check and enable it. |
 | Interface needs a restart | Follow the returned restart instruction and reopen the entrypoint in the target Project. |
 | Temporarily stop using the App | Run `app disable <id>` and follow any View restart instruction. Memory ownership, business data, and existing Runs remain. |
+| The release changed and an installed Project should use it | Run `app upgrade <id> <directory>`, adding `--config <file>` when the configuration no longer validates. App Memory is created, updated or deleted with the release; Project changes to it are not kept. Follow any View restart instruction. |
+| The App is no longer needed | Run `app uninstall <id>`. App Memory is deleted with it (copy it under another name first to keep it); business data directories remain and are listed in the receipt. |
+| An unfinished App operation is reported | Retry the reported App's operation with the same command, directory and `--config`. |
+| Embedded reports uncommitted Memory changes | Commit or discard the changes to the App Memory files, then retry. After an installation or upgrade, commit before the next upgrade or uninstall. |
 
-The first version installs trusted local directories. Remote downloads, upgrades, uninstall, and automatic adoption of existing Memory are out of scope. Embedded installations belong to the effective worktree; the main worktree does not adopt another worktree’s unmerged candidate.
+Installation takes trusted local directories. Remote downloads and automatic adoption of existing Memory are out of scope. Embedded installations belong to the effective worktree; the main worktree does not adopt another worktree’s unmerged candidate.

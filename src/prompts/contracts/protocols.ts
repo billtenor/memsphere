@@ -48,6 +48,8 @@ export const nativeProtocols = {
   "project unmount": "result",
   "project prune": "result",
   "app install": "result",
+  "app uninstall": "result",
+  "app upgrade": "result",
   "app list": "result",
   "app show": "result",
   "app configure": "result",

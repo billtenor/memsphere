@@ -201,6 +201,29 @@ export function publicCommandError(error: unknown, project?: string): PublicCliE
       ? cliCommand([...scope, "run", "step", "store", "retry", "--run", runId, "--step", stepId]) : readRun;
     return { code, details: { runId, stepId, artifactId }, nextAction: recover };
   }
+  if (code === "APP_INSTALL_PENDING" || code === "APP_PENDING_CONFLICT") {
+    const app = identifier(details.app);
+    const operation = ["install", "upgrade", "uninstall"].includes(String(details.operation)) ? String(details.operation) : undefined;
+    return { code, details: app && operation ? { app, operation } : undefined };
+  }
+  if (code === "APP_ALREADY_INSTALLED" || code === "APP_ID_MISMATCH") {
+    const app = identifier(details.app);
+    return { code, details: app ? { app } : undefined };
+  }
+  if (code === "APP_DEPENDED_ON" && Array.isArray(details.apps)) {
+    return { code, details: { apps: details.apps.slice(0, 10).map(identifier).filter((id): id is string => id !== undefined) } };
+  }
+  if (code === "APP_MEMORY_CONFLICT") {
+    const path = segmentedIdentifier(details.path);
+    return { code, details: path ? { path } : undefined };
+  }
+  if (code === "APP_MEMORY_INVALID" || code === "APP_UNCOMMITTED_CHANGES") {
+    // Memory-root relative files only; validation messages and absolute locations stay internal.
+    const entries = Array.isArray(source.details) ? source.details : [];
+    const paths = [...new Set(entries.map(entry => segmentedIdentifier(typeof entry === "string" ? entry : record(entry).path))
+      .filter((path): path is string => path !== undefined))].slice(0, 10);
+    return { code, details: paths.length ? { paths } : undefined };
+  }
   if (code === "EMBEDDED_CLAIM_WRITE_FAILED") {
     const changeId = identifier(details.changeId);
     const checkpointDigest = identifier(details.checkpointDigest);

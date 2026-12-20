@@ -7,7 +7,7 @@ import { z } from "zod";
 import { atomicWriteJson } from "../persistence.js";
 import { AppError, cliBindingSchema, cliDescriptorSchema } from "../app/contracts.js";
 import { digest, isMissing, readJson } from "../app/files.js";
-import { assertWritableAppTarget, readAppState, requireApp, withAppLock, writeAppState, type AppProject } from "../app/state.js";
+import { assertNoPendingOperation, assertWritableAppTarget, readAppState, requireApp, withAppLock, writeAppState, type AppProject } from "../app/state.js";
 import type { ProjectContext, ResolvedProject } from "../project/resolver.js";
 
 const registrySchema = z.object({ schemaVersion: z.literal(1), descriptors: z.record(cliDescriptorSchema), bindings: z.record(cliBindingSchema) }).strict();
@@ -16,17 +16,18 @@ async function readRegistry(p: AppProject) {
   try { return registrySchema.parse(await readJson(registryPath(p))); }
   catch (error) { if (isMissing(error)) return registrySchema.parse({ schemaVersion: 1, descriptors: {}, bindings: {} }); throw error; }
 }
-export async function cliCatalog(project: AppProject) {
+/** `excludeApp` leaves out one installation, e.g. the one an upgrade replaces. */
+export async function cliCatalog(project: AppProject, options: { excludeApp?: string } = {}) {
   const registry = await readRegistry(project);
   const state = await readAppState(project);
   const owners = new Map<string, string[]>();
-  for (const [id, app] of Object.entries(state.installations)) for (const descriptor of app.descriptors) {
+  for (const [id, app] of Object.entries(state.installations)) if (id !== options.excludeApp) for (const descriptor of app.descriptors) {
     const old = registry.descriptors[descriptor.id];
     if (old && JSON.stringify(old) !== JSON.stringify(descriptor)) throw new AppError("CLI_CONFLICT", `Conflicting CLI: ${descriptor.id}`);
     registry.descriptors[descriptor.id] = descriptor;
     owners.set(descriptor.id, [...(owners.get(descriptor.id) ?? []), id]);
   }
-  for (const [id, app] of Object.entries(state.installations)) for (const dep of app.manifest.dependencies.filter(d => d.kind === "cli"))
+  for (const [id, app] of Object.entries(state.installations)) if (id !== options.excludeApp) for (const dep of app.manifest.dependencies.filter(d => d.kind === "cli"))
     owners.set(dep.id, [...new Set([...(owners.get(dep.id) ?? []), id])]);
   return { registry, state, owners };
 }
@@ -57,6 +58,7 @@ export async function bindCli(context: ProjectContext, id: string, file: string,
     if (!Object.hasOwn(registry.descriptors, id)) throw new AppError("CLI_NOT_FOUND", `CLI not registered: ${id}`);
     if (appId) {
       const app = requireApp(state, appId);
+      assertNoPendingOperation(state, appId);
       if (!owners.get(id)?.includes(appId)) throw new AppError("CLI_NOT_IN_APP", `${id} is not declared by ${appId}`);
       // A local override retains manifest-derived business arguments unless explicitly replaced.
       app.bindings[id] = { ...app.bindings[id], ...binding };

@@ -305,6 +305,16 @@
       "app install",
       "cli-app-install-1"
     ],
+    "cli-app-uninstall-1": [
+      "native",
+      "app uninstall",
+      "cli-app-uninstall-1"
+    ],
+    "cli-app-upgrade-1": [
+      "native",
+      "app upgrade",
+      "cli-app-upgrade-1"
+    ],
     "cli-app-list-1": [
       "native",
       "app list",
@@ -1971,6 +1981,25 @@
       "version?": "string",
       "nextAction?": "Action"
     },
+    "cli-app-uninstall-1": {
+      "id": "string",
+      "version": "string",
+      "status": "string",
+      "memory": "{removed:[string]}",
+      "retainedStores": "[{directory?:string,key:string}]",
+      "restartRequired": "boolean",
+      "nextAction?": "Action"
+    },
+    "cli-app-upgrade-1": {
+      "id": "string",
+      "status": "string",
+      "fromVersion": "string",
+      "toVersion": "string",
+      "enabled": "boolean",
+      "memory": "{created:[string],removed:[string],updated:[string]}",
+      "restartRequired": "boolean",
+      "nextAction?": "Action"
+    },
     "cli-app-list-1": {
       "apps": "[{enabled:boolean,id:string,name:string,version:string}]",
       "pendingCount": "int",
@@ -3359,7 +3388,8 @@
       "cases": [
         "cli-app-configure-1",
         "cli-app-enable-1",
-        "cli-app-disable-1"
+        "cli-app-disable-1",
+        "cli-app-upgrade-1"
       ],
       "fields": {
         "restartRequired": "?boolean"
@@ -3731,6 +3761,15 @@
         "runId": "?string",
         "stepId": "?string",
         "reviewId": "?string"
+      }
+    },
+    {
+      "cases": [
+        "cli-app-uninstall-1"
+      ],
+      "fields": {
+        "retainedStores": "?[{directory?:string,key:string}]",
+        "restartRequired": "?boolean"
       }
     }
   ]

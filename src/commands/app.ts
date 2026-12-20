@@ -3,7 +3,7 @@ import { z } from "zod";
 import { listAppMemoryEntries } from "../app/ownership.js";
 import { resolveProjectContext } from "../project/resolver.js";
 import { readJson } from "../app/files.js";
-import { checkApp, configureApp, installApp, setAppEnabled } from "../app/install.js";
+import { checkApp, configureApp, installApp, setAppEnabled, uninstallApp, upgradeApp } from "../app/install.js";
 import { appConfigurationRevision, readAppState, requireApp } from "../app/state.js";
 import { AppMemoryProvider } from "../app/memory-provider.js";
 import { DefaultMemoryCatalog } from "../memory/catalog.js";
@@ -32,6 +32,14 @@ const appDetail = appSummary.extend({
   projectStores: z.array(z.object({ key: string, model: string, kind: string, storeId: string.nullable() }).strict()),
   viewChangesRequireRestart: z.boolean()
 }).strict();
+const memoryReferences = z.array(string);
+const uninstallResult = z.object({ id: string, version: string, status: z.literal("uninstalled"),
+  memory: z.object({ removed: memoryReferences }).strict(),
+  retainedStores: z.array(z.object({ key: string, directory: optionalString }).strict()),
+  restartRequired: z.boolean(), nextAction }).strict();
+const upgradeResult = z.object({ id: string, status: z.enum(["upgraded", "unchanged"]), fromVersion: string, toVersion: string, enabled: z.boolean(),
+  memory: z.object({ created: memoryReferences, updated: memoryReferences, removed: memoryReferences }).strict(),
+  restartRequired: z.boolean(), nextAction }).strict();
 const configureResult = z.object({ id: string, status: string, revision: string, restartRequired: z.boolean(), nextAction }).strict();
 const enableResult = z.object({ id: string, enabled: z.boolean(), restartRequired: z.boolean(), nextAction }).strict();
 const checkResult = z.object({
@@ -67,6 +75,20 @@ export function registerAppCommands(program: Command): void {
       id: result.id, status: result.status, version: "version" in result ? result.version : undefined,
       enabled: result.enabled, nextAction
     }), { saved: { id: result.id, inspect } });
+  });
+  registerResultAction(command(app, "uninstall").argument("<id>"), async (id) => {
+    const target = await context();
+    const result = await uninstallApp(target, id);
+    return commandFacts(() => uninstallResult.parse({ id: result.id, version: result.version, status: result.status, memory: result.memory,
+      retainedStores: result.retainedStores, restartRequired: result.restartRequired, nextAction: restartAction(result.restartRequired) }));
+  });
+  registerResultAction(command(app, "upgrade").argument("<id>").argument("<directory>").option("--config <file>"), async (id, directory, options: { config?: string }) => {
+    const target = await context();
+    const result = await upgradeApp(target, id, directory, options.config ? await readJson(options.config) : undefined);
+    return commandFacts(() => upgradeResult.parse({ id: result.id, status: result.status, fromVersion: result.fromVersion, toVersion: result.toVersion,
+      enabled: result.enabled, memory: result.memory, restartRequired: result.restartRequired,
+      nextAction: restartAction(result.restartRequired) ?? cliCommand(["--project", target.primary.name, "app", "show", id]) }),
+    { saved: savedResult(id, ["app", "show", id], target.primary.name) });
   });
   registerResultAction(listOptions(command(app, "list")), async (options: PaginationOptions) => {
     const { primary } = await context();
