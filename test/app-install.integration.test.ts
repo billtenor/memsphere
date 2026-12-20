@@ -315,7 +315,7 @@ for (const embedded of [false, true]) test(`${embedded ? "Embedded" : "Managed"}
   if (embedded) commitAll(root);
   await assert.rejects(uninstallApp(context, "example.app", interrupt), /injected/);
   assert.equal((await readAppState(context.primary)).operations["example.app"].kind, "uninstall");
-  if (embedded) commitAll(root);
+  // The interrupted deletions stay uncommitted: they are this operation's own writes, not changes that block its retry.
   assert.equal(invokeCli(root, "app", "uninstall", "example.app").result!.status, "uninstalled");
   assert.equal(Object.keys((await readAppState(context.primary)).operations).length, 0);
 }, embedded));
@@ -351,6 +351,26 @@ test("Embedded upgrade and uninstall refuse uncommitted App Memory before reserv
   assert.equal((await upgradeApp(context, "example.app", next)).status, "upgraded");
 }, true));
 
+test("Embedded retry after an interrupted upgrade completes over its own uncommitted writes", async () => fixture(async (root, context, app) => {
+  await installApp(context, app);
+  commitAll(root);
+  const next = await secondRelease(root, app);
+  await assert.rejects(upgradeApp(context, "example.app", next, undefined, { afterMemoryPublish: async () => { throw new Error("injected commit failure"); } }), /injected/);
+  assert.notEqual(execFileSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" }), "");
+  const retried = invokeCli(root, "app", "upgrade", "example.app", next);
+  assert.equal(retried.error, undefined);
+  assert.equal(retried.result!.status, "upgraded");
+  assert.equal(Object.keys((await readAppState(context.primary)).operations).length, 0);
+}, true));
+
+test("Upgrade with the installed content is unchanged and install of an installed App points to upgrade", async () => fixture(async (root, context, app) => {
+  await installApp(context, app);
+  const before = JSON.stringify(await readAppState(context.primary));
+  assert.equal(invokeCli(root, "app", "upgrade", "example.app", app).result!.status, "unchanged");
+  assert.deepEqual(invokeCli(root, "app", "install", await release(root, app, { version: "1.1.0" })).error, { code: "APP_ALREADY_INSTALLED", details: { app: "example.app" } });
+  assert.equal(JSON.stringify(await readAppState(context.primary)), before);
+}));
+
 test("Upgrade and uninstall refuse without changing the installation", async () => fixture(async (root, context, app) => {
   await installApp(context, app);
   const state = async () => JSON.stringify(await readAppState(context.primary));
@@ -367,22 +387,24 @@ test("Upgrade and uninstall refuse without changing the installation", async () 
   assert.equal(await state(), withDependent);
   await uninstallApp(context, "example.dependent");
   assert.equal(await state().then(value => JSON.parse(value).installations["example.app"].operationId), JSON.parse(before).installations["example.app"].operationId);
+  const baseline = await state();
   // Other Memory still references the Memory an uninstall or upgrade would remove.
   await writeFile(join(context.primary.memoryRoot, "statements/uses-app.yaml"),
     "!statement\nsyntax: memsphere-20260721-stable\nnames: [uses-app]\ndefines: [Uses the App]\nasserts:\n  - !ref\n    target: concepts/app-intro\n");
   const invalid = invokeCli(root, "app", "uninstall", "example.app").error!;
   assert.equal(invalid.code, "APP_MEMORY_INVALID");
   await assert.rejects(upgradeApp(context, "example.app", await release(root, app, { manifest: manifest => { manifest.assets.memories = []; manifest.entrypoints = {}; } })), { code: "APP_MEMORY_INVALID" });
+  assert.equal(await state(), baseline);
   await rm(join(context.primary.memoryRoot, "statements/uses-app.yaml"));
   assert.deepEqual(invokeCli(root, "app", "upgrade", "example.app", dependent).error, { code: "APP_ID_MISMATCH", details: { app: "example.dependent" } });
-  assert.equal(invokeCli(root, "app", "upgrade", "example.app", app).result!.status, "unchanged");
   await assert.rejects(upgradeApp(context, "example.app", app, { extra: true }), { code: "APP_CONFIG_CHANGED" });
-  assert.deepEqual(invokeCli(root, "app", "install", await release(root, app, { version: "1.1.0" })).error, { code: "APP_ALREADY_INSTALLED", details: { app: "example.app" } });
+  assert.equal(await state(), baseline);
   // A new asset never takes over Memory it does not own.
   const { digest } = await import("../src/app/files.js");
   const taken = `concepts/app-${digest("example.app").slice(0, 16)}-fresh.yaml`;
   await writeFile(join(context.primary.memoryRoot, taken), concept("project-owned"));
   assert.deepEqual(invokeCli(root, "app", "upgrade", "example.app", await secondRelease(root, app)).error, { code: "APP_MEMORY_CONFLICT", details: { path: taken } });
+  assert.equal(await state(), baseline);
   await rm(join(context.primary.memoryRoot, taken));
   // An enabled App upgrades only to content that passes the enable check.
   await setAppEnabled(context, "example.app", true);
@@ -393,6 +415,7 @@ test("Upgrade and uninstall refuse without changing the installation", async () 
   const mounted = (await resolveProjectContext({ project: "mounted" })).primary;
   await assert.rejects(upgradeApp({ ...context, mounted: [mounted] }, "example.app", app, undefined, { target: mounted }), /Mounted/);
   await assert.rejects(uninstallApp({ ...context, mounted: [mounted] }, "example.app", { target: mounted }), /Mounted/);
+  assert.equal(await state(), enabled);
   assert.deepEqual(invokeCli(root, "app", "uninstall", "missing.app").error, { code: "APP_NOT_FOUND" });
 }));
 

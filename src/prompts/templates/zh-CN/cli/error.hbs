@@ -100,22 +100,22 @@ app 所示 App 有未完成的操作（operation）。先用同一命令和相�
 该 App 有未完成的操作（operation），重试必须使用同一命令、相同的目录内容和相同的 --config。
 {{/ifEq}}
 {{#ifEq code "APP_MEMORY_CONFLICT"}}
-App 要写入的 Memory 已存在且不属于该 App；App 不覆盖、不接管它。请先处理 path 所示文件。
+path 所示 Memory 与本次 App 操作要写入的内容冲突：它不属于该 App，或在操作期间被改动。App 不覆盖、不接管它。请先处理该文件，再以相同命令重试。
 {{/ifEq}}
 {{#ifEq code "APP_MEMORY_INVALID"}}
 操作后的完整 Memory 校验不通过（例如其他 Memory 仍引用将被删除的 Memory）。请先处理 paths 所示文件后重试。
 {{/ifEq}}
 {{#ifEq code "APP_MODEL_CONFLICT"}}
-App 的模型与 Project 中已有模型冲突。
+App 的模型与 Project 中或同一发行内的已有模型冲突。请在 App 发行中改用其他模型名，或卸载提供另一模型的 App 后重试。
 {{/ifEq}}
 {{#ifEq code "APP_VIEW_CONFLICT"}}
-App 的 View 实例 id 与已有实例冲突。
+App 的 View 实例 id 与已有实例冲突。请在 App 发行中改用其他实例 id，或移除另一实例后重试。
 {{/ifEq}}
 {{#ifEq code "APP_PACKAGE_CONFLICT"}}
-App 的模型包或 View 包与已安装的同名同版本包内容不同。
+App 的模型包或 View 包与已安装的同名同版本包内容不同。请在 App 发行中提高该包的版本，或使用与已安装内容一致的包后重试。
 {{/ifEq}}
 {{#ifEq code "CLI_CONFLICT"}}
-App 的 CLI 描述与已登记的同 id 描述不同。
+App 的 CLI 描述与已登记的同 id 描述不同。请在 App 发行中使用相同的描述内容或其他 CLI id 后重试。
 {{/ifEq}}
 {{#ifEq code "APP_NOT_READY"}}
 App 未通过可用性检查；用 app check 查看原因。升级时 App 保持原版本。

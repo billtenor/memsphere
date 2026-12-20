@@ -100,22 +100,22 @@ The App shown in app has an unfinished operation. Complete it first by retrying 
 This App has an unfinished operation; a retry must use the same command, the same directory content and the same --config.
 {{/ifEq}}
 {{#ifEq code "APP_MEMORY_CONFLICT"}}
-Memory the App would write already exists and does not belong to the App; the App never overwrites or takes it over. Resolve the file shown in path first.
+The Memory at path conflicts with what this App operation writes: it is not the App's own, or it changed while the operation ran. The App never overwrites or takes it over. Resolve that file, then rerun the same command.
 {{/ifEq}}
 {{#ifEq code "APP_MEMORY_INVALID"}}
 The complete Memory would not validate after this operation (for example, other Memory still references Memory that would be removed). Resolve the files shown in paths, then retry.
 {{/ifEq}}
 {{#ifEq code "APP_MODEL_CONFLICT"}}
-An App model conflicts with a model already in the Project.
+An App model conflicts with a model already in the Project or in the same release. Rename the model in the App release, or uninstall the App that provides the other one, then retry.
 {{/ifEq}}
 {{#ifEq code "APP_VIEW_CONFLICT"}}
-An App View instance id conflicts with an existing instance.
+An App View instance id conflicts with an existing instance. Change the instance id in the App release, or remove the other instance, then retry.
 {{/ifEq}}
 {{#ifEq code "APP_PACKAGE_CONFLICT"}}
-An App model or View package differs from the installed package with the same id and version.
+An App model or View package differs from the installed package with the same id and version. Raise that package's version in the App release, or use the installed content, then retry.
 {{/ifEq}}
 {{#ifEq code "CLI_CONFLICT"}}
-An App CLI descriptor differs from the registered descriptor with the same id.
+An App CLI descriptor differs from the registered descriptor with the same id. Use the same descriptor content or a different CLI id in the App release, then retry.
 {{/ifEq}}
 {{#ifEq code "APP_NOT_READY"}}
 The App did not pass its availability check; see app check. An upgrade keeps the App at its current version.
