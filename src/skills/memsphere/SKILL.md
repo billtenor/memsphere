@@ -313,7 +313,7 @@ Managed 系统升级使用专用 ChangeSet，校验后发布，无差异不创�
 3. 审阅差异与 index，按已有授权只提交本次升级目标，记录分支、worktree、ChangeSet 和 commit；无变化不空提交。按仓库流程提交 PR、合入 master，未授权的合入由 Human 决定；冲突解决后重新验证最终 Memory。
 4. `integrationStatus=pending` 表示准备/校验及模型阶段成功，committed 表示已提交，integrated 才表示已集成。创建 PR 不代表主分支完成升级；专用 ChangeSet 在内容匹配且进入 master 后才 completed。
 
-升级不自动迁移冻结 Run/Review。graph Run 冻结的业务写入目标只能是业务 Store；其模型或绑定变化使写入被拒时，说明恢复原目标或重新发起的选择；Store 停用或切换后再生效是新的绑定，冻结它的 Run 只能重新发起。上下文 Store 的重新绑定不影响冻结目标。市场资源独立更新；最后根据实际版本和进程决定 `memsphere view restart` 是否必要。
+升级不自动迁移冻结 Run/Review。graph Run 冻结的业务写入目标只能是业务 Store；其模型变化使写入被拒时，说明恢复原模型或重新发起的选择；Store 停用或切换后再生效是新的绑定，冻结它的 Run 只能重新发起。上下文 Store 的重新绑定不影响冻结目标。市场资源独立更新；最后根据实际版本和进程决定 `memsphere view restart` 是否必要。
 
 ### 迁移旧 Memory
 
