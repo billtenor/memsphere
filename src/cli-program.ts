@@ -167,6 +167,7 @@ registerResultAction(project.command("show")
 
 registerResultAction(project.command("upgrade")
   .description("Upgrade System Memory and system models/registrations for one Project.")
+  .addHelpText("after", () => cliHelpNote("project-upgrade"))
   .argument("[name]", "Project name; defaults to --project or the current Primary")
   .option("--change <id>", "retry the dedicated system upgrade ChangeSet in its worktree")
   .addOption(new Option("--output <format>", "output format").choices(["text", "json"]).default("text")), projectUpgradeCommand);
