@@ -10,7 +10,7 @@ import type { ActivationDeps, RuntimeImpact } from "./activation.js";
 
 const PAGE_LIMIT = 50, PAGE_SIZE = 200, BUDGET_MS = 10_000;
 
-/** Budgeted, read-only scan; never throws, reports unknown/incomplete instead. */
+/** Budgeted, read-only scan; stops with incomplete at the budget. Read errors propagate to the caller. */
 async function scan(context: Context, store: ValueStore, visit: (id: string, value: unknown) => void): Promise<{ status: "known" | "incomplete"; reason?: string }> {
   const deadline = Date.now() + BUDGET_MS;
   let cursor: string | undefined, pages = 0;

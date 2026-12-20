@@ -45,10 +45,10 @@ Deletes a comment without changing the node's applicability or progress.
 {{#ifEq topic "store-set-change"}}
 Preview warnings do not block the operation, and data is never moved or deleted:
 - runs: running Runs stored in the context_control Stores being changed; they cannot be read or continued until a StoreSet providing their original location is active again.
-- procedures: running Runs whose frozen business write targets are among the changed Stores; their writes are refused until the original binding is restored. context_control Stores are never write targets.
+- procedures: running Runs whose frozen business write targets are among the changed Stores; their later business writes are refused, and stay refused when the Store becomes active again after deactivation or switching, because that is a new binding; start such Runs again. context_control Stores are never write targets.
 - apps: installed Apps configured with the changed Stores.
 status known means the result is complete, incomplete means the scan hit its limit and lists only part, unknown means it could not be checked; reason says why.
 {{/ifEq}}
 {{#ifEq topic "project-upgrade"}}
-When models.conflicts lists Project models that use system model IDs, run models.steps in order. These steps never delete or move data: between deactivation and reactivation, commands that use those Stores fail, and a command still running across the change may report STORE_CHANGED, so rerun it; after reactivation with the original parameters, existing Runs and records are available as before. Each step's --dry-run warnings show its actual impact.
+When models.conflicts lists Project models that use system model IDs, run models.steps in order. These steps never delete or move data: between deactivation and reactivation, commands that use those Stores fail, and a command still running across the change may report STORE_CHANGED, so rerun it; after reactivation with the original parameters, existing Runs and records are available as before, except that Runs listed in the deactivation preview's warnings.procedures froze those Stores as business write targets and still cannot write; start them again. Each step's --dry-run warnings show its actual impact.
 {{/ifEq}}
