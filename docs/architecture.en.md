@@ -101,7 +101,7 @@ User code does not enter Memsphere source code and does not require recompiling 
 This document does not define:
 
 - exact App Manifest, CLI registration, and Module Manifest fields;
-- App Memory paths, owner metadata, namespaces, merging Project-local edits with upgrades, or asset disposition during uninstall;
+- App Memory paths, owner metadata, namespaces, or how upgrade and uninstall write Memory;
 - domain data models, storage formats, migration protocols, or cross-App data access;
 - exact TypeScript APIs for CLI, View, and Persistence Adapters;
 - sandboxing and permissions for untrusted third-party code;
@@ -120,13 +120,13 @@ An App definition declares stable identity, version, owned assets, components, d
 
 ### Memory Ownership and Lifecycle
 
-App Memory is delivered with the App and included in its versioning and upgrade scope. Project provides unified reading, validation, editing, and Run management for both App-owned and unorganized Memory. Existing ChangeSet and Run mechanisms continue to govern controlled edits and execution records; their integration with App upgrades requires a specialized contract. Unified storage and operations do not replace App ownership.
+App Memory is delivered with the App and included in its versioning and upgrade scope. Project provides unified reading, validation, editing, and Run management for both App-owned and unorganized Memory. Existing ChangeSet and Run mechanisms continue to govern controlled edits and execution records; App installation, upgrade, and uninstall also write Memory through ChangeSets. Unified storage and operations do not replace App ownership.
 
 Logical references support addressing and dependencies. An App may depend on another App's Memory without acquiring ownership through reference or use. Unorganized Memory may be explicitly incorporated into an App; matching names, references, or use do not assign ownership automatically.
 
-Disabling an App removes runtime entrypoints while retaining installed assets and their App ownership. Uninstalling an App must address asset dependencies and Project-local modifications and preserve existing Run snapshots. Asset retention, deletion, and migration policies remain to be defined; neither deleting Memory nor turning it into unorganized Memory is automatic.
+Disabling an App removes runtime entrypoints while retaining installed assets and their App ownership. Uninstalling an App checks asset dependencies, deletes App Memory, and preserves existing Run snapshots. App Memory never becomes unorganized Memory automatically; users copy and maintain content they want to keep beforehand.
 
-The [App contract](./app-contract.en.md) specifies local installation paths, ownership, and checkpoints. Upgrade merging, uninstall disposition, and ownership migration remain future work.
+The [App contract](./app-contract.en.md) specifies local installation, upgrade, and uninstall paths, ownership, and checkpoints. Ownership migration of existing Memory remains future work.
 
 ### Modules and Other Components
 
@@ -170,7 +170,7 @@ Build produces `dist/modules/<module-id>/dist/view/index.js` independently for e
 
 ViewHost currently wires Router, the Slot Catalog, the Stable Shell, Home, and shared overlay support. One failed instance produces a local diagnostic, and Project switching may reconstruct the complete page. Trusted local View package installation and Home-level configuration are implemented: Home theme, Slot selections, and package composition apply across Projects, with a fixed snapshot at service startup. See the [Memsphere View Slot List](./view-slots.en.md) for authoritative Slot semantics and wiring status.
 
-Project App installations now compose Model Packages, DataExtensions, Stores, View Modules, and business operations. CLI registration/binding supports direct external tools; App-owned Memory is installed through ChangeSets with ownership retained. See the [implementation contract](./app-contract.en.md) and [installation guide](./app-guide.en.md). Upgrades, uninstall, and existing-asset migration remain future work.
+Project App installations now compose Model Packages, DataExtensions, Stores, View Modules, and business operations. CLI registration/binding supports direct external tools; App-owned Memory is installed through ChangeSets with ownership retained. See the [implementation contract](./app-contract.en.md) and [installation guide](./app-guide.en.md). `app upgrade` replaces an App with new released content and `app uninstall` removes it; existing-asset migration remains future work.
 
 ## Module Interface Code Organization
 
@@ -333,10 +333,10 @@ Acquisition, installation, and enablement are distinct stages:
 - local Modules under development travel with their Project;
 - built-in Modules live under repository-root `modules/` and ship with Memsphere;
 - Projects lock resolved component versions and report missing dependencies;
-- App and component upgrades are explicit and do not silently change existing Projects; App upgrades include version changes to owned Memory, while merging local modifications with upgrades remains to be defined;
+- App and component upgrades are explicit and do not silently change existing Projects; App upgrades include version changes to owned Memory, written as released without merging Project-local modifications;
 - one installed Module version may create multiple instances with isolated View Contexts, configurations, and registration scopes.
 
-Home View configuration remains global. Project App installations add enabled instances without rewriting Home selections. See the [App contract](./app-contract.en.md) for installation and ownership layout; uninstall remains future work.
+Home View configuration remains global. Project App installations add enabled instances without rewriting Home selections. See the [App contract](./app-contract.en.md) for installation, uninstall, and ownership layout.
 
 A UI prototype uses the production Module structure from creation and can evolve into a production interface, lock its version, or be released independently. When the feature needs a CLI, business rules, or persistent data, its App connects those capabilities separately and binds the Module to the same business interfaces and data.
 
@@ -373,7 +373,7 @@ Memsphere supplies theme variables and standard UI capabilities without forcing 
 
 ## Specialized Contracts
 
-This architecture is refined by separate contracts for App definitions, owned assets, composition, Project installation, and instance binding; Module identity, compatibility, browser entrypoints, loading, instantiation, and failures; CLI registration and environment binding; View SDK; business APIs; data and persistence; development tooling; third-party distribution; and App Memory ownership, addressing, delivery, upgrades, and integration with unified Project reading, validation, ChangeSet, and Run mechanisms. Local Memory metadata is specified by the App contract; upgrade merging and uninstall remain future work.
+This architecture is refined by separate contracts for App definitions, owned assets, composition, Project installation, and instance binding; Module identity, compatibility, browser entrypoints, loading, instantiation, and failures; CLI registration and environment binding; View SDK; business APIs; data and persistence; development tooling; third-party distribution; and App Memory ownership, addressing, delivery, upgrades, and integration with unified Project reading, validation, ChangeSet, and Run mechanisms. Local Memory metadata, upgrade, and uninstall are specified by the App contract.
 
 [App Design](./app-design.en.md) owns feature identity, component relationships, App Memory ownership, Home acquisition, and Project installation and enablement. [Data Layer Design (Chinese)](./data-layer-design.md) owns Model, DataExtension, and Store contracts. [View Plugin Design](./view-plugin-design.en.md) owns UI extension mechanisms.
 

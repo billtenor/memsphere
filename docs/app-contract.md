@@ -33,15 +33,19 @@ Model Package 的必填字段为 `schemaVersion:1`、`id`、`name`、`version` �
 
 ## Project 安装和 Memory
 
-`app install <directory> [--config <file>]` 先校验清单、路径、冲突和完整候选 Memory，再缓存内容并准备安装；成功后默认停用。相同内容及配置重复安装无变化，不同内容不会隐式升级。Memory 本地修改不会被重复安装覆盖。
+`app install <directory> [--config <file>]` 先校验清单、路径、冲突和完整候选 Memory，再缓存内容并准备安装；成功后默认停用。相同内容及配置重复安装无变化；同一 id 已以不同内容安装时报 `APP_ALREADY_INSTALLED`，改用 `app upgrade`。Memory 本地修改不会被重复安装覆盖。首次安装时 App 的 Memory 与 Project 已有 Memory 冲突报 `APP_MEMORY_CONFLICT`，不覆盖、不接管。
+
+`app upgrade <id> <directory> [--config <file>]` 以同一 id 的发行内容替换已安装内容：内容不同即可升级，不限制版本号方向；内容相同返回 `unchanged`，此时配置不同报 `APP_CONFIG_CHANGED`。配置默认沿用并按新版 Schema 与 Project Store 声明重新校验，不再合法时用 `--config` 提供。启停状态和 `cli bind --app` 覆盖保留；原为启用时，新内容须先通过与 `app enable` 相同的检查。App 的 Memory 按资产 key 跟随发行版本：新增的创建、有变化的更新、移除的删除，kind 变化视为删除加创建；不检测、不保留 Project 中对这些 Memory 的本地修改。新增 Memory 撞上不属于本 App 的 Memory 时报 `APP_MEMORY_CONFLICT`；其他 App 的依赖版本范围不再满足时报 `APP_DEPENDED_ON`。
+
+`app uninstall <id>` 撤下安装及其派生的模型、View 入口、后端、Store 装配和自带 CLI 描述，并删除 App 的全部 Memory；需要保留的 Memory 由使用者事先自行复制、换名维护。其他 Memory 仍引用被删 Memory 时报 `APP_MEMORY_INVALID`，其他已安装 App 依赖它时报 `APP_DEPENDED_ON`。App Store 数据、Home 包缓存和独立登记的 CLI 不受影响，回执列出保留的 Store 位置。升级和卸载都在写入前完成全部检查，失败时安装保持原状；Embedded 的目标 Memory 有未提交 Git 改动时报 `APP_UNCOMMITTED_CHANGES`，先提交或丢弃后重试。
 
 本机缓存位于 Home 的 `apps/cache/<digest>`；Project 状态位于 `apps/<memory-root-digest>/state.json`。状态包含安装记录、归属、绑定和未完成操作。Embedded 的有效 worktree 是独立安装作用域，不能在另一 worktree 继续同一安装操作；主 worktree 不读取其他 worktree 未合入候选。首版不自动传播 worktree 安装配置。
 
-安装在写入 Memory 前持久保存目标路径。Managed 使用 `app_install` ChangeSet 校验并发布，Embedded 将校验候选应用到当前 worktree，不自动提交 Git。最终一次原子 state 写入提交安装及归属。若发布后安装提交失败，普通 File/Git Provider 在解析 YAML 前过滤保留路径，已有 Memory 仍可读。`app list` 显示 pending；修复原因后以相同发行目录重试，不通过普通文件删除或手改 state 修复。未完成安装期间，其他 Memory checkpoint 校验要求先完成安装，避免把保留资产混入候选。
+安装、升级和卸载在写入 Memory 前持久保存未完成操作及其目标路径。Managed 分别使用 `app_install`、`app_upgrade`、`app_uninstall` ChangeSet 校验并发布，Embedded 将校验候选应用到当前 worktree，不自动提交 Git。最终一次原子 state 写入提交安装及归属。若发布后提交失败，普通 File/Git Provider 在解析 YAML 前过滤该 App 的保留路径，已有 Memory 仍可读；该 App 的 configure、enable、disable 与 `cli bind --app` 报 `APP_INSTALL_PENDING`。`app list` 的 pendingCount 计入未完成操作；修复原因后以同一命令、相同发行目录和相同 `--config` 重试，只写入尚未完成的目标，不通过普通文件删除或手改 state 修复。未完成操作期间，其他 Memory checkpoint 校验要求先完成它，避免把保留资产混入候选。
 
 写入使用 Project App 锁；读路径不创建锁文件，而是在物化前后重读 state generation 和正式 Store revision，发生变化则重试，从而保持 Mounted 只读。状态损坏明确失败，不把未知归属降级成待组织 Memory。Mounted 写目标在缓存、锁和候选创建前拒绝。
 
-归属按 App ID、assetKey 和登记路径关联；原始摘要与规范引用保留为安装依据，当前引用从 Memory 内容解析。内容编辑和规范名称变更保留归属；`app show` 返回当前引用。必需资产删除或跨路径移动拒绝。ChangeSet 的可选 `app_ownership` 附件参与 checkpoint 摘要，候选 Run 把 Memory 与归属一并冻结；Run 状态与已有内容清单随归档恢复，不按当前安装状态重建历史来源。
+归属按 App ID、assetKey 和登记路径关联；原始摘要与规范引用保留为安装依据，当前引用从 Memory 内容解析。内容编辑和规范名称变更保留归属；`app show` 返回当前引用。普通 ChangeSet 删除或跨路径移动 App 资产时拒绝；只有该 App 自己的升级或卸载操作可以删除其 Memory。ChangeSet 的可选 `app_ownership` 附件参与 checkpoint 摘要，候选 Run 把 Memory 与归属一并冻结；Run 状态与已有内容清单随归档恢复，不按当前安装状态重建历史来源。
 
 ## CLI 描述和绑定
 
@@ -93,7 +97,7 @@ export default { operations: {
 
 enable/configure/disable 改变持久配置；View 使用固定启动组合，需要重启应用界面变更。后端请求读取当前安装配置，停用立即拒绝新请求及新的 Procedure Run，已开始的业务调用不承诺自动回滚。Memory 仍可读，既有 Run 保留冻结内容，外部程序不受宿主启停控制。
 
-首版仅支持可信本地发行，不提供远端下载、升级、卸载、已有 Memory 认领、通用执行网关或热替换。
+当前仅支持可信本地发行，不提供远端下载、已有 Memory 认领、安装时强制覆盖已有 Memory、通用执行网关或热替换。
 
 ## App 配置页与 View 扩展
 

@@ -1,4 +1,4 @@
-import { action, bool, integer, list, text } from "./types.js";
+import { action, bool, integer, list, object, text } from "./types.js";
 import { publicAppCheckEntryItem, publicAppListAppsItem, publicAppShowProjectstoresItem, publicAppShowUsage } from "./fields.js";
 import { receipt } from "./types.js";
 
@@ -10,6 +10,31 @@ export const appContracts = {
       status: text,
       enabled: bool,
       version: text.optional(),
+      nextAction: action.optional(),
+    }),
+  ],
+  "app uninstall": [
+    receipt("cli-app-uninstall-1", "成功",
+      { omitEmpty: ["retainedStores"], omitFalse: ["restartRequired"], rule: "给出被删除的 Memory 引用与保留的 App Store 位置；需重启时给动作。" }, {
+      id: text,
+      version: text,
+      status: text,
+      memory: object({ removed: list(text) }),
+      retainedStores: list(object({ key: text, directory: text.optional() })),
+      restartRequired: bool,
+      nextAction: action.optional(),
+    }),
+  ],
+  "app upgrade": [
+    receipt("cli-app-upgrade-1", "成功",
+      { omitFalse: ["restartRequired"], rule: "给出升级前后版本、启停状态与新增/更新/删除的 Memory 引用；需重启时给重启动作，否则给查看动作。" }, {
+      id: text,
+      status: text,
+      fromVersion: text,
+      toVersion: text,
+      enabled: bool,
+      memory: object({ created: list(text), updated: list(text), removed: list(text) }),
+      restartRequired: bool,
       nextAction: action.optional(),
     }),
   ],

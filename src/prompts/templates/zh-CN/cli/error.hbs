@@ -78,6 +78,51 @@ Run 记录来自当前生效的 StoreSet；如果刚切换过方案，请检查�
 {{#ifEq code "CONTEXT_CONTINUITY_UNSUPPORTED"}}
 该 Agent 参与者的 Provider 暂不支持上下文连续性，只能使用 round。
 {{/ifEq}}
+{{#ifEq code "APP_ALREADY_INSTALLED"}}
+该 App 已以不同内容安装。要以新内容替换，请用 app upgrade <id> <directory>。
+{{/ifEq}}
+{{#ifEq code "APP_CONFIG_CHANGED"}}
+App 内容未变；要修改安装配置，请用 app configure。
+{{/ifEq}}
+{{#ifEq code "APP_CONFIG_INVALID"}}
+配置不符合 App 的配置 Schema。请修正配置文件；升级后原配置不再合法时，用 --config 提供新配置。
+{{/ifEq}}
+{{#ifEq code "APP_DEPENDED_ON"}}
+apps 所列的已安装 App 依赖该 App（或要求其他版本）。先卸载或升级这些 App 后重试。
+{{/ifEq}}
+{{#ifEq code "APP_ID_MISMATCH"}}
+目录中的 App id 与命令指定的 id 不一致，请核对目录。
+{{/ifEq}}
+{{#ifEq code "APP_INSTALL_PENDING"}}
+app 所示 App 有未完成的操作（operation）。先用同一命令和相同输入重试完成它：install 用 app install，upgrade 用 app upgrade，uninstall 用 app uninstall。
+{{/ifEq}}
+{{#ifEq code "APP_PENDING_CONFLICT"}}
+该 App 有未完成的操作（operation），重试必须使用同一命令、相同的目录内容和相同的 --config。
+{{/ifEq}}
+{{#ifEq code "APP_MEMORY_CONFLICT"}}
+path 所示 Memory 与本次 App 操作要写入的内容冲突：它不属于该 App，或在操作期间被改动。App 不覆盖、不接管它。请先处理该文件，再以相同命令重试。
+{{/ifEq}}
+{{#ifEq code "APP_MEMORY_INVALID"}}
+操作后的完整 Memory 校验不通过（例如其他 Memory 仍引用将被删除的 Memory）。请先处理 paths 所示文件后重试。
+{{/ifEq}}
+{{#ifEq code "APP_MODEL_CONFLICT"}}
+App 的模型与 Project 中或同一发行内的已有模型冲突。请在 App 发行中改用其他模型名，或卸载提供另一模型的 App 后重试。
+{{/ifEq}}
+{{#ifEq code "APP_VIEW_CONFLICT"}}
+App 的 View 实例 id 与已有实例冲突。请在 App 发行中改用其他实例 id，或移除另一实例后重试。
+{{/ifEq}}
+{{#ifEq code "APP_PACKAGE_CONFLICT"}}
+App 的模型包或 View 包与已安装的同名同版本包内容不同。请在 App 发行中提高该包的版本，或使用与已安装内容一致的包后重试。
+{{/ifEq}}
+{{#ifEq code "CLI_CONFLICT"}}
+App 的 CLI 描述与已登记的同 id 描述不同。请在 App 发行中使用相同的描述内容或其他 CLI id 后重试。
+{{/ifEq}}
+{{#ifEq code "APP_NOT_READY"}}
+App 未通过可用性检查；用 app check 查看原因。升级时 App 保持原版本。
+{{/ifEq}}
+{{#ifEq code "APP_UNCOMMITTED_CHANGES"}}
+paths 所示 Memory 文件有未提交的 Git 改动。先提交或丢弃这些改动，再重试同一命令。
+{{/ifEq}}
 {{#each facts}}
 {{label}}：{{value}}
 {{/each}}

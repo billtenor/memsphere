@@ -538,3 +538,44 @@ require(${JSON.stringify(tool)});`);
   assert.equal(new Set([...page.records, ...final.records].map(item => item.id)).size, 101);
 
 }));
+
+// A View server freezes its App composition at startup; a new server is what `memsphere view restart` starts.
+async function bootInstances() {
+  const config = await readConfig(); config.view = { host: "127.0.0.1", port: 0 };
+  const server = createViewServer(config);
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const html = await (await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`)).text();
+    const boot = /<script id="memsphere-view-boot" type="application\/json">([\s\S]*?)<\/script>/.exec(html);
+    assert.ok(boot, "View host page carries its boot data");
+    // The expense App contributes the expense View and its settings page.
+    return (JSON.parse(boot[1]).instances as Array<{ module: { moduleId: string; instanceId: string; moduleVersion: string } }>)
+      .filter(instance => instance.module.moduleId.startsWith("org.memsphere.expense")).map(instance => instance.module);
+  } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+}
+
+test("View restarted after CLI app upgrade serves the new App release and after app uninstall no longer serves the App", async () => fixture(async (root, context) => {
+  const first = join(root, "expense"); await cp(expenseExample, first, { recursive: true });
+  await installApp(context, first, { ledgerDirectory: join(root, "ledger") });
+  const binding = join(root, "expense-binding.json");
+  await writeFile(binding, JSON.stringify({ schemaVersion: 1, executable: join(first, "cli/expense.cjs") }));
+  await bindCli(context, "org.memsphere.expense-cli", binding, "org.memsphere.expense");
+  await setAppEnabled(context, "org.memsphere.expense", true);
+  const main = (modules: Awaited<ReturnType<typeof bootInstances>>) => modules.find(module => module.instanceId === "expense");
+  assert.equal(main(await bootInstances())?.moduleVersion, "0.1.0");
+
+  const next = join(root, "expense-next"); await cp(first, next, { recursive: true });
+  const manifest = JSON.parse(await readFile(join(next, "app.json"), "utf8"));
+  await writeFile(join(next, "app.json"), JSON.stringify({ ...manifest, version: "0.2.0" }));
+  const viewModule = JSON.parse(await readFile(join(next, "view/module.json"), "utf8"));
+  await writeFile(join(next, "view/module.json"), JSON.stringify({ ...viewModule, version: "0.2.0" }));
+  const cli = (...args: string[]) => JSON.parse(execFileSync(process.execPath, [builtCli, "--project", "test", ...args, "--output", "json"],
+    { cwd: root, encoding: "utf8", timeout: 30000 }));
+  const upgraded = cli("app", "upgrade", "org.memsphere.expense", next);
+  assert.deepEqual([upgraded.status, upgraded.toVersion, upgraded.restartRequired], ["upgraded", "0.2.0", true]);
+  assert.equal(main(await bootInstances())?.moduleVersion, "0.2.0");
+
+  const removed = cli("app", "uninstall", "org.memsphere.expense");
+  assert.equal(removed.status, "uninstalled");
+  assert.deepEqual(await bootInstances(), []);
+}));

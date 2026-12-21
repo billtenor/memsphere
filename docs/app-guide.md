@@ -202,5 +202,9 @@ Agent 按返回的信息传入固定参数，直接调用外部程序。费用�
 | 配置不符合要求 | 根据配置 Schema 修正文件；已安装 App 使用 `app configure <id> --config <file>` 后重新检查、启用。 |
 | 已启用但界面需要重启 | 根据命令返回的重启提示重启 View，再在目标 Project 查看入口。 |
 | 想暂时停止使用 | `app disable <id>`，按提示处理 View 重启；Memory 归属、业务数据和已有 Run 保留。 |
+| 发行内容改了，要让已安装的 Project 用上 | `app upgrade <id> <directory>`；配置失效时加 `--config <file>`。App 的 Memory 随新版创建、更新或删除，Project 中对它们的修改不保留；按提示重启 View。 |
+| 不再需要这个 App | `app uninstall <id>`；App 的 Memory 一并删除（要保留请先自行复制、换名维护），业务数据目录保留并列在回执中。 |
+| 提示有未完成的 App 操作 | 按错误中的 App 和操作类型，用同一命令、相同目录和相同 `--config` 重试完成。 |
+| Embedded 提示 Memory 有未提交改动 | 先提交或丢弃 App Memory 文件的改动，再重试；安装或升级后先提交，下一次升级或卸载才能进行。 |
 
-首版仅安装可信本地目录，不提供远端下载、升级、卸载或已有 Memory 自动认领。Embedded 安装记录作用于当前有效 worktree，主 worktree 不会采用其他 worktree 的未合入候选。
+当前仅安装可信本地目录，不提供远端下载或已有 Memory 自动认领。Embedded 安装记录作用于当前有效 worktree，主 worktree 不会采用其他 worktree 的未合入候选。
