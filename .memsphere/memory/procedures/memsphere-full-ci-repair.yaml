@@ -82,6 +82,9 @@ actions:
       - !dependency
         from: agent_merge
         when: artifacts.agent_merge.route = "rework"
+      - !dependency
+        from: human_merge
+        when: artifacts.human_merge.route = "rework"
     artifact:
       name: Full CI 修复技术验收材料
       model:
@@ -131,7 +134,7 @@ actions:
     description: 由 human 核对准出记录，通过规则 bypass 合入修改 CI 机制的修复 PR。
     actor: human
     asserts:
-      - 按准出版本合入并记录合入提交。版本或门禁变化时，交回 Runner 重新核验。
+      - 按准出版本合入时取 merged 并记录合入提交；版本或门禁变化而未合入时取 rework，交回 Runner 重新核验。
     dependencies:
       - !dependency
         from: release_gate
@@ -140,9 +143,9 @@ actions:
       name: Human 合入记录
       model:
         definedBy: json-schema/draft-07.json
-        definition: '{"type":"string"}'
+        definition: '{"type":"object","additionalProperties":false,"required":["route","evidence"],"properties":{"route":{"enum":["merged","rework"]},"mergeSha":{"type":"string","minLength":1},"evidence":{"type":"string","minLength":1}}}'
       payload:
-        contentType: text/markdown
+        contentType: application/json
   - !action
     id: cleanup
     description: 核验实际合入结果并清理本轮开发分支和临时资源。
@@ -155,6 +158,7 @@ actions:
         when: artifacts.agent_merge.route = "merged"
       - !dependency
         from: human_merge
+        when: artifacts.human_merge.route = "merged"
     artifact:
       name: 合入核验与清理记录
       model:
@@ -164,11 +168,11 @@ actions:
         contentType: text/markdown
   - !action
     id: master_full_ci
-    description: 跟进合入后 master 的三平台 Full CI，直到包含本次修复的运行成功。
+    description: 跟进包含本次合入的 master 三平台 Full CI，判断其结果。
     actor: agent
     asserts:
       - 以包含本次合入提交的最新 master Full CI 为准，等待终态；runner 未分配或重跑后通过的偶发失败，重跑失败作业后继续跟进。
-      - 运行成功时取 passed；确定性失败时取 failed 并给出失败项和依据。记录运行链接、master 提交和重跑情况。
+      - 运行成功时取 passed；确定性失败时取 failed，依据中给出失败项、判断理由和重跑情况。
     dependencies:
       - !dependency
         from: cleanup
