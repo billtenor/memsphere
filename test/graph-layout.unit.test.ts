@@ -108,6 +108,16 @@ test('more than twelve back edges use the greedy side choice and keep the hard c
     assert.deepEqual(await layoutGraph(nodes), layout);
 });
 
+test('a back edge whose endpoints cannot both be outermost on one side detours around the cards', async () => {
+    // Found by seeded search: side choice and the right-shift of branch ends cannot serve n8 → n1 with a corridor.
+    const nodes = graph({ n0: [], n1: ['n0', 'n3', 'n8'], n2: ['n1', 'n6', 'n4'], n3: ['n2', 'n6', 'n1'], n4: ['n0', 'n6', 'n0'], n5: ['n0', 'n6'], n6: ['n4', 'n2', 'n8'], n7: ['n3', 'n1'], n8: ['n5'] });
+    const layout = await layoutGraph(nodes);
+    const detoured = layout.edges.filter(e => e.kind === 'back' && e.from !== e.to && e.points.length !== 4);
+    assert.deepEqual(detoured.map(e => e.id), ['n1:2:n8'], 'the fallback route is taken');
+    assertHard(nodes, layout);
+    assert.deepEqual(await layoutGraph(nodes), layout);
+});
+
 test('labelled condition edges reserve room next to their source', async () => {
     const label = { width: 120, height: 18 };
     const nodes: GraphNode[] = [

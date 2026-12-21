@@ -333,23 +333,66 @@ function detour(start: Point, end: Point, obstacles: Box[], drawn: Point[][]): P
     return points;
 }
 
-export async function layoutGraph(nodes: GraphNode[]): Promise<GraphLayout> {
-    const byId = new Map(nodes.map(n => [n.id, n]));
-    const order = new Map(nodes.map((n, i) => [n.id, i]));
-    const width = (id: string) => size(byId.get(id)!.width, 1), height = (id: string) => size(byId.get(id)!.height, 1);
-    const labelWidth = (e: Edge) => size(e.label?.width, 0), labelHeight = (e: Edge) => size(e.label?.height, 0);
+
+/**
+ * The layered graph shared by the phases below: cards and long-edge dummies per layer, the links between them,
+ * and the east/west port offsets of every forward edge. Phases refine `layers` order, item heights and offsets in place.
+ */
+type Model = {
+    nodes: GraphNode[];
+    order: Map<string, number>;
+    edges: Edge[];
+    forward: Edge[];
+    back: Edge[];
+    selfLoops: Edge[];
+    layer: Map<string, number>;
+    mainSet: Set<string>;
+    sideOf: Map<Edge, Side>;
+    layers: Item[][];
+    itemOf: Map<string, Item>;
+    links: Link[];
+    position: Map<Item, number>;
+    eastOffset: Map<Edge, number>;
+    westOffset: Map<Edge, number>;
+    width: (id: string) => number;
+    height: (id: string) => number;
+    labelWidth: (e: Edge) => number;
+    labelHeight: (e: Edge) => number;
+    mainEdge: (e: Edge) => boolean;
+    isMain: (item: Item) => boolean;
+    startY: (k: Link) => number;
+    endY: (k: Link) => number;
+    gapBetween: (a: Item, b: Item) => number;
+    fits: (item: Item, y: number) => boolean;
+};
+/** Horizontal geometry: columns for cards, channels between them with label room and one lane per bending link. */
+type Channels = {
+    columnX: number[];
+    columnWidth: number[];
+    labelShift: Map<Edge, number>;
+    laneX: Map<Link, number>;
+    cardLeft: (item: Item) => number;
+    cardTop: (item: Item) => number;
+    exitX: (item: Item) => number;
+    entryX: (item: Item) => number;
+};
+
+/** Edges in declaration order, classified; dependencies on unknown ids are dropped. */
+function graphEdges(nodes: GraphNode[]) {
+    const known = new Set(nodes.map(n => n.id));
     let edgeOrder = 0;
     const edges: Edge[] = nodes.flatMap(node => node.dependencies.map((from, index) => ({
         id: node.dependencyIds?.[index] ?? `${node.id}:${index}:${from}`, from, to: node.id, order: edgeOrder++, label: node.dependencyLabels?.[index], back: false
-    })).filter(e => byId.has(e.from)));
+    })).filter(e => known.has(e.from)));
     classify(nodes, edges);
-    const forward = edges.filter(e => !e.back), back = edges.filter(e => e.back && e.from !== e.to), selfLoops = edges.filter(e => e.from === e.to);
+    return { edges, forward: edges.filter(e => !e.back), back: edges.filter(e => e.back && e.from !== e.to), selfLoops: edges.filter(e => e.from === e.to) };
+}
 
-    // Layers, main path and corridor sides; a conflicting branch end moves right until each back edge fits three segments.
+/** Layers, main path and corridor sides; a conflicting branch end moves right until each back edge fits three segments. */
+function layerAndSides(nodes: GraphNode[], forward: Edge[], back: Edge[], order: Map<string, number>) {
     const minimum = new Map<string, number>();
     let layer = assignLayers(nodes, forward, minimum);
     const main = mainPath(nodes, forward, back, layer), mainSet = new Set(main);
-    const mainEdge = (e: Edge) => mainSet.has(e.from) && main.indexOf(e.to) === main.indexOf(e.from) + 1;
     let sides: Side[] = [];
     for (let attempt = 0; ; attempt++) {
         const counts = new Map<number, number>();
@@ -362,10 +405,18 @@ export async function layoutGraph(nodes: GraphNode[]): Promise<GraphLayout> {
         minimum.set(result.culprit, layer.get(result.culprit)! + 1);
         layer = assignLayers(nodes, forward, minimum);
     }
-    const sideOf = new Map(back.map((e, i) => [e, sides[i]]));
-    const layerCount = nodes.length ? Math.max(...layer.values()) + 1 : 0;
+    return { layer, main, mainSet, sideOf: new Map(back.map((e, i) => [e, sides[i]])) };
+}
 
-    // Cards plus one dummy item per intermediate layer of a long forward edge.
+/** Cards plus one dummy item per intermediate layer of a long forward edge, linked layer to layer. */
+function buildModel(nodes: GraphNode[]): Model {
+    const byId = new Map(nodes.map(n => [n.id, n]));
+    const order = new Map(nodes.map((n, i) => [n.id, i]));
+    const width = (id: string) => size(byId.get(id)!.width, 1), height = (id: string) => size(byId.get(id)!.height, 1);
+    const { edges, forward, back, selfLoops } = graphEdges(nodes);
+    const { layer, main, mainSet, sideOf } = layerAndSides(nodes, forward, back, order);
+    const mainEdge = (e: Edge) => mainSet.has(e.from) && main.indexOf(e.to) === main.indexOf(e.from) + 1;
+    const layerCount = nodes.length ? Math.max(...layer.values()) + 1 : 0;
     const layers: Item[][] = Array.from({ length: layerCount }, () => []);
     const itemOf = new Map<string, Item>();
     for (const n of nodes) {
@@ -385,15 +436,32 @@ export async function layoutGraph(nodes: GraphNode[]): Promise<GraphLayout> {
         for (let i = 1; i < path.length; i++)
             links.push({ a: path[i - 1], b: path[i], edge: e });
     }
-    const isMain = (item: Item) => item.node ? mainSet.has(item.id) : mainEdge(item.edge!);
+    const eastOffset = new Map<Edge, number>(), westOffset = new Map<Edge, number>();
+    const gapBetween = (a: Item, b: Item) => (a.height + b.height) / 2 + (a.node && b.node ? NODE_GAP : LANE);
+    return {
+        nodes, order, edges, forward, back, selfLoops, layer, mainSet, sideOf, layers, itemOf, links, position: new Map(), eastOffset, westOffset,
+        width, height, mainEdge, gapBetween,
+        labelWidth: e => size(e.label?.width, 0),
+        labelHeight: e => size(e.label?.height, 0),
+        isMain: item => item.node ? mainSet.has(item.id) : mainEdge(item.edge!),
+        startY: k => k.a.node ? k.a.y + eastOffset.get(k.edge)! : k.a.y,
+        endY: k => k.b.node ? k.b.y + westOffset.get(k.edge)! : k.b.y,
+        fits: (item, y) => {
+            const items = layers[item.layer], i = items.indexOf(item);
+            return (i === 0 || y >= items[i - 1].y + gapBetween(items[i - 1], item) - .01)
+                && (i === items.length - 1 || y <= items[i + 1].y - gapBetween(item, items[i + 1]) + .01);
+        }
+    };
+}
 
-    // Order within layers: barycentre sweeps with fixed passes; required outermost cards pinned to their side.
+/** Order within layers: barycentre sweeps with fixed passes; required outermost cards pinned to their side. */
+function orderLayers(m: Model) {
+    const { layers, links, position, order, back, sideOf } = m;
     const extreme = new Map<string, Side>();
     for (const e of back) {
         extreme.set(e.from, sideOf.get(e)!);
         extreme.set(e.to, sideOf.get(e)!);
     }
-    const position = new Map<Item, number>();
     const seq = (item: Item) => item.node ? order.get(item.id)! : order.get(item.edge!.from)! + .5;
     const pin = (items: Item[]) => {
         const top = items.filter(i => i.node && extreme.get(i.id) === 'top'), bottom = items.filter(i => i.node && extreme.get(i.id) === 'bottom');
@@ -406,7 +474,7 @@ export async function layoutGraph(nodes: GraphNode[]): Promise<GraphLayout> {
     }
     for (let pass = 0; pass < 8; pass++) {
         const down = pass % 2 === 0;
-        const range = layers.map((_, i) => i).filter(i => down ? i > 0 : i < layerCount - 1);
+        const range = layers.map((_, i) => i).filter(i => down ? i > 0 : i < layers.length - 1);
         if (!down)
             range.reverse();
         for (const l of range) {
@@ -419,13 +487,18 @@ export async function layoutGraph(nodes: GraphNode[]): Promise<GraphLayout> {
             pin(layers[l]);
         }
     }
+}
 
-    // A long edge stays on one side of the main path: when both ends lie on the same side (or both on the main path, then
-    // the side most of its chain uses), dummies that the sweeps put on the other side move next to the main item.
+/**
+ * A long edge stays on one side of the main path: when both ends lie on the same side (or both on the main path, then
+ * the side most of its chain uses), dummies that the sweeps put on the other side move next to the main item.
+ */
+function keepLongEdgesOnOneSide(m: Model) {
+    const { layers, links, position, forward, itemOf, isMain, mainEdge } = m;
     const mainIndex = (items: Item[]) => items.findIndex(isMain);
     const sideOfItem = (item: Item) => {
-        const items = layers[item.layer], m = mainIndex(items);
-        return m < 0 || items[m] === item ? 0 : Math.sign(items.indexOf(item) - m);
+        const items = layers[item.layer], main = mainIndex(items);
+        return main < 0 || items[main] === item ? 0 : Math.sign(items.indexOf(item) - main);
     };
     for (const e of forward) {
         if (mainEdge(e))
@@ -444,16 +517,21 @@ export async function layoutGraph(nodes: GraphNode[]): Promise<GraphLayout> {
             if (mainIndex(items) < 0 || sideOfItem(item) === ends[0])
                 continue;
             items.splice(items.indexOf(item), 1);
-            const m = mainIndex(items);
-            items.splice(ends[0] > 0 ? m + 1 : m, 0, item);
+            const main = mainIndex(items);
+            items.splice(ends[0] > 0 ? main + 1 : main, 0, item);
             items.forEach((it, i) => position.set(it, i));
         }
     }
+}
 
-    // Neighbouring long edges keep their relative order from layer to layer, so their chains can run straight
-    // side by side instead of swapping places (a crossing that also defeats straightening).
+/**
+ * Neighbouring long edges keep their relative order from layer to layer, so their chains can run straight
+ * side by side instead of swapping places (a crossing that also defeats straightening).
+ */
+function keepLongEdgeOrder(m: Model) {
+    const { layers, links, position, isMain } = m;
     const predecessor = new Map(links.filter(k => k.b.edge).map(k => [k.b, k.a]));
-    for (let l = 1; l < layerCount; l++)
+    for (let l = 1; l < layers.length; l++)
         for (let pass = 0, swapped = true; swapped && pass < layers[l].length; pass++) {
             swapped = false;
             const items = layers[l];
@@ -470,9 +548,11 @@ export async function layoutGraph(nodes: GraphNode[]): Promise<GraphLayout> {
                 swapped = true;
             }
         }
+}
 
-    // East/west port offsets from the card centre; a main-path edge stays exactly on the centre line.
-    const eastOffset = new Map<Edge, number>(), westOffset = new Map<Edge, number>();
+/** East/west port offsets from the card centre, in neighbour order; a main-path edge stays exactly on the centre line. */
+function spreadPorts(m: Model) {
+    const { nodes, links, position, forward, eastOffset, westOffset, height, labelHeight, mainEdge } = m;
     const firstLink = new Map<Edge, Link>(), lastLink = new Map<Edge, Link>();
     for (const k of links) {
         if (k.a.node)
@@ -487,12 +567,14 @@ export async function layoutGraph(nodes: GraphNode[]): Promise<GraphLayout> {
         spread(outs.length, 0, height(n.id), outGap, outs.findIndex(mainEdge)).forEach((y, i) => eastOffset.set(outs[i], y));
         spread(ins.length, 0, height(n.id), PORT_GAP, ins.findIndex(mainEdge)).forEach((y, i) => westOffset.set(ins[i], y));
     }
-    const startY = (k: Link) => k.a.node ? k.a.y + eastOffset.get(k.edge)! : k.a.y;
-    const endY = (k: Link) => k.b.node ? k.b.y + westOffset.get(k.edge)! : k.b.y;
+}
 
-    // Vertical positions layer by layer: main path on y = 0, others as close as possible to their sources.
-    // A long edge first follows its source port; if a card blocks that height, a second pass aligns it with its target port.
-    const gapBetween = (a: Item, b: Item) => (a.height + b.height) / 2 + (a.node && b.node ? NODE_GAP : LANE);
+/**
+ * Vertical positions layer by layer: main path on y = 0, others as close as possible to their sources.
+ * A long edge first follows its source port; if a card blocks that height, a second pass aligns it with its target port.
+ */
+function placeVertically(m: Model) {
+    const { layers, links, forward, westOffset, isMain, startY, endY, gapBetween } = m;
     const followTarget = new Map<Edge, number>();
     const place = () => {
         for (const items of layers) {
@@ -529,106 +611,116 @@ export async function layoutGraph(nodes: GraphNode[]): Promise<GraphLayout> {
     }
     if (followTarget.size)
         place();
-    // Straighten long edges: each dummy chain becomes one block at a single height, then separation constraints are
-    // relaxed with the main path fixed. If relaxation does not reach a valid state the per-layer placement is kept.
-    {
-        type Block = { y: number; weight: number; fixed: boolean };
-        const blockOf = new Map<Item, Block>(), chains = new Map<Edge, Block>();
-        for (const items of layers)
-            for (const item of items) {
-                if (item.edge) {
-                    let block = chains.get(item.edge);
-                    if (!block)
-                        chains.set(item.edge, block = { y: 0, weight: 0, fixed: isMain(item) });
-                    block.y += item.y;
-                    block.weight += 1;
-                    blockOf.set(item, block);
-                } else
-                    blockOf.set(item, { y: item.y, weight: 100, fixed: isMain(item) });
-            }
-        for (const block of chains.values()) {
-            block.y /= block.weight;
-            block.weight *= 10;
+}
+
+/**
+ * Straighten long edges: each dummy chain becomes one block at a single height, then separation constraints are
+ * relaxed with the main path fixed. If relaxation does not reach a valid state the per-layer placement is kept.
+ */
+function straightenLongEdges(m: Model) {
+    type Block = { y: number; weight: number; fixed: boolean };
+    const { layers, itemOf, height, isMain, gapBetween } = m;
+    const blockOf = new Map<Item, Block>(), chains = new Map<Edge, Block>();
+    for (const items of layers)
+        for (const item of items) {
+            if (item.edge) {
+                let block = chains.get(item.edge);
+                if (!block)
+                    chains.set(item.edge, block = { y: 0, weight: 0, fixed: isMain(item) });
+                block.y += item.y;
+                block.weight += 1;
+                blockOf.set(item, block);
+            } else
+                blockOf.set(item, { y: item.y, weight: 100, fixed: isMain(item) });
         }
-        const pairs = layers.flatMap(items => items.slice(1).map((item, i) => ({ items: [items[i], item], a: blockOf.get(items[i])!, b: blockOf.get(item)!, gap: gapBetween(items[i], item) })));
-        const violated = () => pairs.filter(p => p.b.y - p.a.y < p.gap - .01);
-        const relax = () => {
-            for (let round = 0; round < 500 && violated().length; round++)
-                for (const p of pairs) {
-                    const v = p.gap - (p.b.y - p.a.y);
-                    if (v <= 0 || (p.a.fixed && p.b.fixed))
-                        continue;
-                    const share = p.a.fixed ? 1 : p.b.fixed ? 0 : p.a.weight / (p.a.weight + p.b.weight);
-                    p.a.y -= v * (1 - share);
-                    p.b.y += v * share;
-                }
-            return !violated().length;
-        };
-        // Chains whose order cannot be kept in every layer fall back to one block per dummy, then relaxation retries.
-        const initial = new Map([...blockOf].map(([item]) => [item, item.y]));
-        for (let attempt = 0; attempt < 8 && !relax(); attempt++) {
-            const split = new Set<Block>(violated().flatMap(p => [p.a, p.b]).filter(b => [...chains.values()].includes(b)));
-            if (!split.size)
-                break;
-            for (const [item, block] of blockOf)
-                if (split.has(block))
-                    blockOf.set(item, { y: item.y, weight: 10, fixed: block.fixed });
-            for (const [e, block] of chains)
-                if (split.has(block))
-                    chains.delete(e);
-            for (const [item, block] of blockOf)
-                if (!block.fixed)
-                    block.y = initial.get(item)!;
-            for (const block of chains.values())
-                block.y = [...blockOf].filter(([, b]) => b === block).reduce((sum, [item]) => sum + initial.get(item)!, 0) / [...blockOf.values()].filter(b => b === block).length;
-            pairs.forEach(p => {
-                p.a = blockOf.get(p.items[0])!;
-                p.b = blockOf.get(p.items[1])!;
-            });
-        }
-        const blocks = [...new Set(blockOf.values())];
-        if (!violated().length) {
-            // A card whose side cannot reach its straight chain moves just far enough to take the chain on its side.
-            for (let round = 0; round < 3; round++) {
-                const saved = blocks.map(block => [block.y, block.weight]);
-                let moved = false;
-                for (const [e, chain] of chains)
-                    for (const id of [e.from, e.to]) {
-                        const card = blockOf.get(itemOf.get(id)!)!, reach = height(id) / 2 - 8;
-                        if (card.fixed || Math.abs(chain.y - card.y) <= reach)
-                            continue;
-                        card.y = chain.y + (chain.y > card.y ? -reach : reach);
-                        card.weight = 1000;
-                        moved = true;
-                    }
-                if (!moved)
-                    break;
-                if (!relax()) {
-                    blocks.forEach((block, i) => [block.y, block.weight] = saved[i]);
-                    break;
-                }
+    for (const block of chains.values()) {
+        block.y /= block.weight;
+        block.weight *= 10;
+    }
+    const pairs = layers.flatMap(items => items.slice(1).map((item, i) => ({ items: [items[i], item], a: blockOf.get(items[i])!, b: blockOf.get(item)!, gap: gapBetween(items[i], item) })));
+    const violated = () => pairs.filter(p => p.b.y - p.a.y < p.gap - .01);
+    const relax = () => {
+        for (let round = 0; round < 500 && violated().length; round++)
+            for (const p of pairs) {
+                const v = p.gap - (p.b.y - p.a.y);
+                if (v <= 0 || (p.a.fixed && p.b.fixed))
+                    continue;
+                const share = p.a.fixed ? 1 : p.b.fixed ? 0 : p.a.weight / (p.a.weight + p.b.weight);
+                p.a.y -= v * (1 - share);
+                p.b.y += v * share;
             }
-            for (const [item, block] of blockOf)
-                item.y = block.y;
+        return !violated().length;
+    };
+    // Chains whose order cannot be kept in every layer fall back to one block per dummy, then relaxation retries.
+    const initial = new Map([...blockOf].map(([item]) => [item, item.y]));
+    for (let attempt = 0; attempt < 8 && !relax(); attempt++) {
+        const split = new Set<Block>(violated().flatMap(p => [p.a, p.b]).filter(b => [...chains.values()].includes(b)));
+        if (!split.size)
+            break;
+        for (const [item, block] of blockOf)
+            if (split.has(block))
+                blockOf.set(item, { y: item.y, weight: 10, fixed: block.fixed });
+        for (const [e, block] of chains)
+            if (split.has(block))
+                chains.delete(e);
+        for (const [item, block] of blockOf)
+            if (!block.fixed)
+                block.y = initial.get(item)!;
+        for (const block of chains.values())
+            block.y = [...blockOf].filter(([, b]) => b === block).reduce((sum, [item]) => sum + initial.get(item)!, 0) / [...blockOf.values()].filter(b => b === block).length;
+        pairs.forEach(p => {
+            p.a = blockOf.get(p.items[0])!;
+            p.b = blockOf.get(p.items[1])!;
+        });
+    }
+    if (violated().length)
+        return;
+    // A card whose side cannot reach its straight chain moves just far enough to take the chain on its side.
+    const blocks = [...new Set(blockOf.values())];
+    for (let round = 0; round < 3; round++) {
+        const saved = blocks.map(block => [block.y, block.weight]);
+        let moved = false;
+        for (const [e, chain] of chains)
+            for (const id of [e.from, e.to]) {
+                const card = blockOf.get(itemOf.get(id)!)!, reach = height(id) / 2 - 8;
+                if (card.fixed || Math.abs(chain.y - card.y) <= reach)
+                    continue;
+                card.y = chain.y + (chain.y > card.y ? -reach : reach);
+                card.weight = 1000;
+                moved = true;
+            }
+        if (!moved)
+            break;
+        if (!relax()) {
+            blocks.forEach((block, i) => [block.y, block.weight] = saved[i]);
+            break;
         }
     }
-    const fits = (item: Item, y: number) => {
-        const items = layers[item.layer], i = items.indexOf(item);
-        return (i === 0 || y >= items[i - 1].y + gapBetween(items[i - 1], item) - .01)
-            && (i === items.length - 1 || y <= items[i + 1].y - gapBetween(item, items[i + 1]) + .01);
-    };
-    // Snap a long edge's port to its straight chain when that height lies on the card side and is free.
-    // Source ports keep room for the labels stacked above them.
-    const labelGap = (id: string) => Math.max(0, ...forward.filter(o => o.from === id && o.label).map(o => labelHeight(o) + 6));
-    const free = (offsets: Map<Edge, number>, id: string, e: Edge, value: number, key: 'from' | 'to', gap = PORT_GAP) => Math.abs(value) <= height(id) / 2 - 4
-        && forward.every(other => other === e || other[key] !== id || Math.abs(offsets.get(other)! - value) >= (key === 'from' ? Math.max(gap, labelGap(id)) : gap) - .01);
+    for (const [item, block] of blockOf)
+        item.y = block.y;
+}
+
+/**
+ * Whether port offset `value` is free for edge `e` on card `id`: on the card side and at least `gap` from the edge's
+ * neighbours. Source ports keep room for the labels stacked above them.
+ */
+function portFree(m: Model, offsets: Map<Edge, number>, id: string, e: Edge, value: number, key: 'from' | 'to', gap = PORT_GAP) {
+    const { forward, height, labelHeight } = m;
+    const labelGap = Math.max(0, ...forward.filter(o => o.from === id && o.label).map(o => labelHeight(o) + 6));
+    return Math.abs(value) <= height(id) / 2 - 4
+        && forward.every(other => other === e || other[key] !== id || Math.abs(offsets.get(other)! - value) >= (key === 'from' ? Math.max(gap, labelGap) : gap) - .01);
+}
+
+/** Snap a long edge's ports to its straight chain when that height lies on the card side and is free. */
+function snapPortsToChains(m: Model) {
+    const { links, forward, itemOf, eastOffset, westOffset, fits } = m;
     for (const e of forward) {
         const dummies = links.filter(k => k.edge === e && k.a.edge).map(k => k.a);
         if (!dummies.length || dummies.some(d => !same(d.y, dummies[0].y)))
             continue;
         const source = itemOf.get(e.from)!, target = itemOf.get(e.to)!;
-        const fromTakes = (y: number) => same(source.y + eastOffset.get(e)!, y) || free(eastOffset, e.from, e, y - source.y, 'from');
-        const toTakes = (y: number) => same(target.y + westOffset.get(e)!, y) || free(westOffset, e.to, e, y - target.y, 'to');
+        const fromTakes = (y: number) => same(source.y + eastOffset.get(e)!, y) || portFree(m, eastOffset, e.from, e, y - source.y, 'from');
+        const toTakes = (y: number) => same(target.y + westOffset.get(e)!, y) || portFree(m, westOffset, e.to, e, y - target.y, 'to');
         // Keep the chain's own height unless moving it onto one of its current ports lets more ends join it straight.
         const candidates = [dummies[0].y, target.y + westOffset.get(e)!, source.y + eastOffset.get(e)!]
             .filter((y, i) => i === 0 || dummies.every(d => fits(d, y)));
@@ -640,8 +732,11 @@ export async function layoutGraph(nodes: GraphNode[]): Promise<GraphLayout> {
         if (toTakes(y))
             westOffset.set(e, y - target.y);
     }
+}
 
-    // A short edge whose only port on one side can reach the other end's height takes it, avoiding a small jog.
+/** A short edge whose only port on one side can reach the other end's height takes it, avoiding a small jog. */
+function removeShortJogs(m: Model) {
+    const { links, forward, eastOffset, westOffset, height, startY, endY } = m;
     for (const k of links) {
         if (!k.a.node || !k.b.node || same(startY(k), endY(k)))
             continue;
@@ -651,14 +746,22 @@ export async function layoutGraph(nodes: GraphNode[]): Promise<GraphLayout> {
         else if (forward.filter(o => o.from === e.from).length === 1 && reach(e.from, endY(k) - k.a.y))
             eastOffset.set(e, endY(k) - k.a.y);
     }
+}
 
-    // In a channel, a bending link ending at the height where another starts must take the later lane, or their
-    // horizontal pieces would overlap. Two links that swap heights demand opposite orders; such a cycle is broken by
-    // nudging one edge: its whole dummy chain (with any port aligned to it) or one of its ports.
+/** In a channel, link `a` must take a lane before link `b` when `b` ends at the height where `a` starts. */
+const mustPrecede = (m: Model, a: Link, b: Link) => a.edge !== b.edge && same(m.endY(b), m.startY(a));
+
+/**
+ * In a channel, a bending link ending at the height where another starts must take the later lane, or their
+ * horizontal pieces would overlap. Two links that swap heights demand opposite orders; such a cycle is broken by
+ * nudging one edge: its whole dummy chain (with any port aligned to it) or one of its ports.
+ */
+function separateChannelLanes(m: Model) {
+    const { links, itemOf, eastOffset, westOffset, layers, fits, startY, endY } = m;
     const nudge = (k: Link) => {
         const e = k.edge, dummies = links.filter(o => o.edge === e && o.a.edge).map(o => o.a);
         // A nudged port may sit closer to its neighbours than the regular spacing; it still stays distinct.
-        const portFits = (offsets: Map<Edge, number>, id: string, key: 'from' | 'to', value: number) => free(offsets, id, e, value, key, PORT_GAP / 3);
+        const portFits = (offsets: Map<Edge, number>, id: string, key: 'from' | 'to', value: number) => portFree(m, offsets, id, e, value, key, PORT_GAP / 3);
         for (const delta of [LANE / 2, -LANE / 2, LANE, -LANE]) {
             if ((k.a.edge || k.b.edge) && dummies.every(d => fits(d, d.y + delta))) {
                 const source = itemOf.get(e.from)!, target = itemOf.get(e.to)!;
@@ -683,13 +786,12 @@ export async function layoutGraph(nodes: GraphNode[]): Promise<GraphLayout> {
         }
         return false;
     };
-    const mustPrecede = (a: Link, b: Link) => a.edge !== b.edge && same(endY(b), startY(a));
     const swapCycle = (list: Link[]) => {
         const state = new Map<Link, number>(), stack: Link[] = [];
         const visit = (k: Link): Link[] | undefined => {
             state.set(k, 1);
             stack.push(k);
-            for (const next of list.filter(o => mustPrecede(k, o))) {
+            for (const next of list.filter(o => mustPrecede(m, k, o))) {
                 if (state.get(next) === 1)
                     return stack.slice(stack.indexOf(next));
                 if (!state.has(next)) {
@@ -712,7 +814,7 @@ export async function layoutGraph(nodes: GraphNode[]): Promise<GraphLayout> {
     };
     for (let round = 0; round < 3; round++) {
         let changed = false;
-        for (let l = 0; l < layerCount - 1; l++)
+        for (let l = 0; l < layers.length - 1; l++)
             for (let guard = 0; guard < 8; guard++) {
                 const cycle = swapCycle(links.filter(k => k.a.layer === l && !same(startY(k), endY(k))));
                 if (!cycle || !cycle.some(nudge))
@@ -722,8 +824,11 @@ export async function layoutGraph(nodes: GraphNode[]): Promise<GraphLayout> {
         if (!changed)
             break;
     }
+}
 
-    // Channels: labels next to the source column, then one lane per vertical segment.
+/** Channels: labels next to the source column, then one lane per vertical segment. */
+function layoutChannels(m: Model): Channels {
+    const { nodes, layers, links, forward, layer, eastOffset, width, labelWidth, labelHeight, startY, endY } = m;
     const columnWidth = layers.map(items => Math.max(1, ...items.filter(i => i.node).map(i => width(i.id))));
     const bends = layers.map((_, l) => links.filter(k => k.a.layer === l && !same(startY(k), endY(k))));
     // Labels sit just above their source port; when a crowded card packs ports tighter than the labels, later
@@ -750,9 +855,6 @@ export async function layoutGraph(nodes: GraphNode[]): Promise<GraphLayout> {
     const channelWidth = layers.map((_, l) => Math.max(MIN_CHANNEL, labelRoom[l] + (bends[l].length + 1) * LANE));
     const columnX = layers.reduce<number[]>((acc, _, l) => [...acc, l ? acc[l - 1] + columnWidth[l - 1] + channelWidth[l - 1] : 0], []);
     const cardLeft = (item: Item) => columnX[item.layer] + (columnWidth[item.layer] - width(item.id)) / 2;
-    const cardTop = (item: Item) => item.y - item.height / 2;
-    const exitX = (item: Item) => item.node ? cardLeft(item) + width(item.id) : columnX[item.layer] + columnWidth[item.layer];
-    const entryX = (item: Item) => item.node ? cardLeft(item) : columnX[item.layer];
     const laneX = new Map<Link, number>();
     layers.forEach((_, l) => {
         const list = bends[l];
@@ -774,46 +876,64 @@ export async function layoutGraph(nodes: GraphNode[]): Promise<GraphLayout> {
         };
         if (list.length <= 6)
             permute([], list.map((_, i) => i));
-        else
+        else {
             // Downward segments nearest the source, upward ones farthest: the classic channel heuristic.
             best.sort((a, b) => {
                 const da = endY(list[a]) > startY(list[a]), db = endY(list[b]) > startY(list[b]);
                 return da !== db ? (da ? -1 : 1) : da ? startY(list[b]) - startY(list[a]) : startY(list[a]) - startY(list[b]);
             });
-        if (list.length > 6) {
             // Keep the heuristic order where it allows, but a link must take a lane before any link ending at its start height.
             const rest = [...best], ordered: number[] = [];
             while (rest.length) {
-                const next = rest.findIndex(i => !rest.some(j => j !== i && mustPrecede(list[j], list[i])));
+                const next = rest.findIndex(i => !rest.some(j => j !== i && mustPrecede(m, list[j], list[i])));
                 ordered.push(...rest.splice(next < 0 ? 0 : next, 1));
             }
             best = ordered;
         }
         best.forEach((index, lane) => laneX.set(list[index], first + lane * LANE));
     });
+    return {
+        columnX, columnWidth, labelShift, laneX, cardLeft,
+        cardTop: item => item.y - item.height / 2,
+        exitX: item => item.node ? cardLeft(item) + width(item.id) : columnX[item.layer] + columnWidth[item.layer],
+        entryX: item => item.node ? cardLeft(item) : columnX[item.layer]
+    };
+}
 
-    // Forward routes: right side out, at most one lane per channel, left side in.
+/** Forward routes: right side out, at most one lane per channel, left side in; labels just above the source port. */
+function routeForward(m: Model, c: Channels) {
+    const { forward, links, itemOf, eastOffset, labelHeight, startY, endY } = m;
     const routes = new Map<Edge, GraphEdge>();
     for (const e of forward) {
         const points: Point[] = [];
         links.filter(k => k.edge === e).forEach((k, i) => {
             if (i === 0)
-                points.push({ x: exitX(k.a), y: startY(k) });
+                points.push({ x: c.exitX(k.a), y: startY(k) });
             else
-                points.push({ x: entryX(k.a), y: startY(k) }, { x: exitX(k.a), y: startY(k) });
-            const lane = laneX.get(k);
+                points.push({ x: c.entryX(k.a), y: startY(k) }, { x: c.exitX(k.a), y: startY(k) });
+            const lane = c.laneX.get(k);
             if (lane !== undefined)
                 points.push({ x: lane, y: startY(k) }, { x: lane, y: endY(k) });
-            points.push({ x: entryX(k.b), y: endY(k) });
+            points.push({ x: c.entryX(k.b), y: endY(k) });
         });
         const source = itemOf.get(e.from)!;
         routes.set(e, {
             id: e.id, from: e.from, to: e.to, kind: 'forward', points: simplify(points), path: '',
-            label: e.label ? { x: exitX(source) + LABEL_GAP + labelShift.get(e)!, y: source.y + eastOffset.get(e)! - labelHeight(e) - 2 } : undefined
+            label: e.label ? { x: c.exitX(source) + LABEL_GAP + c.labelShift.get(e)!, y: source.y + eastOffset.get(e)! - labelHeight(e) - 2 } : undefined
         });
     }
+    return routes;
+}
 
-    // Back-edge buses per (target, side), nested from the smallest span outward beyond the skyline.
+const cardBoxes = (m: Model, c: Channels): Box[] => m.nodes.map(n => ({ x: c.cardLeft(m.itemOf.get(n.id)!), y: c.cardTop(m.itemOf.get(n.id)!), w: m.width(n.id), h: m.height(n.id) }));
+
+/**
+ * Back edges and self loops, added to `routes`. Back edges to one target on one side share a bus, nested from the
+ * smallest span outward beyond the skyline; an edge whose endpoints are not outermost on its side detours around
+ * every card. Returns the detoured edges.
+ */
+function routeBack(m: Model, c: Channels, routes: Map<Edge, GraphEdge>) {
+    const { layers, layer, back, selfLoops, forward, sideOf, itemOf, order, width, height, labelWidth, labelHeight } = m;
     const loopSide = new Map(selfLoops.map(e => [e, (back.some(b => (b.from === e.from || b.to === e.from) && sideOf.get(b) === 'top') ? 'bottom' : 'top') as Side]));
     const outermost = (id: string, side: Side) => {
         const cards = layers[layer.get(id)!].filter(i => i.node);
@@ -835,10 +955,10 @@ export async function layoutGraph(nodes: GraphNode[]): Promise<GraphLayout> {
     }
     for (const bus of buses) {
         const target = itemOf.get(bus.to)!;
-        bus.low = cardLeft(target);
-        bus.high = Math.max(...bus.members.map(m => exitX(itemOf.get(m.from)!)));
-        bus.labelSpace = Math.max(0, ...bus.members.map(m => m.label ? labelHeight(m) + 4 : 0));
-        bus.span = Math.max(...bus.members.map(m => layer.get(m.from)! - layer.get(bus.to)!));
+        bus.low = c.cardLeft(target);
+        bus.high = Math.max(...bus.members.map(member => c.exitX(itemOf.get(member.from)!)));
+        bus.labelSpace = Math.max(0, ...bus.members.map(member => member.label ? labelHeight(member) + 4 : 0));
+        bus.span = Math.max(...bus.members.map(member => layer.get(member.from)! - layer.get(bus.to)!));
     }
     buses.sort((a, b) => a.span - b.span || order.get(a.to)! - order.get(b.to)!);
     const skyline = (low: number, high: number, side: Side) => {
@@ -846,11 +966,11 @@ export async function layoutGraph(nodes: GraphNode[]): Promise<GraphLayout> {
         const take = (v: number) => value = side === 'top' ? Math.min(value, v) : Math.max(value, v);
         for (const items of layers)
             for (const item of items) {
-                const left = item.node ? cardLeft(item) : columnX[item.layer], right = item.node ? left + width(item.id) : left + columnWidth[item.layer];
+                const left = item.node ? c.cardLeft(item) : c.columnX[item.layer], right = item.node ? left + width(item.id) : left + c.columnWidth[item.layer];
                 if (right < low || left > high)
                     continue;
                 const loop = selfLoops.some(e => e.from === item.id && loopSide.get(e) === side) ? LOOP + 4 : 0;
-                take(side === 'top' ? cardTop(item) - loop : cardTop(item) + item.height + loop);
+                take(side === 'top' ? c.cardTop(item) - loop : c.cardTop(item) + item.height + loop);
             }
         for (const e of forward) {
             const label = routes.get(e)!.label;
@@ -877,8 +997,8 @@ export async function layoutGraph(nodes: GraphNode[]): Promise<GraphLayout> {
     for (const bus of buses) {
         const depth = bus.side === 'top' ? -bus.track : bus.track;
         addPort(bus.to, bus.side, `bus:${bus.side}`, 1, depth);
-        for (const m of bus.members)
-            addPort(m.from, bus.side, `src:${m.order}`, -1, depth);
+        for (const member of bus.members)
+            addPort(member.from, bus.side, `src:${member.order}`, -1, depth);
     }
     for (const e of detours) {
         addPort(e.to, sideOf.get(e)!, `in:${e.order}`, 1, Infinity);
@@ -890,18 +1010,18 @@ export async function layoutGraph(nodes: GraphNode[]): Promise<GraphLayout> {
     for (const [k, list] of sidePorts) {
         const id = k.slice(0, k.lastIndexOf('|'));
         list.sort((a, b) => a.dir - b.dir || (a.dir < 0 ? a.depth - b.depth : b.depth - a.depth) || (a.key < b.key ? -1 : 1));
-        const center = cardLeft(itemOf.get(id)!) + width(id) / 2;
+        const center = c.cardLeft(itemOf.get(id)!) + width(id) / 2;
         spread(list.length, center, width(id), BACK_PORT_GAP).forEach((x, i) => portX.set(`${k}|${list[i].key}`, x));
     }
-    const sideY = (id: string, s: Side) => s === 'top' ? cardTop(itemOf.get(id)!) : cardTop(itemOf.get(id)!) + height(id);
+    const sideY = (id: string, s: Side) => s === 'top' ? c.cardTop(itemOf.get(id)!) : c.cardTop(itemOf.get(id)!) + height(id);
     for (const bus of buses) {
         const tx = portX.get(`${bus.to}|${bus.side}|bus:${bus.side}`)!, ty = sideY(bus.to, bus.side);
-        for (const m of bus.members) {
-            const sx = portX.get(`${m.from}|${bus.side}|src:${m.order}`)!;
-            routes.set(m, {
-                id: m.id, from: m.from, to: m.to, kind: 'back', path: '',
-                points: [{ x: sx, y: sideY(m.from, bus.side) }, { x: sx, y: bus.track }, { x: tx, y: bus.track }, { x: tx, y: ty }],
-                label: m.label ? { x: sx - LABEL_GAP - labelWidth(m), y: bus.side === 'top' ? bus.track - labelHeight(m) - 2 : bus.track + 2 } : undefined
+        for (const member of bus.members) {
+            const sx = portX.get(`${member.from}|${bus.side}|src:${member.order}`)!;
+            routes.set(member, {
+                id: member.id, from: member.from, to: member.to, kind: 'back', path: '',
+                points: [{ x: sx, y: sideY(member.from, bus.side) }, { x: sx, y: bus.track }, { x: tx, y: bus.track }, { x: tx, y: ty }],
+                label: member.label ? { x: sx - LABEL_GAP - labelWidth(member), y: bus.side === 'top' ? bus.track - labelHeight(member) - 2 : bus.track + 2 } : undefined
             });
         }
     }
@@ -915,7 +1035,7 @@ export async function layoutGraph(nodes: GraphNode[]): Promise<GraphLayout> {
         });
     }
     // Fallback only when no corridor side keeps both endpoints outermost: route around every card.
-    const cards: Box[] = nodes.map(n => ({ x: cardLeft(itemOf.get(n.id)!), y: cardTop(itemOf.get(n.id)!), w: width(n.id), h: height(n.id) }));
+    const cards = cardBoxes(m, c);
     for (const e of detours) {
         const s = sideOf.get(e)!, dir = s === 'top' ? -1 : 1;
         const start = { x: portX.get(`${e.from}|${s}|src:${e.order}`)!, y: sideY(e.from, s) }, end = { x: portX.get(`${e.to}|${s}|in:${e.order}`)!, y: sideY(e.to, s) };
@@ -926,8 +1046,12 @@ export async function layoutGraph(nodes: GraphNode[]): Promise<GraphLayout> {
             label: e.label ? { x: a.x + LABEL_GAP, y: a.y - labelHeight(e) / 2 } : undefined
         });
     }
+    return detours;
+}
 
-    // Fallback labels slide along their route's first horizontal run until clear of cards and other labels.
+/** Fallback labels slide along their route's first horizontal run until clear of cards and other labels. */
+function slideDetourLabels(m: Model, routes: Map<Edge, GraphEdge>, detours: Edge[], cards: Box[]) {
+    const { edges, labelWidth, labelHeight } = m;
     const boxOf = (e: Edge) => ({ ...routes.get(e)!.label!, w: labelWidth(e), h: labelHeight(e) });
     const hits = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
     for (const e of detours.filter(e => e.label)) {
@@ -935,7 +1059,7 @@ export async function layoutGraph(nodes: GraphNode[]): Promise<GraphLayout> {
         const step = run > 0 && route.points[run].x < route.points[run - 1].x ? -8 : 8;
         for (let tries = 0; tries < 200; tries++) {
             const box = boxOf(e);
-            if (!cards.some(c => hits(box, c)) && !edges.some(o => o !== e && routes.get(o)!.label && hits(box, boxOf(o))))
+            if (!cards.some(card => hits(box, card)) && !edges.some(o => o !== e && routes.get(o)!.label && hits(box, boxOf(o))))
                 break;
             if (run > 0)
                 route.label = { x: route.label!.x + step, y: route.points[run].y - labelHeight(e) - 2 };
@@ -943,8 +1067,11 @@ export async function layoutGraph(nodes: GraphNode[]): Promise<GraphLayout> {
                 route.label = { x: route.label!.x, y: route.label!.y + (tries % 2 ? -1 : 1) * 8 * (tries + 1) };
         }
     }
+}
 
-    // Normalise into the canvas with a uniform margin.
+/** Normalise into the canvas with a uniform margin; coordinates rounded to 1/100 px keep axis-parallel segments exact. */
+function normalise(m: Model, c: Channels, routes: Map<Edge, GraphEdge>, cards: Box[]): GraphLayout {
+    const { nodes, edges, itemOf, labelWidth, labelHeight } = m;
     const result = edges.map(e => routes.get(e)!);
     const boxes: Box[] = [...cards, ...result.flatMap(r => r.points.map(p => ({ x: p.x, y: p.y, w: 0, h: 0 }))),
         ...edges.flatMap(e => routes.get(e)!.label ? [{ ...routes.get(e)!.label!, w: labelWidth(e), h: labelHeight(e) }] : [])];
@@ -953,9 +1080,8 @@ export async function layoutGraph(nodes: GraphNode[]): Promise<GraphLayout> {
     const minX = Math.min(...boxes.map(b => b.x)), minY = Math.min(...boxes.map(b => b.y));
     const maxX = Math.max(...boxes.map(b => b.x + b.w)), maxY = Math.max(...boxes.map(b => b.y + b.h));
     const dx = PAD - minX, dy = PAD - minY;
-    // Coordinates are rounded to 1/100 px so that segments meant to be axis-parallel are exactly so.
     const fix = (v: number) => Math.round(v * 100) / 100;
-    const positions = new Map(nodes.map(n => [n.id, { x: fix(cardLeft(itemOf.get(n.id)!) + dx), y: fix(cardTop(itemOf.get(n.id)!) + dy) }]));
+    const positions = new Map(nodes.map(n => [n.id, { x: fix(c.cardLeft(itemOf.get(n.id)!) + dx), y: fix(c.cardTop(itemOf.get(n.id)!) + dy) }]));
     for (const r of result) {
         r.points = simplify(r.points.map(p => ({ x: fix(p.x + dx), y: fix(p.y + dy) })));
         if (r.label)
@@ -963,4 +1089,26 @@ export async function layoutGraph(nodes: GraphNode[]): Promise<GraphLayout> {
         r.path = rounded(r.points);
     }
     return { positions, edges: result, width: Math.max(400, maxX - minX + 2 * PAD), height: Math.max(330, maxY - minY + 2 * PAD) };
+}
+
+export async function layoutGraph(nodes: GraphNode[]): Promise<GraphLayout> {
+    const model = buildModel(nodes);
+    // Order within layers.
+    orderLayers(model);
+    keepLongEdgesOnOneSide(model);
+    keepLongEdgeOrder(model);
+    // Vertical coordinates and ports.
+    spreadPorts(model);
+    placeVertically(model);
+    straightenLongEdges(model);
+    snapPortsToChains(model);
+    removeShortJogs(model);
+    separateChannelLanes(model);
+    // Horizontal coordinates and routes.
+    const channels = layoutChannels(model);
+    const routes = routeForward(model, channels);
+    const detours = routeBack(model, channels, routes);
+    const cards = cardBoxes(model, channels);
+    slideDetourLabels(model, routes, detours, cards);
+    return normalise(model, channels, routes, cards);
 }
