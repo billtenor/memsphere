@@ -3,11 +3,5 @@
 {{#each nodes}}
 {{> acp-review-v3/node-line}}
 {{/each}}
-{{#if comments.length}}
-其他意见：
-{{#each comments}}
-{{> acp-review-v3/comment}}
-{{/each}}
-{{/if}}
 
 {{> acp-review-v3/vote}}

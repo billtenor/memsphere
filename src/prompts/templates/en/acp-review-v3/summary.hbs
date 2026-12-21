@@ -7,12 +7,6 @@ Saved review results:
 {{#each nodes}}
 {{> acp-review-v3/node-line}}
 {{/each}}
-{{#if comments.length}}
-Other comments:
-{{#each comments}}
-{{> acp-review-v3/comment}}
-{{/each}}
-{{/if}}
 {{/ifEq}}
 {{#if vote}}
 Vote: {{> acp-review-v3/word value=vote.value}}{{#if vote.summary}}, {{vote.summary}}{{/if}}

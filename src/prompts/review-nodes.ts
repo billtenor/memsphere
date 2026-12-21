@@ -60,8 +60,9 @@ function promptNode(node: NodeView, pool: readonly Comment[], depth = 0): Review
 export function reviewNodePromptModel(value: unknown, action?: ReviewPromptAction): ReviewNodePromptModel {
   const view = value as View;
   const pool = view.comments ?? [];
-  // show --all lists every node in tree order; its first entry is the root, which only groups the review.
-  const isRoot = (node: NodeView, index: number) => index === 0 && !node.requiresReport && !node.kind;
+  // show --all lists every node in tree order; its first entry is the root, which only groups the review and is
+  // left out unless a comment was added to it, so the reader still sees every recorded comment.
+  const isRoot = (node: NodeView, index: number) => index === 0 && !node.requiresReport && !node.kind && !node.hasContent;
   const nodes = (view.nodes ?? []).filter((node, index) => !isRoot(node, index)).map(node => promptNode(node, pool));
   const tree: ReviewNodePromptNode[] = [];
   const visit = (node: NodeView, depth: number) => { tree.push(promptNode(node, pool, depth)); for (const child of node.children ?? []) visit(child, depth + 1); };

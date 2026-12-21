@@ -3,11 +3,5 @@ All required nodes, including open review, have been reported. Recheck the resul
 {{#each nodes}}
 {{> acp-review-v3/node-line}}
 {{/each}}
-{{#if comments.length}}
-Other comments:
-{{#each comments}}
-{{> acp-review-v3/comment}}
-{{/each}}
-{{/if}}
 
 {{> acp-review-v3/vote}}

@@ -304,4 +304,5 @@ test("the overview also lists a grouping node that holds a comment, so final rev
   while (currentReviewNode(f.value)) edit(f, { operation: "report", expectedNodeId: currentReviewNode(f.value)!.nodeId, artifact: { applicable: true, comments: [] } });
   const overview = reviewNodeView(f.value, f.comments) as { nodes: { nodeId: string; comments: NodeComment[] }[] };
   assert.deepEqual(overview.nodes.find(n => n.nodeId === "1")?.comments.map(c => c.body), ["root note"]);
+  for (const locale of ["en", "zh-CN"] as const) assert.match(renderReviewNodeOutput("show", overview, locale), /root note/, `${locale} final review shows the grouping node comment`);
 });
