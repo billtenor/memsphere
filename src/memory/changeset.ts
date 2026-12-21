@@ -138,6 +138,9 @@ const changeFailureSchema = z.object({
   summary: z.string().min(1)
 }).strict();
 
+const appOperationPayloadSchema = z.object({ appId: z.string(), operationId: z.string(), packageDigest: z.string() }).strict();
+type AppChangeIntent = "app_install" | "app_upgrade" | "app_uninstall";
+
 export const memoryChangeSetSchema = z.object({
   format_version: z.literal(1),
   id: z.string().min(1),
@@ -157,7 +160,7 @@ export const memoryChangeSetSchema = z.object({
   failure: changeFailureSchema.optional(),
   targets: z.array(changeTargetSchema),
   origin: z.enum(["cli", "view"]).default("cli"),
-  intent: z.enum(["market_import", "app_install", "system_upgrade"]).optional(),
+  intent: z.enum(["market_import", "app_install", "app_upgrade", "app_uninstall", "system_upgrade"]).optional(),
   system_upgrade: z.object({
     source_digest: z.string().min(1),
     instance_key: z.string().min(1),
@@ -170,7 +173,9 @@ export const memoryChangeSetSchema = z.object({
       approvedContentDigest: z.string().regex(/^[0-9a-f]{64}$/).optional()
     }).strict()).min(1)
   }).strict().optional(),
-  app_install: z.object({ appId: z.string(), operationId: z.string(), packageDigest: z.string() }).strict().optional(),
+  app_install: appOperationPayloadSchema.optional(),
+  app_upgrade: appOperationPayloadSchema.optional(),
+  app_uninstall: appOperationPayloadSchema.optional(),
   app_ownership: appOwnershipSchema.optional(),
   created_by: memoryChangeActorSchema.optional(),
   scope: z.array(changeScopeSchema).default([]),
@@ -233,6 +238,36 @@ function assertCheckpointEvidence(description: CheckpointDescription): void {
 const changeReadTokens = new WeakMap<object, string>();
 
 export type MemoryChangeSet = z.infer<typeof memoryChangeSetSchema>;
+
+/** Content comes from a released package: candidates live centrally and an Embedded Project applies them directly. */
+export function isPackageManagedChangeIntent(intent: MemoryChangeSet["intent"]): boolean {
+  return intent === "market_import" || intent === "app_install" || intent === "app_upgrade" || intent === "app_uninstall";
+}
+
+/** The App operation a ChangeSet writes for, whichever of the three App intents it carries. */
+export function appOperationOf(change: Pick<MemoryChangeSet, "intent" | "app_install" | "app_upgrade" | "app_uninstall">): { appId: string; operationId: string } | undefined {
+  const payload = change.intent === "app_install" ? change.app_install
+    : change.intent === "app_upgrade" ? change.app_upgrade
+      : change.intent === "app_uninstall" ? change.app_uninstall : undefined;
+  return payload && { appId: payload.appId, operationId: payload.operationId };
+}
+
+/** Embedded Memory targets with uncommitted Git changes; `paths` are Memory-root relative. */
+export class EmbeddedTargetsDirtyError extends Error {
+  constructor(readonly paths: string[], repositoryPaths: string[]) {
+    super(`Embedded market targets have uncommitted changes: ${repositoryPaths.join(", ")}`);
+    this.name = "EmbeddedTargetsDirtyError";
+  }
+}
+
+/** The single rule for writing package content into an Embedded worktree: its targets must be committed first. */
+export async function assertEmbeddedTargetsClean(project: ResolvedProject, workspacePath: string, memoryPaths: string[]): Promise<void> {
+  if (project.config.store.type !== "embedded" || memoryPaths.length === 0) return;
+  const memoryPath = project.config.store.memory_path;
+  const repositoryPaths = memoryPaths.map((path) => embeddedRepositoryPath(memoryPath, path));
+  const dirty = await gitOutput(["status", "--porcelain", "--", ...repositoryPaths], workspacePath);
+  if (dirty) throw new EmbeddedTargetsDirtyError(memoryPaths, repositoryPaths);
+}
 export type MemoryChangeOperation = z.infer<typeof changeTargetSchema>["operation"];
 export type MemoryChangeActor = z.infer<typeof memoryChangeActorSchema>;
 export type MemoryChangeComment = z.infer<typeof memoryChangeCommentSchema>;
@@ -512,7 +547,7 @@ export async function withMemoryChangeDetailSnapshot<T>(input: {
       if (change.targets.length > 0) {
         const candidateRoot = change.checkpoint
           ? checkpointMemoryRoot(context.primary, change.id, change.checkpoint.digest)
-          : (change.intent === "market_import" || change.intent === "app_install") ? marketCandidateRoot(context.primary, change.id) : undefined;
+          : isPackageManagedChangeIntent(change.intent) ? marketCandidateRoot(context.primary, change.id) : undefined;
         if (candidateRoot && await exists(candidateRoot)) {
           await applyTargets(previewRoot, candidateRoot, change.targets);
         }
@@ -898,40 +933,56 @@ async function editMemoriesInternal(
   return { change, candidateRoot };
 }
 
+/**
+ * An App operation's Memory writes, located by path: an App's Memory keeps its path while its canonical name may
+ * have been edited. A write creates or replaces the file; a delete of an absent file is already complete.
+ */
 export async function createAppMemoryChange(input: {
-  appId: string; operationId: string; packageDigest: string;
+  intent: AppChangeIntent; appId: string; operationId: string; packageDigest: string;
   ownership?: AppOwnership;
   context?: ProjectContext;
-  targets: Array<{ reference: string; path: string; source: Buffer }>;
+  targets: Array<{ operation: "write"; reference: string; path: string; source: Buffer } | { operation: "delete"; reference: string; path: string }>;
 }): Promise<MemoryChangeSet> {
   const context = input.context ?? await resolveProjectContext({ project: process.env.MEMSPHERE_PROJECT });
   const project = context.primary;
-  {
-    const workspace = context.workspace;
-    const baseRevision = project.config.store.type === "managed" ? project.config.store.published_revision
-      : await gitOutput(["rev-parse", "HEAD"], workspace.path);
-    const change = newChange(project, workspace.key, { baseRevision });
-    change.intent = "app_install";
-    change.app_install = { appId: input.appId, operationId: input.operationId, packageDigest: input.packageDigest };
-    change.app_ownership = input.ownership;
-    if (project.config.store.type === "embedded") change.source_worktree = {
-      instance_key: workspace.instanceKey, root: workspace.path,
-      repository_root: project.config.store.repository_path, memory_path: project.config.store.memory_path
-    };
-    const candidateRoot = project.config.store.type === "managed"
-      ? workspaceCandidateRoot(workspace.path, change.id) : marketCandidateRoot(project, change.id);
-    for (const source of input.targets) {
-      assertSafeCreatePath(source.reference, source.path);
-      const target = await resolveTarget(project, source.reference, "edit", source.path, baseRevision);
-      if (target.operation !== "create") throw new Error(`App installation cannot overwrite Memory: ${source.reference}`);
-      const candidate = join(candidateRoot, source.path);
-      await mkdir(dirname(candidate), { recursive: true });
-      await writeFile(candidate, source.source);
-      change.targets.push(target);
+  const workspace = context.workspace;
+  const baseRevision = project.config.store.type === "managed" ? project.config.store.published_revision
+    : await gitOutput(["rev-parse", "HEAD"], workspace.path);
+  const change = newChange(project, workspace.key, { baseRevision });
+  change.intent = input.intent;
+  change[input.intent] = { appId: input.appId, operationId: input.operationId, packageDigest: input.packageDigest };
+  change.app_ownership = input.ownership;
+  if (project.config.store.type === "embedded") change.source_worktree = {
+    instance_key: workspace.instanceKey, root: workspace.path,
+    repository_root: project.config.store.repository_path, memory_path: project.config.store.memory_path
+  };
+  const candidateRoot = project.config.store.type === "managed"
+    ? workspaceCandidateRoot(workspace.path, change.id) : marketCandidateRoot(project, change.id);
+  // A ChangeSet that only removes Memory still has a (sparse) candidate.
+  await mkdir(candidateRoot, { recursive: true });
+  for (const source of input.targets) {
+    assertSafeMemoryPath(source.path);
+    const present = await exists(join(project.memoryRoot, source.path));
+    const base = present ? { base_digest: await gitBlobDigest(project.memoryRoot, source.path) } : {};
+    if (source.operation === "delete") {
+      if (present) change.targets.push({ operation: "delete", reference: source.reference, path: source.path, ...base, added_revision: baseRevision });
+      continue;
     }
-    await writeChange(project, change);
-    return change;
+    const candidate = join(candidateRoot, source.path);
+    await mkdir(dirname(candidate), { recursive: true });
+    await writeFile(candidate, source.source);
+    change.targets.push({ operation: present ? "update" : "create", reference: source.reference, path: source.path, ...base, added_revision: baseRevision });
   }
+  await writeChange(project, change);
+  return change;
+}
+
+/** An App ChangeSet can still be published: Embedded candidates belong to the Git revision they were made on. */
+export async function isAppMemoryChangeCurrent(context: ProjectContext, changeId: string): Promise<boolean> {
+  const change = await readChange(context.primary, changeId);
+  if (change.status !== "active") return false;
+  if (context.primary.config.store.type !== "embedded") return true;
+  return change.base_revision === await gitOutput(["rev-parse", "HEAD"], context.workspace.path);
 }
 
 export async function createMarketMemoryChange(input: {
@@ -1272,7 +1323,7 @@ export async function publishMemoryChange(
     const context = await resolveProjectContext({ home: initialContext.home, project: initialContext.primary.name, cwd: workspace.path });
     const change = await readOrdinaryChange(context.primary, changeId);
     if (context.primary.config.store.type === "embedded") {
-      if ((change.intent !== "market_import" && change.intent !== "app_install")) {
+      if (!isPackageManagedChangeIntent(change.intent)) {
         throw changeError("INVALID_STATE", "Managed Memory ChangeSets are not available for an Embedded Project");
       }
       return applyEmbeddedMarketChange(context.primary, change, workspace, options.afterEmbeddedApply);
@@ -1356,7 +1407,7 @@ export async function validateMemoryChange(
             checkpointCandidate,
             candidateRoot
           );
-          if ((change.intent === "market_import" || change.intent === "app_install")) {
+          if (isPackageManagedChangeIntent(change.intent)) {
             const centralCandidateRoot = marketCandidateRoot(context.primary, change.id);
             await rm(centralCandidateRoot, { recursive: true, force: true });
             await mkdir(dirname(centralCandidateRoot), { recursive: true });
@@ -1390,7 +1441,7 @@ export async function validateMemoryChange(
     if (changeId) {
       const marketChange = await readChange(context.primary, changeId);
       if (marketChange.intent === "system_upgrade") return validateSystemUpgradeLocked(context, marketChange);
-      if ((marketChange.intent === "market_import" || marketChange.intent === "app_install")) {
+      if (isPackageManagedChangeIntent(marketChange.intent)) {
         if (marketChange.status !== "active") throw changeError("INVALID_STATE", `ChangeSet ${marketChange.id} is already ${marketChange.status}`);
         if (marketChange.store_type !== "embedded") throw new Error(`ChangeSet ${marketChange.id} is not an Embedded ChangeSet`);
         const source = marketChange.source_worktree;
@@ -1567,7 +1618,8 @@ async function persistValidatedCheckpoint(
   expectedToken: string | null = changeReadTokens.get(change) ?? null,
   ordinary?: OrdinaryCheckpoint
 ): Promise<string> {
-  change.app_ownership = { ...await captureAppOwnership(project, change.app_install?.operationId), ...(change.intent === "app_install" ? change.app_ownership : {}) };
+  const appOperation = appOperationOf(change);
+  change.app_ownership = { ...await captureAppOwnership(project, appOperation), ...(appOperation ? change.app_ownership : {}) };
   if (!Object.keys(change.app_ownership).length) delete change.app_ownership;
   const validation = {
     base_revision: baseRevision, created_at: new Date().toISOString(), valid: issues.length === 0,
@@ -2406,7 +2458,7 @@ export async function claimMemoryChange(input: {
     if (change.claim?.instance_key === workspace.instanceKey) {
       const candidateRoot = change.store_type === "managed"
         ? workspaceCandidateRoot(workspace.path, change.id)
-        : (change.intent === "market_import" || change.intent === "app_install")
+        : isPackageManagedChangeIntent(change.intent)
           ? workspaceCandidateRoot(workspace.path, change.id)
           : context.primary.memoryRoot;
       if (await exists(candidateRoot)) {
@@ -2439,7 +2491,7 @@ export async function claimMemoryChange(input: {
       change,
       candidateRoot: change.store_type === "managed"
         ? workspaceCandidateRoot(workspace.path, change.id)
-        : (change.intent === "market_import" || change.intent === "app_install")
+        : isPackageManagedChangeIntent(change.intent)
           ? workspaceCandidateRoot(workspace.path, change.id)
           : context.primary.memoryRoot,
       warnings
@@ -2614,7 +2666,7 @@ async function prepareClaimCandidate(
       throw changeError("INVALID_STATE", `Embedded ChangeSet ${change.id} belongs to another Git repository`);
     }
     const currentBase = await gitOutput(["rev-parse", "HEAD"], workspace.path);
-    if ((change.intent === "market_import" || change.intent === "app_install")) {
+    if (isPackageManagedChangeIntent(change.intent)) {
       if (change.base_revision !== currentBase) {
         throw changeError("INVALID_STATE", `Embedded market ChangeSet ${change.id} belongs to another Git base revision`);
       }
@@ -2662,7 +2714,7 @@ async function prepareClaimCandidate(
   const candidateRoot = workspaceCandidateRoot(workspace.path, change.id);
   if (change.origin === "cli" && await exists(candidateRoot)) return warnings;
   if (await exists(candidateRoot)) warnings.push("the current Workspace already contains a candidate for this ChangeSet");
-  if ((change.intent === "market_import" || change.intent === "app_install")) {
+  if (isPackageManagedChangeIntent(change.intent)) {
     const source = change.checkpoint?.valid
       ? checkpointMemoryRoot(project, change.id, change.checkpoint.digest)
       : marketCandidateRoot(project, change.id);
@@ -2940,7 +2992,6 @@ async function applyEmbeddedMarketChange(
   afterApply?: () => Promise<void>
 ): Promise<MemoryChangeSet> {
   if (project.config.store.type !== "embedded") throw new Error("Embedded market apply requires an Embedded Project");
-  const embeddedStore = project.config.store;
   if (workspace.kind !== "git" || workspace.key !== change.workspace_key) {
     throw changeError("CONFLICT", `Embedded market ChangeSet ${change.id} belongs to another Git workspace`);
   }
@@ -2956,11 +3007,7 @@ async function applyEmbeddedMarketChange(
     throw changeError("INVALID_STATE", `ChangeSet ${change.id} has unvalidated candidate metadata; validate again`);
   }
   const pendingTargets = await pendingEmbeddedMarketTargets(project, change, checkpointRoot);
-  const repositoryPaths = pendingTargets.map((target) => embeddedRepositoryPath(embeddedStore.memory_path, target.path));
-  const dirty = repositoryPaths.length > 0
-    ? await gitOutput(["status", "--porcelain", "--", ...repositoryPaths], workspace.path)
-    : "";
-  if (dirty) throw changeError("INVALID_STATE", `Embedded market targets have uncommitted changes: ${repositoryPaths.join(", ")}`);
+  await assertEmbeddedTargetsClean(project, workspace.path, pendingTargets.map((target) => target.path));
   await assertChangeTargetsCurrent(project, memoryChangeSetSchema.parse({ ...change, targets: pendingTargets }));
   const staging = await mkdtemp(join(tmpdir(), "memsphere-embedded-market-"));
   const snapshots = new Map<string, { source?: Buffer; mode?: number }>();
@@ -3010,6 +3057,11 @@ async function pendingEmbeddedMarketTargets(
 ): Promise<MemoryChangeSet["targets"]> {
   const pending: MemoryChangeSet["targets"] = [];
   for (const target of change.targets) {
+    if (target.operation === "delete") {
+      // A removal already applied by an interrupted attempt is complete.
+      if (await exists(join(project.memoryRoot, target.path))) pending.push(target);
+      continue;
+    }
     if (target.operation !== "create" && target.operation !== "update") {
       throw new Error(`Embedded market ChangeSet has an unsupported target operation: ${target.operation}`);
     }
@@ -3115,7 +3167,7 @@ async function restoreJsonIfChanged(path: string, value: unknown): Promise<void>
 }
 
 async function assertChangeTargetsCurrent(project: ResolvedProject, change: MemoryChangeSet): Promise<void> {
-  await guardAppMemoryTargets(project, change.targets, change.app_install?.operationId);
+  await guardAppMemoryTargets(project, change.targets, appOperationOf(change)?.operationId);
   for (const target of change.targets) {
     const current = join(project.memoryRoot, target.path);
     if (target.operation === "create") {
@@ -3138,7 +3190,7 @@ async function validateEffectiveMemoryChange(
   candidateRoot: string,
   issueCandidateRoot = candidateRoot
 ): Promise<EffectiveValidationIssues> {
-  await guardAppMemoryTargets(project, change.targets, change.app_install?.operationId);
+  await guardAppMemoryTargets(project, change.targets, appOperationOf(change)?.operationId);
   const staging = await mkdtemp(join(tmpdir(), "memsphere-publish-"));
   try {
     await copyWorkingTree(project.memoryRoot, staging);

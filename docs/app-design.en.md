@@ -4,7 +4,7 @@
 
 An App is Memsphere's unit of composition and management for a complete business capability. Memory is one of its constituent assets, delivering functionality together with interfaces, models, data extensions, and CLI capabilities. A Project is a larger undertaking that organizes this software by installing multiple Apps and also accommodates Memory that does not yet belong to any App. Humans and Agents use them through different entrypoints within the Project.
 
-This document is a long-term design baseline alongside the [Architecture](./architecture.en.md), [Data Layer Design](./data-layer-design.md), and [View Plugin Design](./view-plugin-design.en.md). It defines the App concept, composition, runtime boundaries, and direction of evolution. The [implementation contract](./app-contract.en.md) specifies local installation, CLI registration, and business operations. Upgrade, uninstall, and asset migration remain future work.
+This document is a long-term design baseline alongside the [Architecture](./architecture.en.md), [Data Layer Design](./data-layer-design.md), and [View Plugin Design](./view-plugin-design.en.md). It defines the App concept, composition, runtime boundaries, and direction of evolution. The [implementation contract](./app-contract.en.md) specifies local installation, upgrade, uninstall, CLI registration, and business operations. Adoption of existing Memory and asset migration remain future work.
 
 ## From Creation to Use
 
@@ -90,7 +90,7 @@ Model is a definition; DataExtension implements data interpretation, processing,
 
 An App's Memory is part of its assets. Its deliverables should include the definitions of these memories, rather than merely requiring the Project to already contain memories with matching names. An App version should identify the Memory collection and content it delivers. Installing the App brings that Memory into the Project while preserving its ownership by the App. App upgrades also encompass the evolution of these memories.
 
-When the same App is installed in different Projects, each Project records its own installation and usage state. The upgrade contract must define how released content and local Project changes are compared, merged, or retained. This design does not assume App Memory is read-only, nor does it permit upgrades to unconditionally overwrite Project changes.
+When the same App is installed in different Projects, each Project records its own installation and usage state. Memory managed by an App follows the App's releases: an upgrade creates, updates, or deletes it according to the difference between the released versions, without detecting or merging Project changes to it. Whether it was changed outside the App cannot be determined reliably, and ChangeSets and Git carry its history. Content to be maintained independently should be copied into the Project's own Memory.
 
 ### Ownership and References Have Distinct Roles
 
@@ -206,9 +206,9 @@ An App must not be marked available when a required dependency is missing. Other
 | Obtain packages or register tools | Make definitions, components, or tools discoverable and locatable; this does not yet constitute Project installation. |
 | Install an App in a Project | Record its version, incorporate its own assets and Memory, and establish ownership and dependencies; installation must not implicitly execute business commands. |
 | Enable | Resolve dependencies and bindings for the current Project; assemble entrypoints and runtime capabilities after checks pass. |
-| Change configuration or upgrade | Include version evolution of App-owned Memory. Check local changes, dependencies, compatibility, and bindings before applying changes through the relevant Host's mechanism; do not silently overwrite Project changes or switch other Projects' versions. |
+| Change configuration or upgrade | Include version evolution of App-owned Memory, written as released. Check configuration, dependencies, compatibility, and conflicts before applying changes through the relevant Host's mechanism; do not take over Memory the App does not own or switch other Projects' versions. |
 | Disable | Withdraw runtime entrypoints and use of dedicated resources while retaining the installation, App Memory ownership, business data, and run records. Do not automatically turn Memory into unorganized content or remove shared capabilities still used by other Apps. |
-| Uninstall an App from a Project | Address retention or removal of App-owned assets and Memory, dependencies on them from other Apps and unorganized Memory in the Project, and local Project changes. Do not simply delete the installation record and leave ownership unclear, or delete assets unconditionally. A later uninstall contract will define retention or removal and any necessary ownership transitions. |
+| Uninstall an App from a Project | Remove the installation and its derived capabilities and delete App-owned Memory; refuse while other Apps or Memory in the Project still depend on them. Leave no Memory of unclear ownership; users copy content they want to keep into the Project's own Memory first. Business data remains. |
 | Remove cached packages or shared components | Keep this separate from Project uninstallation and check installation relationships still using them; do not implicitly uninstall external CLIs or delete shared dependencies. |
 
 App does not introduce plugin hot replacement. Changes to the composition of View or process-level data extensions follow the relevant Host's restart and reassembly mechanisms. Ordinary page mounting and unmounting remain governed by the View lifecycle.
@@ -234,7 +234,7 @@ When a Human records an expense through the form, View API invokes the expense-r
 
 A team Project may install both an expense management App and a procurement App, each owning its own procedures and rules, while temporary team conventions remain unorganized Memory. The Project's Memory entrypoint can discover all this content and show its ownership. When the team decides to bring a convention into the expense management App, it should perform an explicit organization operation. A procurement procedure referencing that convention does not acquire another ownership claim.
 
-Installing the same App in another Project reuses its release content while separately recording installation, Memory ownership, ledger, and configuration. If `expense` is unavailable in the tool environment bound by that Project, the App's delivered Memory is missing, or external Memory dependencies are unmet, check results should identify the specific missing items. After disablement, App Memory still belongs to that App, and expense records and reimbursement Runs remain. Uninstallation then handles current Memory according to the asset disposition contract, while historical Run materials remain unchanged.
+Installing the same App in another Project reuses its release content while separately recording installation, Memory ownership, ledger, and configuration. If `expense` is unavailable in the tool environment bound by that Project, the App's delivered Memory is missing, or external Memory dependencies are unmet, check results should identify the specific missing items. After disablement, App Memory still belongs to that App, and expense records and reimbursement Runs remain. Uninstallation then deletes the App Memory, while historical Run materials remain unchanged.
 
 ## Current Implementation and Future Scope
 
@@ -242,4 +242,4 @@ One complete iteration provides local App installation, configuration, checks, e
 
 See the [implementation contract](./app-contract.en.md) for fields, persistence, runtime boundaries, and diagnostics. Entry points are `src/app/`, `src/tools/registry.ts`, and `src/commands/app.ts`, integrated with existing Memory, Run, Model Host, and View Runtime facilities.
 
-Future work includes remote distribution, upgrades and local-change merging, uninstall disposition, adopting or releasing existing Memory, and multiple installations of one App within a Project. The first version does not provide CLI hosting, a process execution gateway, hot replacement, cross-system transactions, or a sandbox for untrusted code.
+Future work includes remote distribution, upgrade and uninstall entries in View, adopting or releasing existing Memory, and multiple installations of one App within a Project. The first version does not provide CLI hosting, a process execution gateway, hot replacement, cross-system transactions, or a sandbox for untrusted code.

@@ -8,7 +8,7 @@ import { projectPaths } from "../project/paths.js";
 import { AppError } from "./contracts.js";
 import { isRetiredFlowMemoryError, type RetiredFlowMemoryError } from "../memory/retired-flow.js";
 import { readJson } from "./files.js";
-import { readAppState } from "./state.js";
+import { readAppState, reservedAppMemory } from "./state.js";
 
 /** A read never repairs state or writes to a Mounted source. Each returned list/read pair is frozen. */
 export class AppMemoryProvider implements MemoryProvider {
@@ -21,7 +21,7 @@ export class AppMemoryProvider implements MemoryProvider {
       const state = await readAppState(project);
       const store = state.revision ? projectConfigSchema.parse(await readJson(project.paths.configPath)).store
         : this.publishedRevision ? { type: "managed" as const, published_revision: this.publishedRevision } : { type: "embedded" as const };
-      const pending = new Set(Object.values(state.operations).flatMap(op => op.memories.map(m => m.path)));
+      const pending = reservedAppMemory(state);
       const include = (path: string) => !pending.has(path);
       const provider: MemoryProvider = store.type === "managed"
         ? new GitRevisionMemoryProvider(this.memoryRoot, store.published_revision, include)

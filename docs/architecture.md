@@ -113,7 +113,7 @@ App 面向两类使用者提供入口：Project 中的 Memory 可以指导 Agent
 本文暂不设计：
 
 - App Manifest、CLI 登记和 Module Manifest 的具体字段；
-- App Memory 的物理路径、owner 元数据、命名空间、本地修改与升级合并、卸载资产处置等实现契约；
+- App Memory 的物理路径、owner 元数据、命名空间、升级与卸载时的写入等实现契约；
 - Domain 数据模型、存储格式、迁移协议和跨 App 数据访问规则；
 - CLI、View API 和 Persistence Adapter 的具体 TypeScript API；
 - 非可信第三方代码的沙箱与权限模型；
@@ -134,13 +134,13 @@ App 定义保存稳定身份、版本、自身资产、组成能力、依赖和�
 
 ### Memory 归属与生命周期
 
-App Memory 随 App 交付并纳入其版本和升级范围。Project 对各 App 所属 Memory 与待组织 Memory 提供统一的读取、校验、修改和 Run 管理；现有 ChangeSet 与 Run 机制继续承担受控修改和运行记录职责，如何承接 App 升级仍需专项契约明确。统一存储和操作入口不替代 App 归属。
+App Memory 随 App 交付并纳入其版本和升级范围。Project 对各 App 所属 Memory 与待组织 Memory 提供统一的读取、校验、修改和 Run 管理；现有 ChangeSet 与 Run 机制继续承担受控修改和运行记录职责，App 的安装、升级和卸载也通过 ChangeSet 写入 Memory。统一存储和操作入口不替代 App 归属。
 
 逻辑引用用于寻址和依赖。App 可以依赖另一个 App 的 Memory，引用和使用不会转移资产归属。待组织 Memory 可以经明确组织操作纳入某个 App，不因同名、被引用或被使用而自动归属。
 
-停用 App 撤销运行入口，保留已安装资产及其 App 归属。卸载 App 需要处理资产依赖和 Project 中的本地修改，并保留既有 Run 快照；资产保留、删除或迁移的具体策略另定，不默认删除 Memory，也不自动将其变为待组织 Memory。
+停用 App 撤销运行入口，保留已安装资产及其 App 归属。卸载 App 时检查资产依赖，删除 App 的 Memory 并保留既有 Run 快照；不把 App Memory 自动变为待组织 Memory，需要保留的内容由使用者事先复制维护。
 
-本地安装的物理布局、归属与 checkpoint 见 [App 实现契约](./app-contract.md)。升级合并、卸载资产处置及已有 Memory 归属迁移仍待后续契约。
+本地安装、升级、卸载的物理布局、归属与 checkpoint 见 [App 实现契约](./app-contract.md)。已有 Memory 归属迁移仍待后续契约。
 
 ### Module 与其他组成能力
 
@@ -200,7 +200,7 @@ modules/
 
 ViewHost 当前接通 Router、Slot Catalog、稳定 Shell、Home 与公共浮层能力。单实例失败只产生局部诊断，Project 切换允许整页重组。可信本地 View 包安装和 Home 级配置已实现；Home 中的主题、Slot 选择及包组合对所有 Project 生效，服务启动时保存固定 snapshot。准确的 Slot 清单、产品语义与当前接线状态统一见 [Memsphere View Slot List](./view-slots.md)。
 
-当前实现通过 Project App 安装记录装配 Model Package、DataExtension、Store、View Module 和业务操作；CLI 登记与绑定支持 Agent 直接使用独立工具，App 自有 Memory 通过 ChangeSet 安装并保留归属。字段与实际命令见 [App 实现契约](./app-contract.md) 和[创建安装指南](./app-guide.md)。升级、卸载和已有资产迁移属于后续范围。
+当前实现通过 Project App 安装记录装配 Model Package、DataExtension、Store、View Module 和业务操作；CLI 登记与绑定支持 Agent 直接使用独立工具，App 自有 Memory 通过 ChangeSet 安装并保留归属。字段与实际命令见 [App 实现契约](./app-contract.md) 和[创建安装指南](./app-guide.md)。App 可用 `app upgrade` 以新发行内容替换、用 `app uninstall` 卸载；已有资产迁移属于后续范围。
 
 ## Module 的界面代码组织
 
@@ -397,10 +397,10 @@ View 扩展协议不绑定 React、Vue 或其他 UI 框架。View Host 提供框
 - Project 内开发的本地 Module 随 Project 保存和迁移；
 - Memsphere 内置 Module 的源码位于仓库根目录 `modules/`，构建后随 Memsphere 一同分发；
 - 公共组件不必复制进每个 Project，但 Project 必须锁定解析版本并能报告缺失依赖；
-- App 和组件升级由用户明确触发，不自动改变既有 Project；App 升级包含其所属 Memory 的版本变化，本地修改与升级的合并规则另定；
+- App 和组件升级由用户明确触发，不自动改变既有 Project；App 升级包含其所属 Memory 的版本变化，按发行版本写入，不合并 Project 中的本地修改；
 - 同一个 Module 版本的代码只加载一次，但可以创建多个 View Context、配置和注册作用域相互隔离的实例。
 
-Home 的 View 配置仍全局生效；Project App 安装在其上叠加本 Project 启用的实例，不改写 Home 选择。安装与归属布局见 [App 实现契约](./app-contract.md)，卸载处置属于后续范围。
+Home 的 View 配置仍全局生效；Project App 安装在其上叠加本 Project 启用的实例，不改写 Home 选择。安装、卸载与归属布局见 [App 实现契约](./app-contract.md)。
 
 界面原型从创建之初就使用正式 Module 结构，可以继续完善为正式界面、锁定版本或独立发布。功能需要 CLI、业务规则或持久数据时，由 App 另行接入相应能力，并将 Module 连接到同一业务接口与数据绑定。
 
@@ -473,7 +473,7 @@ Memsphere 提供主题变量和标准界面能力，帮助 Module 融入官方 S
 6. 数据与 Persistence 契约：Model、DataExtension、Store、权威数据、事务、迁移和实例隔离；
 7. 开发工具链：开发组成能力、Mock 数据、监听编译、重启与浏览器刷新；
 8. 第三方分发：签名、权限、沙箱、市场和兼容性策略；
-9. App Memory 生命周期：归属、寻址、交付与升级，以及与 Project 统一读取、校验、ChangeSet 和 Run 的衔接；具体元数据、合并和卸载策略另定。
+9. App Memory 生命周期：归属、寻址、交付与升级，以及与 Project 统一读取、校验、ChangeSet 和 Run 的衔接；具体元数据、升级与卸载写入规则见 App 实现契约。
 
 其中完整功能的身份、组成、连接关系、App Memory 归属，以及 Home 获取、Project 安装与启用边界由 [App 设计](./app-design.md) 定义；Model、DataExtension 与 Store 契约由 [数据层设计](./data-layer-design.md) 定义；界面机制由 [View Plugin Design](./view-plugin-design.md) 定义。CLI 登记与环境绑定不要求外部工具采用 CLI SDK；只有需要托管运行的适配器才需要对应 Host 契约。
 

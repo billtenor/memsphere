@@ -69,6 +69,8 @@
 {"id":"cli-project-unmount-1","like":"cli-project-unbind-1"}
 {"id":"cli-project-prune-1","value":{"removedCount":1}}
 {"id":"cli-app-install-1","value":{"id":"item-1","status":"running","enabled":true}}
+{"id":"cli-app-uninstall-1","value":{"id":"item-1","version":"version-1","status":"uninstalled","memory":{"removed":["concepts/app-intro"]},"retainedStores":[{"key":"notes","directory":"/data/notes"}],"restartRequired":true}}
+{"id":"cli-app-upgrade-1","value":{"id":"item-1","status":"upgraded","fromVersion":"version-1","toVersion":"version-2","enabled":true,"memory":{"created":["concepts/app-new"],"updated":["concepts/app-intro"],"removed":["concepts/app-old"]},"restartRequired":true}}
 {"id":"cli-app-list-1","value":{"apps":[{"id":"item-1","name":"Example","version":"version-1","enabled":true}],"pendingCount":1}}
 {"id":"cli-app-show-1","value":{"id":"item-1","name":"Example","version":"version-1","enabled":true,"revision":"rev-1","usage":{"agent":[],"view":[]},"projectStores":[{"key":"key-1","model":"model-1","kind":"action","storeId":"notes"}],"viewChangesRequireRestart":true}}
 {"id":"cli-app-configure-1","value":{"id":"item-1","status":"running","revision":"rev-1","restartRequired":true}}

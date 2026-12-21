@@ -84,6 +84,51 @@ This is a finished flow Run, which this version can no longer read or continue. 
 {{#ifEq code "CONTEXT_CONTINUITY_UNSUPPORTED"}}
 Context continuity is not supported yet for this Agent participant's Provider; only round is available.
 {{/ifEq}}
+{{#ifEq code "APP_ALREADY_INSTALLED"}}
+This App is installed with different content. To replace it, use app upgrade <id> <directory>.
+{{/ifEq}}
+{{#ifEq code "APP_CONFIG_CHANGED"}}
+The App content is unchanged; use app configure to change the installation configuration.
+{{/ifEq}}
+{{#ifEq code "APP_CONFIG_INVALID"}}
+The configuration does not match the App configuration Schema. Fix the configuration file; when an upgrade makes the current configuration invalid, provide a new one with --config.
+{{/ifEq}}
+{{#ifEq code "APP_DEPENDED_ON"}}
+The installed Apps listed in apps depend on this App (or require another version). Uninstall or upgrade them first, then retry.
+{{/ifEq}}
+{{#ifEq code "APP_ID_MISMATCH"}}
+The App id in the directory differs from the id in the command; check the directory.
+{{/ifEq}}
+{{#ifEq code "APP_INSTALL_PENDING"}}
+The App shown in app has an unfinished operation. Complete it first by retrying the same command with the same input: app install for install, app upgrade for upgrade, app uninstall for uninstall.
+{{/ifEq}}
+{{#ifEq code "APP_PENDING_CONFLICT"}}
+This App has an unfinished operation; a retry must use the same command, the same directory content and the same --config.
+{{/ifEq}}
+{{#ifEq code "APP_MEMORY_CONFLICT"}}
+The Memory at path conflicts with what this App operation writes: it is not the App's own, or it changed while the operation ran. The App never overwrites or takes it over. Resolve that file, then rerun the same command.
+{{/ifEq}}
+{{#ifEq code "APP_MEMORY_INVALID"}}
+The complete Memory would not validate after this operation (for example, other Memory still references Memory that would be removed). Resolve the files shown in paths, then retry.
+{{/ifEq}}
+{{#ifEq code "APP_MODEL_CONFLICT"}}
+An App model conflicts with a model already in the Project or in the same release. Rename the model in the App release, or uninstall the App that provides the other one, then retry.
+{{/ifEq}}
+{{#ifEq code "APP_VIEW_CONFLICT"}}
+An App View instance id conflicts with an existing instance. Change the instance id in the App release, or remove the other instance, then retry.
+{{/ifEq}}
+{{#ifEq code "APP_PACKAGE_CONFLICT"}}
+An App model or View package differs from the installed package with the same id and version. Raise that package's version in the App release, or use the installed content, then retry.
+{{/ifEq}}
+{{#ifEq code "CLI_CONFLICT"}}
+An App CLI descriptor differs from the registered descriptor with the same id. Use the same descriptor content or a different CLI id in the App release, then retry.
+{{/ifEq}}
+{{#ifEq code "APP_NOT_READY"}}
+The App did not pass its availability check; see app check. An upgrade keeps the App at its current version.
+{{/ifEq}}
+{{#ifEq code "APP_UNCOMMITTED_CHANGES"}}
+The Memory files shown in paths have uncommitted Git changes. Commit or discard them, then retry the same command.
+{{/ifEq}}
 {{#each facts}}
 {{label}}: {{value}}
 {{/each}}

@@ -432,6 +432,9 @@ export type PublicCliError = {
     protocol?: "graph";
     reference?: string;
     app?: string;
+    apps?: string[];
+    operation?: string;
+    paths?: string[];
     state?: "running" | "finished" | "archived";
     storeIds?: string[];
     systemModelConflicts?: Array<{ model: string; file: string }>;

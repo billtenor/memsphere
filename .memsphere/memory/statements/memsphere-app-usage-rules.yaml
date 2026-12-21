@@ -13,8 +13,8 @@ asserts:
   - cli list 和 cli show 提供可见的工具登记、状态与应用关系。Agent 从 App 公开 Memory 获取已安装入口及允许的操作。涉及私有绑定时，在已绑定的工作区使用工具专用入口。
   - cli check 只检查声明条件，并仅执行明确的 versionProbe；无版本协议时不得猜测 --version，不运行 help 或业务命令，不把未经验证的认证和网络状态视为已通过。
   - App 停用后 Memory 保留归属且可读，新建 Run 的根 Procedure 或调用闭包涉及停用 App 时拒绝；已冻结 Run 的内容、来源和业务数据保留，独立外部 CLI 不因此被禁用。
-  - Managed 安装复用 ChangeSet 校验与发布；Embedded 只应用到当前 worktree，不自动提交 Git。Mounted 来源严格只读。未完成安装的保留路径不会作为普通 Memory 暴露，重试必须使用相同发行内容。
-  - App 归属来自安装登记；普通 Memory 内容编辑和规范名称变更不转移归属。必需资产不能通过普通删除或文件移动脱离 App，首版不提供升级、卸载或自动认领已有 Memory。
+  - Managed 安装、升级和卸载复用 ChangeSet 校验与发布；Embedded 只应用到当前 worktree，不自动提交 Git，目标 Memory 有未提交改动时报错，安装或升级后须先提交再升级或卸载。Mounted 来源严格只读。未完成的安装、升级或卸载涉及的路径不会作为普通 Memory 暴露，重试必须使用相同发行内容和相同 --config。
+  - App 归属来自安装登记；普通 Memory 内容编辑和规范名称变更不转移归属。必需资产不能通过普通删除或文件移动脱离 App。app upgrade <id> <directory> 按新发行覆盖、新增或删除 App Memory；app uninstall <id> 删除 App Memory，需保留时先复制改名。首次安装或升级遇到同路径非本 App Memory 时报错且不改动，不自动认领已有 Memory。
   - App 自有模型和元模型 ID 遵守 Project 的 .json 后缀规则；通用 model update/delete 命令不得修改或删除 App 包内模型。
   - App 可声明 projectStores，使用者在当前 Project 的 App 配置中为每项选择已登记的业务 Store；app show 显示目标，app check 和 enable 检查模型、类型及可用性。
   - 使用者通过 View 设置或 app configure 配置当前 Project 已安装的 App，停用不禁止配置；两者共用安装状态，保存时校验 Schema 和声明的 Project Store，app show 提供当前配置、配置版本及 Store 目标。
