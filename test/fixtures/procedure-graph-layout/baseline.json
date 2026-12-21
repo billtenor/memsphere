@@ -1,0 +1,15 @@
+{
+  "source": "Requirement contract baseline: previous layout, cards 178x130, START 44x44.",
+  "crossings": {
+    "agile-requirement-development": 2,
+    "bug-fix": 2,
+    "changeset-comment-processing": 0,
+    "full-ci-repair": 3,
+    "procedure-construction": 0,
+    "tutorial-chapter-01": 8,
+    "tutorial-chapter-02": 5,
+    "tutorial-chapter-03": 8,
+    "tutorial-chapter-03-review-experience": 0,
+    "usage-issue-reporting": 0
+  }
+}

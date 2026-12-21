@@ -43,7 +43,6 @@
     "reserved-models",
     "LICENSE",
     "NOTICE",
-    "ELK-LICENSE.md",
     "README.md",
     "README.en.md",
     "THIRD_PARTY_NOTICES.md"
@@ -82,7 +81,6 @@
     "commander": "^12.1.0",
     "cross-spawn": "^7.0.6",
     "debug": "4.4.3",
-    "elkjs": "0.12.0",
     "fs-native-extensions": "1.5.1",
     "handlebars": "^4.7.9",
     "jsonata": "2.2.2",

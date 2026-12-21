@@ -1,105 +1,81 @@
 import test from 'node:test';
-
 import assert from 'node:assert/strict';
-
-import { procedureEdges, type ProcedureDefinition } from '../modules/shared/view/procedure-graph.js';
-
+import { readdir, readFile } from 'node:fs/promises';
+import { parseMemoryYaml } from '../src/memory/yaml.js';
+import { conditionSummary, procedureEdges, procedureLayoutInput, type ProcedureDefinition } from '../modules/shared/view/procedure-graph.js';
 import { layoutGraph } from '../modules/shared/view/graph-layout.js';
+import {
+    backEdgeCorridorViolations, backEdgeCrossings, backEdgeShapeViolations, cardCrossings, forwardBends, forwardDirectionViolations,
+    labelOverlaps, mainPath, mainPathOffsets, sharedSegments, totalCrossings
+} from './support/graph-layout-metrics.js';
 
-for (const [name, dependencies] of Object.entries({ cycle: [['b'], ['a']], self: [['a']], parallel: [[], ['a', 'a']] }))
-    test(`actual layout routes ${name} without losing edges`, async () => {
-        const nodes = dependencies.map((deps, i) => ({ id: String.fromCharCode(97 + i), dependencies: deps, width: 180, height: 100 }));
-        const result = await layoutGraph(nodes);
-        assert.equal(result.edges.length, dependencies.flat().length);
-        for (const edge of result.edges) {
-            for (let i = 1; i < edge.points.length; i++)
-                assert.ok(edge.points[i].x === edge.points[i - 1].x || edge.points[i].y === edge.points[i - 1].y);
-            assert.ok(edge.points.length >= 2);
-            assert.ok(!edge.path.includes('NaN'));
-            for (const point of edge.points) {
-                assert.ok(Number.isFinite(point.x) && Number.isFinite(point.y));
-            }
-        }
-        if (name === 'parallel')
-            assert.notEqual(result.edges[0].path, result.edges[1].path);
+// Frozen sample library and baseline from the requirement contract; sizes use the baseline's measure.
+const fixtures = new URL('./fixtures/procedure-graph-layout/', import.meta.url);
+const baseline = JSON.parse(await readFile(new URL('baseline.json', fixtures), 'utf8')) as { crossings: Record<string, number> };
+const load = async (url: URL) => parseMemoryYaml(await readFile(url, 'utf8')) as ProcedureDefinition & { mode?: string };
+const labelSize = (text: string) => ({ width: [...text].length * 6 + 12, height: 18 });
+async function layoutProcedure(definition: ProcedureDefinition) {
+    const edges = procedureEdges(definition);
+    const sizes = new Map([['START', { width: 44, height: 44 }], ...definition.actions.map(a => [a.id, { width: 178, height: 130 }] as const)]);
+    const labels = new Map(edges.filter(e => e.when).map(e => [e.id, labelSize(conditionSummary(e))]));
+    const nodes = procedureLayoutInput(definition, { nodes: sizes, labels });
+    return { nodes, edges, labels, layout: await layoutGraph(nodes) };
+}
+const samples = await Promise.all(Object.keys(baseline.crossings).map(async name => ({ name, definition: await load(new URL(`${name}.yaml`, fixtures)) })));
+
+test('procedureLayoutInput keeps START first, declaration order and one dependency per expanded edge', async () => {
+    const definition: ProcedureDefinition = { actions: [
+        { id: 'a', description: 'a', dependencies: [{ from: 'START' }] },
+        { id: 'b', description: 'b', dependencies: [{ from: 'a' }] },
+        { id: 'c', description: 'c', dependencies: [{ from: ['a', 'b'], when: 'artifacts.a.ok = true' }], collect: ['a'] }
+    ] };
+    const nodes = procedureLayoutInput(definition, { nodes: new Map(), labels: new Map([['c:0:a', { width: 40, height: 18 }], ['c:0:b', { width: 50, height: 18 }]]) });
+    assert.deepEqual(nodes.map(n => n.id), ['START', 'a', 'b', 'c']);
+    assert.deepEqual(nodes[3].dependencies, ['a', 'b', 'a']);
+    assert.deepEqual(nodes[3].dependencyIds, ['c:0:a', 'c:0:b', 'c:collect:a']);
+    assert.deepEqual(nodes[3].dependencyLabels, [{ width: 40, height: 18 }, { width: 50, height: 18 }, undefined]);
+});
+
+for (const { name, definition } of samples)
+    test(`${name}: layout meets the readability standard`, async () => {
+        const { nodes, edges, labels, layout } = await layoutProcedure(definition);
+        assert.equal(layout.edges.length, edges.length, 'no edge lost');
+        // 1. H1 direction.
+        assert.deepEqual(forwardDirectionViolations(nodes, layout), []);
+        // 2. H2 no card crossing, no shared segment, labels clear of cards and of each other.
+        assert.deepEqual(cardCrossings(nodes, layout), []);
+        assert.deepEqual(sharedSegments(layout), []);
+        assert.deepEqual(labelOverlaps(nodes, layout, id => labels.get(id)!), []);
+        // 3. H3 stability.
+        assert.deepEqual(await layoutGraph(nodes), layout);
+        // 4. Main path on one centre line.
+        const main = mainPath(nodes, layout);
+        assert.deepEqual(mainPathOffsets(nodes, layout, main), []);
+        // 5. Forward edges bend at most twice; an edge between non-adjacent main-path steps must pass the cards in between.
+        const skipsMain = (id: string) => {
+            const e = layout.edges.find(edge => edge.id === id)!;
+            return main.includes(e.from) && main.includes(e.to) && main.indexOf(e.to) > main.indexOf(e.from) + 1;
+        };
+        assert.deepEqual(forwardBends(layout).filter(e => e.bends > (skipsMain(e.id) ? 4 : 2)), []);
+        // 6. Back edges: three segments, outside the band, nested, not crossing each other.
+        assert.deepEqual(backEdgeShapeViolations(layout), []);
+        assert.deepEqual(backEdgeCorridorViolations(nodes, layout), []);
+        assert.deepEqual(backEdgeCrossings(layout), []);
+        // 8. Total crossings not above the baseline.
+        assert.ok(totalCrossings(layout) <= baseline.crossings[name], `${totalCrossings(layout)} > ${baseline.crossings[name]}`);
     });
 
-test('self loops use top ports and arrowheads follow the final segment', async () => {
-    const result = await layoutGraph([{ id: 'a', dependencies: ['a'], width: 180, height: 100 }]);
-    const edge = result.edges[0], position = result.positions.get('a')!;
-    assert.equal(edge.points[0].y, position.y);
-    assert.equal(edge.points.at(-1)!.y, position.y);
-    const tip = edge.points.at(-1)!, previous = edge.points.at(-2)!;
-    assert.equal(tip.x, previous.x);
-    assert.ok(tip.y > previous.y);
-    assert.ok(edge.path.endsWith('l -3 -6'));
-});
-
-test('fan-out dependency corridors avoid unrelated cards and overlapping parallel segments', async () => {
-    const dependencies = [[], ['a'], ['b'], ['a', 'b', 'c'], ['b', 'd'], ['a', 'b', 'd', 'e'], ['a', 'f']];
-    const nodes = dependencies.map((deps, i) => ({ id: String.fromCharCode(97 + i), dependencies: deps, width: 178, height: 112 }));
-    const result = await layoutGraph(nodes);
-    const segments = result.edges.flatMap(edge => edge.points.slice(1).map((b, i) => ({ edge, a: edge.points[i], b })));
-    for (const edge of result.edges)
-        for (const [id, point, neighbor] of [[edge.from, edge.points[0], edge.points[1]], [edge.to, edge.points.at(-1)!, edge.points.at(-2)!]] as const) {
-            const p = result.positions.get(id)!, node = nodes.find(n => n.id === id)!;
-            const valid = Math.abs(point.x - p.x) < .1 ? neighbor.y === point.y && neighbor.x < point.x : Math.abs(point.x - p.x - node.width) < .1 ? neighbor.y === point.y && neighbor.x > point.x : Math.abs(point.y - p.y) < .1 ? neighbor.x === point.x && neighbor.y < point.y : neighbor.x === point.x && neighbor.y > point.y;
-            assert.equal(valid, true, 'edge meets its node from outside, perpendicular to the side');
-        }
-    for (const { edge, a, b } of segments)
-        for (const node of nodes) {
-            if (node.id === edge.from || node.id === edge.to)
-                continue;
-            const p = result.positions.get(node.id)!;
-            const crosses = a.y === b.y ? a.y >= p.y && a.y <= p.y + node.height && Math.min(a.x, b.x) < p.x + node.width && Math.max(a.x, b.x) > p.x : a.x >= p.x && a.x <= p.x + node.width && Math.min(a.y, b.y) < p.y + node.height && Math.max(a.y, b.y) > p.y;
-            assert.equal(crosses, false, `${edge.from} → ${edge.to} crosses ${node.id}`);
-        }
-    for (let i = 0; i < segments.length; i++)
-        for (let j = i + 1; j < segments.length; j++) {
-            const x = segments[i], y = segments[j];
-            if (x.edge === y.edge)
-                continue;
-            const horizontal = x.a.y === x.b.y && y.a.y === y.b.y && Math.abs(x.a.y - y.a.y) < 1 && Math.min(Math.max(x.a.x, x.b.x), Math.max(y.a.x, y.b.x)) - Math.max(Math.min(x.a.x, x.b.x), Math.min(y.a.x, y.b.x)) > 1;
-            const vertical = x.a.x === x.b.x && y.a.x === y.b.x && Math.abs(x.a.x - y.a.x) < 1 && Math.min(Math.max(x.a.y, x.b.y), Math.max(y.a.y, y.b.y)) - Math.max(Math.min(x.a.y, x.b.y), Math.min(y.a.y, y.b.y)) > 1;
-            assert.equal(horizontal || vertical, false, 'parallel dependency segments overlap');
-        }
-});
-
-test('local reciprocal loop stacks above its main-flow anchor with distinct vertical arrows', async () => {
-    const nodes = [{ id: 'pr', dependencies: [], width: 178, height: 112 }, { id: 'check', dependencies: ['pr', 'repair'], width: 178, height: 112 }, { id: 'repair', dependencies: ['check'], width: 178, height: 146 }, { id: 'finish', dependencies: ['check'], width: 178, height: 112 }];
-    const result = await layoutGraph(nodes), check = result.positions.get('check')!, repair = result.positions.get('repair')!;
-    assert.equal(repair.x, check.x);
-    assert.ok(repair.y + 146 < check.y);
-    const forward = result.edges.find(e => e.from === 'check' && e.to === 'repair')!, back = result.edges.find(e => e.from === 'repair' && e.to === 'check')!;
-    assert.equal(forward.points[0].y, check.y);
-    assert.equal(back.points[0].y, repair.y + 146);
-    assert.notEqual(forward.points[0].x, back.points[0].x);
-    assert.ok(forward.points.every(p => p.x === forward.points[0].x));
-    assert.ok(back.points.every(p => p.x === back.points[0].x));
-});
-
-test('stable route IDs survive unknown sources and parallel edges', async () => {
-    const layout = await layoutGraph([{ id: 'a', width: 178, height: 100, dependencies: [] }, { id: 'b', width: 178, height: 100, dependencies: ['missing', 'a', 'a'], dependencyIds: ['unknown', 'conditional', 'ordinary'] }]);
-    assert.deepEqual(layout.edges.map(edge => edge.id), ['conditional', 'ordinary']);
-    assert.notEqual(layout.edges[0].path, layout.edges[1].path);
-});
-
-test('the delivered agile graph routes every dependency outside unrelated cards', async () => {
-    const { readFile } = await import('node:fs/promises');
-    const { parseMemoryYaml } = await import('../src/memory/yaml.js');
-    const p = parseMemoryYaml(await readFile(new URL('../.memsphere/memory/procedures/memsphere-agile-requirement-development.yaml', import.meta.url), 'utf8')) as ProcedureDefinition;
-    const edges = procedureEdges(p), nodes = [{ id: 'START', width: 44, height: 44, dependencies: [] as string[], dependencyIds: [] as string[] }, ...p.actions.map(action => ({ id: action.id, width: 178, height: 160, dependencies: edges.filter(e => e.to === action.id).map(e => e.from), dependencyIds: edges.filter(e => e.to === action.id).map(e => e.id) }))];
-    const layout = await layoutGraph(nodes);
-    assert.equal(layout.positions.size, nodes.length);
-    assert.equal(layout.edges.length, edges.length);
-    assert.equal(new Set(layout.edges.map(e => e.id)).size, edges.length);
-    for (const edge of layout.edges)
-        for (const node of nodes.filter(n => n.id !== edge.from && n.id !== edge.to)) {
-            const p = layout.positions.get(node.id)!;
-            for (let i = 1; i < edge.points.length; i++) {
-                const a = edge.points[i - 1], b = edge.points[i];
-                const hit = a.x === b.x ? a.x > p.x && a.x < p.x + node.width && Math.max(a.y, b.y) > p.y && Math.min(a.y, b.y) < p.y + node.height : a.y > p.y && a.y < p.y + node.height && Math.max(a.x, b.x) > p.x && Math.min(a.x, b.x) < p.x + node.width;
-                assert.equal(hit, false, `${edge.id} crosses ${node.id}`);
-            }
-        }
+test('every graph procedure in the repository keeps the hard constraints H1-H3', async () => {
+    const directory = new URL('../.memsphere/memory/procedures/', import.meta.url);
+    for (const file of (await readdir(directory)).filter(f => f.endsWith('.yaml'))) {
+        const definition = await load(new URL(file, directory));
+        if (definition.mode !== 'graph')
+            continue;
+        const { nodes, labels, layout } = await layoutProcedure(definition);
+        assert.deepEqual(forwardDirectionViolations(nodes, layout), [], file);
+        assert.deepEqual(cardCrossings(nodes, layout), [], file);
+        assert.deepEqual(sharedSegments(layout), [], file);
+        assert.deepEqual(labelOverlaps(nodes, layout, id => labels.get(id)!), [], file);
+        assert.deepEqual(await layoutGraph(nodes), layout, file);
+    }
 });

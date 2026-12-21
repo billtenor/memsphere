@@ -5,6 +5,7 @@ import test from "node:test";
 
 
 import { layoutGraph } from "../modules/org.memsphere.run/adapter/view/graph-layout.js";
+import { forwardBends, forwardDirectionViolations, mainPath, sharedSegments } from "./support/graph-layout-metrics.js";
 
 const a = (id: string, dependencies: string[] = [], revisedFrom?: string) => ({ id, stepId: `step-${id}`, name: id, tags: ["default"], status: "submitted", dependencies: dependencies.map(id => ({ kind: "artifact", id })), ...(revisedFrom ? { revisedFrom } : {}) });
 
@@ -14,6 +15,11 @@ test("measured layered layout retains every dependency and avoids unrelated node
   assert.equal(layout.edges.length, 6);
   const sourceEdges = layout.edges.filter(e => e.from === "source");
   assert.equal(new Set(sourceEdges.map(e => e.points[0].y)).size, 3);
+  assert.deepEqual(forwardDirectionViolations(nodes, layout), []);
+  assert.deepEqual(sharedSegments(layout), []);
+  // Edges between non-adjacent main-path cards must pass the cards in between, so they may bend four times.
+  const main = mainPath(nodes, layout), skips = (id: string) => { const e = layout.edges.find(edge => edge.id === id)!; return main.indexOf(e.to) > main.indexOf(e.from) + 1 && main.includes(e.from); };
+  assert.deepEqual(forwardBends(layout).filter(e => e.bends > (skips(e.id) ? 4 : 2)), []);
   for (const edge of layout.edges) {
     for (const node of nodes.filter(n => n.id !== edge.from && n.id !== edge.to)) {
       const p = layout.positions.get(node.id)!;

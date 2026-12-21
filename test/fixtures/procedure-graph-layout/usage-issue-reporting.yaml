@@ -1,0 +1,51 @@
+!procedure
+syntax: memsphere-20261027-stable
+mode: graph
+names:
+  - memsphere-usage-issue-reporting
+  - Memsphere 使用体验问题上报流程
+  - Memsphere 问题上报流程
+defines:
+  - 当使用方遇到 Memsphere 的 bug、报错、异常行为、易用性障碍或文档与交互体验问题时，与 human 确认问题内容后提交到 https://github.com/billtenor/memsphere 的 GitHub Issue。
+  - 本流程不负责根因定位、代码修复或修复排期承诺。
+asserts:
+  - Memsphere 仓库的疑似安全漏洞必须按照 SECURITY.md 私下报告，在仓库允许前不得创建公开 GitHub Issue。
+actions:
+  - !action
+    id: draft
+    description: 从当前对话、Workspace、Run、命令输出、日志和截图中整理问题，缺少的必要信息直接询问 human，形成 Issue 草稿。
+    actor: agent
+    asserts:
+      - 草稿须说明问题摘要、实际行为、期望行为、影响、复现步骤、环境与版本和相关证据；无法获得的信息须标为未知。
+      - 草稿须去除密钥、令牌、个人信息、内部地址等不宜公开的内容。
+      - 须检索相关 Issue；已有同一问题时，草稿改为在该 Issue 下补充的评论，并给出其 URL。
+      - 疑似安全漏洞时不写公开 Issue，草稿改为按 SECURITY.md 私下报告的交接说明。
+    dependencies:
+      - !dependency
+        from: START
+    artifact:
+      name: Issue 草稿
+      model:
+        definedBy: json-schema/draft-07.json
+        definition: '{"type":"string"}'
+      payload:
+        contentType: text/markdown
+      review:
+        - 上报方
+  - !action
+    id: submit
+    description: 按上报方确认的草稿新建 Issue 或补充评论，回读核对后汇报结果。
+    actor: agent
+    asserts:
+      - 只提交上报方确认的内容；草稿为私密安全上报交接时不执行 GitHub 写操作。
+      - 提交后须回读核对仓库、编号和内容，并给出 Issue 或评论 URL；失败时保留草稿并说明原因，不得重复创建或重复评论。
+    dependencies:
+      - !dependency
+        from: draft
+    artifact:
+      name: Issue 提交结果
+      model:
+        definedBy: json-schema/draft-07.json
+        definition: '{"type":"string"}'
+      payload:
+        contentType: text/markdown
