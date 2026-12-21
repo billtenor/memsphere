@@ -246,7 +246,7 @@ test("memory edit uses the current Embedded worktree without a ChangeSet", async
     }
     const rejected = await runCli(nested, ["memory", "edit", "concepts/new-memory", "--change", "change-demo"]);
     assert.equal(rejected.code, 1);
-    assert.match(rejected.stderr, /INTERNAL_ERROR|INVALID_ARGUMENT/);
+    assert.match(rejected.stderr, /INVALID_ARGUMENT/);
   });
 });
 
@@ -636,7 +636,8 @@ test("memory CLI rejects malformed stores, uninitialized scopes, and the removed
       const uninitialized = await runCli(outside, ["memory", "list"], isolatedHome);
       assert.notEqual(uninitialized.code, 0);
       assert.equal(uninitialized.stdout, "");
-      assert.match(uninitialized.stderr, /INTERNAL_ERROR/);
+      // No Primary Project is bound here: the caller binds one or passes --project.
+      assert.match(uninitialized.stderr, /INVALID_STATE/);
     } finally {
       await rm(isolatedRoot, { recursive: true, force: true });
     }

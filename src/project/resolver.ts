@@ -36,7 +36,7 @@ export async function resolveProjectContext(options: {
   const binding = registry.workspaces[workspace.key];
   const target = options.project?.trim() || binding?.primary;
   if (!target) {
-    throw new Error("current Workspace is not bound to a Primary Project; use memsphere project bind <name> or --project <name>");
+    throw Object.assign(new Error("current Workspace is not bound to a Primary Project; use memsphere project bind <name> or --project <name>"), { code: "INVALID_STATE" });
   }
   const resolution = options.memoryScope === "canonical" ? undefined : { workspace };
   const primary = await resolveRegisteredProject(target, registry.projects, resolution);
@@ -52,7 +52,7 @@ export async function resolveRegisteredProject(
   options: { workspace: WorkspaceIdentity } | undefined = undefined
 ): Promise<ResolvedProject> {
   const registered = projects[name];
-  if (!registered) throw new Error(`Project "${name}" is not registered`);
+  if (!registered) throw Object.assign(new Error(`Project "${name}" is not registered`), { code: "NOT_FOUND" });
   let root: string;
   try {
     root = await realpath(resolve(registered.root));
@@ -84,11 +84,11 @@ async function resolveEmbeddedWorkspaceMemoryRoot(
   workspace: WorkspaceIdentity
 ): Promise<string> {
   if (workspace.kind !== "git") {
-    throw new Error("Embedded Project commands must run inside the Project's Git repository");
+    throw Object.assign(new Error("Embedded Project commands must run inside the Project's Git repository"), { code: "INVALID_STATE" });
   }
   const repository = await resolveEmbeddedRepository(store.repository_path, workspace);
   if (repository.key !== workspace.key) {
-    throw new Error("Embedded Project can only be used by worktrees of its own Git repository");
+    throw Object.assign(new Error("Embedded Project can only be used by worktrees of its own Git repository"), { code: "INVALID_STATE" });
   }
   return resolveContainedMemoryRoot(workspace.path, store.memory_path, { mustExist: true });
 }
@@ -122,7 +122,7 @@ async function resolveContainedMemoryRoot(
         "Embedded Memory path escapes its Git Workspace through a symbolic link"
       );
       if (options.mustExist && existingPath !== memoryRoot) {
-        throw new Error(`Embedded Memory root is missing in the current Git worktree: ${memoryRoot}`);
+        throw Object.assign(new Error(`Embedded Memory root is missing in the current Git worktree: ${memoryRoot}`), { code: "INVALID_STATE" });
       }
       return existingPath === memoryRoot ? resolvedExistingPath : memoryRoot;
     } catch (error) {

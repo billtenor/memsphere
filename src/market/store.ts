@@ -52,9 +52,9 @@ export async function planMemoryMarketImport(
   ]);
   const byReference = new Map(market.map((item) => [item.reference, item]));
   const selected = byReference.get(reference);
-  if (!selected) throw new Error(`market Memory was not found: ${reference}`);
+  if (!selected) throw Object.assign(new Error(`market Memory was not found: ${reference}`), { code: "NOT_FOUND" });
   const item = await marketItem(selected, projectFiles);
-  if (item.status === "consistent") throw new Error(`market Memory is already consistent: ${reference}`);
+  if (item.status === "consistent") throw Object.assign(new Error(`market Memory is already consistent: ${reference}`), { code: "INVALID_STATE" });
   if (item.status === "name_conflict") throw new MarketMemoryNameConflictError(item.conflict ?? `Memory name conflict: ${reference}`);
 
   const projectReferences = new Set(projectFiles.map(logicalReference));

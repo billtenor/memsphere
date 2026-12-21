@@ -17,6 +17,6 @@ export function ensureRunWorkersExited(run: RunWorkers, probe: (pid: number) => 
       if (error && typeof error === "object" && "code" in error && error.code === "ESRCH") continue;
       throw new Error(`Cannot confirm Run Worker exit for PID ${pid}; retry later`, { cause: error });
     }
-    throw new Error(`Run Worker PID ${pid} still exists; retry after it exits`);
+    throw Object.assign(new Error(`Run Worker PID ${pid} still exists; retry after it exits`), { code: "INVALID_STATE" });
   }
 }

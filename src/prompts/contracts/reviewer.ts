@@ -150,7 +150,6 @@ export const reviewerContracts = {
       nodes: list(publicRunReviewShowNode),
       guidance: text.optional(),
       status: text.optional(),
-      comments: list(publicCommentsItem).optional(),
       vote: either(text, publicVote).optional(),
       summary: text.optional(),
     }),

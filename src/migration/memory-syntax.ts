@@ -70,8 +70,13 @@ export async function checkMemorySyntaxMigration(
   config: MemsphereConfig,
   target: MemorySyntaxVersion = currentMemorySyntax
 ): Promise<{ manifest: MemorySyntaxMigrationManifest; prepared: PreparedFile[] }> {
-  assertMemorySyntaxIdentifier(target);
-  memorySyntaxRegistry.require(target);
+  try {
+    assertMemorySyntaxIdentifier(target);
+    memorySyntaxRegistry.require(target);
+  } catch (error) {
+    // The target syntax is the caller's --to value; a Memory file's own syntax is checked per file below.
+    throw Object.assign(error as Error, { code: "INVALID_ARGUMENT", issues: [{ code: "invalid_value", path: ["--to"] }] });
+  }
   const issues: MemorySyntaxMigrationIssue[] = [];
   const prepared: PreparedFile[] = [];
   const retiredFlowMemories: string[] = [];
@@ -150,7 +155,7 @@ export async function writeMemorySyntaxMigration(
   return withMemoryStoreMigrationLock(config, "Memory syntax migration", async () => {
     const { manifest, prepared } = await checkMemorySyntaxMigration(config, target);
     if (manifest.status !== "ready") {
-      throw new Error(`Memory syntax migration is blocked by ${manifest.issues.length} issue(s)`);
+      throw Object.assign(new Error(`Memory syntax migration is blocked by ${manifest.issues.length} issue(s)`), { code: "INVALID_STATE" });
     }
     const changed = prepared.filter((file) => file.changed);
     if (!changed.length) return manifest;

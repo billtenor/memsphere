@@ -14,7 +14,7 @@ import { openContextControl } from "../project/context-control.js";
 import { ExplorationReviews, explorationReviewIdentity, mutateModelReviewNode } from "../context_control/exploration-review.js";
 import { explorationReviewView, graphSelfCheckView, mutateGraphSelfCheck, readArtifactReviewForRunner, submitGraphSelfCheck } from "../context_control/review-repository.js";
 import { printGraphReviewOutput } from "./procedure-graph.js";
-import { invalidCliOptions } from "./cli-errors.js";
+import { invalidCliOptions, invalidInputField } from "./cli-errors.js";
 import { failure } from "../context_control/errors.js";
 import { renderPrompt } from "../prompts/renderer.js";
 import { assertSessionTarget, currentCommandState, releaseCommandTarget, type CommandStateRow } from "../home/command-state-store.js";
@@ -63,7 +63,7 @@ export async function reviewNodeCommand(operation: string, options: ReviewNodeOp
   // completes the last node and on the plain show of the final overview.
   const finalReview = (result as { progress?: { phase?: string } }).progress?.phase === "final_review"
     && (operation === "report" || operation === "show" && !options.node && !options.all);
-  return emitReviewNodeResult(operation, result, { locale: context.run.language, reviewer: true, boundReviewId: context.review.id,
+  return emitReviewNodeResult(operation, result, { locale: context.run.language, reviewer: true, boundReviewId: context.review.id, all: options.all,
     guidance: finalReview ? renderPrompt("acp.review-v3.vote-guidance", context.run.language ?? cliLocale(), {}).trim() : undefined });
 }
 
@@ -149,7 +149,7 @@ async function graphSelfCheckNodes(operation: string, options: ReviewNodeOptions
   }
   const view = await graphSelfCheckView(target, { all: options.all, nodeId: options.node, list: operation === "list" });
   const opening = operation === "show" && !options.node && !options.all && view.progress?.phase === "reviewing" && view.progress.processed === 0;
-  return emitReviewNodeResult(operation, { ...view, ...saved }, { locale: located.run.language, project, agentsPending: !view.agentsSubmitted,
+  return emitReviewNodeResult(operation, { ...view, ...saved }, { locale: located.run.language, project, all: options.all, agentsPending: !view.agentsSubmitted,
     guidance: opening ? renderPrompt("run.runner-self-check-guidance", located.run.language ?? cliLocale(), {}).trim() : undefined });
 }
 // Commander can consume shared flags on a parent command. Prefer explicitly
@@ -197,7 +197,7 @@ export function registerReviewNodeCommands(run: Command) {
       if (o.assignment || process.env.MEMSPHERE_REVIEW_ASSIGNMENT_ID) {
         const resourceResult = await tryReviewerResource(`review-${op}`, o);
         if (resourceResult) return resourceResult;
-        if (o.review || o.artifact) throw new Error("review_query_target_conflict");
+        if (o.review || o.artifact) throw invalidInputField("review_query_target_conflict", "mutually_exclusive", ["--assignment", o.review ? "--review" : "--artifact"]);
         return reviewNodeCommand(op, o);
       } else if (op === "show" && o.review && (!o.run || o.review.startsWith("graph-review-"))) {
         const config = await readConfig();

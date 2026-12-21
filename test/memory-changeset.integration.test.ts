@@ -420,3 +420,34 @@ test("ChangeSet reads reject store mismatches and lists do not hide corrupt reco
     await rm(fixture, { recursive: true, force: true });
   }
 });
+
+test("ChangeSet requests the caller can correct report a public code instead of an internal error", async () => {
+  const { publicCommandError } = await import("../src/commands/cli-errors.js");
+  const fixture = await mkdtemp(join(tmpdir(), "memsphere-changeset-caller-"));
+  const home = join(fixture, "home"), workspace = join(fixture, "workspace"), gitConfig = join(fixture, "gitconfig");
+  const previous = { cwd: process.cwd(), home: process.env.MEMSPHERE_HOME, gitConfig: process.env.GIT_CONFIG_GLOBAL };
+  const refused = async (work: Promise<unknown>) => { try { await work; } catch (error) { return publicCommandError(error); } assert.fail("expected a rejection"); };
+  try {
+    await mkdir(workspace);
+    await writeFile(gitConfig, "[user]\n\tname = Test User\n\temail = test@example.com\n");
+    await runGit(["init", "-b", "master"], { cwd: workspace });
+    process.env.MEMSPHERE_HOME = home;
+    process.env.GIT_CONFIG_GLOBAL = gitConfig;
+    process.chdir(workspace);
+    await managedProjectFixture("project", { bind: true, systemMemory: false });
+    // Messages stay as they were (the View maps them); the CLI now reports the code and the field.
+    assert.deepEqual(await refused(editMemories({ references: ["statements/Not Canonical"] })),
+      { code: "INVALID_ARGUMENT", details: { diagnostics: [{ code: "invalid_value", path: ["references"] }] } });
+    assert.deepEqual(await refused(readMemoryChange({ project: "project", changeId: "bad id" })),
+      { code: "INVALID_ARGUMENT", details: { diagnostics: [{ code: "invalid_value", path: ["change"] }] } });
+    assert.deepEqual(await refused(renameMemory({ reference: "concepts/anything", newName: "Not Kebab" })),
+      { code: "INVALID_ARGUMENT", details: { diagnostics: [{ code: "invalid_value", path: ["new-name"] }] } });
+    // Nothing outside Memsphere changed this Memory, so there is nothing to recover in the current state.
+    assert.deepEqual(await refused(recoverMemory("concepts/missing-memory", "restore")), { code: "INVALID_STATE" });
+  } finally {
+    process.chdir(previous.cwd);
+    if (previous.home === undefined) delete process.env.MEMSPHERE_HOME; else process.env.MEMSPHERE_HOME = previous.home;
+    if (previous.gitConfig === undefined) delete process.env.GIT_CONFIG_GLOBAL; else process.env.GIT_CONFIG_GLOBAL = previous.gitConfig;
+    await rm(fixture, { recursive: true, force: true });
+  }
+});

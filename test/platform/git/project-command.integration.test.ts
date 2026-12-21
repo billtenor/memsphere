@@ -106,7 +106,7 @@ test("Project lifecycle keeps creation separate from Workspace binding", async (
         assert.ok(shown.stdout.includes("primary") && shown.stdout.includes("managed"));
       }
       await assert.rejects(call("register", primary.root), (error: Error & { stdout?: string; stderr?: string; code?: number }) =>
-        error.code === 1 && error.stdout === "" && Boolean(error.stderr?.includes("INTERNAL_ERROR")));
+        error.code === 1 && error.stdout === "" && Boolean(error.stderr?.includes("ALREADY_EXISTS")));
     }
     const projectConfig = JSON.parse(await readFile(join(primary.root, "config.json"), "utf8")) as {
       store: { published_revision: string };

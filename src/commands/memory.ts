@@ -1,3 +1,4 @@
+import { invalidInputField } from "./cli-errors.js";
 import { readMemorySyntax } from "../memory/syntax.js";
 import { writeCliChunk } from "../cli-transport.js";
 import { z } from "zod";
@@ -297,7 +298,7 @@ export async function createMemoryCommandCatalog(runId?: string): Promise<Memory
 export async function memoryEditCommand(references: string[], options: { change?: string } = {}) {
   const context = await resolveProjectContext({ project: process.env.MEMSPHERE_PROJECT });
   if (context.primary.config.store.type === "embedded") {
-    if (options.change) throw new Error("--change is only available for a Managed Project");
+    if (options.change) throw invalidInputField("--change is only available for a Managed Project", "not_allowed", ["--change"]);
     const result = await editEmbeddedMemories(references);
     const created = result.targets.filter(target => target.operation === "create");
     const saved = created.length ? savedResult(created.length === 1 ? join(result.memoryRoot, created[0].path) : result.memoryRoot,
@@ -418,7 +419,7 @@ export function memoryChangePreviewPath(project: string, changeId: string): stri
 }
 
 export async function memoryRecoverCommand(reference: string, options: { restore?: boolean; createChange?: boolean }) {
-  if (options.restore === options.createChange) throw new Error("choose exactly one of --restore or --create-change");
+  if (options.restore === options.createChange) throw invalidInputField("choose exactly one of --restore or --create-change", "exactly_one_required", ["--restore", "--create-change"]);
   const result = await recoverMemory(reference, options.restore ? "restore" : "create-change");
   if (result.change) {
     return emitCandidate("memory recover", result.change.id, result.candidateRoot);

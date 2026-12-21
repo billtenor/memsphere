@@ -282,3 +282,18 @@ test("rule findings and open review findings still require a severity", async ()
   report(f);
   assert.deepEqual(rejectedEdit(f, { operation: "report", expectedNodeId: "3", artifact: { applicable: true, comments: [{ body: "Open finding" }] } }), missing);
 });
+
+test("the overview without a current node keeps each comment inside its node, as --all and --node do", async () => {
+  const f = await fixture();
+  edit(f, { operation: "report", expectedNodeId: "2", artifact: { applicable: true, comments: [{ rulePath: "actions[0].asserts[1]", result: "not_satisfied", body: "Scope is missing", severity: "blocking" }] } });
+  edit(f, { operation: "report", expectedNodeId: currentReviewNode(f.value)!.nodeId, artifact: { applicable: true, comments: [{ body: "Extra finding", severity: "risk" }] } });
+  type Node = { nodeId: string; comments: NodeComment[] };
+  const overview = reviewNodeView(f.value, f.comments) as { nodes: Node[]; comments?: unknown };
+  const all = reviewNodeView(f.value, f.comments, { all: true }) as { nodes: Node[] };
+  assert.equal(overview.comments, undefined, "no separate top-level comment list");
+  for (const node of overview.nodes) {
+    assert.deepEqual(node.comments, all.nodes.find(n => n.nodeId === node.nodeId)!.comments);
+    assert.deepEqual(node.comments, (reviewNodeView(f.value, f.comments, { nodeId: node.nodeId }) as { node: Node }).node.comments);
+  }
+  assert.deepEqual(overview.nodes.flatMap(n => n.comments.map(c => c.body)), ["Scope is missing", "Extra finding"]);
+});

@@ -121,7 +121,7 @@ async function findDirectory(context: Context, directory: string, name: string):
   const key = portableNameKey(name);
   const found = (await entries(context, directory)).find((entry) => portableNameKey(entry.name) === key);
   if (!found) return undefined;
-  if (found.name !== name) throw new Error(`Directory case alias is not allowed: ${JSON.stringify(name)} conflicts with ${JSON.stringify(found.name)}`);
+  if (found.name !== name) throw Object.assign(new Error(`Directory case alias is not allowed: ${JSON.stringify(name)} conflicts with ${JSON.stringify(found.name)}`), { code: "CONFLICT" });
   const path = join(directory, found.actual);
   try {
     const stat = await fs.lstat(path);
@@ -204,7 +204,7 @@ export async function findFile(context: Context, directory: string, name: string
   const key = portableNameKey(name);
   const found = (await entries(context, directory)).find((entry) => portableNameKey(entry.name) === key);
   if (!found) return undefined;
-  if (found.name !== name) throw new Error(`Filename case alias is not allowed: ${JSON.stringify(name)} conflicts with ${JSON.stringify(found.name)}`);
+  if (found.name !== name) throw Object.assign(new Error(`Filename case alias is not allowed: ${JSON.stringify(name)} conflicts with ${JSON.stringify(found.name)}`), { code: "CONFLICT" });
   const path = join(directory, found.actual);
   try {
     const stat = await fs.lstat(path);

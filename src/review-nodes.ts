@@ -95,8 +95,9 @@ export function reviewNodeView(value: ReviewNodes, comments: readonly NodeCommen
   }
   if (options.all) return { progress, nodes: nodes.map(n => detail(n, options.allFields === true)) };
   const node = options.nodeId ? nodes.find(n => n.nodeId === options.nodeId) : current;
-  if (options.nodeId && !node) throw new Error(`review_node_not_found: ${options.nodeId}`);
-  return node ? { progress, node: { ...detail(node, true), path: path(node) } } : { progress, nodes: nodes.filter(needsNodeReport).map(n => { const d = detail(n, false); delete d.comments; return d; }), comments };
+  if (options.nodeId && !node) throw failure("NOT_FOUND", `review_node_not_found: ${options.nodeId}`);
+  // Every view keeps a comment inside the node it belongs to; the overview differs from --all only in which nodes it lists.
+  return node ? { progress, node: { ...detail(node, true), path: path(node) } } : { progress, nodes: nodes.filter(needsNodeReport).map(n => detail(n, false)) };
 }
 
 export function createReviewNodes(sources: ReviewNodeSource[], openName: string): Required<ReviewNodes> {
@@ -187,7 +188,7 @@ export function mutateReviewNode<C extends NodeComment>(value: Required<ReviewNo
     else s.reasonCommentId = id;
   };
   if (mutation.operation === "report" || mutation.operation === "update" || mutation.operation === "comment-add") {
-    if (!node || !state) throw new Error(`review_node_required_or_not_found: ${targetId ?? "current"}`);
+    if (!node || !state) throw failure(targetId ? "NOT_FOUND" : "REVIEW_CONFLICT", `review_node_required_or_not_found: ${targetId ?? "current"}`);
     if (mutation.operation === "comment-add") add(node, state, mutation.artifact, []);
     else {
       if (mutation.operation === "report" && (current?.nodeId !== mutation.expectedNodeId || !needsNodeReport(node))) throw new Error("review_report_current_node_conflict");

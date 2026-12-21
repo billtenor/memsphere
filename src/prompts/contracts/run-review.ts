@@ -355,7 +355,6 @@ export const runReviewContracts = {
       roundId: text.optional(),
       artifactId: text.optional(),
       status: text.optional(),
-      comments: list(publicCommentsItem).optional(),
       vote: either(text, publicVote).optional(),
       summary: text.optional(),
     }),

@@ -58,6 +58,8 @@ type NodeReceiptOptions = ReceiptOptions & {
   agentsPending?: boolean;
   /** Localized Runner self-check guidance, shown when the self-check opens its first node. */
   guidance?: string;
+  /** The caller asked for every node (--all) rather than the overview shown when no node is current. */
+  all?: boolean;
 };
 type ReviewView = z.input<typeof nodeResult>;
 
@@ -118,8 +120,9 @@ export function emitReviewNodeResult(operation: string, raw: unknown, options: N
           ? { savedNodeId: result.savedNodeId, keptRuleResult: result.keptRuleResult, reasonMissing: result.reasonMissing } : {}), nextAction }; break;
     case "submit": receipt = { ...base, operation, vote: result.vote, summary: result.summary }; break;
     case "list": receipt = { ...base, tree: result.tree, vote: result.vote, summary: result.summary, nextAction }; break;
-    case "show": receipt = { ...base, guidance: options.guidance, node: result.node, nodes: result.nodes, comments: result.comments,
-      vote: result.vote, summary: result.summary, nextAction: result.comments ? undefined : nextAction }; break;
+    // The overview without a current node (final review or submitted) states results only; its guidance carries the vote instructions.
+    case "show": receipt = { ...base, guidance: options.guidance, node: result.node, nodes: result.nodes,
+      vote: result.vote, summary: result.summary, nextAction: !result.node && result.nodes && !options.all && result.progress?.phase !== "reviewing" ? undefined : nextAction }; break;
     default: throw new Error("Unknown review node operation");
   }
   const savedId = options.reviewer ? receipt.savedNodeId ?? receipt.commentId ?? options.boundReviewId : result.reviewId;

@@ -90,6 +90,6 @@ export function reviewNodePromptModel(value: unknown, action?: ReviewPromptActio
 
 export function renderReviewNodeOutput(operation: string, value: unknown, locale: PromptLocale) {
   const view = value as { node?: unknown };
-  const name = operation === "submit" ? "submit-receipt" : operation === "list" ? "list" : operation === "show-all" || operation === "show" && "nodes" in view && !("comments" in view) ? "results" : ["show", "report"].includes(operation) ? view.node ? "node" : "summary" : "edit-receipt";
+  const name = operation === "submit" ? "submit-receipt" : operation === "list" ? "list" : operation === "show-all" ? "results" : ["show", "report"].includes(operation) ? view.node ? "node" : "summary" : "edit-receipt";
   return renderPrompt(`acp.review-v3.${name}` as ReviewNodePromptId, locale, reviewNodePromptModel(value));
 }

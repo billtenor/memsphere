@@ -94,13 +94,13 @@ export async function restoreRun(input: RunArchiveInput): Promise<{ kind: "runs"
 }
 
 async function transferRun(input: RunArchiveInput, direction: "archive" | "restore"): Promise<void> {
-  if (!/^run-[a-zA-Z0-9-]+$/.test(input.id)) throw new Error(`invalid Run id: ${input.id}`);
+  if (!/^run-[a-zA-Z0-9-]+$/.test(input.id)) throw Object.assign(new Error(`invalid Run id: ${input.id}`), { code: "INVALID_ARGUMENT", issues: [{ code: "invalid_value", path: ["id"] }] });
   const archivedRoot = archiveKindRoot(input.archiveRoot, "runs");
   const sourceRoot = direction === "archive" ? input.runsRoot : archivedRoot;
   const targetRoot = direction === "archive" ? archivedRoot : input.runsRoot;
   const source = await findRunState(sourceRoot, input.id);
   const target = await findRunState(targetRoot, input.id);
-  if (!source && !target) throw new Error(`run not found: ${input.id}`);
+  if (!source && !target) throw Object.assign(new Error(`run not found: ${input.id}`), { code: "NOT_FOUND", details: { runId: input.id } });
   const run = (source ?? target)!.run;
   ensureTerminalRun(run);
   ensureRunWorkersExited(run);

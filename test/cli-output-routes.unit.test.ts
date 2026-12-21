@@ -256,3 +256,13 @@ test("review node commands carry their JSON usage in --help on both native and R
     }
   }
 });
+
+test("submit-for-human --help names the values --assignment accepts: a Human Actor id or an assignment id", () => {
+  const review = createCliProgram().commands.find(command => command.name() === "run")!.commands.find(command => command.name() === "review")!;
+  const command = review.commands.find(c => c.name() === "submit-for-human")!;
+  const option = command.options.find(o => o.long === "--assignment")!;
+  // The flag resolves Actor ids (as in the Run's review bindings), not account identities.
+  assert.equal(option.flags, "--assignment <actor-or-assignment-id>");
+  assert.match(option.description, /Human Actor id \(for example actor5\) or assignment id/);
+  assert.doesNotMatch(option.description, /identity/i);
+});

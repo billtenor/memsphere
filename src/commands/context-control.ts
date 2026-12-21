@@ -383,7 +383,7 @@ export async function tryContextCommand(operation: string, options: object, scop
         const { row, permissions } = await repository.locate(runId, identity.recordId);
         if (!permissions.runner.permissions.includes("artifact.read")) throw failure("PERMISSION_DENIED", "Runner requires artifact.read");
         const result = await explorationReviewView(repository, runId, row.value, { nodeId: o.node, all: o.all });
-        return emitReviewNodeResult("show", result, display);
+        return emitReviewNodeResult("show", result, { ...display, all: o.all });
       } else {
         if (o.node || o.all) throw invalidCliOptions("not_allowed", ...given({ "--node": o.node, "--all": o.all }));
         const light = (await s.inspect(runId)).reviews.find(r => !r.exploration && r.id === review);
