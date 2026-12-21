@@ -28,7 +28,7 @@ async function fixture(mode: 'normal' | 'resource-failure' | 'layout-failure' = 
             return;
         }
         res.setHeader('content-type', path.endsWith('.js') ? 'text/javascript' : 'text/html');
-        res.end(path === '/ui.js' ? ui.outputFiles[0].text : path === '/assets/procedure-graph-layout.js' ? engine.outputFiles[0].text : '<html><body><script type="module" src="/ui.js"></script></body></html>');
+        res.end(path === '/ui.js' ? ui.outputFiles[0].text : path === '/assets/procedure-graph-layout.js' ? engine.outputFiles[0].text : '<html><head><style>:root{--mem-view-color-text-muted:#697572;--mem-view-color-info:#2563a6}</style></head><body><script type="module" src="/ui.js"></script></body></html>');
     });
     await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
     return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => new Promise<void>(r => server.close(() => r())) };
