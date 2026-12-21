@@ -79,3 +79,12 @@ test("a wrong --review-config or run name is a caller error naming the field, no
   assert.deepEqual(refused(() => normalizeRunName("  ")), { code: "INVALID_ARGUMENT", details: { diagnostics: [{ code: "required", path: ["--name"] }] } });
   assert.deepEqual(refused(() => normalizeRunName("a\u0007b")), { code: "INVALID_ARGUMENT", details: { diagnostics: [{ code: "invalid_value", path: ["--name"] }] } });
 });
+
+test("resolving a review comment without --disposition is a caller error naming the option, not an internal error", async () => {
+  const { publicCommandError } = await import("../src/commands/cli-errors.js");
+  const { runReviewResolveCommand } = await import("../src/commands/run.js");
+  await assert.rejects(runReviewResolveCommand({ review: "review-1", round: "round-1", comment: "comment-1" } as Parameters<typeof runReviewResolveCommand>[0]), error => {
+    assert.deepEqual(publicCommandError(error), { code: "INVALID_ARGUMENT", details: { diagnostics: [{ code: "required", path: ["--disposition"] }] } });
+    return true;
+  });
+});

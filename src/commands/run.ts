@@ -512,7 +512,7 @@ export async function runReviewResolveCommand(options: ReviewResolveOptions) {
   if (!reviewId) throw invalidInputField("--review <id> is required", "required", ["--review"]);
   if (!roundId) throw invalidInputField("--round <id> is required", "required", ["--round"]);
   if (!commentId) throw invalidInputField("--comment <id> is required", "required", ["--comment"]);
-  if (!options.disposition) throw new Error("--disposition is required");
+  if (!options.disposition) throw invalidInputField("--disposition is required", "required", ["--disposition"]);
   if (options.note !== undefined && options.noteFile !== undefined) throw invalidInputField("use only one of --note or --note-file", "mutually_exclusive", ["--note", "--note-file"]);
   if (options.validationSummary !== undefined && options.validationSummaryFile !== undefined) {
     throw invalidInputField("use only one of --validation-summary or --validation-summary-file", "mutually_exclusive", ["--validation-summary", "--validation-summary-file"]);
