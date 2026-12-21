@@ -11,7 +11,7 @@ import { assertEmbeddedTargetsClean, createAppMemoryChange, EmbeddedTargetsDirty
 import { validateMemoryRoot } from "../validation.js";
 import { retiredFlowTargetIssues } from "../memory/retired-flow.js";
 import { atomicWriteFile } from "../persistence.js";
-import { gitOutputRaw } from "../git.js";
+import { gitHashObject, gitOutput } from "../git.js";
 import { projectConfigSchema } from "../project/model.js";
 import type { ProjectContext, ResolvedProject } from "../project/resolver.js";
 import { AppError, cliBindingSchema } from "./contracts.js";
@@ -139,7 +139,13 @@ async function cachePackage(context: ProjectContext, pkg: AppPackage): Promise<s
 async function observedDigests(project: AppProject, managedRevision: string | undefined, path: string): Promise<Array<string | undefined>> {
   const current = await readFile(resolve(project.memoryRoot, path)).catch(error => { if (isMissing(error)) return undefined; throw error; });
   const observed = [current && digest(current)];
-  if (managedRevision !== undefined) observed.push(await gitOutputRaw(["show", `${managedRevision}:${path}`], project.memoryRoot).then(digest, () => undefined));
+  if (managedRevision !== undefined) {
+    // The published revision stores what Git made of the file under its own rules (for example core.autocrlf), so it
+    // holds the working file when Git stores those bytes as the same blob, not only when the raw bytes are equal.
+    const published = await gitOutput(["rev-parse", "--verify", "--quiet", `${managedRevision}:${path}`], project.memoryRoot).catch(() => "");
+    observed.push(!published ? undefined
+      : current !== undefined && await gitHashObject(current, project.memoryRoot, path) === published ? digest(current) : `blob:${published}`);
+  }
   return observed;
 }
 async function incompleteTargets(project: AppProject, targets: readonly AppOperationTarget[]): Promise<AppOperationTarget[]> {
