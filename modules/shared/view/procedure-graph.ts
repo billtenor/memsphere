@@ -330,6 +330,7 @@ export function createProcedureGraph(initial: ProcedureDefinition, options: {
     async function layout() {
         if (!visible()) return;
         const epoch = ++generation;
+        const labels = new Map<string, HTMLButtonElement>();
         failure.replaceChildren();
         root.dataset.layoutState = 'loading';
         viewport.hidden = false;
@@ -340,7 +341,6 @@ export function createProcedureGraph(initial: ProcedureDefinition, options: {
             if (!visible()) { root.dataset.layoutState = 'deferred'; return; }
             // The previous drawing stays until the new layout is ready. Condition labels are measured first so the layout reserves room for them.
             const previous = [...world.querySelectorAll('svg,.pg-condition')];
-            const labels = new Map<string, HTMLButtonElement>();
             for (const edge of edges.filter(edge => edge.when)) {
                 const label = button(conditionSummary(edge), () => openEdge(edge));
                 label.className = 'pg-button pg-condition';
@@ -423,6 +423,9 @@ export function createProcedureGraph(initial: ProcedureDefinition, options: {
             root.dataset.layoutState = 'ready';
         }
         catch (error) {
+            // A superseded attempt removes the labels it created; the current one clears the whole drawing below.
+            if (epoch !== generation)
+                labels.forEach(label => label.remove());
             if (!disposed && epoch === generation) {
                 root.dataset.layoutState = 'failed';
                 viewport.hidden = false;

@@ -8,7 +8,7 @@
  * H3 identical input yields identical output.
  * Then: the main path stays on one centre line; back edges run in outer corridors as
  * three segments, nested by span without crossing; siblings spread around their source;
- * forward edges bend at most twice; few crossings; compact canvas.
+ * forward edges bend as little as possible; few crossings; compact canvas.
  */
 export type Point = { x: number; y: number };
 export type LabelSize = { width: number; height: number };
@@ -25,7 +25,6 @@ export type GraphNode = {
     dependencyLabels?: Array<LabelSize | undefined>;
     width: number;
     height: number;
-    cardHeight?: number;
 };
 export type GraphEdge = {
     id: string;

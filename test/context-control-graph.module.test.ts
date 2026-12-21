@@ -10,7 +10,7 @@ import { forwardDirectionViolations, sharedSegments } from "./support/graph-layo
 const a = (id: string, dependencies: string[] = [], revisedFrom?: string) => ({ id, stepId: `step-${id}`, name: id, tags: ["default"], status: "submitted", dependencies: dependencies.map(id => ({ kind: "artifact", id })), ...(revisedFrom ? { revisedFrom } : {}) });
 
 test("measured layered layout retains every dependency and avoids unrelated nodes", async () => {
-  const nodes = [{ id: "source", dependencies: [] }, { id: "A", dependencies: ["source"] }, { id: "B", dependencies: ["source", "A"] }, { id: "C", dependencies: ["source", "A", "B"] }, { id: "disconnected", dependencies: [] }].map((n,i) => ({ ...n, width: 226, height: 150 + i * 25, cardHeight: 120 + i * 25 }));
+  const nodes = [{ id: "source", dependencies: [] }, { id: "A", dependencies: ["source"] }, { id: "B", dependencies: ["source", "A"] }, { id: "C", dependencies: ["source", "A", "B"] }, { id: "disconnected", dependencies: [] }].map((n,i) => ({ ...n, width: 226, height: 150 + i * 25 }));
   const layout = await layoutGraph(nodes);
   assert.equal(layout.edges.length, 6);
   const sourceEdges = layout.edges.filter(e => e.from === "source");
