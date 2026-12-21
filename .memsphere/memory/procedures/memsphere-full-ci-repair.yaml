@@ -5,9 +5,9 @@ names:
   - memsphere-full-ci-repair
   - Full CI 修复流程
 defines:
-  - 修复 memsphere 仓库 master 的三平台 Full CI 失败，验证修复 PR 的确切版本，交由 human 合入并完成清理。
+  - 修复 memsphere 仓库 master 的三平台 Full CI 失败，验证修复 PR 的确切版本后合入，完成清理并跟进 master Full CI 直到成功。
 asserts:
-  - 返工沿用同一个 Run 和 PR，保留各轮记录和原有测试覆盖。
+  - 返工沿用同一个 Run，合入前的返工沿用同一个 PR，保留各轮记录和原有测试覆盖。
 actions:
   - !action
     id: diagnose
@@ -18,6 +18,9 @@ actions:
     dependencies:
       - !dependency
         from: START
+      - !dependency
+        from: master_full_ci
+        when: artifacts.master_full_ci.route = "failed"
     artifact:
       name: Full CI 故障分析
       model:
@@ -76,6 +79,12 @@ actions:
       - !dependency
         from: release_gate
         when: artifacts.release_gate.route = "rework"
+      - !dependency
+        from: agent_merge
+        when: artifacts.agent_merge.route = "rework"
+      - !dependency
+        from: human_merge
+        when: artifacts.human_merge.route = "rework"
     artifact:
       name: Full CI 修复技术验收材料
       model:
@@ -91,8 +100,8 @@ actions:
     description: 跟进修复 PR 当前 head 的三平台 Full CI，核对是否满足合入条件。
     actor: agent
     asserts:
-      - 触发或复用当前 head 的 Full CI，等待终态。只有该 head 包含最新 master，且技术评审、三平台 Full CI 汇总及 GitHub 合入门禁均通过时，才取 ready。
-      - 检查未通过或版本过期时取 rework。记录运行链接、评审轮次和准出依据。
+      - 触发或复用当前 head 的 Full CI，等待终态。只有该 head 包含最新 master，技术评审、三平台 Full CI 汇总通过，且 GitHub 合入要求中除 CI change guard 外均已满足时，才可准出合入。
+      - 准出时 CI change guard 通过取 agent_merge；因 PR 修改 CI 机制而失败、需要 human 规则 bypass 时取 human_merge。检查未通过或版本过期时取 rework。记录运行链接、评审轮次和准出依据。
     dependencies:
       - !dependency
         from: technical_acceptance
@@ -100,26 +109,43 @@ actions:
       name: Full CI 准出记录
       model:
         definedBy: json-schema/draft-07.json
-        definition: '{"type":"object","additionalProperties":false,"required":["route","prUrl","headSha","masterSha","evidence"],"properties":{"route":{"enum":["rework","ready"]},"prUrl":{"type":"string","minLength":1},"headSha":{"type":"string","minLength":1},"masterSha":{"type":"string","minLength":1},"evidence":{"type":"string","minLength":1}}}'
+        definition: '{"type":"object","additionalProperties":false,"required":["route","prUrl","headSha","masterSha","evidence"],"properties":{"route":{"enum":["rework","agent_merge","human_merge"]},"prUrl":{"type":"string","minLength":1},"headSha":{"type":"string","minLength":1},"masterSha":{"type":"string","minLength":1},"evidence":{"type":"string","minLength":1}}}'
+      payload:
+        contentType: application/json
+  - !action
+    id: agent_merge
+    description: 按准出记录以 squash 方式合入修复 PR。
+    actor: agent
+    asserts:
+      - 合入命令固定准出的 head，合入前 head、master 或门禁已变化时不合入并取 rework；合入成功取 merged 并记录合入提交。
+    dependencies:
+      - !dependency
+        from: release_gate
+        when: artifacts.release_gate.route = "agent_merge"
+    artifact:
+      name: Agent 合入记录
+      model:
+        definedBy: json-schema/draft-07.json
+        definition: '{"type":"object","additionalProperties":false,"required":["route","evidence"],"properties":{"route":{"enum":["merged","rework"]},"mergeSha":{"type":"string","minLength":1},"evidence":{"type":"string","minLength":1}}}'
       payload:
         contentType: application/json
   - !action
     id: human_merge
-    description: 由 human 核对准出记录并操作合入修复 PR。
+    description: 由 human 核对准出记录，通过规则 bypass 合入修改 CI 机制的修复 PR。
     actor: human
     asserts:
-      - 按准出版本合入并记录合入提交。版本或门禁变化时，交回 Runner 重新核验。
+      - 按准出版本合入时取 merged 并记录合入提交；版本或门禁变化而未合入时取 rework，交回 Runner 重新核验。
     dependencies:
       - !dependency
         from: release_gate
-        when: artifacts.release_gate.route = "ready"
+        when: artifacts.release_gate.route = "human_merge"
     artifact:
       name: Human 合入记录
       model:
         definedBy: json-schema/draft-07.json
-        definition: '{"type":"string"}'
+        definition: '{"type":"object","additionalProperties":false,"required":["route","evidence"],"properties":{"route":{"enum":["merged","rework"]},"mergeSha":{"type":"string","minLength":1},"evidence":{"type":"string","minLength":1}}}'
       payload:
-        contentType: text/markdown
+        contentType: application/json
   - !action
     id: cleanup
     description: 核验实际合入结果并清理本轮开发分支和临时资源。
@@ -128,7 +154,11 @@ actions:
       - 确认修复已进入 master 后，只清理本轮已无用途的本地资源。保留未提交或未合入的改动，记录合入和清理结果。
     dependencies:
       - !dependency
+        from: agent_merge
+        when: artifacts.agent_merge.route = "merged"
+      - !dependency
         from: human_merge
+        when: artifacts.human_merge.route = "merged"
     artifact:
       name: 合入核验与清理记录
       model:
@@ -136,3 +166,20 @@ actions:
         definition: '{"type":"string"}'
       payload:
         contentType: text/markdown
+  - !action
+    id: master_full_ci
+    description: 跟进包含本次合入的 master 三平台 Full CI，判断其结果。
+    actor: agent
+    asserts:
+      - 以包含本次合入提交的最新 master Full CI 为准，等待终态；runner 未分配或重跑后通过的偶发失败，重跑失败作业后继续跟进。
+      - 运行成功时取 passed；确定性失败时取 failed，依据中给出失败项、判断理由和重跑情况。
+    dependencies:
+      - !dependency
+        from: cleanup
+    artifact:
+      name: master Full CI 跟进记录
+      model:
+        definedBy: json-schema/draft-07.json
+        definition: '{"type":"object","additionalProperties":false,"required":["route","runUrl","masterSha","evidence"],"properties":{"route":{"enum":["passed","failed"]},"runUrl":{"type":"string","minLength":1},"masterSha":{"type":"string","minLength":1},"evidence":{"type":"string","minLength":1}}}'
+      payload:
+        contentType: application/json
