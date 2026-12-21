@@ -297,3 +297,11 @@ test("the overview without a current node keeps each comment inside its node, as
   }
   assert.deepEqual(overview.nodes.flatMap(n => n.comments.map(c => c.body)), ["Scope is missing", "Extra finding"]);
 });
+
+test("the overview also lists a grouping node that holds a comment, so final review does not hide it", async () => {
+  const f = await fixture();
+  edit(f, { operation: "comment-add", nodeId: "1", artifact: { body: "root note" } });
+  while (currentReviewNode(f.value)) edit(f, { operation: "report", expectedNodeId: currentReviewNode(f.value)!.nodeId, artifact: { applicable: true, comments: [] } });
+  const overview = reviewNodeView(f.value, f.comments) as { nodes: { nodeId: string; comments: NodeComment[] }[] };
+  assert.deepEqual(overview.nodes.find(n => n.nodeId === "1")?.comments.map(c => c.body), ["root note"]);
+});
