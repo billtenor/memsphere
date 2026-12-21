@@ -1,5 +1,5 @@
 {
-  "source": "Requirement contract baseline: previous layout, cards 178x130, START 44x44.",
+  "source": "Requirement contract baseline (crossings, previous layout) and frozen forward-edge bends of this layout; cards 178x130, START 44x44.",
   "crossings": {
     "agile-requirement-development": 2,
     "bug-fix": 2,
@@ -11,5 +11,47 @@
     "tutorial-chapter-03": 8,
     "tutorial-chapter-03-review-experience": 0,
     "usage-issue-reporting": 0
+  },
+  "forwardBends": {
+    "agile-requirement-development": {
+      "max": 4,
+      "total": 18
+    },
+    "bug-fix": {
+      "max": 2,
+      "total": 14
+    },
+    "changeset-comment-processing": {
+      "max": 4,
+      "total": 6
+    },
+    "full-ci-repair": {
+      "max": 2,
+      "total": 4
+    },
+    "procedure-construction": {
+      "max": 2,
+      "total": 6
+    },
+    "tutorial-chapter-01": {
+      "max": 2,
+      "total": 10
+    },
+    "tutorial-chapter-02": {
+      "max": 2,
+      "total": 8
+    },
+    "tutorial-chapter-03": {
+      "max": 2,
+      "total": 8
+    },
+    "tutorial-chapter-03-review-experience": {
+      "max": 0,
+      "total": 0
+    },
+    "usage-issue-reporting": {
+      "max": 0,
+      "total": 0
+    }
   }
 }

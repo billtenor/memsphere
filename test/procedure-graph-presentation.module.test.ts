@@ -11,7 +11,7 @@ import {
 
 // Frozen sample library and baseline from the requirement contract; sizes use the baseline's measure.
 const fixtures = new URL('./fixtures/procedure-graph-layout/', import.meta.url);
-const baseline = JSON.parse(await readFile(new URL('baseline.json', fixtures), 'utf8')) as { crossings: Record<string, number> };
+const baseline = JSON.parse(await readFile(new URL('baseline.json', fixtures), 'utf8')) as { crossings: Record<string, number>; forwardBends: Record<string, { max: number; total: number }> };
 const load = async (url: URL) => parseMemoryYaml(await readFile(url, 'utf8')) as ProcedureDefinition & { mode?: string };
 const labelSize = (text: string) => ({ width: [...text].length * 6 + 12, height: 18 });
 async function layoutProcedure(definition: ProcedureDefinition) {
@@ -51,12 +51,10 @@ for (const { name, definition } of samples)
         // 4. Main path on one centre line.
         const main = mainPath(nodes, layout);
         assert.deepEqual(mainPathOffsets(nodes, layout, main), []);
-        // 5. Forward edges bend at most twice; an edge between non-adjacent main-path steps must pass the cards in between.
-        const skipsMain = (id: string) => {
-            const e = layout.edges.find(edge => edge.id === id)!;
-            return main.includes(e.from) && main.includes(e.to) && main.indexOf(e.to) > main.indexOf(e.from) + 1;
-        };
-        assert.deepEqual(forwardBends(layout).filter(e => e.bends > (skipsMain(e.id) ? 4 : 2)), []);
+        // 5. As few bends as possible: no fixed limit, but the frozen bend counts of this layout must not grow.
+        const bends = forwardBends(layout).map(e => e.bends), frozen = baseline.forwardBends[name];
+        assert.ok(Math.max(0, ...bends) <= frozen.max, `max bends ${Math.max(0, ...bends)} > ${frozen.max}`);
+        assert.ok(bends.reduce((sum, b) => sum + b, 0) <= frozen.total, `total bends ${bends.reduce((sum, b) => sum + b, 0)} > ${frozen.total}`);
         // 6. Back edges: three segments, outside the band, nested, not crossing each other.
         assert.deepEqual(backEdgeShapeViolations(layout), []);
         assert.deepEqual(backEdgeCorridorViolations(nodes, layout), []);

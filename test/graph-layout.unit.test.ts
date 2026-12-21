@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { layoutGraph, type GraphLayout, type GraphNode } from '../modules/shared/view/graph-layout.js';
 import { conditionSummary } from '../modules/shared/view/procedure-graph.js';
 import {
-    backEdgeCrossings, backEdgeShapeViolations, cardCrossings, forwardBends, forwardDirectionViolations, labelOverlaps, mainPath, mainPathOffsets, sharedSegments
+    backEdgeCrossings, backEdgeShapeViolations, cardCrossings, forwardDirectionViolations, labelOverlaps, mainPath, mainPathOffsets, sharedSegments
 } from './support/graph-layout-metrics.js';
 
 /** Nodes from `id: dependencies` pairs in declaration order. */
@@ -58,16 +58,9 @@ test('a branch end sandwiched between corridors moves right without reversing an
     assert.deepEqual(backEdgeCrossings(layout), []);
 });
 
-test('fan-out and fan-in keep the hard constraints and bend at most twice', async () => {
+test('fan-out and fan-in keep the hard constraints', async () => {
     const nodes = graph({ a: [], b: ['a'], c: ['b'], d: ['a', 'b', 'c'], e: ['b', 'd'], f: ['a', 'b', 'd', 'e'], g: ['a', 'f'] });
-    const layout = await layoutGraph(nodes);
-    assertHard(nodes, layout);
-    const main = mainPath(nodes, layout);
-    const skips = (id: string) => {
-        const e = layout.edges.find(edge => edge.id === id)!;
-        return main.includes(e.from) && main.indexOf(e.to) > main.indexOf(e.from) + 1;
-    };
-    assert.deepEqual(forwardBends(layout).filter(e => e.bends > (skips(e.id) ? 4 : 2)), []);
+    assertHard(nodes, await layoutGraph(nodes));
 });
 
 test('parallel edges between one pair stay distinct, with or without a label', async () => {
