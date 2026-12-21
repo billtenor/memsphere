@@ -304,5 +304,9 @@ test("the overview also lists a grouping node that holds a comment, so final rev
   while (currentReviewNode(f.value)) edit(f, { operation: "report", expectedNodeId: currentReviewNode(f.value)!.nodeId, artifact: { applicable: true, comments: [] } });
   const overview = reviewNodeView(f.value, f.comments) as { nodes: { nodeId: string; comments: NodeComment[] }[] };
   assert.deepEqual(overview.nodes.find(n => n.nodeId === "1")?.comments.map(c => c.body), ["root note"]);
-  for (const locale of ["en", "zh-CN"] as const) assert.match(renderReviewNodeOutput("show", overview, locale), /root note/, `${locale} final review shows the grouping node comment`);
+  for (const [locale, reasonLabel] of [["en", "reason not applicable"], ["zh-CN", "不适用原因"]] as const) {
+    const line = renderReviewNodeOutput("show", overview, locale).split("\n").find(l => l.includes("root note"));
+    assert.ok(line, `${locale} final review shows the grouping node comment`);
+    assert.ok(!line.includes(reasonLabel), `${locale}: a grouping node comment is a plain comment, not an inapplicability reason`);
+  }
 });

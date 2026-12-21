@@ -26,7 +26,8 @@ function promptComment(comment: Comment, node?: NodeView): ReviewPromptComment {
   return {
     ...(id ? { id } : {}), body: comment.body, ...(comment.severity ? { severity: comment.severity } : {}),
     ...(rule ? { rulePath: rule.rulePath, result: rule.result } : {}),
-    reason: Boolean(id && id === node?.reasonCommentId), ...(location ? { location } : {})
+    // Only a node that is reported can be not applicable; a comment on a grouping node is a plain comment.
+    reason: Boolean(id && node?.requiresReport && id === node.reasonCommentId), ...(location ? { location } : {})
   };
 }
 
@@ -62,8 +63,8 @@ export function reviewNodePromptModel(value: unknown, action?: ReviewPromptActio
   const pool = view.comments ?? [];
   // show --all lists every node in tree order; its first entry is the root, which only groups the review and is
   // left out unless a comment was added to it, so the reader still sees every recorded comment.
-  const isRoot = (node: NodeView, index: number) => index === 0 && !node.requiresReport && !node.kind && !node.hasContent;
-  const nodes = (view.nodes ?? []).filter((node, index) => !isRoot(node, index)).map(node => promptNode(node, pool));
+  const isEmptyRoot = (node: NodeView, index: number) => index === 0 && !node.requiresReport && !node.kind && !node.hasContent;
+  const nodes = (view.nodes ?? []).filter((node, index) => !isEmptyRoot(node, index)).map(node => promptNode(node, pool));
   const tree: ReviewNodePromptNode[] = [];
   const visit = (node: NodeView, depth: number) => { tree.push(promptNode(node, pool, depth)); for (const child of node.children ?? []) visit(child, depth + 1); };
   // The root only groups the review; its children are the first level the reader acts on.
