@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { appendFile, cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
@@ -67,6 +67,15 @@ test("CLI installs a minimal App and reports ownership without changing other Pr
   assert.equal((await catalog.resolve("concepts/memsphere-memory")).app, undefined);
   await setAppEnabled(context, "example.app", false);
   assert.equal((await createMemoryCatalogForConfig(await readConfig()).resolve("concepts/app-intro")).app?.enabled, false);
+}));
+
+test("Managed installation completes when Git stores CRLF Memory with LF line endings", async () => fixture(async (_root, context, app) => {
+  // Windows Git defaults to core.autocrlf=true: the published blob differs from the App's raw bytes but holds the same file.
+  await appendFile(process.env.GIT_CONFIG_GLOBAL!, "[core]\n\tautocrlf = true\n");
+  await writeFile(join(app, "memories/intro.yaml"), "!concept\r\nsyntax: memsphere-20260721-stable\r\nnames: [app-intro]\r\ndefines: [App introduction]\r\n");
+  assert.equal((await installApp(context, app)).status, "installed");
+  assert.equal((await installApp(context, app)).status, "unchanged");
+  assert.equal((await createMemoryCatalogForConfig(await readConfig()).read("concepts/app-intro")).names[0], "app-intro");
 }));
 
 for (const embedded of [false, true]) test(`${embedded ? "Embedded" : "Managed"} interrupted installation stays hidden after a new process starts and same-source retry completes`, async () => fixture(async (root, context, app) => {
@@ -464,7 +473,9 @@ test("Upgrade replaces derived capabilities, keeps configuration, enabled state 
   assert.equal(JSON.parse((await appDataComposition(context.primary)).models.get("example/expense.json")!.source).title, "Second release model");
   const view = await appViewComposition(await readConfig());
   assert.equal(view.composition.packages.find(instance => instance.instance_id === "expense")?.version, "0.2.0");
-  assert.ok(view.global.installed.some(record => record.path.startsWith(app.packageRoot)));
+  // Installed View paths are real paths; a temporary directory may be reached through a symbolic link (macOS /var).
+  const packageRoot = await realpath(app.packageRoot);
+  assert.ok(view.global.installed.some(record => record.path.startsWith(packageRoot)));
   const removed = invokeCli(root, "app", "uninstall", "org.memsphere.expense").result!;
   assert.deepEqual(removed.retainedStores, [{ key: "ledger", directory: ledger }]);
   assert.equal(removed.restartRequired, true);
