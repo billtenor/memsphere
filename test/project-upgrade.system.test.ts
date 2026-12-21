@@ -158,7 +158,7 @@ test("project upgrade CLI converts a previous context control release, names the
     assert.deepEqual(first.value.models.contextControl, { status: "upgraded", records: 0 });
     const ids = readContextControlModels().map(asset => asset.id);
     assert.deepEqual(first.value.models.conflicts.map((item: { model: string; file: string; storeIds?: string[] }) => [item.model, item.file, item.storeIds?.length]),
-      ids.map(model => [model, join("models/json-schema/draft-07", model), 1]));
+      ids.map(model => [model, `models/json-schema/draft-07/${model}`, 1]));
     // A bound model cannot be deleted directly; the listed steps release its StoreSet first.
     const direct = f.run(["--project", "context-models", "model", "delete", ids[0]!, "--output", "json"]);
     assert.deepEqual(JSON.parse(direct.stderr).error, { code: "MODEL_IN_USE", details: { storeIds: ["context_control/runs"] } });
@@ -233,7 +233,7 @@ test("project upgrade CLI names a context model changed in this Project as a sam
     const project = f.create("context-conflict");
     const review = readContextControlModels().find(asset => asset.entity === "review")!;
     await publishLegacyContextModel(project, review.id, JSON.stringify({ ...review.definition as object, description: "locally changed" }));
-    const file = join("models/json-schema/draft-07", review.id);
+    const file = `models/json-schema/draft-07/${review.id}`;
     const before = await readFile(join(project, file), "utf8");
     const { result, value } = f.upgrade("context-conflict");
     assert.notEqual(result.status, 0, JSON.stringify(value));

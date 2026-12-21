@@ -13,7 +13,7 @@ import { listModels, mutateModel } from "../src/project/model-service.js";
 const ids = readContextControlModels().map(asset => asset.id);
 const originOf = async (root: string, origin: "project" | "system") =>
   (await listModels({}, root, { origin })).items.map(item => item.id).filter(id => ids.includes(id)).sort();
-const conflictsOf = (refs: string[]) => refs.map(model => ({ model, file: join("models/json-schema/draft-07", model) }));
+const conflictsOf = (refs: string[]) => refs.map(model => ({ model, file: `models/json-schema/draft-07/${model}` }));
 
 /** The layout an earlier release left: all five context models are Project models with the current definitions. */
 async function legacyLayout(t: test.TestContext) {
