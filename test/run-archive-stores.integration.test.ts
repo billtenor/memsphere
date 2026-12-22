@@ -31,6 +31,18 @@ test("only some archive Stores is an error that names the missing ones, and curr
   assert.ok(await openContextControl(f.root, true));
 });
 
+test("an archive that overlaps the current Stores cannot be activated and changes nothing", async t => {
+  const f = await initializedContextFixture(t), path = join(f.root, "config.json");
+  const entities = { runs: "run", steps: "step", artifacts: "artifact", externals: "external", reviews: "review" };
+  for (const [storeSetId, directory] of [["same", "data/context_control/{{name}}"], ["inside", "data/context_control/runs/archive/{{name}}"]]) {
+    await changeStoreSet(f.root, { kind: "create", storeSetId, definition: { template: { factory: "memsphere/filesystem-json", model: "memsphere/context_control/{{entity}}.json", config: { directory } },
+      members: Object.fromEntries(Object.entries(entities).map(([name, entity]) => [`context_control_archive/${name}`, { entity, name }])) } });
+    const before = await readFile(path, "utf8");
+    await assert.rejects(changeStoreSet(f.root, { kind: "activate", storeSetId }), { code: "STORE_PATH_CONFLICT" }, storeSetId);
+    assert.equal(await readFile(path, "utf8"), before);
+  }
+});
+
 test("an archive whose storage cannot be read is unavailable, never empty", async t => {
   const f = await initializedContextFixture(t);
   await activateArchive(f.root);
