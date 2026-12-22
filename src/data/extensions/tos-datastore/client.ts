@@ -1,5 +1,6 @@
 import { Readable } from "node:stream";
 import type { Context } from "../../api/context.js";
+import { MAX_LIST_KEYS } from "./keys.js";
 import { assertEtag } from "./revision.js";
 import { TosRequestError } from "./response.js";
 import { ContextTosSdk } from "./context-sdk.js";
@@ -9,7 +10,6 @@ export type ObjectHeaders = Record<string, string | undefined>;
 export type ObjectRead = { headers: ObjectHeaders; stream: Readable; status: number };
 /** `modifiedAt` holds the last modification time (milliseconds) of the key at the same position. */
 export type ObjectPage = { keys: string[]; modifiedAt?: number[]; token?: string };
-export const MAX_LIST_KEYS = 1000;
 export interface TosObjectClient {
   versioning(context: Context): Promise<string>;
   head(context: Context, key: string): Promise<ObjectHeaders>;

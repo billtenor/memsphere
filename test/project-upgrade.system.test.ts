@@ -169,14 +169,17 @@ test("project upgrade CLI converts a previous context control release, names the
     assert.deepEqual(first.value.failure, { stage: "models", code: "SYSTEM_MODEL_CONFLICT" });
     assert.deepEqual(first.value.models.contextControl, { status: "upgraded", records: 0 });
     const ids = readContextControlModels().map(asset => asset.id);
-    assert.deepEqual(first.value.models.conflicts.map((item: { model: string; file: string; storeIds?: string[] }) => [item.model, item.file, item.storeIds?.length]),
-      ids.map(model => [model, `models/json-schema/draft-07/${model}`, 1]));
-    // A bound model cannot be deleted directly; the listed steps release its StoreSet first.
+    // A new Project keeps current and archived Runs in two StoreSets, so each model is bound twice.
+    const names = ids.map(id => `${id.slice(id.lastIndexOf("/") + 1, -".json".length)}s`);
+    assert.deepEqual(first.value.models.conflicts.map((item: { model: string; file: string; storeIds?: string[] }) => [item.model, item.file, item.storeIds]),
+      ids.map((model, index) => [model, `models/json-schema/draft-07/${model}`, [`context_control/${names[index]}`, `context_control_archive/${names[index]}`]]));
+    // A bound model cannot be deleted directly; the listed steps release its StoreSets first.
     const direct = f.run(["--project", "context-models", "model", "delete", ids[0]!, "--output", "json"]);
-    assert.deepEqual(JSON.parse(direct.stderr).error, { code: "MODEL_IN_USE", details: { storeIds: ["context_control/runs"] } });
-    const steps = first.value.models.steps as Array<{ args: string[] }>;
-    assert.deepEqual(steps.map(step => step.args.slice(2, 5).join(" ")), [
-      "data store-set deactivate", ...ids.map(id => `model delete ${id}`), "project upgrade context-models", "data store-set activate"]);
+    assert.deepEqual(JSON.parse(direct.stderr).error, { code: "MODEL_IN_USE", details: { storeIds: ["context_control/runs", "context_control_archive/runs"] } });
+    const steps = first.value.models.steps as Array<{ args: string[] }>, storeSets = ["context_control-local", "context_control_archive-local"];
+    assert.deepEqual(steps.map(step => step.args.slice(2).filter(arg => arg !== "--dry-run").join(" ")), [
+      ...storeSets.map(id => `data store-set deactivate ${id}`), ...ids.map(id => `model delete ${id}`),
+      "project upgrade context-models", ...storeSets.map(id => `data store-set activate ${id}`)]);
     runSteps(f, steps);
     assert.deepEqual(f.upgrade("context-models").value.overall, "unchanged");
     const started = f.run(["--project", "context-models", "run", "start", "--name", "after upgrade", "--output", "json"]);

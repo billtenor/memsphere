@@ -8,10 +8,10 @@ import type { DeleteOptions, UpdateOptions, ListOptions, ListResult } from "../.
 import { assertJsonDescriptor } from "../json-serializer/index.js";
 import { snapshotJsonValue, encodeJsonChunks, parseJsonChunks, jsonCheckpoint, JsonStreamError } from "../json-serializer/streaming.js";
 import type { TosConnectionConfig } from "../tos-datastore/config.js";
-import { MAX_LIST_KEYS, type ObjectHeaders, type TosObjectClient } from "../tos-datastore/client.js";
+import type { ObjectHeaders, TosObjectClient } from "../tos-datastore/client.js";
 import { TosRequestError, writeOutcome } from "../tos-datastore/response.js";
 import { assertEtag } from "../tos-datastore/revision.js";
-import { cursorScope, objectKey, encodeCursor, decodeCursor } from "../tos-datastore/keys.js";
+import { MAX_LIST_KEYS, cursorScope, objectKey, encodeCursor, decodeCursor } from "../tos-datastore/keys.js";
 
 export const MAX_VALUE_OBJECT_BYTES = 4 * 1024 ** 3;
 function fail(code: string, message: string): never { throw Object.assign(new Error(message), { code }); }
