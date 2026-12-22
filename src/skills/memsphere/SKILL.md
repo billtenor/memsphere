@@ -217,17 +217,17 @@ Human 可在 View 的 ChangeSet 中添加 Memory 与 Comment；这些是修改�
 
 ### 从记忆市场导入
 
-View 的记忆市场提供精选 Memory 的显式导入；未导入内容不在 Project Catalog 或 Run 内。Memory 导入先形成 `market_import` ChangeSet，检查候选、校验后发布。Embedded 的 market_import/app_install 可用 `memory publish --change <id>` 把候选应用到当前 worktree，之后仍需 Git 集成；该命令不 commit 或 push。导入后的 Memory 可自由修改、重命名并独立演进，不会随系统升级自动覆盖；重新导入须检查差异。
+View 的记忆市场提供精选 Memory 的显式导入；未导入内容不在 Project Catalog 或 Run 内。Memory 导入先形成 `market_import` ChangeSet，检查候选、校验后发布。Embedded 的 market_import 与 App 安装、升级、卸载 ChangeSet 可用 `memory publish --change <id>` 把候选应用到当前 worktree，之后仍需 Git 集成；该命令不 commit 或 push。导入后的 Memory 可自由修改、重命名并独立演进，不会随系统升级自动覆盖；重新导入须检查差异。
 
 ## 安装和使用 App 与外部 CLI
 
-先读 `memsphere-app` 与 `memsphere-app-usage-rules`。可信本地发行目录含 app.json 及声明资产，使用 `memsphere --project <name> app install <directory> [--config <file>]` → `app check <id>` → `app enable <id>`；`app show <id>` 提供 Agent 命令与 Human 界面入口。View 组合变化后按提示重启。
+先读 `memsphere-app` 与 `memsphere-app-usage-rules`。可信本地发行目录含 app.json 及声明资产，使用 `memsphere --project <name> app install <directory> [--config <file>]` → `app check <id>` → `app enable <id>`；新发行用 `app upgrade <id> <directory> [--config <file>]` 按发行内容覆盖、新增或删除 App Memory，`app uninstall <id>` 删除 App Memory（要保留先复制改名）；`app show <id>` 提供 Agent 命令与 Human 界面入口。View 组合变化后按提示重启。
 
 App 自带工具描述自动登记，独立工具用 `cli register <descriptor-file>`；程序按作者说明独立安装，再 `cli bind <id> --binding <file> [--app <id>]` 配置本机入口、固定参数和工作目录。用 `cli list/show` 读取结构化调用信息后直接执行工具；`cli check` 仅执行声明探测，不猜协议。envFrom 引用环境变量名，凭据不写清单。
 
 App 声明 projectStores 时，按作者提供的 configKey 在 App 配置中指定当前 Project 已登记业务 Store ID；app show 查看目标，app check 检查模型和类型，旧来源 token 失效时重新读取。
 
-App disable 保留 Memory 阅读、数据与历史，但拒绝新流程涉及停用 App。Managed 安装走 ChangeSet，Embedded 应用当前 worktree，不自动 Git 提交；未完成安装的 Memory 被隐藏，按原发行目录重试。Mounted 来源只读；当前没有 App 升级、卸载或已有 Memory 自动认领。
+App disable 保留 Memory 阅读、数据与历史，但拒绝新流程涉及停用 App。首次安装或升级遇到同路径非本 App Memory 时报错且不改动，不自动认领。Managed 安装、升级、卸载走 ChangeSet，Embedded 应用当前 worktree，不自动 Git 提交；目标 Memory 有未提交改动时报错，安装或升级后先提交再升级或卸载。未完成操作涉及的 Memory 被隐藏，用相同命令、发行目录和 `--config` 重试。Mounted 来源只读。
 
 ## 管理模型与业务数据
 

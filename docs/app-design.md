@@ -4,7 +4,7 @@
 
 App 是 Memsphere 面向完整业务功能的组合与管理单元，Memory 是其中的一类组成资产，与界面、模型、数据扩展和 CLI 能力共同交付功能。Project 是更大的项目，通过安装多个 App 组织这些软件，同时容纳尚未归入任何 App 的 Memory。Human 与 Agent 在 Project 中通过不同入口使用它们。
 
-本文是与[总体架构](./architecture.md)、[数据层设计](./data-layer-design.md)和 [View 插件设计](./view-plugin-design.md)并列的长期设计基线。它规定 App 的概念、组成、运行边界和演进方向；当前本地安装、CLI 登记与业务操作接口由[实现契约](./app-contract.md)细化；升级、卸载和资产迁移仍属于后续范围。
+本文是与[总体架构](./architecture.md)、[数据层设计](./data-layer-design.md)和 [View 插件设计](./view-plugin-design.md)并列的长期设计基线。它规定 App 的概念、组成、运行边界和演进方向；当前本地安装、升级、卸载、CLI 登记与业务操作接口由[实现契约](./app-contract.md)细化；已有 Memory 的认领和资产迁移仍属于后续范围。
 
 ## 从创建到使用
 
@@ -90,7 +90,7 @@ Model 是定义，DataExtension 是解释、处理和存储数据的实现。App
 
 App 的 Memory 是其组成资产，App 的交付内容应包含这些记忆的定义，而不只是要求 Project 事先存在若干同名记忆。App 版本应能够标识其交付的 Memory 集合与内容；安装 App 时，这些 Memory 随之进入 Project，并保留属于该 App 的关系。App 的升级范围也包括这些记忆的演进。
 
-同一 App 安装到不同 Project 时，各项目分别记录自己的安装及使用状态。发布版本和项目中的本地修改如何比较、合并或保留，需要在升级契约中明确；本设计不预设 App Memory 只读，也不允许把升级解释为无条件覆盖项目修改。
+同一 App 安装到不同 Project 时，各项目分别记录自己的安装及使用状态。App 管理的 Memory 由 App 的发行版本决定：升级按新旧发行版本的差异创建、更新或删除这些 Memory，不检测、不合并 Project 中对它们的修改——是否被 App 以外的途径改过无法可靠判断，修改历史由 ChangeSet 与 Git 承担。需要独立维护的内容，应复制为 Project 自己的 Memory。
 
 ### 归属与引用各司其职
 
@@ -206,9 +206,9 @@ App 复用各层已有注册表和生命周期。App ID 不替代 Slot、Route�
 | 获取包或登记工具 | 使定义、组件或工具可发现、可定位；尚不构成 Project 安装。 |
 | 在 Project 安装 App | 记录版本、纳入自有资产和 Memory、建立归属与依赖关系；不因安装而隐式执行业务命令。 |
 | 启用 | 解析当前 Project 的依赖与绑定，完成检查后装配入口和运行能力。 |
-| 修改配置或升级 | 包括 App 自有 Memory 的版本演进，检查本地修改、依赖、兼容性和绑定后按相关宿主方式生效；不静默覆盖项目修改或切换其他 Project 的版本。 |
+| 修改配置或升级 | 包括 App 自有 Memory 的版本演进：按发行版本写入，检查配置、依赖、兼容性和冲突后按相关宿主方式生效；不接管不属于该 App 的 Memory，也不切换其他 Project 的版本。 |
 | 停用 | 撤销运行入口和专属资源使用，保留安装、App Memory 的归属、业务数据与运行记录；不把 Memory 自动变成待组织内容，不移除其他 App 仍使用的共享能力。 |
-| 从 Project 卸载 App | 处理 App 自有资产及 Memory 的去留、Project 内其他 App 与待组织 Memory 对它们的依赖，以及项目本地修改；不能只删除安装记录而留下不明归属，也不能无条件删除。保留还是移除及必要的归属转换由后续卸载契约明确。 |
+| 从 Project 卸载 App | 撤下安装及其派生能力，并删除 App 自有 Memory；Project 内其他 App 或 Memory 仍依赖它们时拒绝。不留下不明归属的 Memory；需要保留的内容由使用者事先复制为 Project 自己的 Memory。业务数据保留。 |
 | 移除缓存包或共享组件 | 与 Project 卸载分开，检查仍在使用它的安装关系；不连带卸载外部 CLI 或删除共享依赖。 |
 
 App 不引入插件热替换。需要改变 View 或进程级数据扩展组合时，沿用相关宿主重启和重新装配的方式；普通页面挂载与卸载仍由 View 生命周期管理。
@@ -234,7 +234,7 @@ Human 在表单中录入费用时，View API 调用费用录入用例。Agent �
 
 一个团队 Project 可以同时安装费用管理 App 和采购 App，分别拥有各自的流程与规则；临时记录的团队约定仍可作为待组织 Memory。Project 的记忆入口能够统一发现这些内容，并显示它们的归属。团队决定把某条约定纳入费用管理 App 时，应执行明确的组织操作；采购流程引用该约定不会再取得一份归属。
 
-将同一 App 安装到另一个 Project 时，复用发行内容，但单独记录安装、Memory 归属、账本与配置。若该 Project 绑定的工具环境中 `expense` 不可用，或 App 交付的 Memory 缺失、外部记忆依赖未满足，检查结果应指出具体缺项。停用后 App Memory 仍属于该 App，费用记录和报销 Run 也保留；卸载时再按资产处置契约处理当前记忆，历史运行材料保持不变。
+将同一 App 安装到另一个 Project 时，复用发行内容，但单独记录安装、Memory 归属、账本与配置。若该 Project 绑定的工具环境中 `expense` 不可用，或 App 交付的 Memory 缺失、外部记忆依赖未满足，检查结果应指出具体缺项。停用后 App Memory 仍属于该 App，费用记录和报销 Run 也保留；卸载时 App Memory 随之删除，历史运行材料保持不变。
 
 ## 当前实现与后续范围
 
@@ -242,4 +242,4 @@ Human 在表单中录入费用时，View API 调用费用录入用例。Agent �
 
 具体字段、存储、运行边界和诊断见[实现契约](./app-contract.md)。核心入口是 `src/app/`、`src/tools/registry.ts`、`src/commands/app.ts`，并接入现有 Memory、Run、Model Host 和 View Runtime。
 
-后续按实际需求建设远端分发、升级与本地修改合并、卸载资产处置、已有 Memory 纳入/转出及同一 Project 内多安装实例。首版不建设通用 CLI 托管平台、进程执行网关、热替换、跨系统事务或非可信代码沙箱。
+后续按实际需求建设远端分发、View 中的升级与卸载入口、已有 Memory 纳入/转出及同一 Project 内多安装实例。首版不建设通用 CLI 托管平台、进程执行网关、热替换、跨系统事务或非可信代码沙箱。

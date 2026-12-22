@@ -9,8 +9,15 @@ import { projectPaths } from "../project/paths.js";
 import { AppError } from "./contracts.js";
 import { digest, isMissing, packagePath, readJson } from "./files.js";
 import { readAppPackage, resolveConfigValues } from "./package.js";
-import { canonicalAppConfig, readAppState, type AppProject } from "./state.js";
+import { canonicalAppConfig, readAppState, type AppInstallation, type AppProject } from "./state.js";
 import type { MemsphereConfig } from "../config.js";
+
+/** Effective configuration of one App Store: installation values resolved, a relative `directory` taken from the Project root. */
+export function appStoreConfig(project: Pick<AppProject, "paths">, app: AppInstallation, store: AppInstallation["manifest"]["stores"][number]): JsonObject {
+  const config = resolveConfigValues(store.config, app.config) as JsonObject;
+  if (typeof config.directory === "string") config.directory = resolve(project.paths.root, config.directory);
+  return config;
+}
 
 export async function appProjectFromRoot(root: string, memoryRoot?: string): Promise<AppProject | undefined> {
   const paths = projectPaths(root);
@@ -60,11 +67,8 @@ export async function appDataComposition(project: AppProject | undefined, enable
         if (extensions.has(entry.id) && extensionIdentities.get(entry.id) !== identity) throw new AppError("APP_EXTENSION_CONFLICT", `Conflicting DataExtension: ${entry.id}`);
         if (!extensions.has(entry.id)) stagedExtensions.push({ id: entry.id, identity, extension: loaded });
       }
-      const stagedStores = app.manifest.stores.map(store => {
-        const config = resolveConfigValues(store.config, app.config) as JsonObject;
-        if (typeof config.directory === "string") config.directory = resolve(project.paths.root, config.directory);
-        return { id: `apps/${app.manifest.id}/${store.key}`, model: store.model, kind: store.kind, factory: store.factory, config: new Config(config) };
-      });
+      const stagedStores = app.manifest.stores.map(store => ({ id: `apps/${app.manifest.id}/${store.key}`, model: store.model, kind: store.kind,
+        factory: store.factory, config: new Config(appStoreConfig(project, app, store)) }));
       for (const entry of stagedExtensions) { extensions.set(entry.id, entry.extension); extensionIdentities.set(entry.id, entry.identity); }
       stores.push(...stagedStores);
     } catch (error) {
