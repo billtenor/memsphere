@@ -405,11 +405,11 @@ export type WaitForArtifactReviewInput = {
 
 export function normalizeRunName(value: unknown): string {
   if (typeof value !== "string" || !value.trim()) {
-    throw new Error("run name is required");
+    throw Object.assign(new Error("run name is required"), { code: "INVALID_ARGUMENT", issues: [{ code: "required", path: ["--name"] }] });
   }
   const name = value.trim();
   if (/[\u0000-\u001f\u007f-\u009f]/u.test(name)) {
-    throw new Error("run name must not contain control characters");
+    throw Object.assign(new Error("run name must not contain control characters"), { code: "INVALID_ARGUMENT", issues: [{ code: "invalid_value", path: ["--name"] }] });
   }
   return name;
 }

@@ -116,12 +116,12 @@ export async function discoverPullRequests(root: string, branch: string | null, 
 }
 export async function readEmbeddedGitFacts(root: string): Promise<{ head: string; master: string; base: string; branch: string | null }> {
   const head = await gitOutput(["rev-parse", "--verify", "HEAD"], root);
-  const master = await gitOutput(["rev-parse", "--verify", "refs/heads/master"], root).catch(() => { throw new Error("Embedded validation requires local master; synchronize/create the integration ref before validating"); });
+  const master = await gitOutput(["rev-parse", "--verify", "refs/heads/master"], root).catch(() => { throw Object.assign(new Error("Embedded validation requires local master; synchronize/create the integration ref before validating"), { code: "INVALID_STATE" }); });
   const branchText = await gitOutput(["rev-parse", "--symbolic-full-name", "HEAD"], root);
   const branch = branchText === "HEAD" ? null : branchText;
   const bases = (await runGit(["merge-base", "--all", master, head], { cwd: root, allowFailure: true })).stdout.split(/\r?\n/).filter(Boolean);
-  if (bases.length !== 1) throw new Error(`Embedded validation requires exactly one merge-base of master and HEAD (${bases.length ? "multiple common ancestors" : "no common ancestor"})`);
-  if ((await gitOutput(["ls-files", "--unmerged"], root)).length) throw new Error("Resolve Git merge conflicts before validating Embedded Memory");
+  if (bases.length !== 1) throw Object.assign(new Error(`Embedded validation requires exactly one merge-base of master and HEAD (${bases.length ? "multiple common ancestors" : "no common ancestor"})`), { code: "INVALID_STATE" });
+  if ((await gitOutput(["ls-files", "--unmerged"], root)).length) throw Object.assign(new Error("Resolve Git merge conflicts before validating Embedded Memory"), { code: "INVALID_STATE" });
   return { head, master, base: bases[0], branch };
 }
 export async function readEmbeddedWorktreeGeneration(root: string): Promise<string | undefined> {

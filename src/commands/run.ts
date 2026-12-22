@@ -1,4 +1,4 @@
-import { invalidCliOptions } from "./cli-errors.js";
+import { invalidCliOptions, invalidInputField } from "./cli-errors.js";
 import { parseRunClassification } from "../context_control/labels.js";
 import { reviewerAssignment } from "./reviewer-output.js";
 import { z } from "zod";
@@ -145,8 +145,8 @@ export async function runStartFacts(procedureName: string | undefined, options: 
   const changeId = options.change?.trim();
   const classification = parseRunClassification({ tags: options.tag });
   if (!procedure && !procedureFile) { return startExploration({ ...options, classification }); }
-  if (procedure && procedureFile) throw new Error("use either a procedure name or --file <path>, not both");
-  if (changeId && procedureFile) throw new Error("--change cannot be used with --file");
+  if (procedure && procedureFile) throw invalidInputField("use either a procedure name or --file <path>, not both", "mutually_exclusive", ["procedure", "--file"]);
+  if (changeId && procedureFile) throw invalidInputField("--change cannot be used with --file", "mutually_exclusive", ["--change", "--file"]);
   const runName = normalizeRunName(options.name);
 
   const config = await readConfig();
@@ -168,17 +168,17 @@ export async function runStartFacts(procedureName: string | undefined, options: 
     if (!changeId) {
       run = await start();
     } else {
-      if (!config.project) throw new Error("--change requires a Project-backed Memory store");
+      if (!config.project) throw invalidInputField("--change requires a Project-backed Memory store", "not_allowed", ["--change"]);
       run = await withMemoryChangePreview({
         home: config.homeRoot,
         project: config.project.name,
         changeId,
         use: async (preview) => {
           if (preview.change.status !== "active") {
-            throw new Error(`ChangeSet ${changeId} is not active`);
+            throw failure("INVALID_STATE", `ChangeSet ${changeId} is not active`);
           }
           if (!preview.change.checkpoint?.valid) {
-            throw new Error(`ChangeSet ${changeId} does not have a valid checkpoint`);
+            throw failure("INVALID_STATE", `ChangeSet ${changeId} does not have a valid checkpoint`);
           }
           const revision = `changeset:${changeId}@${preview.change.checkpoint.digest}`;
           const ownership = structuredClone(preview.change.app_ownership);
@@ -216,49 +216,49 @@ export async function runStartFacts(procedureName: string | undefined, options: 
 
 export function parseRunReviewConfiguration(value: unknown): RunReviewConfiguration {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("Review configuration must be a JSON object");
+    throw invalidInputField("Review configuration must be a JSON object", "invalid_type", []);
   }
   const input = value as Record<string, unknown>;
   const reviewInput = input.reviews;
   const slotInput = input.slots;
   if (!reviewInput || typeof reviewInput !== "object" || Array.isArray(reviewInput)) {
-    throw new Error("Review configuration reviews must be an object");
+    throw invalidInputField("Review configuration reviews must be an object", "invalid_type", ["reviews"]);
   }
   if (!slotInput || typeof slotInput !== "object" || Array.isArray(slotInput)) {
-    throw new Error("Review configuration slots must be an object");
+    throw invalidInputField("Review configuration slots must be an object", "invalid_type", ["slots"]);
   }
   const reviews: RunReviewConfiguration["reviews"] = {};
   for (const [scope, raw] of Object.entries(reviewInput as Record<string, unknown>)) {
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(`reviews.${scope} must be an object`);
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw invalidInputField(`reviews.${scope} must be an object`, "invalid_type", ["reviews", scope]);
     const entry = raw as Record<string, unknown>;
-    if (typeof entry.policy !== "string" || !entry.policy.trim()) throw new Error(`reviews.${scope}.policy is required`);
+    if (typeof entry.policy !== "string" || !entry.policy.trim()) throw invalidInputField(`reviews.${scope}.policy is required`, "required", ["reviews", scope, "policy"]);
     reviews[scope] = {
       policy: entry.policy
     };
   }
   const slots: RunReviewConfiguration["slots"] = {};
   for (const [key, raw] of Object.entries(slotInput as Record<string, unknown>)) {
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(`slots.${key} must be an object`);
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw invalidInputField(`slots.${key} must be an object`, "invalid_type", ["slots", key]);
     const entry = raw as Record<string, unknown>;
     if (entry.skip === true) {
       slots[key] = { skip: true };
       continue;
     }
     if (!Array.isArray(entry.actors) || entry.actors.some((actor) => typeof actor !== "string")) {
-      throw new Error(`slots.${key}.actors must be a string array or skip must be true`);
+      throw invalidInputField(`slots.${key}.actors must be a string array or skip must be true`, "invalid_type", ["slots", key, "actors"]);
     }
     slots[key] = { actorIds: entry.actors as string[] };
   }
   const participantInput = input.participants;
   if (participantInput === undefined) return { reviews, slots };
   if (!participantInput || typeof participantInput !== "object" || Array.isArray(participantInput)) {
-    throw new Error("Review configuration participants must be an object");
+    throw invalidInputField("Review configuration participants must be an object", "invalid_type", ["participants"]);
   }
   const participants: NonNullable<RunReviewConfiguration["participants"]> = {};
   for (const [actorId, raw] of Object.entries(participantInput as Record<string, unknown>)) {
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(`participants.${actorId} must be an object`);
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw invalidInputField(`participants.${actorId} must be an object`, "invalid_type", ["participants", actorId]);
     const entry = raw as Record<string, unknown>;
-    if (typeof entry.context_continuity !== "string") throw new Error(`participants.${actorId}.context_continuity is required`);
+    if (typeof entry.context_continuity !== "string") throw invalidInputField(`participants.${actorId}.context_continuity is required`, "required", ["participants", actorId, "context_continuity"]);
     // The value itself is checked with the rest of the configuration, so every problem is reported at once.
     participants[actorId] = { contextContinuity: entry.context_continuity as never };
   }
@@ -271,7 +271,7 @@ export async function runReportCommand(options: ReportOptions) {
 
 export async function runReviewWaitCommand(options: ReviewWaitOptions) {
   const reviewId = options.review?.trim();
-  if (!reviewId) throw new Error("--review <id> is required");
+  if (!reviewId) throw invalidInputField("--review <id> is required", "required", ["--review"]);
   const config = await readConfig();
   if (options.callback !== undefined || options.notificationRound !== undefined) {
     if (options.callback !== undefined && options.notificationRound !== undefined) {
@@ -294,7 +294,7 @@ export async function runReviewWaitCommand(options: ReviewWaitOptions) {
   }
   const exploration = explorationReviewIdentity(reviewId), session = exploration ? options.sessionRow ?? await currentCommandState() : undefined;
   const located = await readArtifactReviewForRunner({ runsRoot: config.runsRoot, reviewId });
-  if (exploration && !located.round.assignments.length) throw new Error("Use run review show for a Runner Review");
+  if (exploration && !located.round.assignments.length) throw failure("INVALID_STATE", "Use run review show for a Runner Review");
   if (!exploration) {
     const project = config.project!.name;
     const graph = reviewId.startsWith("graph-review-");
@@ -389,7 +389,7 @@ export async function runReviewRetryCommand(options: ReviewRetryOptions) {
   const config = await readConfig();
   const located = await findArtifactReview({ runsRoot: config.runsRoot, reviewId });
   const assignment = exploration ? located.review.rounds[0]?.assignments[0]?.actorId : options.assignment?.trim();
-  if (!assignment) throw new Error("This Review does not have a delegated Agent assignment");
+  if (!assignment) throw failure("INVALID_STATE", "This Review does not have a delegated Agent assignment");
   const context = await retryArtifactReviewAgentAssignment({
     runsRoot: config.runsRoot,
     reviewId,
@@ -447,34 +447,35 @@ export async function runReviewSubmitForHumanFacts(options: ReviewSubmitForHuman
 }
 
 export function parseRunnerDelegatedComments(value: unknown): ArtifactReviewDraftInput["comments"] {
-  if (!Array.isArray(value)) throw new Error("--comments-file must contain a JSON array");
+  if (!Array.isArray(value)) throw invalidInputField("--comments-file must contain a JSON array", "invalid_type", ["comments"]);
   return value.map((item, index) => {
+    const at = ["comments", index] as const;
     if (!item || typeof item !== "object" || Array.isArray(item)) {
-      throw new Error(`comments[${index}] must be an object`);
+      throw invalidInputField(`comments[${index}] must be an object`, "invalid_type", at);
     }
     const record = item as Record<string, unknown>;
-    assertOnlyKeys(record, ["body", "severity", "anchor"], `comments[${index}]`);
+    assertOnlyKeys(record, ["body", "severity", "anchor"], at);
     if (typeof record.body !== "string" || !record.body.trim()) {
-      throw new Error(`comments[${index}].body must be a non-empty string`);
+      throw invalidInputField(`comments[${index}].body must be a non-empty string`, "invalid_value", [...at, "body"]);
     }
-    if (record.severity !== undefined && !["blocking", "risk", "suggestion"].includes(String(record.severity))) {
-      throw new Error(`comments[${index}].severity is invalid`);
+    if (record.severity !== undefined && !reviewSeverities.includes(String(record.severity))) {
+      throw invalidInputField(`comments[${index}].severity is invalid`, "invalid_enum_value", [...at, "severity"], reviewSeverities);
     }
     let anchor: ArtifactReviewDraftInput["comments"][number]["anchor"];
     if (record.anchor !== undefined) {
       if (!record.anchor || typeof record.anchor !== "object" || Array.isArray(record.anchor)) {
-        throw new Error(`comments[${index}].anchor must be an object`);
+        throw invalidInputField(`comments[${index}].anchor must be an object`, "invalid_type", [...at, "anchor"]);
       }
       const raw = record.anchor as Record<string, unknown>;
-      assertOnlyKeys(raw, ["submissionId", "target", "location", "sourceHash", "context"], `comments[${index}].anchor`);
+      assertOnlyKeys(raw, ["submissionId", "target", "location", "sourceHash", "context"], [...at, "anchor"]);
       for (const key of ["submissionId", "target", "sourceHash"] as const) {
         if (typeof raw[key] !== "string" || !raw[key].trim()) {
-          throw new Error(`comments[${index}].anchor.${key} must be a non-empty string`);
+          throw invalidInputField(`comments[${index}].anchor.${key} must be a non-empty string`, "invalid_value", [...at, "anchor", key]);
         }
       }
       for (const key of ["location", "context"] as const) {
         if (raw[key] !== undefined && typeof raw[key] !== "string") {
-          throw new Error(`comments[${index}].anchor.${key} must be a string`);
+          throw invalidInputField(`comments[${index}].anchor.${key} must be a string`, "invalid_type", [...at, "anchor", key]);
         }
       }
       anchor = {
@@ -493,9 +494,11 @@ export function parseRunnerDelegatedComments(value: unknown): ArtifactReviewDraf
   });
 }
 
-function assertOnlyKeys(record: Record<string, unknown>, allowed: readonly string[], path: string): void {
+const reviewSeverities = ["blocking", "risk", "suggestion"];
+
+function assertOnlyKeys(record: Record<string, unknown>, allowed: readonly string[], path: readonly (string | number)[]): void {
   const unknown = Object.keys(record).find((key) => !allowed.includes(key));
-  if (unknown) throw new Error(`${path}.${unknown} is not allowed`);
+  if (unknown) throw invalidInputField(`${path.join(".")}.${unknown} is not allowed`, "unrecognized_keys", path);
 }
 
 const reviewDisposition = z.object({
@@ -506,13 +509,13 @@ export async function runReviewResolveCommand(options: ReviewResolveOptions) {
   const reviewId = options.review?.trim();
   const roundId = options.round?.trim();
   const commentId = options.comment?.trim();
-  if (!reviewId) throw new Error("--review <id> is required");
-  if (!roundId) throw new Error("--round <id> is required");
-  if (!commentId) throw new Error("--comment <id> is required");
-  if (!options.disposition) throw new Error("--disposition is required");
-  if (options.note !== undefined && options.noteFile !== undefined) throw new Error("use only one of --note or --note-file");
+  if (!reviewId) throw invalidInputField("--review <id> is required", "required", ["--review"]);
+  if (!roundId) throw invalidInputField("--round <id> is required", "required", ["--round"]);
+  if (!commentId) throw invalidInputField("--comment <id> is required", "required", ["--comment"]);
+  if (!options.disposition) throw invalidInputField("--disposition is required", "required", ["--disposition"]);
+  if (options.note !== undefined && options.noteFile !== undefined) throw invalidInputField("use only one of --note or --note-file", "mutually_exclusive", ["--note", "--note-file"]);
   if (options.validationSummary !== undefined && options.validationSummaryFile !== undefined) {
-    throw new Error("use only one of --validation-summary or --validation-summary-file");
+    throw invalidInputField("use only one of --validation-summary or --validation-summary-file", "mutually_exclusive", ["--validation-summary", "--validation-summary-file"]);
   }
   const note = options.noteFile ? await readFile(options.noteFile, "utf8") : options.note;
   const validationSummary = options.validationSummaryFile
@@ -577,7 +580,7 @@ export async function exportArtifactBytes(bytes: Uint8Array, file: string, force
   const target = resolve(file);
   const parent = await realpath(dirname(target));
   try {
-    if ((await lstat(target)).isSymbolicLink()) throw new Error(`Artifact export target must not be a symbolic link: ${target}`);
+    if ((await lstat(target)).isSymbolicLink()) throw invalidInputField(`Artifact export target must not be a symbolic link: ${target}`, "symbolic_link", ["--file"]);
   } catch (error) {
     if (!(error && typeof error === "object" && "code" in error && error.code === "ENOENT")) throw error;
   }
@@ -590,7 +593,7 @@ export async function exportArtifactBytes(bytes: Uint8Array, file: string, force
     try { resolvedRoot = await realpath(root); } catch (error) {
       if (!(error && typeof error === "object" && "code" in error && error.code === "ENOENT")) throw error;
     }
-    if (contained(target, root) || contained(join(parent, basename(target)), resolvedRoot)) throw new Error("Export to a local working copy outside managed Run storage");
+    if (contained(target, root) || contained(join(parent, basename(target)), resolvedRoot)) throw invalidInputField("Export to a local working copy outside managed Run storage", "managed_path", ["--file"]);
   }
   if (!force) await writeFile(target, bytes, { flag: "wx" });
   else {
@@ -643,26 +646,26 @@ export async function runStatusCommand(options: RunIdOptions) {
 function requireRunId(value: string | undefined): string {
   const runId = value?.trim();
   if (!runId) {
-    throw new Error("--run <id> is required");
+    throw invalidInputField("--run <id> is required", "required", ["--run"]);
   }
   return runId;
 }
 
 function missingRun(): never {
-  throw new Error("--run <id> is required");
+  throw invalidInputField("--run <id> is required", "required", ["--run"]);
 }
 
 function requireBoundAssignment(value: string | undefined): string {
   const assignmentId = value?.trim();
-  if (!assignmentId) throw new Error("--assignment <id> is required");
+  if (!assignmentId) throw invalidInputField("--assignment <id> is required", "required", ["--assignment"]);
   const bound = process.env.MEMSPHERE_REVIEW_ASSIGNMENT_ID;
-  if (!bound) throw new Error("Agent Review CLI requires an active ACP Review Session");
-  if (assignmentId !== bound) throw new Error("review assignment does not match this Session");
+  if (!bound) throw failure("REVIEW_SESSION_INVALID", "Agent Review CLI requires an active ACP Review Session");
+  if (assignmentId !== bound) throw failure("REVIEW_SESSION_INVALID", "review assignment does not match this Session");
   return assignmentId;
 }
 
 export async function runSchemaReportCommand(options: object) {
   const result = await tryContextCommand("schema-report", options);
-  if (!result) throw new Error("schema report requires a graph or free exploration Step");
+  if (!result) throw invalidInputField("schema report requires a graph or free exploration Step", "required", ["--run"]);
   return result;
 }

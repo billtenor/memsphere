@@ -1,3 +1,4 @@
+import { invalidInputField } from "../commands/cli-errors.js";
 import { failure } from "../context_control/errors.js";
 import { Command } from "commander";
 import { ensureDaemon, ensureClaudeNotificationDaemon, daemonStatus, stopDaemon, runDaemon, daemonControl } from "./service.js";
@@ -55,7 +56,7 @@ export function registerWaitTaskCommands(wait: Command) {
   registerResultAction(addCliOutput(wait.command("status").option("--limit <n>", "Page size, 1–100; default 20")
     .option("--cursor <token>")), async (_options, command: Command) => {
     const options = command.optsWithGlobals();
-    if (!options.review) throw new Error("--review <id> is required");
+    if (!options.review) throw invalidInputField("--review <id> is required", "required", ["--review"]);
     const config = await readConfig();
     const identity = await currentIdentity(true);
     const tasks = (await listTasks()).filter(r => r.value.input.project === config.project!.name && r.value.input.reviewId === options.review && r.value.recipient.agentType === identity!.agentType && r.value.recipient.sessionId === identity!.sessionId);
@@ -75,14 +76,14 @@ export function registerWaitTaskCommands(wait: Command) {
   });
   registerResultAction(addCliOutput(wait.command("retry").requiredOption("--round <id>")), async (_options, command: Command) => {
     const options = command.optsWithGlobals();
-    if (!options.review) throw new Error("--review <id> is required");
+    if (!options.review) throw invalidInputField("--review <id> is required", "required", ["--review"]);
     const config = await readConfig();
     const identity = (await currentIdentity(true))!;
     const context = await inspectReview(config, options.review);
-    if (context.round.id !== options.round) throw new Error("Cannot retry an obsolete Review round");
+    if (context.round.id !== options.round) throw failure("INVALID_STATE", "Cannot retry an obsolete Review round");
     const row = (await listTasks()).filter(r => r.value.input.project === config.project!.name && r.value.input.reviewId === options.review && r.value.input.roundId === options.round && r.value.recipient.agentType === identity.agentType && r.value.recipient.sessionId === identity.sessionId)
       .sort((a, b) => b.value.createdAt.localeCompare(a.value.createdAt))[0];
-    if (!row || row.value.status !== "failed") throw new Error("Only a failed task for the current session can be retried");
+    if (!row || row.value.status !== "failed") throw failure("INVALID_STATE", "Only a failed task for the current session can be retried");
     let claudeRecipient;
     if (identity.agentType === "claude") {
       if (!(await readRunnerAgents()).claude?.async_enabled) throw failure("UNSUPPORTED_CAPABILITY", "Claude Code asynchronous execution is disabled");

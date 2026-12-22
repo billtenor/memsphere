@@ -32,6 +32,14 @@ import {
   parseLogicalMemoryReference
 } from "./logical-reference.js";
 
+/**
+ * A ChangeSet request refused for a reason its caller can act on. The message is unchanged because the View maps
+ * it to an HTTP status; the code (and, for a wrong input, its diagnostic) is what the CLI reports publicly.
+ */
+function changeError(code: string, message: string, issue?: { code: string; path: string[] }) {
+  return Object.assign(new Error(message), { code, ...(issue ? { issues: [issue] } : {}) });
+}
+
 const changeTargetSchema = z.object({
   operation: z.enum(["create", "update", "delete", "rename"]),
   reference: z.string().min(1),
@@ -652,36 +660,36 @@ export async function assertSystemUpgradeWorkspace(context: ProjectContext, chan
   }
   const active = (await listProjectChanges(project)).find(change => change.status === "active"
     && change.intent === "system_upgrade" && change.system_upgrade?.instance_key === workspace.instanceKey);
-  if (active) throw new Error(`Retry with project upgrade --change ${active.id}`);
+  if (active) throw changeError("INVALID_ARGUMENT", `Retry with project upgrade --change ${active.id}`, { code: "required", path: ["--change"] });
   if (project.config.store.type !== "embedded") return;
   const master = await gitOutput(["rev-parse", "--verify", "refs/heads/master"], workspace.path).catch(() => undefined);
-  if (!master) throw new Error("System upgrade requires refs/heads/master; main and other integration branches are not supported");
+  if (!master) throw changeError("INVALID_STATE", "System upgrade requires refs/heads/master; main and other integration branches are not supported");
   await assertSystemUpgradeGitBase(context, master);
   const dirty = await gitOutput(["status", "--porcelain", "--", project.config.store.memory_path], workspace.path);
-  if (dirty) throw new Error("Prepare a clean dedicated upgrade branch/worktree; existing Memory differences are protected");
+  if (dirty) throw changeError("INVALID_STATE", "Prepare a clean dedicated upgrade branch/worktree; existing Memory differences are protected");
 }
 
 async function assertSystemUpgradeGitBase(context: ProjectContext, base: string, expectedBranch?: string, protectRemoval = false): Promise<string> {
   if (context.primary.config.store.type === "embedded"
     && resolve(context.workspace.path) === resolve(context.primary.config.store.repository_path)) {
-    throw new Error("System upgrade requires a separate linked worktree; preserve the original workspace");
+    throw changeError("INVALID_STATE", "System upgrade requires a separate linked worktree; preserve the original workspace");
   }
   const branch = await gitOutput(["symbolic-ref", "--quiet", "HEAD"], context.workspace.path).catch(() => undefined);
-  if (!branch || branch === "refs/heads/master") throw new Error("System upgrade requires a dedicated branch/worktree, not master or detached HEAD");
-  if (expectedBranch && branch !== expectedBranch) throw new Error("System upgrade belongs to another branch");
+  if (!branch || branch === "refs/heads/master") throw changeError("INVALID_STATE", "System upgrade requires a dedicated branch/worktree, not master or detached HEAD");
+  if (expectedBranch && branch !== expectedBranch) throw changeError("CONFLICT", "System upgrade belongs to another branch");
   const master = await gitOutput(["rev-parse", "--verify", "refs/heads/master"], context.workspace.path).catch(() => undefined);
   if (!master) {
-    throw new Error("System upgrade integration ref refs/heads/master is missing");
+    throw changeError("INVALID_STATE", "System upgrade integration ref refs/heads/master is missing");
   }
-  if (await gitOutput(["rev-parse", "HEAD"], context.workspace.path) !== base) throw new Error("System upgrade Git base changed; prepare a fresh upgrade branch or finish integration");
-  if (protectRemoval && master !== base) throw new Error("System upgrade integration ref changed; prepare a fresh upgrade branch before deleting System Memory");
+  if (await gitOutput(["rev-parse", "HEAD"], context.workspace.path) !== base) throw changeError("INVALID_STATE", "System upgrade Git base changed; prepare a fresh upgrade branch or finish integration");
+  if (protectRemoval && master !== base) throw changeError("INVALID_STATE", "System upgrade integration ref changed; prepare a fresh upgrade branch before deleting System Memory");
   return branch;
 }
 
 function assertSystemUpgradeOwner(change: MemoryChangeSet, context: ProjectContext): void {
-  if (change.intent !== "system_upgrade" || !change.system_upgrade) throw new Error("Expected a dedicated system_upgrade ChangeSet");
+  if (change.intent !== "system_upgrade" || !change.system_upgrade) throw changeError("INVALID_ARGUMENT", "Expected a dedicated system_upgrade ChangeSet", { code: "invalid_value", path: ["--change"] });
   assertDraftOwner(change, context.primary.name, context.workspace.key);
-  if (change.system_upgrade.instance_key !== context.workspace.instanceKey) throw new Error("System upgrade belongs to another worktree");
+  if (change.system_upgrade.instance_key !== context.workspace.instanceKey) throw changeError("CONFLICT", "System upgrade belongs to another worktree");
 }
 
 function systemUpgradeFrozenTargets(targets: SystemUpgradeMemoryTarget[]): NonNullable<MemoryChangeSet["system_upgrade"]>["targets"] {
@@ -773,10 +781,10 @@ export async function validateSystemUpgradeRetry(input: {
     assertSystemUpgradeOwner(change, input.context);
     if (change.system_upgrade!.source_digest !== input.sourceDigest
       || JSON.stringify(change.system_upgrade!.targets) !== JSON.stringify(systemUpgradeFrozenTargets(input.targets))) {
-      throw new Error("System upgrade source or authorized target range changed; start a new upgrade");
+      throw changeError("INVALID_STATE", "System upgrade source or authorized target range changed; start a new upgrade");
     }
     const validation = await validateSystemUpgradeLocked(input.context, change);
-    if (validation.issues.length) throw new Error("System upgrade validation failed");
+    if (validation.issues.length) throw changeError("INVALID_STATE", "System upgrade validation failed");
     return readChange(input.context.primary, change.id);
   }
 }
@@ -788,28 +796,28 @@ async function validateSystemUpgradeLocked(context: ProjectContext, change: Memo
       change.system_upgrade!.targets.some(target => target.operation === "delete" && Boolean(target.approvedContentDigest)));
   else {
     await assertManagedHealthy(project);
-    if (project.config.store.published_revision !== change.base_revision) throw new Error("System upgrade baseline changed");
+    if (project.config.store.published_revision !== change.base_revision) throw changeError("INVALID_STATE", "System upgrade baseline changed");
   }
   const candidate = project.config.store.type === "managed" ? workspaceCandidateRoot(context.workspace.path, change.id) : project.memoryRoot;
   const frozen = change.system_upgrade!.targets;
   await guardAppMemoryTargets(project, change.targets);
   if (JSON.stringify(change.targets.map(t => ({ reference: t.reference, path: t.path, operation: t.operation })))
     !== JSON.stringify(frozen.map(t => ({ reference: t.reference, path: t.path, operation: t.operation })))) {
-    throw new Error("System upgrade target identity or operation changed");
+    throw changeError("CONFLICT", "System upgrade target identity or operation changed");
   }
   for (const target of frozen) {
     const file = join(candidate, target.path);
     if (target.operation === "delete") {
-      if (await exists(file)) throw new Error(`System upgrade deletion was reverted: ${target.path}`);
+      if (await exists(file)) throw changeError("CONFLICT", `System upgrade deletion was reverted: ${target.path}`);
     } else {
       await assertRegularFileInside(candidate, target.path);
       if (createHash("sha256").update(await readFile(file)).digest("hex") !== target.digest) {
-        throw new Error(`System upgrade target content does not match the frozen version: ${target.path}`);
+        throw changeError("CONFLICT", `System upgrade target content does not match the frozen version: ${target.path}`);
       }
       const logical = parseLogicalMemoryReference(target.reference);
       if (!logical) throw new Error(`Invalid system upgrade identity: ${target.reference}`);
       const parsed = await readMemoryFile(logical.kind, file);
-      if (parsed.entity.names[0] !== logical.name) throw new Error(`System upgrade target identity changed: ${target.path}`);
+      if (parsed.entity.names[0] !== logical.name) throw changeError("CONFLICT", `System upgrade target identity changed: ${target.path}`);
     }
   }
   if (project.config.store.type === "embedded") {
@@ -818,12 +826,12 @@ async function validateSystemUpgradeLocked(context: ProjectContext, change: Memo
     const changedPaths = (await gitOutput(["diff", "--name-only", "-z", change.base_revision, "--", project.config.store.memory_path], context.workspace.path)).split("\0").filter(Boolean);
     const untrackedPaths = (await gitOutput(["ls-files", "--others", "--exclude-standard", "-z", "--", project.config.store.memory_path], context.workspace.path)).split("\0").filter(Boolean);
     if ([...changedPaths, ...untrackedPaths].some(path => !allowedPaths.has(path))) {
-      throw new Error("System upgrade Memory diff contains unauthorized targets");
+      throw changeError("CONFLICT", "System upgrade Memory diff contains unauthorized targets");
     }
     const captured = await captureEmbeddedTargets(context.workspace.path, project.memoryRoot, project.config.store.memory_path, change.base_revision);
     try {
       if (JSON.stringify(captured.targets.map(t => ({ path: t.path, operation: t.operation }))) !== JSON.stringify(frozen.map(t => ({ path: t.path, operation: t.operation })))) {
-        throw new Error("System upgrade Memory diff contains missing or unauthorized targets");
+        throw changeError("CONFLICT", "System upgrade Memory diff contains missing or unauthorized targets");
       }
     } finally { await rm(resolve(captured.candidateRoot, ".."), { recursive: true, force: true }); }
   }
@@ -844,7 +852,7 @@ export async function publishSystemUpgradeMemoryChange(changeId: string, options
     assertSystemUpgradeOwner(change, context);
     assertManaged(context.primary);
     const validation = await validateSystemUpgradeLocked(context, change);
-    if (validation.issues.length) throw new Error("System upgrade validation failed");
+    if (validation.issues.length) throw changeError("INVALID_STATE", "System upgrade validation failed");
     return publishLocked(context.primary, await readChange(context.primary, changeId), workspaceCandidateRoot(context.workspace.path, changeId), options.message);
   });
 }
@@ -893,7 +901,7 @@ async function editMemoriesInternal(
   for (const target of targets) {
     const existingReference = targetReferencesByPath.get(target.path);
     if (existingReference !== undefined && existingReference !== target.reference) {
-      throw new Error(`Memory path is targeted by multiple references: ${target.path}`);
+      throw changeError("INVALID_ARGUMENT", `Memory path is targeted by multiple references: ${target.path}`, { code: "duplicate", path: ["references"] });
     }
     targetReferencesByPath.set(target.path, target.reference);
   }
@@ -909,7 +917,7 @@ async function editMemoriesInternal(
     const existingTarget = change.targets.find((current) => current.path === target.path);
     if (existingTarget) {
       if (existingTarget.reference !== target.reference) {
-        throw new Error(`Memory path is already targeted by ChangeSet: ${target.path}`);
+        throw changeError("CONFLICT", `Memory path is already targeted by ChangeSet: ${target.path}`);
       }
       continue;
     }
@@ -1205,7 +1213,7 @@ export async function editEmbeddedMemories(references: string[]): Promise<Embedd
   for (const target of targets) {
     const existing = seen.get(target.path);
     if (existing && existing !== target.reference) {
-      throw new Error(`Memory path is targeted by multiple references: ${target.path}`);
+      throw changeError("INVALID_ARGUMENT", `Memory path is targeted by multiple references: ${target.path}`, { code: "duplicate", path: ["references"] });
     }
     seen.set(target.path, target.reference);
   }
@@ -1228,7 +1236,8 @@ export async function renameMemory(input: {
   newName: string;
   changeId?: string;
 }): Promise<{ change: MemoryChangeSet; candidateRoot: string }> {
-  assertCanonicalMemoryName(input.newName);
+  try { assertCanonicalMemoryName(input.newName); }
+  catch (error) { throw changeError("INVALID_ARGUMENT", (error as Error).message, { code: "invalid_value", path: ["new-name"] }); }
   const context = await resolveProjectContext({ project: process.env.MEMSPHERE_PROJECT });
   {
     assertManaged(context.primary);
@@ -1237,7 +1246,7 @@ export async function renameMemory(input: {
     const target = await resolveTarget(context.primary, input.reference, "rename");
     const change = input.changeId ? await readOrdinaryChange(context.primary, input.changeId) : await createChange(context.primary, workspace.key);
     assertDraftOwner(change, context.primary.name, workspace.key);
-    if (change.targets.some((current) => current.path === target.path)) throw new Error(`Memory is already targeted by ChangeSet: ${input.reference}`);
+    if (change.targets.some((current) => current.path === target.path)) throw changeError("CONFLICT", `Memory is already targeted by ChangeSet: ${input.reference}`);
     change.targets.push(target);
     const file = (await readAllMemoryFiles(context.primary.memoryRoot)).find((item) => (
       relative(context.primary.memoryRoot, item.path).replaceAll("\\", "/") === target.path
@@ -1295,7 +1304,7 @@ export async function resumeMemoryChange(changeId: string): Promise<string> {
     const change = await readOrdinaryChange(context.primary, changeId);
     assertDraftOwner(change, context.primary.name, workspace.key);
     const recovery = recoveryRoot(context.primary, changeId);
-    if (!await exists(recovery)) throw new Error(`ChangeSet ${changeId} has no Validate recovery copy`);
+    if (!await exists(recovery)) throw changeError("INVALID_STATE", `ChangeSet ${changeId} has no Validate recovery copy`);
     const candidate = workspaceCandidateRoot(workspace.path, changeId);
     await rm(candidate, { recursive: true, force: true });
     await cp(recovery, candidate, { recursive: true });
@@ -1315,20 +1324,20 @@ export async function publishMemoryChange(
     const change = await readOrdinaryChange(context.primary, changeId);
     if (context.primary.config.store.type === "embedded") {
       if (!isPackageManagedChangeIntent(change.intent)) {
-        throw new Error("Managed Memory ChangeSets are not available for an Embedded Project");
+        throw changeError("INVALID_STATE", "Managed Memory ChangeSets are not available for an Embedded Project");
       }
       return applyEmbeddedMarketChange(context.primary, change, workspace, options.afterEmbeddedApply);
     }
     assertManaged(context.primary);
     assertDraftOwner(change, context.primary.name, workspace.key);
     if (options.expectedKind === "sync" && !change.merge_parent) {
-      throw new Error(`ChangeSet ${change.id} is not a Sync ChangeSet`);
+      throw changeError("INVALID_ARGUMENT", `ChangeSet ${change.id} is not a Sync ChangeSet`, { code: "invalid_value", path: ["--change"] });
     }
     if (options.expectedKind === "regular" && change.merge_parent) {
-      throw new Error(`ChangeSet ${change.id} is a Sync ChangeSet; use memsphere memory sync publish`);
+      throw changeError("INVALID_ARGUMENT", `ChangeSet ${change.id} is a Sync ChangeSet; use memsphere memory sync publish`, { code: "invalid_value", path: ["--change"] });
     }
     const candidateRoot = workspaceCandidateRoot(workspace.path, changeId);
-    if (!await exists(candidateRoot)) throw new Error(`ChangeSet candidate is missing: ${candidateRoot}`);
+    if (!await exists(candidateRoot)) throw changeError("INVALID_STATE", `ChangeSet candidate is missing: ${candidateRoot}`);
     return publishLocked(context.primary, change, candidateRoot, message);
   });
 }
@@ -1379,13 +1388,13 @@ export async function validateMemoryChange(
         const resolvedId = changeId ?? await resolveSingleManagedActive(context.primary, workspace);
         const change = await readReconciledChange(context.primary, resolvedId);
         if (change.intent === "system_upgrade") {
-          if (!changeId) throw new Error(`Use memsphere memory change validate --change ${change.id} for this system_upgrade candidate`);
+          if (!changeId) throw changeError("INVALID_ARGUMENT", `Use memsphere memory change validate --change ${change.id} for this system_upgrade candidate`, { code: "required", path: ["--change"] });
           return validateSystemUpgradeLocked(context, change);
         }
         assertDraftOwner(change, context.primary.name, workspace.key);
         if (change.store_type !== "managed") throw new Error(`ChangeSet ${change.id} is not a Managed ChangeSet`);
         const candidateRoot = workspaceCandidateRoot(workspace.path, resolvedId);
-        if (!await exists(candidateRoot)) throw new Error(`ChangeSet candidate is missing: ${candidateRoot}`);
+        if (!await exists(candidateRoot)) throw changeError("INVALID_STATE", `ChangeSet candidate is missing: ${candidateRoot}`);
         const effectiveChange = change.origin === "view"
           ? await resolveViewManagedTargets(change, candidateRoot, context.primary.memoryRoot)
           : await resolveEffectiveSyncTargets(change, candidateRoot);
@@ -1433,11 +1442,11 @@ export async function validateMemoryChange(
       const marketChange = await readChange(context.primary, changeId);
       if (marketChange.intent === "system_upgrade") return validateSystemUpgradeLocked(context, marketChange);
       if (isPackageManagedChangeIntent(marketChange.intent)) {
-        if (marketChange.status !== "active") throw new Error(`ChangeSet ${marketChange.id} is already ${marketChange.status}`);
+        if (marketChange.status !== "active") throw changeError("INVALID_STATE", `ChangeSet ${marketChange.id} is already ${marketChange.status}`);
         if (marketChange.store_type !== "embedded") throw new Error(`ChangeSet ${marketChange.id} is not an Embedded ChangeSet`);
         const source = marketChange.source_worktree;
         if (!source || workspace.kind !== "git" || workspace.key !== marketChange.workspace_key) {
-          throw new Error(`Embedded market ChangeSet ${marketChange.id} belongs to another Git workspace`);
+          throw changeError("INVALID_STATE", `Embedded market ChangeSet ${marketChange.id} belongs to another Git workspace`);
         }
         const centralCandidateRoot = marketCandidateRoot(context.primary, marketChange.id);
         const claimedCandidateRoot = marketChange.claim?.instance_key === workspace.instanceKey
@@ -1446,7 +1455,7 @@ export async function validateMemoryChange(
         const candidateRoot = claimedCandidateRoot && await exists(claimedCandidateRoot)
           ? claimedCandidateRoot
           : centralCandidateRoot;
-        if (!await exists(candidateRoot)) throw new Error(`ChangeSet candidate is missing: ${candidateRoot}`);
+        if (!await exists(candidateRoot)) throw changeError("INVALID_STATE", `ChangeSet candidate is missing: ${candidateRoot}`);
         const checkpointCandidate = await snapshotSparseCandidate(candidateRoot, marketChange.targets);
         try {
           const issues = await validateEffectiveMemoryChange(
@@ -1518,7 +1527,7 @@ async function resolveSingleManagedActive(project: ResolvedProject, workspace: W
     entries = await readdir(root, { withFileTypes: true });
   } catch (error) {
     if (isCode(error, "ENOENT")) {
-      throw new Error("no active Managed ChangeSet was found in the current Workspace; run memsphere memory edit or provide a change id");
+      throw changeError("NOT_FOUND", "no active Managed ChangeSet was found in the current Workspace; run memsphere memory edit or provide a change id");
     }
     throw error;
   }
@@ -1537,9 +1546,9 @@ async function resolveSingleManagedActive(project: ResolvedProject, workspace: W
   ids.sort();
   if (ids.length === 1) return ids[0];
   if (ids.length === 0) {
-    throw new Error("no active Managed ChangeSet was found in the current Workspace; run memsphere memory edit or provide a change id");
+    throw changeError("NOT_FOUND", "no active Managed ChangeSet was found in the current Workspace; run memsphere memory edit or provide a change id");
   }
-  throw new Error(`multiple active Managed ChangeSets were found; provide one explicitly: ${ids.join(", ")}`);
+  throw changeError("INVALID_ARGUMENT", `multiple active Managed ChangeSets were found; provide one explicitly: ${ids.join(", ")}`, { code: "required", path: ["--change"] });
 }
 
 async function snapshotSparseCandidate(
@@ -1554,7 +1563,7 @@ async function snapshotSparseCandidate(
     try {
       await assertRegularFileInside(candidateRoot, target.path);
     } catch (error) {
-      if (isCode(error, "ENOENT")) throw new Error(`candidate file is missing: ${target.path}`);
+      if (isCode(error, "ENOENT")) throw changeError("INVALID_STATE", `candidate file is missing: ${target.path}`);
       throw error;
     }
     const destination = join(memoryRoot, target.path);
@@ -1809,15 +1818,15 @@ async function reconcileOrdinaryEmbeddedChanges(project: ResolvedProject, reposi
   return completed;
 }
 async function captureEmbeddedWorkingChange(project: ResolvedProject, workspace: WorkspaceIdentity, requestedId?: string, options: { prTransport?: GhTransport; onPrepared?: () => Promise<void> } = {}): Promise<EmbeddedCapture> {
-  if (project.config.store.type !== "embedded" || workspace.kind !== "git") throw new Error("Embedded validation requires its Git worktree");
+  if (project.config.store.type !== "embedded" || workspace.kind !== "git") throw changeError("INVALID_STATE", "Embedded validation requires its Git worktree");
   const configured = await resolveWorkspaceIdentity(project.config.store.repository_path);
-  if (configured.key !== workspace.key) throw new Error(`Embedded Project "${project.name}" does not belong to the current Git repository`);
+  if (configured.key !== workspace.key) throw changeError("INVALID_STATE", `Embedded Project "${project.name}" does not belong to the current Git repository`);
   const memoryPath = project.config.store.memory_path, memoryRoot = project.memoryRoot;
-  if (!await exists(memoryRoot)) throw new Error(`Embedded Memory root is missing in the current worktree: ${memoryRoot}`);
+  if (!await exists(memoryRoot)) throw changeError("INVALID_STATE", `Embedded Memory root is missing in the current worktree: ${memoryRoot}`);
   const raw = await listProjectChangesBestEffort(project, false);
   await assertEmbeddedCaptureFailuresAreTerminal(project, raw.failures);
   const upgrades = raw.changes.filter(c => c.status === "active" && c.intent === "system_upgrade" && c.system_upgrade?.instance_key === workspace.instanceKey);
-  if (upgrades.length && !requestedId) throw new Error(`Use memsphere memory change validate --change ${upgrades[0].id} for this system_upgrade worktree`);
+  if (upgrades.length && !requestedId) throw changeError("INVALID_ARGUMENT", `Use memsphere memory change validate --change ${upgrades[0].id} for this system_upgrade worktree`, { code: "required", path: ["--change"] });
   const knownPrs = raw.changes.filter(c => isOrdinaryEmbedded(c) && c.status === "active" && c.workspace_key === workspace.key).flatMap(c => c.bindings?.pull_requests ?? []);
   const context = await readEmbeddedDevelopmentContext(workspace, knownPrs, options.prTransport);
   const completedChangeIds = await reconcileOrdinaryEmbeddedChanges(project, workspace.key, raw.changes);
@@ -1825,13 +1834,13 @@ async function captureEmbeddedWorkingChange(project: ResolvedProject, workspace:
   let change = requestedId ? await readChange(project, requestedId) : selectEmbeddedChange(active, context);
   if (change) {
     assertDraftOwner(change, project.name, workspace.key);
-    if (!isOrdinaryEmbedded(change)) throw new Error(`ChangeSet ${change.id} requires its dedicated validation path`);
-    if (change.claim && !embeddedClaimMatches(change, context)) throw new Error(`ChangeSet ${change.id} is claimed by ${change.claim.root}; claim ownership cannot be confirmed for this worktree`);
+    if (!isOrdinaryEmbedded(change)) throw changeError("INVALID_ARGUMENT", `ChangeSet ${change.id} requires its dedicated validation path`, { code: "invalid_value", path: ["--change"] });
+    if (change.claim && !embeddedClaimMatches(change, context)) throw changeError("CONFLICT", `ChangeSet ${change.id} is claimed by ${change.claim.root}; claim ownership cannot be confirmed for this worktree`);
   }
   const initialId = change?.id;
   const captured = await captureOrdinaryEmbeddedTargets(workspace.path, memoryRoot, memoryPath, context.base);
   try {
-    if (!change && captured.targets.length === 0) throw new Error(`no Embedded Memory changes were found relative to merge-base${completedChangeIds.length ? `; completed: ${completedChangeIds.join(", ")}` : ""}`);
+    if (!change && captured.targets.length === 0) throw changeError("INVALID_STATE", `no Embedded Memory changes were found relative to merge-base${completedChangeIds.length ? `; completed: ${completedChangeIds.join(", ")}` : ""}`);
     change ??= newChange(project, workspace.key);
     const expectedToken = changeReadTokens.get(change) ?? null;
     change.base_revision = context.base;
@@ -1846,16 +1855,16 @@ async function captureEmbeddedWorkingChange(project: ResolvedProject, workspace:
         return withMemoryWriteAccess(memoryRoot, () => withEmbeddedContextLocks(project.paths.runtimeRoot, context, async () => {
         const facts = await readEmbeddedGitFacts(workspace.path);
         if (facts.head !== context.head || facts.master !== context.master || facts.branch !== context.branch || facts.base !== context.base
-          || await readEmbeddedWorktreeGeneration(workspace.path) !== context.instanceGeneration) throw new Error("Git context changed during validation; validate again");
+          || await readEmbeddedWorktreeGeneration(workspace.path) !== context.instanceGeneration) throw changeError("CONFLICT", "Git context changed during validation; validate again");
         const current = await inspectOrdinaryEmbeddedTargets(workspace.path, memoryRoot, memoryPath, context.base);
-        if (current.fingerprint !== captured.fingerprint) throw new Error("Memory or Git attributes changed during validation; validate again");
+        if (current.fingerprint !== captured.fingerprint) throw changeError("CONFLICT", "Memory or Git attributes changed during validation; validate again");
         const candidates = await queryActiveEmbeddedChanges(project, workspace.key);
         if (requestedId) {
           const live = candidates.find(c => c.id === selected.id);
-          if (!live) throw new Error(`ChangeSet ${selected.id} is no longer active or available`);
-          if (live.claim && !embeddedClaimMatches(live, context)) throw new Error(`ChangeSet ${selected.id} is claimed by another or unverified worktree`);
+          if (!live) throw changeError("CONFLICT", `ChangeSet ${selected.id} is no longer active or available`);
+          if (live.claim && !embeddedClaimMatches(live, context)) throw changeError("CONFLICT", `ChangeSet ${selected.id} is claimed by another or unverified worktree`);
         } else if (selectEmbeddedChange(candidates, context)?.id !== initialId) {
-          throw new Error("Embedded associations changed during validation; validate again");
+          throw changeError("CONFLICT", "Embedded associations changed during validation; validate again");
         }
         return commit();
         }));
@@ -2441,10 +2450,10 @@ export async function claimMemoryChange(input: {
     const context = await resolveProjectContext({ project: process.env.MEMSPHERE_PROJECT });
     const change = await readOrdinaryChange(context.primary, input.changeId);
     if (isOrdinaryEmbedded(change)) return claimOrdinaryEmbedded(context, change.id, input);
-    if (change.status !== "active") throw new Error(`ChangeSet ${change.id} is already ${change.status}`);
-    if (change.project !== context.primary.name) throw new Error(`ChangeSet belongs to Project "${change.project}"`);
+    if (change.status !== "active") throw changeError("INVALID_STATE", `ChangeSet ${change.id} is already ${change.status}`);
+    if (change.project !== context.primary.name) throw changeError("INVALID_STATE", `ChangeSet belongs to Project "${change.project}"`);
     if (change.claim && change.claim.instance_key !== workspace.instanceKey && !input.force) {
-      throw new Error(`ChangeSet ${change.id} is already claimed by ${change.claim.root}; use --force to take over`);
+      throw changeError("CONFLICT", `ChangeSet ${change.id} is already claimed by ${change.claim.root}; use --force to take over`);
     }
     if (change.claim?.instance_key === workspace.instanceKey) {
       const candidateRoot = change.store_type === "managed"
@@ -2461,7 +2470,7 @@ export async function claimMemoryChange(input: {
       }
     }
     if (change.origin === "view") change.workspace_key = workspace.key;
-    else if (change.workspace_key !== workspace.key) throw new Error(`ChangeSet ${change.id} belongs to another Workspace`);
+    else if (change.workspace_key !== workspace.key) throw changeError("CONFLICT", `ChangeSet ${change.id} belongs to another Workspace`);
     const warnings = await prepareClaimCandidate(context.primary, change, workspace);
     const now = new Date().toISOString();
     change.claim = {
@@ -2501,8 +2510,8 @@ async function claimOrdinaryEmbedded(context: ProjectContext, id: string, option
   return withMemoryWriteAccess(project.memoryRoot, () => withEmbeddedContextLocks(project.paths.runtimeRoot, development, () => withCheckpointRecordLock(project.paths.runtimeRoot, id, async () => {
     const change = await readChange(project, id);
     assertDraftOwner(change, project.name, workspace.key);
-    if (await readEmbeddedWorktreeGeneration(workspace.path) !== development.instanceGeneration) throw new Error("Worktree identity changed during claim; retry");
-    if (change.claim && !embeddedClaimMatches(change, development) && !options.force) throw new Error(`ChangeSet ${id} is already claimed by ${change.claim.root}; use --force to take over an unverified or different worktree claim`);
+    if (await readEmbeddedWorktreeGeneration(workspace.path) !== development.instanceGeneration) throw changeError("CONFLICT", "Worktree identity changed during claim; retry");
+    if (change.claim && !embeddedClaimMatches(change, development) && !options.force) throw changeError("CONFLICT", `ChangeSet ${id} is already claimed by ${change.claim.root}; use --force to take over an unverified or different worktree claim`);
     if (embeddedClaimMatches(change, development) && await exists(project.memoryRoot)) return { change, candidateRoot: project.memoryRoot, warnings: ["ChangeSet is already claimed by this Workspace; the existing candidate was preserved"] };
     let checkpointRoot: string | undefined;
     if (change.checkpoint) {
@@ -2512,7 +2521,7 @@ async function claimOrdinaryEmbedded(context: ProjectContext, id: string, option
       if (await exists(descriptionFile)) {
         const description = await readCheckpointDescription(project, id, change.checkpoint.digest, dirname(checkpointRoot));
         if (description.format_version === 2 && await embeddedAttributesFingerprint(workspace.path, description.material.git_context.attributes_paths) !== description.material.git_context.attributes_fingerprint) {
-          throw new Error(`Git attributes changed since checkpoint; validate --change ${id} before claim`);
+          throw changeError("INVALID_STATE", `Git attributes changed since checkpoint; validate --change ${id} before claim`);
         }
       }
       change.targets = frozen.targets;
@@ -2521,7 +2530,7 @@ async function claimOrdinaryEmbedded(context: ProjectContext, id: string, option
       memoryPath: store.memory_path, checkpointRoot });
     const facts = await readEmbeddedGitFacts(workspace.path);
     if (facts.head !== development.head || facts.master !== development.master || facts.branch !== development.branch
-      || await readEmbeddedWorktreeGeneration(workspace.path) !== development.instanceGeneration) throw new Error("Git context changed during claim preflight; retry");
+      || await readEmbeddedWorktreeGeneration(workspace.path) !== development.instanceGeneration) throw changeError("CONFLICT", "Git context changed during claim preflight; retry");
     const written = await prepared.apply(options.beforeWrite);
     const now = new Date().toISOString();
     change.bindings = mergeEmbeddedBindings(change.bindings, development);
@@ -2553,18 +2562,18 @@ export async function finishMemoryChange(input: {
     const change = await readOrdinaryChange(context.primary, input.changeId);
     assertClaimOwner(change, context.primary.name, workspace);
     const ids = new Set(input.commentIds ?? []);
-    if (ids.size > 0 && !input.reason) throw new Error("--reason is required when completing Comments");
+    if (ids.size > 0 && !input.reason) throw changeError("INVALID_ARGUMENT", "--reason is required when completing Comments", { code: "required", path: ["--reason"] });
     if (input.reason === "fixed" && !change.checkpoint?.valid) {
-      throw new Error("fixed Comments require a valid ChangeSet checkpoint");
+      throw changeError("INVALID_STATE", "fixed Comments require a valid ChangeSet checkpoint");
     }
     for (const id of ids) {
       const comment = change.comments.find((item) => item.id === id);
-      if (!comment) throw new Error(`Comment not found: ${id}`);
-      if (comment.status !== "processing") throw new Error(`Comment is not processing: ${id}`);
+      if (!comment) throw changeError("NOT_FOUND", `Comment not found: ${id}`);
+      if (comment.status !== "processing") throw changeError("INVALID_STATE", `Comment is not processing: ${id}`);
     }
     const unfinished = change.comments.filter((comment) => comment.status === "processing" && !ids.has(comment.id));
     if (unfinished.length > 0) {
-      throw new Error(`finish must complete every processing Comment: ${unfinished.map((comment) => comment.id).join(", ")}`);
+      throw changeError("INVALID_ARGUMENT", `finish must complete every processing Comment: ${unfinished.map((comment) => comment.id).join(", ")}`, { code: "required", path: ["--comment"] });
     }
     const now = new Date().toISOString();
     for (const comment of change.comments) {
@@ -2584,10 +2593,10 @@ export async function completeMemoryChange(changeId: string): Promise<MemoryChan
   {
     const context = await resolveProjectContext({ project: process.env.MEMSPHERE_PROJECT });
     const change = await readOrdinaryChange(context.primary, changeId);
-    if (change.status !== "active") throw new Error(`ChangeSet ${change.id} is already ${change.status}`);
-    if (change.targets.length > 0) throw new Error("only a ChangeSet without actual Memory differences can be completed explicitly");
+    if (change.status !== "active") throw changeError("INVALID_STATE", `ChangeSet ${change.id} is already ${change.status}`);
+    if (change.targets.length > 0) throw changeError("INVALID_STATE", "only a ChangeSet without actual Memory differences can be completed explicitly");
     if (change.comments.some((comment) => comment.status !== "completed")) {
-      throw new Error("all ChangeSet Comments must be completed first");
+      throw changeError("INVALID_STATE", "all ChangeSet Comments must be completed first");
     }
     change.status = "completed";
     delete change.claim;
@@ -2634,11 +2643,11 @@ function assertSameChangeActor(expected: MemoryChangeActor, actual: MemoryChange
 }
 
 function assertClaimOwner(change: MemoryChangeSet, project: string, workspace: WorkspaceIdentity): void {
-  if (change.project !== project) throw new Error(`ChangeSet belongs to Project "${change.project}"`);
-  if (change.status !== "active") throw new Error(`ChangeSet ${change.id} is already ${change.status}`);
-  if (!change.claim) throw new Error(`ChangeSet ${change.id} is not claimed`);
+  if (change.project !== project) throw changeError("INVALID_STATE", `ChangeSet belongs to Project "${change.project}"`);
+  if (change.status !== "active") throw changeError("INVALID_STATE", `ChangeSet ${change.id} is already ${change.status}`);
+  if (!change.claim) throw changeError("INVALID_STATE", `ChangeSet ${change.id} is not claimed`);
   if (change.claim.instance_key !== workspace.instanceKey) {
-    throw new Error(`ChangeSet ${change.id} is claimed by ${change.claim.root}`);
+    throw changeError("CONFLICT", `ChangeSet ${change.id} is claimed by ${change.claim.root}`);
   }
 }
 
@@ -2650,16 +2659,16 @@ async function prepareClaimCandidate(
   const warnings: string[] = [];
   if (change.store_type === "embedded") {
     if (project.config.store.type !== "embedded" || workspace.kind !== "git") {
-      throw new Error(`Embedded ChangeSet ${change.id} must be claimed inside its Git repository`);
+      throw changeError("INVALID_STATE", `Embedded ChangeSet ${change.id} must be claimed inside its Git repository`);
     }
     const configured = await resolveWorkspaceIdentity(project.config.store.repository_path);
     if (configured.kind !== "git" || configured.key !== workspace.key) {
-      throw new Error(`Embedded ChangeSet ${change.id} belongs to another Git repository`);
+      throw changeError("INVALID_STATE", `Embedded ChangeSet ${change.id} belongs to another Git repository`);
     }
     const currentBase = await gitOutput(["rev-parse", "HEAD"], workspace.path);
     if (isPackageManagedChangeIntent(change.intent)) {
       if (change.base_revision !== currentBase) {
-        throw new Error(`Embedded market ChangeSet ${change.id} belongs to another Git base revision`);
+        throw changeError("INVALID_STATE", `Embedded market ChangeSet ${change.id} belongs to another Git base revision`);
       }
       const source = marketCandidateRoot(project, change.id);
       if (!await exists(source)) throw new Error(`ChangeSet candidate is missing: ${source}`);
@@ -2700,7 +2709,7 @@ async function prepareClaimCandidate(
   }
 
   if (project.config.store.type !== "managed") {
-    throw new Error(`Managed ChangeSet ${change.id} cannot be claimed in an Embedded Project`);
+    throw changeError("INVALID_STATE", `Managed ChangeSet ${change.id} cannot be claimed in an Embedded Project`);
   }
   const candidateRoot = workspaceCandidateRoot(workspace.path, change.id);
   if (change.origin === "cli" && await exists(candidateRoot)) return warnings;
@@ -2718,10 +2727,10 @@ async function prepareClaimCandidate(
   for (const scoped of change.scope) {
     const current = join(project.memoryRoot, scoped.path);
     if (!await exists(current)) {
-      throw new Error(`edit conflict: scoped Memory changed or was deleted since ChangeSet creation: ${scoped.path}`);
+      throw changeError("CONFLICT", `edit conflict: scoped Memory changed or was deleted since ChangeSet creation: ${scoped.path}`);
     }
     if (await gitBlobDigest(project.memoryRoot, scoped.path) !== scoped.base_digest) {
-      throw new Error(`edit conflict: scoped Memory changed since ChangeSet creation: ${scoped.path}`);
+      throw changeError("CONFLICT", `edit conflict: scoped Memory changed since ChangeSet creation: ${scoped.path}`);
     }
   }
   await rm(candidateRoot, { recursive: true, force: true });
@@ -2788,17 +2797,17 @@ async function recoverMemoryLocked(
     if (logical && descriptor.kind !== logical.kind) return false;
     return descriptor.names.includes(logical?.name ?? reference.trim());
   });
-  if (matches.length > 1) throw new Error(`Memory reference is ambiguous: ${reference}`);
+  if (matches.length > 1) throw changeError("AMBIGUOUS_REFERENCE", `Memory reference is ambiguous: ${reference}`);
   const tracked = matches[0];
   const path = tracked?.id ?? (logical ? posix.join(logical.kind, safeFileName(logical.name)) : undefined);
-  if (!path) throw new Error(`Memory was not found in the published revision: ${reference}`);
+  if (!path) throw changeError("NOT_FOUND", `Memory was not found in the published revision: ${reference}`);
   const absolute = join(project.memoryRoot, path);
   const externalExists = await exists(absolute);
   const external = externalExists ? await readFile(absolute) : undefined;
   const differs = tracked
     ? !externalExists || await gitBlobDigest(project.memoryRoot, path) !== await gitOutput(["rev-parse", `${project.config.store.published_revision}:${path}`], project.memoryRoot)
     : externalExists;
-  if (!differs) throw new Error(`Memory has no external modification to recover: ${reference}`);
+  if (!differs) throw changeError("INVALID_STATE", `Memory has no external modification to recover: ${reference}`);
 
   let result: { change: MemoryChangeSet; candidateRoot: string } | undefined;
   if (mode === "create-change") {
@@ -2870,7 +2879,7 @@ async function prepareSync(
 ): Promise<PreparedSync> {
   await assertManagedHealthy(project);
   const upstream = project.config.store.upstream;
-  if (!upstream) throw new Error("Managed Project has no configured organization upstream");
+  if (!upstream) throw changeError("INVALID_STATE", "Managed Project has no configured organization upstream");
   const slash = upstream.indexOf("/");
   if (slash <= 0) throw new Error(`invalid upstream; expected remote/branch: ${upstream}`);
   const remote = upstream.slice(0, slash);
@@ -2885,7 +2894,7 @@ async function syncMemoryLocked(
   context: ProjectContext
 ): Promise<{ revision?: string; change?: MemoryChangeSet; candidateRoot?: string }> {
   await assertManagedHealthy(project);
-  if (project.config.store.upstream !== source.upstream) throw new Error("Managed Project upstream changed during sync; retry the command");
+  if (project.config.store.upstream !== source.upstream) throw changeError("CONFLICT", "Managed Project upstream changed during sync; retry the command");
   const { upstream, mergeParent } = source;
   if (await isAncestor(mergeParent, project.config.store.published_revision, project.memoryRoot)) {
     return { revision: project.config.store.published_revision };
@@ -2984,18 +2993,18 @@ async function applyEmbeddedMarketChange(
 ): Promise<MemoryChangeSet> {
   if (project.config.store.type !== "embedded") throw new Error("Embedded market apply requires an Embedded Project");
   if (workspace.kind !== "git" || workspace.key !== change.workspace_key) {
-    throw new Error(`Embedded market ChangeSet ${change.id} belongs to another Git workspace`);
+    throw changeError("CONFLICT", `Embedded market ChangeSet ${change.id} belongs to another Git workspace`);
   }
-  if (change.status !== "active") throw new Error(`ChangeSet ${change.id} is already ${change.status}`);
-  if (!change.checkpoint?.valid) throw new Error(`ChangeSet ${change.id} does not have a valid checkpoint`);
-  if (change.targets.length === 0) throw new Error(`ChangeSet ${change.id} has no Memory targets`);
+  if (change.status !== "active") throw changeError("INVALID_STATE", `ChangeSet ${change.id} is already ${change.status}`);
+  if (!change.checkpoint?.valid) throw changeError("INVALID_STATE", `ChangeSet ${change.id} does not have a valid checkpoint`);
+  if (change.targets.length === 0) throw changeError("INVALID_STATE", `ChangeSet ${change.id} has no Memory targets`);
   const head = await gitOutput(["rev-parse", "HEAD"], workspace.path);
-  if (head !== change.base_revision) throw new Error(`Embedded market ChangeSet ${change.id} belongs to another Git base revision`);
+  if (head !== change.base_revision) throw changeError("CONFLICT", `Embedded market ChangeSet ${change.id} belongs to another Git base revision`);
   const checkpointRoot = checkpointMemoryRoot(project, change.id, change.checkpoint.digest);
   if (!await exists(checkpointRoot)) throw new Error(`ChangeSet checkpoint is missing: ${change.id}`);
   const frozen = await readCheckpointChange(project, change);
   if (JSON.stringify(frozen.targets) !== JSON.stringify(change.targets) || JSON.stringify(frozen.app_ownership) !== JSON.stringify(change.app_ownership)) {
-    throw new Error(`ChangeSet ${change.id} has unvalidated candidate metadata; validate again`);
+    throw changeError("INVALID_STATE", `ChangeSet ${change.id} has unvalidated candidate metadata; validate again`);
   }
   const pendingTargets = await pendingEmbeddedMarketTargets(project, change, checkpointRoot);
   await assertEmbeddedTargetsClean(project, workspace.path, pendingTargets.map((target) => target.path));
@@ -3007,7 +3016,7 @@ async function applyEmbeddedMarketChange(
     await applyTargets(staging, checkpointRoot, pendingTargets);
     const candidateValidation = await validateMemoryRoot(staging);
     if (candidateValidation.issues.length > 0) {
-      throw new Error(`ChangeSet validation failed: ${candidateValidation.issues[0]?.path}: ${candidateValidation.issues[0]?.message}`);
+      throw changeError("INVALID_STATE", `ChangeSet validation failed: ${candidateValidation.issues[0]?.path}: ${candidateValidation.issues[0]?.message}`);
     }
     for (const target of pendingTargets) {
       const livePath = join(project.memoryRoot, target.path);
@@ -3022,7 +3031,7 @@ async function applyEmbeddedMarketChange(
     await afterApply?.();
     const formalValidation = await validateMemoryRoot(project.memoryRoot);
     if (formalValidation.issues.length > 0) {
-      throw new Error(`Embedded market apply validation failed: ${formalValidation.issues[0]?.path}: ${formalValidation.issues[0]?.message}`);
+      throw changeError("INVALID_STATE", `Embedded market apply validation failed: ${formalValidation.issues[0]?.path}: ${formalValidation.issues[0]?.message}`);
     }
     return change;
   } catch (error) {
@@ -3092,7 +3101,7 @@ async function publishWithRecordLock(project: ResolvedProject, change: MemoryCha
   await assertChangeTargetsCurrent(project, effectiveChange);
   const issues = await validateEffectiveMemoryChange(project, effectiveChange, candidateRoot);
   if (issues.length > 0) {
-    throw new Error(`ChangeSet validation failed:\n${issues.map((issue) => `- ${issue.path}: ${issue.message}`).join("\n")}`);
+    throw changeError("INVALID_STATE", `ChangeSet validation failed:\n${issues.map((issue) => `- ${issue.path}: ${issue.message}`).join("\n")}`);
   }
 
   try {
@@ -3102,7 +3111,7 @@ async function publishWithRecordLock(project: ResolvedProject, change: MemoryCha
     await applyTargets(project.memoryRoot, candidateRoot, effectiveChange.targets);
     await runGit(["add", "-A"], { cwd: project.memoryRoot });
     const formalValidation = await validateMemoryRoot(project.memoryRoot);
-    if (formalValidation.issues.length > 0) throw new Error(`ChangeSet validation failed after merge: ${formalValidation.issues[0].message}`);
+    if (formalValidation.issues.length > 0) throw changeError("INVALID_STATE", `ChangeSet validation failed after merge: ${formalValidation.issues[0].message}`);
     await runGit(["commit", "-m", message?.trim() || `Publish Memsphere ChangeSet ${effectiveChange.id}`], { cwd: project.memoryRoot });
     const revision = await updatePublishedRevision(project);
     const published = memoryChangeSetSchema.parse({
@@ -3162,16 +3171,16 @@ async function assertChangeTargetsCurrent(project: ResolvedProject, change: Memo
   for (const target of change.targets) {
     const current = join(project.memoryRoot, target.path);
     if (target.operation === "create") {
-      if (await exists(current)) throw new Error(`Memory create conflict: ${target.reference}`);
+      if (await exists(current)) throw changeError("CONFLICT", `Memory create conflict: ${target.reference}`);
       continue;
     }
     if (target.operation === "delete" && !target.base_digest) {
-      if (await exists(current)) throw new Error(`Memory create conflict: ${target.reference}`);
+      if (await exists(current)) throw changeError("CONFLICT", `Memory create conflict: ${target.reference}`);
       continue;
     }
-    if (!await exists(current)) throw new Error(`Memory changed or was deleted since edit: ${target.reference}`);
+    if (!await exists(current)) throw changeError("CONFLICT", `Memory changed or was deleted since edit: ${target.reference}`);
     const digest = await gitBlobDigest(project.memoryRoot, target.path);
-    if (digest !== target.base_digest) throw new Error(`Memory edit conflict: ${target.reference}`);
+    if (digest !== target.base_digest) throw changeError("CONFLICT", `Memory edit conflict: ${target.reference}`);
   }
 }
 
@@ -3308,7 +3317,7 @@ async function resolveTarget(
 ): Promise<z.infer<typeof changeTargetSchema>> {
   const reference = normalizeMemoryName(referenceInput);
   if (referenceInput !== reference && reference.includes("/")) {
-    throw new Error(`invalid Memory reference "${referenceInput}"; explicit references must not contain surrounding whitespace`);
+    throw changeError("INVALID_ARGUMENT", `invalid Memory reference "${referenceInput}"; explicit references must not contain surrounding whitespace`, { code: "invalid_value", path: ["references"] });
   }
   // Retired flow Memory can be targeted: edit replaces it with graph content and delete removes it.
   const contents = await readMemoryRoot(project.memoryRoot);
@@ -3318,7 +3327,7 @@ async function resolveTarget(
   ];
   const logical = parseLogicalMemoryReference(reference);
   if (!logical && reference.includes("/")) {
-    throw new Error(`invalid Memory reference "${reference}"; expected <kind>/<lowercase-kebab-case-canonical-name>`);
+    throw changeError("INVALID_ARGUMENT", `invalid Memory reference "${reference}"; expected <kind>/<lowercase-kebab-case-canonical-name>`, { code: "invalid_value", path: ["references"] });
   }
   const found = files.filter((file) => {
     if (logical && file.kind !== logical.kind) return false;
@@ -3328,13 +3337,13 @@ async function resolveTarget(
   if (logical && found.length === 0 && files.some((file) =>
     file.kind === logical.kind && file.names.slice(1).includes(logical.name)
   )) {
-    throw new Error(`explicit Memory reference must use the canonical name: ${reference}`);
+    throw changeError("INVALID_ARGUMENT", `explicit Memory reference must use the canonical name: ${reference}`, { code: "invalid_value", path: ["references"] });
   }
-  if (found.length > 1) throw new Error(`Memory reference is ambiguous within Project: ${reference}`);
+  if (found.length > 1) throw changeError("AMBIGUOUS_REFERENCE", `Memory reference is ambiguous within Project: ${reference}`);
   const revision = addedRevision
     ?? (project.config.store.type === "managed" ? project.config.store.published_revision : "embedded");
   if (found.length === 0) {
-    if (operation !== "edit" || !logical) throw new Error(`Memory was not found: ${reference}`);
+    if (operation !== "edit" || !logical) throw changeError("NOT_FOUND", `Memory was not found: ${reference}`);
     if (createPath !== undefined) assertSafeCreatePath(reference, createPath);
     if (createPath !== undefined && await exists(join(project.memoryRoot, createPath))) {
       throw new Error(`explicit create path already exists: ${createPath}`);
@@ -3428,14 +3437,14 @@ export async function assertManagedProjectHealthy(project: ResolvedProject): Pro
     gitOutput(["status", "--porcelain"], project.memoryRoot)
   ]);
   if (branch !== project.config.store.branch || revision !== project.config.store.published_revision || dirty) {
-    throw new Error("Managed Memory Store is frozen because its branch, HEAD, or working tree was modified outside Memsphere");
+    throw changeError("MEMORY_FROZEN", "Managed Memory Store is frozen because its branch, HEAD, or working tree was modified outside Memsphere");
   }
 }
 
 const assertManagedHealthy = assertManagedProjectHealthy;
 
 function assertManaged(project: ResolvedProject): asserts project is ResolvedProject & { config: { store: { type: "managed"; branch: string; upstream?: string; published_revision: string }; control_plane?: ResolvedProject["config"]["control_plane"] } } {
-  if (project.config.store.type !== "managed") throw new Error("Managed Memory ChangeSets are not available for an Embedded Project");
+  if (project.config.store.type !== "managed") throw changeError("INVALID_STATE", "Managed Memory ChangeSets are not available for an Embedded Project");
 }
 
 async function readChange(project: ResolvedProject, id: string): Promise<MemoryChangeSet> {
@@ -3457,7 +3466,7 @@ async function readChange(project: ResolvedProject, id: string): Promise<MemoryC
 }
 
 function assertOrdinaryChange(change: MemoryChangeSet): void {
-  if (change.intent === "system_upgrade") throw new Error(`ChangeSet ${change.id} is a dedicated system_upgrade; use project upgrade --change or explicit validate, abandon, archive`);
+  if (change.intent === "system_upgrade") throw changeError("INVALID_STATE", `ChangeSet ${change.id} is a dedicated system_upgrade; use project upgrade --change or explicit validate, abandon, archive`);
 }
 
 async function readOrdinaryChange(project: ResolvedProject, id: string): Promise<MemoryChangeSet> {
@@ -3506,9 +3515,9 @@ async function writeChange(project: ResolvedProject, change: MemoryChangeSet, in
 }
 
 function assertDraftOwner(change: MemoryChangeSet, project: string, workspaceKey: string): void {
-  if (change.project !== project) throw new Error(`ChangeSet belongs to Project "${change.project}"`);
-  if (change.status !== "active") throw new Error(`ChangeSet ${change.id} is already ${change.status}`);
-  if (change.workspace_key !== workspaceKey) throw new Error(`ChangeSet ${change.id} belongs to another Workspace`);
+  if (change.project !== project) throw changeError("INVALID_STATE", `ChangeSet belongs to Project "${change.project}"`);
+  if (change.status !== "active") throw changeError("INVALID_STATE", `ChangeSet ${change.id} is already ${change.status}`);
+  if (change.workspace_key !== workspaceKey) throw changeError("CONFLICT", `ChangeSet ${change.id} belongs to another Workspace`);
 }
 
 function safeFailureSummary(error: unknown): string {
@@ -3625,7 +3634,7 @@ function workspaceCandidateRoot(workspace: string, id: string): string {
 }
 
 function assertSafeId(id: string): void {
-  if (!/^change-[a-zA-Z0-9-]+$/.test(id)) throw new Error(`invalid ChangeSet id: ${id}`);
+  if (!/^change-[a-zA-Z0-9-]+$/.test(id)) throw changeError("INVALID_ARGUMENT", `invalid ChangeSet id: ${id}`, { code: "invalid_value", path: ["change"] });
 }
 
 function changeId(): string {

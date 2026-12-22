@@ -9,7 +9,8 @@ import { readBundledSystemMemories, readReservedMemoryManifest, bundledReservedM
 import { assertSystemUpgradeWorkspace, createSystemUpgradeMemoryChange, validateSystemUpgradeRetry, publishSystemUpgradeMemoryChange, readMemoryChange, type SystemUpgradeMemoryTarget } from "../memory/changeset.js";
 import { upgradeProjectModelRegistrations, withModelRegistrationMaintenance } from "../project/model-registration.js";
 import { readSystemMemoryUpgradeTargets, prepareEmbeddedSystemMemoryRepair, applyEmbeddedSystemMemoryRepair } from "./project.js";
-import { errorCode } from "./cli-errors.js";
+import { errorCode, invalidInputField } from "./cli-errors.js";
+import { failure } from "../context_control/errors.js";
 import { z } from "zod";
 import { savedResult, cliCommand, commandFacts } from "./output.js";
 import { cliCommandSchema, nextAction } from "../prompts/cli-output.js";
@@ -70,7 +71,7 @@ export async function projectUpgradeCommand(name?: string, options: { output?: "
     let plan: { targets: SystemUpgradeMemoryTarget[]; created: number; updated: number; deleted: number };
     if (options.change) {
       const change = await readMemoryChange({ project: context.primary.name, home: context.home, changeId: options.change });
-      if (!change.system_upgrade) throw new Error("Expected a dedicated system upgrade ChangeSet");
+      if (!change.system_upgrade) throw invalidInputField("Expected a dedicated system upgrade ChangeSet", "invalid_value", ["--change"]);
       const targets: SystemUpgradeMemoryTarget[] = change.system_upgrade.targets.map(target => {
         if (target.operation === "delete") {
           if (!removals.some(item => item.path === target.path && item.matches.some(match =>
@@ -124,7 +125,7 @@ export async function projectUpgradeCommand(name?: string, options: { output?: "
       if (!changeId) {
         if (context.primary.config.store.type === "embedded") {
           const prepared = await prepareEmbeddedSystemMemoryRepair(context.primary.name);
-          if (!prepared) throw new Error("System Memory plan changed before applying; retry from a clean worktree");
+          if (!prepared) throw failure("CONFLICT", "System Memory plan changed before applying; retry from a clean worktree");
           await applyEmbeddedSystemMemoryRepair(prepared, { afterApply: async () => {
             const recorded = await createSystemUpgradeMemoryChange({ context, targets: plan.targets, sourceDigest });
             changeId = recorded.change.id;

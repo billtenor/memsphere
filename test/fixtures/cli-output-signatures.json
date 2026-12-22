@@ -2923,7 +2923,6 @@
       "roundId?": "string",
       "artifactId?": "string",
       "status?": "string",
-      "comments?": "[{anchor?:{context?:string,location?:string,sourceHash?:string,submissionId?:string,target?:string,targetRef?:{id:string,kind:\"artifact\"|\"external\"}},body:string,commentId?:string,createdAt?:string,id?:string,severity?:string,updatedAt?:string}]",
       "vote?": "string|{summary?:string,value:string}",
       "summary?": "string"
     },
@@ -2980,7 +2979,6 @@
       "nodes": "[{applicable?:boolean,assertCount?:int,asserts?:[{rulePath:string,text:string}],commentIds:[string],comments?:[{anchor?:{context?:string,location?:string,sourceHash?:string,submissionId?:string,target?:string,targetRef?:{id:string,kind:\"artifact\"|\"external\"}},body:string,commentId?:string,createdAt?:string,id?:string,severity?:string,updatedAt?:string}],complete:boolean,defines?:[string],hasContent:boolean,isCurrent:boolean,kind?:\"open_review\",name:string,nodeId:string,path?:[string],reasonCommentId?:string,reported:boolean,requiresReport:boolean,ruleResults?:[{commentIds:[string],result:\"not_satisfied\"|\"undetermined\",rulePath:string}],source?:{kind:\"procedure\"|\"schema\"|\"statement\"|\"step\",memoryRef?:string,path:string},suggestCount?:int,suggests?:[{rulePath:string,text:string}]}]",
       "guidance?": "string",
       "status?": "string",
-      "comments?": "[{anchor?:{context?:string,location?:string,sourceHash?:string,submissionId?:string,target?:string,targetRef?:{id:string,kind:\"artifact\"|\"external\"}},body:string,commentId?:string,createdAt?:string,id?:string,severity?:string,updatedAt?:string}]",
       "vote?": "string|{summary?:string,value:string}",
       "summary?": "string"
     },

@@ -438,7 +438,7 @@ export type PublicCliError = {
     state?: "running" | "finished" | "archived";
     storeIds?: string[];
     systemModelConflicts?: Array<{ model: string; file: string }>;
-    diagnostics?: { code: string; path?: string[]; field?: string }[];
+    diagnostics?: { code: string; path?: string[]; field?: string; allowed?: string[] }[];
     correctable?: boolean;
     issueCount?: number;
     data?: { storeId: string; checked: number; failureCount: number; failures: { id: string }[] }[];

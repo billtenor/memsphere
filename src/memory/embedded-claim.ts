@@ -38,15 +38,15 @@ export async function prepareEmbeddedClaim(input: { change: MemoryChangeSet; roo
   if (!input.checkpointRoot) for (const scope of input.change.scope) {
     const bytes = await currentFile(input.root, scope.path);
     if (!bytes || await gitHashObject(bytes, input.repositoryRoot, repositoryMemoryPath(input.memoryPath, scope.path)) !== scope.base_digest) {
-      throw new Error(`edit conflict: scoped Memory changed or was deleted since ChangeSet creation: ${scope.path}`);
+      throw Object.assign(new Error(`edit conflict: scoped Memory changed or was deleted since ChangeSet creation: ${scope.path}`), { code: "CONFLICT" });
     }
   }
   for (const target of input.change.targets) {
-    if (!input.checkpointRoot) throw new Error(`ChangeSet ${input.change.id} has no checkpoint candidate`);
+    if (!input.checkpointRoot) throw Object.assign(new Error(`ChangeSet ${input.change.id} has no checkpoint candidate`), { code: "INVALID_STATE" });
     const sourceBytes = await currentFile(input.root, target.path);
     const sourceBlob = sourceBytes && await gitHashObject(sourceBytes, input.repositoryRoot, repositoryMemoryPath(input.memoryPath, target.path));
     if (target.operation === "delete") {
-      if (sourceBytes && sourceBlob !== target.base_digest) throw new Error(`edit conflict: claim would delete changed Memory: ${target.path}`);
+      if (sourceBytes && sourceBlob !== target.base_digest) throw Object.assign(new Error(`edit conflict: claim would delete changed Memory: ${target.path}`), { code: "CONFLICT" });
       mutations.push({ path: target.path, before: sourceBytes }); continue;
     }
     const candidate = await readFile(join(input.checkpointRoot, target.path));
@@ -57,12 +57,12 @@ export async function prepareEmbeddedClaim(input: { change: MemoryChangeSet; roo
       const destinationBlob = destination && await gitHashObject(destination, input.repositoryRoot, repositoryMemoryPath(input.memoryPath, destinationPath));
       const candidateAtSource = await gitHashObject(candidate, input.repositoryRoot, repositoryMemoryPath(input.memoryPath, target.path));
       if (sourceBytes && sourceBlob !== target.base_digest && sourceBlob !== candidateAtSource || destination && destinationBlob !== candidateBlob || !sourceBytes && !destination) {
-        throw new Error(`edit conflict: claim rename would overwrite or recreate changed Memory: ${target.path} -> ${destinationPath}`);
+        throw Object.assign(new Error(`edit conflict: claim rename would overwrite or recreate changed Memory: ${target.path} -> ${destinationPath}`), { code: "CONFLICT" });
       }
       mutations.push({ path: destinationPath, before: destination, after: candidate }, { path: target.path, before: sourceBytes });
     } else {
       if (sourceBytes && sourceBlob !== target.base_digest && sourceBlob !== candidateBlob || !sourceBytes && target.operation === "update") {
-        throw new Error(`edit conflict: claim would overwrite changed or deleted Memory: ${target.path}`);
+        throw Object.assign(new Error(`edit conflict: claim would overwrite changed or deleted Memory: ${target.path}`), { code: "CONFLICT" });
       }
       mutations.push({ path: target.path, before: sourceBytes, after: candidate });
     }

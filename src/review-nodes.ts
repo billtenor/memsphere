@@ -24,7 +24,8 @@ export const reviewNodeSchema: z.ZodType<ReviewNode> = z.lazy(() => z.object({ n
 export const reviewNodeTreeSchema = z.object({ root: reviewNodeSchema }).strict();
 export const reviewNodeStateSchema = z.object({ nodeId: nonempty, reported: z.boolean(), applicable: z.boolean().optional(), ruleResults: z.array(z.object({ rulePath: nonempty, result: z.enum(["not_satisfied", "undetermined"]), commentIds: z.array(nonempty) }).strict()), reasonCommentId: nonempty.optional(), commentIds: z.array(nonempty).optional() }).strict();
 const anchor = z.record(z.unknown()); // Native adapters validate their existing anchor contract.
-export const nodeCommentInputSchema = z.object({ rulePath: nonempty.optional(), result: z.enum(["not_satisfied", "undetermined"]).optional(), body: nonempty, severity: z.enum(["blocking", "risk", "suggestion"]), anchor: anchor.optional() }).strict();
+// Severity is required on rule and open review findings; an inapplicability reason is not a finding and may omit it.
+export const nodeCommentInputSchema = z.object({ rulePath: nonempty.optional(), result: z.enum(["not_satisfied", "undetermined"]).optional(), body: nonempty, severity: z.enum(["blocking", "risk", "suggestion"]).optional(), anchor: anchor.optional() }).strict();
 export const nodeReportSchema = z.object({ applicable: z.boolean(), comments: z.array(nodeCommentInputSchema).optional() }).strict();
 export const nodeUpdateSchema = nodeReportSchema.extend({ comments: z.array(nodeCommentInputSchema) });
 export const nodeCommentUpdateSchema = z.object({ body: nonempty.optional(), severity: z.enum(["blocking", "risk", "suggestion"]).optional() }).strict().refine(x => x.body !== undefined || x.severity !== undefined, "review_comment_update_empty");
@@ -94,8 +95,11 @@ export function reviewNodeView(value: ReviewNodes, comments: readonly NodeCommen
   }
   if (options.all) return { progress, nodes: nodes.map(n => detail(n, options.allFields === true)) };
   const node = options.nodeId ? nodes.find(n => n.nodeId === options.nodeId) : current;
-  if (options.nodeId && !node) throw new Error(`review_node_not_found: ${options.nodeId}`);
-  return node ? { progress, node: { ...detail(node, true), path: path(node) } } : { progress, nodes: nodes.filter(needsNodeReport).map(n => { const d = detail(n, false); delete d.comments; return d; }), comments };
+  if (options.nodeId && !node) throw failure("NOT_FOUND", `review_node_not_found: ${options.nodeId}`);
+  // Every view keeps a comment inside the node it belongs to; the overview differs from --all only in which nodes it lists:
+  // nodes that need a report, plus any other node that holds content (for example a comment added to a grouping node).
+  const listed = (n: ReviewNode) => { const s = value.nodeStates!.find(x => x.nodeId === n.nodeId)!; return needsNodeReport(n) || s.applicable !== undefined || nodeIds(s).length > 0; };
+  return node ? { progress, node: { ...detail(node, true), path: path(node) } } : { progress, nodes: nodes.filter(listed).map(n => detail(n, false)) };
 }
 
 export function createReviewNodes(sources: ReviewNodeSource[], openName: string): Required<ReviewNodes> {
@@ -148,6 +152,17 @@ export function createReviewNodes(sources: ReviewNodeSource[], openName: string)
   return { nodeTree, nodeStates: nodes.map(n => ({ nodeId: n.nodeId, reported: false, ruleResults: [], ...(n.kind ? { commentIds: [] } : {}) })) };
 }
 
+/** A node edit the reviewer can correct: the public diagnostic names the code and where it is in the caller's input. */
+function nodeInputError(code: string, path: readonly (string | number)[] = [], message = code) {
+  return Object.assign(new Error(message), { code: "INVALID_ARGUMENT", issues: [{ code, path: [...path] }] });
+}
+/** Why a report cannot complete its node: the saved comments (kept from earlier edits) do not match the reported applicability. */
+function incompleteReport(node: ReviewNode, state: ReviewNodeState) {
+  if (state.applicable === true && state.reasonCommentId) return nodeInputError("review_rule_comment_requires_rule");
+  if (state.applicable === false && state.ruleResults.length) return nodeInputError("review_inapplicable_node_has_rule_result");
+  if (state.applicable === false) return nodeInputError("review_reason_required");
+  return failure("REVIEW_CONFLICT", `review_node_incomplete: ${node.nodeId}`);
+}
 /** Mutates a cloned personal record; caller validates and atomically persists the result. */
 export function mutateReviewNode<C extends NodeComment>(value: Required<ReviewNodes>, comments: C[], mutation: NodeMutation, makeComment: (input: NodeCommentInput) => C): C[] {
   let saved = comments;
@@ -155,29 +170,35 @@ export function mutateReviewNode<C extends NodeComment>(value: Required<ReviewNo
   const targetId = mutation.operation === "comment-add" ? mutation.nodeId ?? current?.nodeId : mutation.operation === "update" ? mutation.nodeId : mutation.operation === "report" ? mutation.expectedNodeId : undefined;
   const node = targetId ? nodes.find(n => n.nodeId === targetId) : undefined;
   const state = node && value.nodeStates.find(s => s.nodeId === node.nodeId);
-  const add = (n: ReviewNode, s: ReviewNodeState, input: NodeCommentInput) => {
+  // `at` locates the comment in the caller's input; `applicable` is the applicability the node will have once saved.
+  const add = (n: ReviewNode, s: ReviewNodeState, input: NodeCommentInput, at: readonly (string | number)[], applicable = s.applicable) => {
     const c = nodeCommentInputSchema.parse(input);
+    const field = (name: string) => [...at, name];
     if (n.kind === "open_review") {
-      if (c.rulePath || c.result) throw new Error("review_open_comment_has_no_rule");
+      if (c.rulePath || c.result) throw nodeInputError("review_open_comment_has_no_rule", field(c.rulePath ? "rulePath" : "result"));
     } else if (c.rulePath || c.result) {
-      if (!c.rulePath || !c.result || ![...n.asserts, ...n.suggests].some(r => r.rulePath === c.rulePath)) throw new Error("review_rule_result_invalid");
-      if (s.ruleResults.some(r => r.rulePath === c.rulePath && r.result !== c.result)) throw new Error("review_rule_result_conflict");
-    } else if (s.reasonCommentId) throw new Error("review_reason_already_exists");
+      if (!c.rulePath || ![...n.asserts, ...n.suggests].some(r => r.rulePath === c.rulePath)) throw nodeInputError("review_rule_result_invalid", field("rulePath"));
+      if (!c.result) throw nodeInputError("review_rule_result_invalid", field("result"));
+      if (applicable === false) throw nodeInputError("review_inapplicable_node_has_rule_result", field("rulePath"));
+      if (s.ruleResults.some(r => r.rulePath === c.rulePath && r.result !== c.result)) throw nodeInputError("review_rule_result_conflict", field("result"));
+    } else if (applicable === true) throw nodeInputError("review_rule_comment_requires_rule", at);
+    else if (s.reasonCommentId) throw nodeInputError("review_reason_already_exists", at);
+    if ((n.kind === "open_review" || c.rulePath) && !c.severity) throw nodeInputError("invalid_type", field("severity"), "review_comment_severity_required");
     const created = makeComment(c), id = reviewCommentId(created); saved.push(created);
     if (n.kind === "open_review") (s.commentIds ??= []).push(id);
     else if (c.rulePath) { let r = s.ruleResults.find(r => r.rulePath === c.rulePath); if (!r) { r = { rulePath: c.rulePath, result: c.result!, commentIds: [] }; s.ruleResults.push(r); } r.commentIds.push(id); }
     else s.reasonCommentId = id;
   };
   if (mutation.operation === "report" || mutation.operation === "update" || mutation.operation === "comment-add") {
-    if (!node || !state) throw new Error(`review_node_required_or_not_found: ${targetId ?? "current"}`);
-    if (mutation.operation === "comment-add") add(node, state, mutation.artifact);
+    if (!node || !state) throw targetId ? failure("NOT_FOUND", `review_node_required_or_not_found: ${targetId}`) : nodeInputError("required", ["--node"], "review_node_required_or_not_found: current");
+    if (mutation.operation === "comment-add") add(node, state, mutation.artifact, []);
     else {
       if (mutation.operation === "report" && (current?.nodeId !== mutation.expectedNodeId || !needsNodeReport(node))) throw new Error("review_report_current_node_conflict");
       const input = mutation.operation === "report" ? nodeReportSchema.parse(mutation.artifact) : nodeUpdateSchema.parse(mutation.artifact);
       if (node.kind && !input.applicable) throw new Error("review_open_node_must_be_completed");
-      if (input.comments !== undefined) { const old = new Set(nodeIds(state)); saved = saved.filter(c => !old.has(reviewCommentId(c))); state.ruleResults = []; delete state.reasonCommentId; if (node.kind) state.commentIds = []; input.comments.forEach(c => add(node, state, c)); }
+      if (input.comments !== undefined) { const old = new Set(nodeIds(state)); saved = saved.filter(c => !old.has(reviewCommentId(c))); state.ruleResults = []; delete state.reasonCommentId; if (node.kind) state.commentIds = []; input.comments.forEach((c, index) => add(node, state, c, ["comments", index], input.applicable)); }
       state.applicable = input.applicable;
-      if (mutation.operation === "report") { if (!contentComplete(node, state, saved)) throw failure("REVIEW_CONFLICT", `review_node_incomplete: ${node.nodeId}`); state.reported = true; }
+      if (mutation.operation === "report") { if (!contentComplete(node, state, saved)) throw incompleteReport(node, state); state.reported = true; }
     }
   } else {
     const c = saved.find(c => reviewCommentId(c) === mutation.commentId); if (!c) throw new Error("review_comment_not_found");

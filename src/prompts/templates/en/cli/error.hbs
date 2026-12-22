@@ -1,4 +1,10 @@
 Error {{code}}
+{{#ifEq code "REVISION_SUMMARY_REQUIRED"}}
+A revision of a reviewed candidate also needs --revision-summary or --revision-summary-file describing the revision.
+{{/ifEq}}
+{{#ifEq code "INVALID_REVIEW_RULES"}}
+A review rule reference does not resolve to usable rules (for example the chosen Statement has no rules in the asserts or suggests channel, a reference cannot be read, or references form a cycle); check the chosen rule Statements.
+{{/ifEq}}
 {{#ifEq code "CONTROL_PLANE_REQUIRED"}}
 Configure the Project review control plane or skip the Review Slots that do not require Actors.
 {{/ifEq}}

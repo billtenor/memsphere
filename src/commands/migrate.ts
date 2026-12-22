@@ -1,3 +1,4 @@
+import { invalidInputField } from "./cli-errors.js";
 import { z } from "zod";
 import { nextAction } from "../prompts/cli-output.js";
 import { savedResult, cliCommand, commandFacts } from "./output.js";
@@ -89,6 +90,6 @@ function assertMigrationWriteAllowed(
   write: boolean | undefined
 ): void {
   if (write && config.project?.store?.type === "managed") {
-    throw new Error("Migration --write cannot modify a Managed Memory Store directly; apply the migration through a ChangeSet.");
+    throw invalidInputField("Migration --write cannot modify a Managed Memory Store directly; apply the migration through a ChangeSet.", "not_allowed", ["--write"]);
   }
 }

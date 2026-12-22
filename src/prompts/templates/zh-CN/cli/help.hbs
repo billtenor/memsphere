@@ -9,7 +9,8 @@
 {{/ifEq}}
 {{#ifEq topic "review-report"}}
 确认当前审查节点的判断并推进到下一节点。JSON：{"applicable":true|false,"comments":[意见]}
-- applicable=false 表示节点不适用，comments 里需有一条说明原因的意见（不填 rulePath/result）。
+- applicable=false 表示节点不适用，comments 里需有一条说明原因的意见（不填 rulePath/result，可省略 severity）；不适用的节点不能有规则意见。
+- applicable=true 的规则节点上，每条意见都要带 rulePath 和 result。
 - 省略 comments 保留已保存的意见；给出数组时完整替换本节点的意见；[] 表示规则全部满足，或开放审查没有新增问题。
 意见：{"body":"…","severity":"blocking|risk|suggestion"}；开放审查的意见只有这两项。
 规则意见只给有问题的规则记，另带 "rulePath"（照抄规则前的标记，如 asserts[0]）和 "result"：
@@ -28,7 +29,7 @@
 {{/ifEq}}
 {{#ifEq topic "review-update"}}
 完整替换指定节点的判断，只保存不推进。JSON 与 report 相同：{"applicable":true|false,"comments":[意见]}，省略 comments 保留已保存的意见。
-示例：--node 3 --artifact '{"applicable":false,"comments":[{"body":"不适用的原因","severity":"suggestion"}]}'
+示例：--node 3 --artifact '{"applicable":false,"comments":[{"body":"不适用的原因"}]}'
 {{/ifEq}}
 {{#ifEq topic "review-comment-add"}}
 给当前节点添加一条意见，只保存不推进；最终复核阶段没有当前节点，需加 --node N。

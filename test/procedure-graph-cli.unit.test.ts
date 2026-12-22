@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { graphNext, parallelSessionWaits } from "../src/commands/procedure-graph.js";
+import { graphNext, parallelSessionWaits, stepReportCommand } from "../src/commands/procedure-graph.js";
 import type { GraphRuntime } from "../src/context_control/graph-runtime.js";
 import type { Snapshot } from "../src/context_control/types.js";
 
@@ -79,4 +79,14 @@ test("run status lists queued Attempts of every review awaited in parallel, each
       holder: { stepId: "step-a", reviewHandle: "graph-review-run-1__step-a", roundId: "round-a1" }, since: "2026-12-14T00:00:01.000Z" }
   ]);
   assert.equal(parallelSessionWaits({ run, steps } as unknown as Snapshot, []), undefined);
+});
+
+test("the report command for a Step that was already reviewed carries the revision summary it requires", () => {
+  const input = { project: "test-project", runId: "run-1", stepId: "step-1" };
+  assert.deepEqual(stepReportCommand({ ...input, bound: false, revised: false }).args,
+    ["--project", "test-project", "run", "report", "--run", "run-1", "--step", "step-1", "--artifact-file", "<file>"]);
+  assert.deepEqual(stepReportCommand({ ...input, bound: false, revised: true }).args,
+    ["--project", "test-project", "run", "report", "--run", "run-1", "--step", "step-1", "--artifact-file", "<file>", "--revision-summary-file", "<revision-summary>"]);
+  assert.deepEqual(stepReportCommand({ ...input, bound: true, revised: true }).args,
+    ["continue", "report", "--artifact-file", "<file>", "--revision-summary-file", "<revision-summary>"]);
 });

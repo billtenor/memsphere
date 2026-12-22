@@ -26,7 +26,8 @@ function promptComment(comment: Comment, node?: NodeView): ReviewPromptComment {
   return {
     ...(id ? { id } : {}), body: comment.body, ...(comment.severity ? { severity: comment.severity } : {}),
     ...(rule ? { rulePath: rule.rulePath, result: rule.result } : {}),
-    reason: Boolean(id && id === node?.reasonCommentId), ...(location ? { location } : {})
+    // Only a node that is reported can be not applicable; a comment on a grouping node is a plain comment.
+    reason: Boolean(id && node?.requiresReport && id === node.reasonCommentId), ...(location ? { location } : {})
   };
 }
 
@@ -60,9 +61,10 @@ function promptNode(node: NodeView, pool: readonly Comment[], depth = 0): Review
 export function reviewNodePromptModel(value: unknown, action?: ReviewPromptAction): ReviewNodePromptModel {
   const view = value as View;
   const pool = view.comments ?? [];
-  // show --all lists every node in tree order; its first entry is the root, which only groups the review.
-  const isRoot = (node: NodeView, index: number) => index === 0 && !node.requiresReport && !node.kind;
-  const nodes = (view.nodes ?? []).filter((node, index) => !isRoot(node, index)).map(node => promptNode(node, pool));
+  // show --all lists every node in tree order; its first entry is the root, which only groups the review and is
+  // left out unless a comment was added to it, so the reader still sees every recorded comment.
+  const isEmptyRoot = (node: NodeView, index: number) => index === 0 && !node.requiresReport && !node.kind && !node.hasContent;
+  const nodes = (view.nodes ?? []).filter((node, index) => !isEmptyRoot(node, index)).map(node => promptNode(node, pool));
   const tree: ReviewNodePromptNode[] = [];
   const visit = (node: NodeView, depth: number) => { tree.push(promptNode(node, pool, depth)); for (const child of node.children ?? []) visit(child, depth + 1); };
   // The root only groups the review; its children are the first level the reader acts on.
@@ -90,6 +92,6 @@ export function reviewNodePromptModel(value: unknown, action?: ReviewPromptActio
 
 export function renderReviewNodeOutput(operation: string, value: unknown, locale: PromptLocale) {
   const view = value as { node?: unknown };
-  const name = operation === "submit" ? "submit-receipt" : operation === "list" ? "list" : operation === "show-all" || operation === "show" && "nodes" in view && !("comments" in view) ? "results" : ["show", "report"].includes(operation) ? view.node ? "node" : "summary" : "edit-receipt";
+  const name = operation === "submit" ? "submit-receipt" : operation === "list" ? "list" : operation === "show-all" ? "results" : ["show", "report"].includes(operation) ? view.node ? "node" : "summary" : "edit-receipt";
   return renderPrompt(`acp.review-v3.${name}` as ReviewNodePromptId, locale, reviewNodePromptModel(value));
 }

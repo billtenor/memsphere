@@ -1,3 +1,5 @@
+import { failure } from "../context_control/errors.js";
+import { invalidInputField } from "./cli-errors.js";
 import { withNewProjectDirectory, assertProjectPrepared } from "../project/preparation.js";
 import { withMemoryWriteAccess } from "../memory/write-access.js";
 import { createHash } from "node:crypto";
@@ -309,7 +311,7 @@ async function buildSystemMemoryReconcilePlan(input: {
     if (!current) {
       const occupant = currentByPath.get(memory.path);
       if (occupant) {
-        throw new Error(
+        throw failure("CONFLICT", 
           `System Memory install path conflict at ${memory.path}: expected ${memory.reference}, found ${memoryReference(occupant)}`
         );
       }
@@ -721,7 +723,7 @@ async function assertEmbeddedRepairTargetsClean(
     workspaceRoot
   );
   if (status) {
-    throw new Error(`Embedded System Memory repair target has uncommitted changes: ${repositoryPaths.join(", ")}`);
+    throw failure("CONFLICT", `Embedded System Memory repair target has uncommitted changes: ${repositoryPaths.join(", ")}`);
   }
 }
 
@@ -897,11 +899,11 @@ export async function projectCloneFacts(
     const cloneArgs = ["clone", ...(options.branch ? ["--branch", options.branch] : []), "--", source, memoryRoot];
     await runGit(cloneArgs);
     const revision = await gitOutput(["rev-parse", "HEAD"], memoryRoot).catch(() => "");
-    if (!revision) throw new Error("cannot clone a completely empty Memory repository; create its root commit first");
+    if (!revision) throw invalidInputField("cannot clone a completely empty Memory repository; create its root commit first", "empty_repository", ["repository"]);
     const branch = options.branch ?? await gitOutput(["branch", "--show-current"], memoryRoot);
-    if (!branch) throw new Error("cloned Memory repository is not on a branch");
+    if (!branch) throw invalidInputField("cloned Memory repository is not on a branch", "detached_head", ["repository"]);
     const validation = await import("../validation.js").then(({ validateMemoryRoot }) => validateMemoryRoot(memoryRoot));
-    if (validation.issues.length > 0) throw new Error(`cloned repository is not a valid Memory Store: ${validation.issues[0].message}`);
+    if (validation.issues.length > 0) throw invalidInputField(`cloned repository is not a valid Memory Store: ${validation.issues[0].message}`, "invalid_memory_store", ["repository"]);
     await writeProjectMetadata(root, name, {
       store: { type: "managed", branch, ...(options.upstream ? { upstream: options.upstream } : {}), published_revision: revision }
     });
@@ -924,10 +926,10 @@ export async function projectRegisterFacts(rootInput: string, options: BindOptio
     const existing = registry.projects[manifest.name];
     if (existing && await pathExists(existing.root)) {
       const current = await realpath(existing.root);
-      if (current !== root) throw new Error(`Project "${manifest.name}" is already registered at ${current}`);
-      throw new Error(`Project "${manifest.name}" is already registered`);
+      if (current !== root) throw failure("ALREADY_EXISTS", `Project "${manifest.name}" is already registered at ${current}`);
+      throw failure("ALREADY_EXISTS", `Project "${manifest.name}" is already registered`);
     }
-    if (workspace && registry.workspaces[workspace.key]) throw new Error("Workspace is already bound to a Primary Project");
+    if (workspace && registry.workspaces[workspace.key]) throw failure("CONFLICT", "Workspace is already bound to a Primary Project");
     registry.projects[manifest.name] = { root };
     if (workspace) registry.workspaces[workspace.key] = { primary: manifest.name, mounted: [] };
   });
@@ -960,7 +962,7 @@ export async function projectShowCommand(nameInput: string | undefined, options:
   const registry = await readProjectRegistry(home);
   const workspace = await resolveWorkspaceIdentity();
   const name = nameInput?.trim() || registry.workspaces[workspace.key]?.primary;
-  if (!name) throw new Error("provide a Project name or bind the current Workspace");
+  if (!name) throw invalidInputField("provide a Project name or bind the current Workspace", "required", ["name"]);
   const project = await resolveRegisteredProject(name, registry.projects);
   const health = await projectHealth(project.memoryRoot, project.config);
   const effective = await resolveRegisteredProject(name, registry.projects, { workspace }).catch(() => undefined);
@@ -980,11 +982,11 @@ export async function projectBindFacts(nameInput: string) {
   const home = resolveMemsphereHome();
   const workspace = await resolveWorkspaceIdentity();
   await updateProjectRegistry(home, async (registry) => {
-    if (!registry.projects[name]) throw new Error(`Project "${name}" is not registered`);
+    if (!registry.projects[name]) throw failure("NOT_FOUND", `Project "${name}" is not registered`);
     await assertProjectWorkspaceCompatible(await resolveRegisteredProject(name, registry.projects), workspace);
     const current = registry.workspaces[workspace.key];
     if (current) {
-      throw new Error(
+      throw failure("CONFLICT", 
         `Workspace is already bound to Primary Project "${current.primary}"; run memsphere project unbind before binding another Project`
       );
     }
@@ -1001,7 +1003,7 @@ export async function projectUnbindFacts() {
   let project = "";
   await updateProjectRegistry(home, (registry) => {
     const binding = registry.workspaces[workspace.key];
-    if (!binding) throw new Error("current Workspace is not bound");
+    if (!binding) throw failure("INVALID_STATE", "current Workspace is not bound");
     delete registry.workspaces[workspace.key];
     project = binding.primary;
   });
@@ -1015,12 +1017,12 @@ export async function projectMountFacts(nameInput: string) {
   const home = resolveMemsphereHome();
   const workspace = await resolveWorkspaceIdentity();
   await updateProjectRegistry(home, async (registry) => {
-    if (!registry.projects[name]) throw new Error(`Project "${name}" is not registered`);
+    if (!registry.projects[name]) throw failure("NOT_FOUND", `Project "${name}" is not registered`);
     await assertProjectWorkspaceCompatible(await resolveRegisteredProject(name, registry.projects), workspace);
     const binding = registry.workspaces[workspace.key];
-    if (!binding) throw new Error("current Workspace is not bound to a Primary Project");
-    if (binding.primary === name) throw new Error(`Project "${name}" is already the Primary Project`);
-    if (binding.mounted.includes(name)) throw new Error(`Project "${name}" is already mounted`);
+    if (!binding) throw failure("INVALID_STATE", "current Workspace is not bound to a Primary Project");
+    if (binding.primary === name) throw failure("ALREADY_EXISTS", `Project "${name}" is already the Primary Project`);
+    if (binding.mounted.includes(name)) throw failure("ALREADY_EXISTS", `Project "${name}" is already mounted`);
     binding.mounted.push(name);
   });
   return commandFacts(() => projectBindingReceipt.parse({ project: name, relation: "mounted" }), { saved: savedResult(name, ["project", "list"]) });
@@ -1033,7 +1035,7 @@ async function assertProjectWorkspaceCompatible(
   if (project.config.store.type !== "embedded") return;
   const storeWorkspace = await resolveWorkspaceIdentity(project.config.store.repository_path);
   if (workspace.kind !== "git" || storeWorkspace.kind !== "git" || workspace.key !== storeWorkspace.key) {
-    throw new Error(
+    throw failure("INVALID_STATE", 
       `Embedded Project "${project.name}" can only be used by worktrees of its own Git repository; use a Managed Project for cross-repository sharing`
     );
   }
@@ -1045,9 +1047,9 @@ export async function projectUnmountCommand(nameInput: string) {
   const workspace = await resolveWorkspaceIdentity();
   await updateProjectRegistry(home, (registry) => {
     const binding = registry.workspaces[workspace.key];
-    if (!binding) throw new Error("current Workspace is not bound to a Primary Project");
+    if (!binding) throw failure("INVALID_STATE", "current Workspace is not bound to a Primary Project");
     const index = binding.mounted.indexOf(name);
-    if (index < 0) throw new Error(`Project "${name}" is not mounted`);
+    if (index < 0) throw failure("NOT_FOUND", `Project "${name}" is not mounted`);
     binding.mounted.splice(index, 1);
   });
   return commandFacts(() => projectBindingReceipt.parse({ project: name, relation: "unbound" }), { saved: savedResult(name, ["project", "list"]) });
@@ -1072,8 +1074,8 @@ export async function projectPruneCommand() {
 async function preflightNewProject(input: { home: string; name: string; root: string; bind?: boolean }): Promise<void> {
   await assertWindowsPrerequisites();
   const registry = await readProjectRegistry(input.home);
-  if (registry.projects[input.name]) throw new Error(`Project "${input.name}" is already registered`);
-  if (await pathExists(input.root)) throw new Error(`Project Root already exists: ${input.root}`);
+  if (registry.projects[input.name]) throw failure("ALREADY_EXISTS", `Project "${input.name}" is already registered`);
+  if (await pathExists(input.root)) throw failure("ALREADY_EXISTS", `Project Root already exists: ${input.root}`);
   if (input.bind) await assertWorkspaceUnbound(registry);
   await mkdir(dirname(input.root), { recursive: true });
 }
@@ -1081,7 +1083,7 @@ async function preflightNewProject(input: { home: string; name: string; root: st
 async function assertWorkspaceUnbound(registry: Awaited<ReturnType<typeof readProjectRegistry>>): Promise<void> {
   const workspace = await resolveWorkspaceIdentity();
   const binding = registry.workspaces[workspace.key];
-  if (binding) throw new Error(`Workspace is already bound to Primary Project "${binding.primary}"`);
+  if (binding) throw failure("CONFLICT", `Workspace is already bound to Primary Project "${binding.primary}"`);
 }
 
 async function createManagedProject(root: string): Promise<ProjectConfigFile> {
@@ -1099,15 +1101,15 @@ async function createEmbeddedProject(root: string, memoryPathInput: string): Pro
   const memoryPath = await realpath(resolve(memoryPathInput));
   const workspace = await resolveWorkspaceIdentity(memoryPath);
   const current = await resolveWorkspaceIdentity();
-  if (workspace.kind !== "git" || current.kind !== "git") throw new Error("Embedded Memory must be inside the current Git repository");
-  if (workspace.key !== current.key) throw new Error("Embedded Memory must use the current Git repository; use a Managed Project for cross-repository sharing");
+  if (workspace.kind !== "git" || current.kind !== "git") throw invalidInputField("Embedded Memory must be inside the current Git repository", "outside_repository", ["--embedded"]);
+  if (workspace.key !== current.key) throw invalidInputField("Embedded Memory must use the current Git repository; use a Managed Project for cross-repository sharing", "outside_repository", ["--embedded"]);
   const rel = relative(current.path, memoryPath);
-  if (rel.startsWith("..") || isAbsolute(rel)) throw new Error("Embedded Memory path escapes its Git Workspace");
+  if (rel.startsWith("..") || isAbsolute(rel)) throw invalidInputField("Embedded Memory path escapes its Git Workspace", "path_escape", ["--embedded"]);
   const memoryRelativePath = (rel || ".").replaceAll("\\", "/");
   const repositoryPath = await resolveMainWorkspacePath(current.path);
   const canonicalMemoryPath = await realpath(resolve(repositoryPath, memoryRelativePath));
   if (canonicalMemoryPath !== repositoryPath && !canonicalMemoryPath.startsWith(`${repositoryPath}${sep}`)) {
-    throw new Error("Embedded Memory path escapes the main Git worktree through a symbolic link");
+    throw invalidInputField("Embedded Memory path escapes the main Git worktree through a symbolic link", "path_escape", ["--embedded"]);
   }
   await mkdir(root, { recursive: true });
   return { store: { type: "embedded", repository_path: repositoryPath, memory_path: memoryRelativePath } };
@@ -1142,7 +1144,7 @@ async function assertGitIdentity(): Promise<void> {
     runGit(["config", "--get", "user.email"], { allowFailure: true })
   ]);
   if (!name.stdout || !email.stdout) {
-    throw new Error("Git identity is required. Configure git config --global user.name and git config --global user.email.");
+    throw failure("INVALID_STATE", "Git identity is required. Configure git config --global user.name and git config --global user.email.");
   }
 }
 
