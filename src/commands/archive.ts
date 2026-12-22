@@ -64,7 +64,7 @@ export async function archiveListCommand(kind?: string, options: PaginationOptio
   return commandFacts(() => archiveListResult.parse({
     items: page.rows.map(row => row.item),
     nextCursor: page.next && encodeListCursor(scope, encodeArchivePosition(page.next)),
-    ...(page.rows.some(row => row.unmigrated) ? { nextAction: cliCommand(["archive", "migrate"]) } : {})
+    ...(page.rows.some(row => row.unmigrated) ? { nextAction: cliCommand(["--project", config.project!.name, "archive", "migrate"]) } : {})
   }));
 }
 

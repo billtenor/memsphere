@@ -63,7 +63,7 @@ test("every command that reads a finished Run finds it only on the side the call
     if (side === "moved") {
       await activateArchive(f.root);
       for (const command of [["run", "status", "--archived"], ["archive", "list"]])
-        assert.deepEqual((await f.call(...command)).nextAction.args.slice(-2), ["archive", "migrate"]);
+        assert.deepEqual((await f.call(...command)).nextAction.args, ["--project", "test-project", "archive", "migrate"], "it works outside the Project's Workspace");
       assert.deepEqual(await f.call("archive", "migrate"), { movedCount: 2, remainingCount: 0 });
       assert.deepEqual(await f.call("archive", "migrate"), { movedCount: 0, remainingCount: 0 });
     } else {

@@ -497,7 +497,7 @@ async function archivedRunList(o: Options, config: Awaited<ReturnType<typeof rea
   return commandFacts(() => runPageSchema.parse({
     runs: page.rows.map(run => ({ runId: run.id, name: previewText(run.name, 110).text, status: run.status, ...(run.retiredFlow ? { retiredFlow: true as const } : {}) })),
     nextCursor: page.next && encodeListCursor(scope, encodeArchivePosition(page.next)), searchScope: page.searchScope,
-    ...(page.unmigrated ? { nextAction: cliCommand(["archive", "migrate"]) } : {})
+    ...(page.unmigrated ? { nextAction: cliCommand(["--project", config.project!.name, "archive", "migrate"]) } : {})
   }), { locale: config.language });
 }
 
