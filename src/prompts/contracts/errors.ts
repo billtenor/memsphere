@@ -60,6 +60,7 @@ const detailsByCode: Record<string, z.ZodTypeAny> = {
   INPUT_UNREADABLE: z.object({ cause: optional }).strict(),
   NOT_FOUND: z.object({ runId: id }).strict(),
   RUNNER_VOTE_IN_SELF_CHECK: run,
+  ARCHIVE_MOVE_INCOMPLETE: z.object({ runId: id, operation: z.enum(["archive", "restore"]), reason: id }).strict(),
   // The template picks the single next step: an App's Memory names the App, a Project file its location.
   FLOW_MEMORY_RETIRED: z.object({ reference: optional, path: optional, app: optional }).strict(),
   FLOW_RUN_RETIRED: z.object({ runId: id, state: z.enum(["running", "finished", "archived"]) }).strict(),
@@ -70,7 +71,7 @@ const detailsByCode: Record<string, z.ZodTypeAny> = {
   APP_MEMORY_CONFLICT: z.object({ path: id }).strict(), APP_MEMORY_INVALID: memoryPaths, APP_UNCOMMITTED_CHANGES: memoryPaths
 };
 const recoveryCodes = new Set(["OUTPUT_RENDER_FAILED", "ALREADY_EXISTS", "STEP_SUPERSEDED", "STEP_FINISHED", "REVISION_CONFLICT",
-  "BUSINESS_RECEIPT_SAVE_FAILED", "BUSINESS_WRITE_RECOVERY_REQUIRED", "BUSINESS_WRITE_UNCONFIRMED", "SCHEMA_RECOVERY_REQUIRED", "EMBEDDED_CLAIM_WRITE_FAILED", "NOT_FOUND", "RUNNER_VOTE_IN_SELF_CHECK"]);
+  "BUSINESS_RECEIPT_SAVE_FAILED", "BUSINESS_WRITE_RECOVERY_REQUIRED", "BUSINESS_WRITE_UNCONFIRMED", "SCHEMA_RECOVERY_REQUIRED", "EMBEDDED_CLAIM_WRITE_FAILED", "NOT_FOUND", "RUNNER_VOTE_IN_SELF_CHECK", "ARCHIVE_MOVE_INCOMPLETE"]);
 // Saved operations may only point to a known inspection. Options that publish a
 // file, change state or select a private implementation never belong here.
 function readOnlyRecovery(command: CliCommand): boolean {

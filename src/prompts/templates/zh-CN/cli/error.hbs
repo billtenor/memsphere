@@ -49,6 +49,18 @@ Run 记录来自当前生效的 StoreSet；如果刚切换过方案，请检查�
 {{#ifEq code "SNAPSHOT_REQUEST_CONFLICT"}}
 该 --request-id 已用于不同的请求；按原参数重试，或换一个新的 --request-id。
 {{/ifEq}}
+{{#ifEq code "ARCHIVE_STORE_UNAVAILABLE"}}
+无法访问归档 Store（context_control_archive/*），已归档的 Run 没有丢失。请检查网络、凭据或目录后重试；未归档的 Run 不受影响。
+{{/ifEq}}
+{{#ifEq code "ARCHIVE_STORE_INACTIVE"}}
+当前 Project 没有启用归档 Store。先启用，例如 data store-set activate context_control_archive-local --dry-run，确认后再重试。
+{{/ifEq}}
+{{#ifEq code "ARCHIVE_MOVE_INCOMPLETE"}}
+移动没有完成，数据没有丢失，Run 仍可用 --archived 查看。请重新执行同一命令；若提示两处内容不同，两处都已保留，需先核对。
+{{/ifEq}}
+{{#ifEq code "ARCHIVE_RUN_BUSY"}}
+该 Run 正在被归档、恢复或修改标签，本次未做改动，请稍后重试。
+{{/ifEq}}
 {{#ifEq code "SNAPSHOT_RESULT_UNKNOWN"}}
 写入结果未知，请用相同的 --request-id 重试。
 {{/ifEq}}

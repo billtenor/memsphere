@@ -32,6 +32,8 @@ function allowed(scope: OutputScope, entry: ReceiptCase, value: Record<string, u
   const { options, route } = scope;
   const key = route.replace(/^continue /, scope.role === "reviewerContinue" ? "run review " : "run ");
   const prefix = scope.role.startsWith("reviewer") ? "reviewer" : "cli";
+  // Inspections of an archived Run stay on the side the invocation named.
+  const named = options.archived ? ["--archived"] : [];
   const is = (variant: number) => entry.sourceId === prefix + "-" + key.replaceAll(" ", "-") + "-" + variant;
   if (key === "run step show" && (options.candidates || is(4) && scope.role === "native")) {
     return scope.role === "native" && Boolean(options.candidates || !explicit) && is(4);
@@ -48,7 +50,7 @@ function allowed(scope: OutputScope, entry: ReceiptCase, value: Record<string, u
     if (value.runs !== undefined) return key === "run status" && is(7);
     if (value.status === "review_configuration_required") return key === "run start" && is(7);
     if (value.status === "done" || value.status === "abandoned") return is(6) && (value.details === undefined ||
-      pinnedInspection(value.details, ["run", "show", "--run", value.runId]));
+      pinnedInspection(value.details, ["run", "show", "--run", value.runId, ...named]));
     if (value.status !== "running") return false;
     if (context === "exploration-run") return is(1);
     if (value.reviewId !== undefined) return is(4);
@@ -58,7 +60,7 @@ function allowed(scope: OutputScope, entry: ReceiptCase, value: Record<string, u
   }
   if (key === "run review wait") {
     if (context === "historical-round") return is(3) &&
-      (value.details === undefined || pinnedInspection(value.details, ["run", "review", "show", "--review", value.reviewId, "--round", value.roundId, "--all"])) &&
+      (value.details === undefined || pinnedInspection(value.details, ["run", "review", "show", "--review", value.reviewId, "--round", value.roundId, "--all", ...named])) &&
       (value.nextAction === undefined || isDeepStrictEqual(value.nextAction, value.details));
     return is(value.taskId === undefined ? 2 : 1);
   }

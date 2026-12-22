@@ -28,6 +28,8 @@ function identity(reviewId: string) {
   if (!runId || !stepId || rest.length) throw failure("INVALID_ARGUMENT", "Invalid graph Review handle");
   return { runId, stepId };
 }
+/** The Run a graph or free exploration Review handle belongs to. */
+export const reviewRunId = (reviewId: string) => (identity(reviewId) ?? explorationReviewIdentity(reviewId))?.runId;
 async function use<T>(input: { runsRoot: string; reviewId: string; service?:ContextControl }, action: (g: GraphRuntime, id: { runId: string; stepId: string },service:ContextControl) => Promise<T>): Promise<T> {
   const id = identity(input.reviewId)!; const service = input.service ?? await openContextControl(dirname(input.runsRoot));
   if (!service) throw failure("NOT_FOUND", "Graph model Stores not found");
@@ -184,7 +186,7 @@ export async function readArtifactReviewForActor(input: legacy.ReadArtifactRevie
   if (!isModelReviewHandle(input.reviewId)) return refuseReview(input);
   return legacy.artifactReviewForActor({ ...await findArtifactReview({ ...input, viewRoundId: input.roundId, viewActorId: input.actorId }), roundId: input.roundId, actorId: input.actorId });
 }
-export async function readArtifactReviewForRunner(input: legacy.ReadArtifactReviewForRunnerInput) {
+export async function readArtifactReviewForRunner(input: legacy.ReadArtifactReviewForRunnerInput & { service?: ContextControl }) {
   if (!isModelReviewHandle(input.reviewId)) return refuseReview(input);
   const value = await findArtifactReview(input); const round = value.review.rounds.find(r => r.id === value.review.currentRoundId)!;
   if (!round.controlPlane!.permissions.runner.effective.includes("artifact.read")) throw failure("PERMISSION_DENIED", "Runner requires artifact.read");

@@ -552,7 +552,7 @@ export class ContextControl {
     await this.update("run", runId, row, value);
     return value;
   }
-  /** Archiving changes visibility only; all evidence remains in its bound model Stores. */
+  /** Change the archived mark in place. Moving the records to the archive Stores belongs to project/run-archive. */
   async archive(runId: string, archived = true) {
     const row = await this.require<Run>("run", runId, runId);
     if (row.value.status === "running") throw failure("RUN_RUNNING", "Finish or abandon the Run before archiving");
@@ -574,9 +574,13 @@ export class ContextControl {
     for (const review of input.reviews) await this.create("review", runId, historicalReview(review, runId));
     await this.create("run", runId, structuredClone(input.run));
   }
-  /** Add or remove tags of any Store-backed Run (active, finished or archived) in one CAS update. */
-  async setTags(runId: string, change: { add?: string[]; remove?: string[] }): Promise<{ run: Run; changed: boolean }> {
+  /**
+   * Add or remove tags of any Store-backed Run (active, finished or archived) in one CAS update. The caller says whether
+   * it means an archived Run: one archived in the meantime is no longer the Run it found.
+   */
+  async setTags(runId: string, change: { add?: string[]; remove?: string[] }, archived = false): Promise<{ run: Run; changed: boolean }> {
     const row = await this.require<Run>("run", runId, runId);
+    if (Boolean(row.value.archived) !== archived) throw runNotFound(runId);
     const next = applyTagChange(row.value, change);
     if (!next) return { run: row.value, changed: false };
     await this.update("run", runId, row, next);

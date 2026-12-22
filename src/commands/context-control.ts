@@ -13,6 +13,7 @@ import { Option } from "commander";
 import { readConfig, type MemsphereConfig } from "../config.js";
 import { findRetiredFlowRun, listRetiredFlowRuns, RetiredFlowRunError, retiredFlowRoots } from "../run/retired-flow-run.js";
 import { openContextControl } from "../project/context-control.js";
+import { locateRun } from "../project/run-archive.js";
 import { failure, type ContextControl } from "../context_control/service.js";
 import { runNotFound } from "../context_control/errors.js";
 import { textContent, type Body, type ReportInput } from "../context_control/types.js";
@@ -117,7 +118,7 @@ async function explorationSchema(operation: string, s: ContextControl, config: M
     const { draft, phase } = await s.explorationSchemaShow(runId, step);
     const { bytes } = await s.body(draft);
     const { exportArtifactBytes } = await import("./run.js");
-    await exportArtifactBytes(bytes, requireOption(o.file, "--file"), Boolean(o.force), [config.runsRoot, config.archiveRoot, join(config.scopeRoot, "data", "context_control")]);
+    await exportArtifactBytes(bytes, requireOption(o.file, "--file"), Boolean(o.force), [config.runsRoot, config.archiveRoot, join(config.scopeRoot, "data", "context_control"), join(config.scopeRoot, "data", "context_control_archive")]);
     return { runId, stepId: step, artifactId: draft.id, exported: o.file!, exportPhase: phase };
   }
   await assertSessionTarget(project, runId);
@@ -142,8 +143,9 @@ export async function tryContextCommand(operation: string, options: object, scop
   const newFlags = [o.target, o.for, o.out, o.root, o.revisedFrom, operation === "schema-export" ? undefined : o.file].some(v => v !== undefined) || !!o.dependsOn?.length || !!o.tag?.length || operation === "artifact-show" && o.artifact !== undefined;
   if (!o.run) { if (newFlags) throw invalidCliOptions("required", "--run"); return false; }
   const config = scope?.config ?? await readConfig();
-  const service = scope?.service ?? await openContextControl(config.scopeRoot);
-  const run = service && await service.findRun(o.run);
+  const located = scope?.service ? undefined : await locateRun(config.scopeRoot, o.run, Boolean(o.archived));
+  const service = scope?.service ?? located?.service;
+  const run = located?.run ?? await scope?.service?.findRun(o.run);
   if (o.candidates && (!run || isGraphRun(run))) throw failure("INVALID_ARGUMENT", "Candidate lists require a free exploration Step");
   const graphResult = service && run && isGraphRun(run) && await graphCommand(operation, o, { config, service, run });
   if (graphResult) return graphResult;

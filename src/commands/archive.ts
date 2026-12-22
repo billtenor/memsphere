@@ -20,9 +20,14 @@ const archiveListResult = z.object({
   nextCursor: z.string().optional()
 }).strict();
 
-const archiveRunResult = z.object({ runId: z.string(), archived: z.boolean() }).strict();
+const archiveRunResult = z.object({ runId: z.string(), archived: z.boolean(), moved: z.boolean() }).strict();
+const archiveMigrateResult = z.object({
+  movedCount: z.number().int(), remainingCount: z.number().int(),
+  failures: z.array(z.object({ runId: z.string(), reason: z.string() }).strict()).optional()
+}).strict();
 import { findRetiredFlowRun, retiredFlowRoots } from "../run/retired-flow-run.js";
 import { openContextControl } from "../project/context-control.js";
+import { archiveRunRecords, migrateArchivedRuns, openRunArchive, restoreRunRecords } from "../project/run-archive.js";
 import type { MemsphereConfig } from "../config.js";
 
 async function contextArchiveRun(config: MemsphereConfig, id: string) {
@@ -59,21 +64,37 @@ export async function archiveListCommand(kind?: string, options: PaginationOptio
   }));
 }
 
+/** A retired flow Run is a file archive of its own; every other Run belongs to the Project's Run Stores. */
+async function retiredRunOnly(config: MemsphereConfig, id: string) {
+  const retired = await findRetiredFlowRun(retiredFlowRoots(config.runsRoot, config.archiveRoot), id);
+  if (retired) await contextArchiveRun(config, id);
+  return retired;
+}
+
 export async function archiveRunCommand(id: string) {
   const config = await readConfig();
-  const context = await contextArchiveRun(config, id);
-  if (context) await context.service.archive(id);
-  else await archiveRun({ archiveRoot: config.archiveRoot, runsRoot: config.runsRoot, id });
-  return commandFacts(() => archiveRunResult.parse({ runId: id, archived: true }), { saved: savedResult(id, ["archive", "list"]) });
+  const retired = await retiredRunOnly(config, id);
+  const { moved } = config.project && !retired ? await archiveRunRecords(await openRunArchive(config.scopeRoot), id)
+    : (await archiveRun({ archiveRoot: config.archiveRoot, runsRoot: config.runsRoot, id }), { moved: retired?.state !== "archived" });
+  return commandFacts(() => archiveRunResult.parse({ runId: id, archived: true, moved }), { saved: savedResult(id, ["archive", "list"]) });
 }
 
 export async function archiveRestoreRunCommand(id: string) {
   const config = await readConfig();
-  const context = await contextArchiveRun(config, id);
-  if (context) await context.service.archive(id, false);
-  else await restoreRun({ archiveRoot: config.archiveRoot, runsRoot: config.runsRoot, id });
+  const retired = await retiredRunOnly(config, id);
+  const context = config.project && !retired;
+  const { moved } = context ? await restoreRunRecords(await openRunArchive(config.scopeRoot), id)
+    : (await restoreRun({ archiveRoot: config.archiveRoot, runsRoot: config.runsRoot, id }), { moved: retired?.state === "archived" });
   // A restored flow Run cannot be shown; it is listed again as needing migration.
-  return commandFacts(() => archiveRunResult.parse({ runId: id, archived: false }), { saved: savedResult(id, context ? ["run", "show", "--run", id] : ["run", "status"]) });
+  return commandFacts(() => archiveRunResult.parse({ runId: id, archived: false, moved }), { saved: savedResult(id, context ? ["run", "show", "--run", id] : ["run", "status"]) });
+}
+
+/** Move archived Runs still in the current Stores to the archive Stores. Exits with 1 while any is left. */
+export async function archiveMigrateCommand() {
+  const config = await readConfig();
+  const result = await migrateArchivedRuns(await openRunArchive(config.scopeRoot));
+  if (result.remainingCount) process.exitCode = 1;
+  return commandFacts(() => archiveMigrateResult.parse(result), { locale: config.language });
 }
 
 function normalizeArchiveKind(kind: string | undefined): ArchiveKind | undefined {

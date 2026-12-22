@@ -44,7 +44,10 @@ export type MigrationResult = { mode: "check" | "write"; runs: RunOutcome[] };
  * `baseline` is the target Project's Store configuration fingerprint, sampled before the target StoreSet was resolved;
  * `fingerprint()` samples it again.
  */
-export type GraphTarget = { baseline: string; open(write: boolean): Promise<ImportStores | undefined>; fingerprint(): Promise<string> };
+export type GraphTarget = { baseline: string; open(write: boolean): Promise<ImportStores | undefined>; fingerprint(): Promise<string>;
+  /** The target Project's archive Stores, when it has any: an exported Run may have been archived since. */
+  archive?(): Promise<ImportStores | undefined>;
+};
 /** Test-only fault points; production callers never pass them. */
 export type MigrationHooks = {
   stores?: (stores: ImportStores) => ImportStores;
@@ -237,6 +240,9 @@ export async function migrateRunFlowGraph(env: MigrationEnv, options: MigrationO
     stopped = "The target StoreSet configuration changed during the migration; rerun it";
     throw new RunFailure("publish", stopped);
   };
+  const archive = await env.target.archive?.();
+  // An unreachable archive cannot tell a first export from one archived since: stop before writing anything.
+  if (write && selected.length) await archive?.run.get({}, migratedRunId(env.sourceProject, selected[0].id));
   let stores = withStoreHooks(await env.target.open(false));
   // Writes always go through a write open, which runs the target's placement and activation checks even when
   // the target already exists; the read handle above is only used to look for earlier exports.
@@ -269,7 +275,9 @@ export async function migrateRunFlowGraph(env: MigrationEnv, options: MigrationO
     const read = await readLegacyRun(entry, { probe: env.probe });
     if (!read.ok) return { ...base, status: "blocked", issues: read.issues };
     const conflict = (detail: string): RunOutcome => ({ ...base, status: "blocked", issues: [{ code: "run_id_conflict", path: targetRunId, detail }] });
-    const target = await targetState(stores, targetRunId);
+    // The target first: archiving writes the archive before it removes the target's Run, so one of the two reads finds it.
+    const current = await targetState(stores, targetRunId), archived = current.run ? undefined : await targetState(archive, targetRunId);
+    const target = archived?.run ? archived : current;
     const expected = { sourceProject: env.sourceProject, sourceRunId: entry.id, sourceFingerprint: read.source.fingerprint };
     if (target.run && !sameSource(target.claim, expected)) return conflict(target.claim
       ? "The target Run was converted from this legacy Run before it changed; the target is kept as it is"

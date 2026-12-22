@@ -3,6 +3,8 @@ import { access, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { legacyProject, treeDigest } from "./helpers/legacy-flow-runs.js";
+import { contextModuleFixture } from "./helpers/module-context.js";
+import { ENTITIES } from "../src/context_control/model-assets.js";
 import { withCurrentMemorySyntax } from "./helpers/memory.js";
 import { migratedRunId, migrateRunFlowGraph, migrationClaimId, MigrationCommandError, type MigrationEnv, type MigrationOptions } from "../src/migration/run-flow-graph.js";
 import { convertFlowProcedureToGraph } from "../src/migration/procedure-flow-graph.js";
@@ -164,6 +166,22 @@ test("before publication a rerun with another plan cleans the earlier attempt fr
   assert.doesNotMatch(manifest, /Plan A/);
   const records = await storedChildRecords(p.graph.stores, runId);
   assert.equal(records.length, (await claimOf(p, runId)).plan.length); // the plan's children plus the claim itself (the Run record is not a child)
+});
+
+test("an export archived since is still the export of its legacy Run; an unreachable archive stops before writing", async t => {
+  const { p, ids: [id] } = await finished(t);
+  const archive = (await contextModuleFixture(t)).stores;
+  const withArchive = { target: { ...p.target, archive: async () => archive } };
+  assert.deepEqual(statuses(await migrate(p, { mode: "write" }, withArchive)), [[id, "converted"]]);
+  for (const entity of ENTITIES) for (const { id: key } of (await p.graph.stores[entity].list({}, { limit: 1000 })).items) {
+    await archive[entity].create({}, key, (await p.graph.stores[entity].get({}, key))!.value);
+    await p.graph.stores[entity].delete({}, key);
+  }
+  for (const mode of ["check", "write"] as const) assert.deepEqual((await migrate(p, { mode }, withArchive)).runs.map(r => [r.status, r.reused]), [["converted", true]]);
+  assert.equal(await graphRun(p, id), undefined, "not exported a second time");
+  archive.run.get = async () => { throw Object.assign(new Error("offline"), { code: "ARCHIVE_STORE_UNAVAILABLE" }); };
+  await assert.rejects(migrate(p, { mode: "write" }, withArchive), { code: "ARCHIVE_STORE_UNAVAILABLE" });
+  assert.equal(await graphRun(p, id), undefined);
 });
 
 test("before publication a changed legacy Run cleans its own earlier attempt; records outside the claimed plan are never deleted", async t => {

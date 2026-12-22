@@ -12,7 +12,9 @@ export const claimExternalId = (runId: string) => `${CLAIM_EXTERNAL_PREFIX}-${ru
 
 /** Normalized request: what makes two create calls "the same request". */
 export type SnapshotRequest = {
-  sourceRunId: string; sourceStores: Record<Entity, string>; cuts: SnapshotCut[]; mode: SnapshotMode;
+  sourceRunId: string; sourceStores: Record<Entity, string>;
+  /** The caller named an archived source Run. `sourceStores` stays the current Stores, so moving the source keeps a retry the same request. */
+  archived?: true; cuts: SnapshotCut[]; mode: SnapshotMode;
   name?: string; tags?: string[];
 };
 
@@ -78,23 +80,24 @@ const publishErrors: PublishErrors = {
   unknown: (operation, cause) => unknownOutcome(cause, operation) as Error
 };
 
-export type PublishResult = { runId: string; reused: boolean; claim: Claim };
+export type PublishResult = { runId: string; reused: boolean; archived: boolean; claim: Claim };
 
 /**
  * Publish one snapshot into the target Stores. The claim (an immutable External)
  * binds the request and the planned records first; the Run record is created last
  * and is the publication point. A retry with the same request reuses the claim
- * and never re-reads the source.
+ * and never re-reads the source. A snapshot archived since is found in `archive`.
  */
-export async function publishSnapshot(stores: Stores, runId: string, request: SnapshotRequest, plan: () => Promise<ClaimContent>, beforePublish: () => Promise<void> = async () => {}): Promise<PublishResult> {
+export async function publishSnapshot(stores: Stores, runId: string, request: SnapshotRequest, plan: () => Promise<ClaimContent>, archive: Stores | undefined, beforePublish: () => Promise<void> = async () => {}): Promise<PublishResult> {
   const digest = requestDigest(request);
-  const published = async (): Promise<PublishResult | undefined> => {
-    const run = (await stores.run.get({}, runId))?.value as Run | undefined;
+  const published = async (from = stores): Promise<PublishResult | undefined> => {
+    const run = (await from.run.get({}, runId))?.value as Run | undefined;
     if (!run) return undefined;
     if (run.origin?.snapshot?.requestDigest !== digest) throw failure("SNAPSHOT_REQUEST_CONFLICT", `Run ${runId} was published for a different request with this --request-id`);
-    return { runId, reused: true, claim: await readClaim(stores, run) };
+    return { runId, reused: true, archived: Boolean(run.archived), claim: await readClaim(from, run) };
   };
-  const done = await published(); if (done) return done;
+  // The target first: archiving writes the archive before it removes the target's Run, so one of the two reads finds it.
+  const done = await published() ?? (archive && await published(archive)); if (done) return done;
 
   const claimId = claimExternalId(runId);
   let claim: Claim;
@@ -130,7 +133,7 @@ export async function publishSnapshot(stores: Stores, runId: string, request: Sn
     throw error;
   }
   if (outcome === "existing") return (await published())!;
-  return { runId, reused: false, claim };
+  return { runId, reused: false, archived: false, claim };
 }
 
 export async function readClaim(stores: Stores, run: Run): Promise<Claim> {

@@ -8,9 +8,10 @@ import { FilesystemJsonValueStoreFactory } from "../data/extensions/filesystem-j
 import { TosJsonValueStoreFactory } from "../data/extensions/tos-json-valuestore/index.js";
 import { resolveTosCredentials } from "../tos-credentials.js";
 import { failure } from "../context_control/errors.js";
-import { ENTITIES, modelId, storeId, type Entity } from "../context_control/model-assets.js";
+import { archiveStoreId, ENTITIES, modelId, storeId, type Entity } from "../context_control/model-assets.js";
 import { readProjectConfig } from "../config.js";
 import { openBusinessStores, readBusinessProject } from "../project/business-stores.js";
+import { openContextControlArchive } from "../project/context-control.js";
 import { createProjectModelHost } from "../project/models.js";
 import type { BusinessStoreBinding, ProjectConfigFile } from "../project/model.js";
 import { provideStorageRunQuery } from "../project/run-store-queries.js";
@@ -149,6 +150,19 @@ async function openRendered(root: string, id: string, binding: BusinessStoreBind
   const store = exists ? await factory.openExisting({}, id, runtime, config) : await factory.createStore({}, id, runtime, config);
   provideStorageRunQuery(store, directory);
   return store;
+}
+
+/** The archive Stores of a group's Project with their locations; undefined when it configures none. */
+export async function openArchiveGroup(group: ResolvedGroup): Promise<Pick<OpenedGroup, "project" | "storeSet" | "stores" | "coordinates" | "identities"> | undefined> {
+  const archive = await openContextControlArchive(group.root);
+  if (!archive) return undefined;
+  const { bindings } = resolveEffectiveBindings(group.config);
+  const coordinates = {} as Record<Entity, Coordinate>, identities = {} as Record<Entity, string>;
+  for (const entity of ENTITIES) {
+    coordinates[entity] = await coordinateOf(group.root, bindings.get(archiveStoreId(entity))!.binding);
+    identities[entity] = digest(coordinates[entity]);
+  }
+  return { project: group.project, storeSet: bindings.get(archiveStoreId("run"))!.source.replace(/^storeSet:/, ""), stores: archive.stores, coordinates, identities };
 }
 
 /** Fingerprint of a Project's Store configuration; a change between opening and publishing aborts the publish. */

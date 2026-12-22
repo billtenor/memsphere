@@ -49,6 +49,18 @@ The target StoreSet must not overlap the source storage; choose another target S
 {{#ifEq code "SNAPSHOT_REQUEST_CONFLICT"}}
 This --request-id was used for a different request; retry with the original arguments or use a new --request-id.
 {{/ifEq}}
+{{#ifEq code "ARCHIVE_STORE_UNAVAILABLE"}}
+The archive Stores (context_control_archive/*) cannot be reached; archived Runs are not lost. Check the network, credentials or directory and retry. Runs that are not archived are unaffected.
+{{/ifEq}}
+{{#ifEq code "ARCHIVE_STORE_INACTIVE"}}
+This Project has no active archive Stores. Activate them first, for example data store-set activate context_control_archive-local --dry-run, confirm, then retry.
+{{/ifEq}}
+{{#ifEq code "ARCHIVE_MOVE_INCOMPLETE"}}
+The move did not finish. No data was lost and the Run is still readable with --archived. Rerun the same command; if the two locations hold different content, both are kept and must be compared first.
+{{/ifEq}}
+{{#ifEq code "ARCHIVE_RUN_BUSY"}}
+The Run is being archived, restored or tagged by another command. Nothing was changed; retry shortly.
+{{/ifEq}}
 {{#ifEq code "SNAPSHOT_RESULT_UNKNOWN"}}
 The write result is unknown; retry with the same --request-id.
 {{/ifEq}}

@@ -120,7 +120,23 @@ export function cliHelpNote(topic: CliHelpPrompt["topic"]): string {
 }
 
 export function cliCommand(args: string[], launcher: CliCommand["launcher"] = "memsphere"): CliCommand {
-  return { kind: "command", launcher, args };
+  return { kind: "command", launcher, args: launcher === "memsphere" ? onNamedSide(args) : args };
+}
+
+/** A command invoked with --archived reads an archived Run; the follow-ups it prints for that Run must say so too. */
+function onNamedSide(args: string[]): string[] {
+  const state = invocation.getStore(), options = state?.scope?.options as { archived?: boolean; run?: string; review?: string } | undefined;
+  if (!options?.archived || !state?.program || args.includes("--archived")) return args;
+  const target = options.run ?? options.review;
+  if (!target || !args.some((arg, i) => ["--run", "--review"].includes(arg) && (args[i + 1] === target || args[i + 1]?.includes(target) || target.includes(args[i + 1])))) return args;
+  let command: Command = state.program;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--project") { i++; continue; }
+    const child = command.commands.find(item => item.name() === args[i]);
+    if (!child) break;
+    command = child;
+  }
+  return command.options.some(option => option.long === "--archived") ? [...args, "--archived"] : args;
 }
 
 export function previewText(value: string, maximum: number): { text: string; truncated: boolean } {
@@ -434,6 +450,7 @@ export type PublicCliError = {
     app?: string;
     apps?: string[];
     operation?: string;
+    reason?: string;
     paths?: string[];
     state?: "running" | "finished" | "archived";
     storeIds?: string[];

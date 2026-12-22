@@ -1100,6 +1100,11 @@
       "archive run",
       "cli-archive-run-1"
     ],
+    "cli-archive-migrate-1": [
+      "native",
+      "archive migrate",
+      "cli-archive-migrate-1"
+    ],
     "cli-archive-restore-run-1": [
       "native",
       "archive restore run",
@@ -2912,7 +2917,13 @@
     },
     "cli-archive-run-1": {
       "runId": "string",
-      "archived": "boolean"
+      "archived": "boolean",
+      "moved": "boolean"
+    },
+    "cli-archive-migrate-1": {
+      "movedCount": "int",
+      "remainingCount": "int",
+      "failures?": "[{reason:string,runId:string}]"
     },
     "cli-run-review-show-5": {
       "progress": "{phase:string,processed:int,total:int}",

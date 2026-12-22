@@ -1,6 +1,6 @@
 import { actionRouter as cliOutputRouter } from "../prompts/contracts/actions.js";
 import { Command, CommanderError } from "commander";
-import { CliOutputError, cliCommand, emitCliError, flushCliOutput, withCliOutput, type CliFormat, type PublicCliError } from "./output.js";
+import { CliOutputError, cliCommand, emitCliError, flushCliOutput, previewText, withCliOutput, type CliFormat, type PublicCliError } from "./output.js";
 
 import { publicCodes } from "../prompts/contracts/errors.js";
 
@@ -82,6 +82,10 @@ export function publicCommandError(error: unknown, project?: string): PublicCliE
     // A missing Run may live in a context_control location that is not active now.
     const runId = identifier(details.runId);
     if (runId) return { code, details: { runId }, nextAction: cliCommand([...scope, "data", "store-set", "list"]) };
+  }
+  if (code === "ARCHIVE_MOVE_INCOMPLETE") {
+    const runId = identifier(details.runId), operation = details.operation === "restore" ? "restore" : "archive";
+    if (runId) return { code, details: { runId, operation, reason: previewText(source.message as string, 300).text }, nextAction: cliCommand([...scope, "archive", ...(operation === "restore" ? ["restore"] : []), "run", runId]) };
   }
   if (code === "FLOW_MEMORY_RETIRED") {
     const text = (value: unknown, limit: number) => typeof value === "string" && new RegExp(`^[^\\x00-\\x1f\\x7f-\\x9f]{1,${limit}}$`, "u").test(value) ? value : undefined;

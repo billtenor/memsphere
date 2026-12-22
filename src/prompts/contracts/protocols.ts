@@ -139,6 +139,7 @@ export const nativeProtocols = {
   "migrate syntax": "result",
   "archive list": "result",
   "archive run": "result",
+  "archive migrate": "result",
   "run tag add": "result",
   "run tag remove": "result",
   "run snapshot create": "result",
