@@ -37,7 +37,7 @@ const zh: Readonly<Record<string, string>> = Object.freeze({
   retiredFlowFinished: "这是已结束的 flow Run，当前版本无法查看。请用 memsphere migrate run-flow-graph 迁移后查看。",
   loadMore: "加载更多", loadMoreFailed: "加载失败，点击重试", loadedCount: "已加载 {count} 条", searchLoaded: "仅搜索已加载的 {count} 条", noLoadedMatch: "没有匹配的 Run。",
   archiveMoves: "数据会移到归档位置，恢复归档时再移回。", restoreConfirm: "确认恢复这个 Run？归档位置中的数据会移回当前位置。",
-  unmigrated: "部分已归档的 Run 还在当前位置，会拖慢列表加载。", migrateAll: "全部移到归档位置", migrating: "正在移动…",
+  unmigrated: "部分已归档的 Run 还在当前位置，会拖慢列表加载。", migrateAll: "全部移到归档位置", migrating: "正在移动…", archiveSearchFailed: "无法查找已归档的 Run", archiveSearchRetry: "打开归档列表查看原因并重试",
   migrated: "已移动 {moved} 个 Run。", migrateRemaining: "已移动 {moved} 个 Run，还有 {remaining} 个未移动，可重试。",
   runNotFound: "Run 不存在。运行记录来自当前生效的上下文控制存储集；如果刚切换过，请在“设置 → 业务存储”中检查当前生效的存储集并切回原来的存储集。",
   retry: "重试", refresh: "刷新", archive: "归档", abandon: "废弃", review: "产物评审", jumpCurrent: "跳到当前步骤",
@@ -80,7 +80,7 @@ const en: Readonly<Record<string, string>> = Object.freeze({
   retiredFlowFinished: "This is a finished flow Run, which this version cannot show. Migrate it with memsphere migrate run-flow-graph to view it.",
   loadMore: "Load more", loadMoreFailed: "Loading failed. Select to retry", loadedCount: "{count} loaded", searchLoaded: "Searching only the {count} loaded Runs", noLoadedMatch: "No matching Runs.",
   archiveMoves: "Its data moves to the archive location and moves back when the Run is restored.", restoreConfirm: "Restore this run? Data in the archive location moves back to the current location.",
-  unmigrated: "Some archived Runs are still in the current location, which slows this list down.", migrateAll: "Move all to the archive location", migrating: "Moving…",
+  unmigrated: "Some archived Runs are still in the current location, which slows this list down.", migrateAll: "Move all to the archive location", migrating: "Moving…", archiveSearchFailed: "Archived Runs could not be searched", archiveSearchRetry: "Open the archived list to see why and retry",
   migrated: "Moved {moved} Runs.", migrateRemaining: "Moved {moved} Runs; {remaining} were not moved. You can retry.",
   runNotFound: "Run not found. Run records come from the active StoreSet; if it was just switched, check the active StoreSet in Settings → Business Stores and switch back to the original location.",
   retry: "Retry", refresh: "Refresh", archive: "Archive", abandon: "Abandon", review: "Artifact review", jumpCurrent: "Jump to current step",
@@ -199,19 +199,27 @@ export default defineViewPlugin<RunConfig>({
         icon: { kind: "system", name: "play-circle" },
         async search({ query, signal }) {
           const read = async (filter: Record<string, string>) => ((await summaries.read(projectApiUrl(config, `/api/runs?${new URLSearchParams({ representation: "summary", ...filter })}`), signal)).runs as Json[] | undefined) ?? [];
-          // The archive is only searched by a complete Run ID; when it is unavailable the other Runs are still found.
+          // The archive is only searched by a complete Run ID; when it is unavailable the other Runs are still found,
+          // and a row says so: no result would read as "there is no such Run".
+          const id = query.trim(); let archiveFailed = false;
           const groups = await Promise.all([
             ...["running", "done", "abandoned"].map(status => read({ status })),
-            ...(isRunId(query.trim()) ? [read({ archived: "true", q: query.trim() }).catch(() => [])] : [])
+            ...(isRunId(id) ? [read({ archived: "true", q: id }).catch(() => { archiveFailed = true; return []; })] : [])
           ]);
-          const needle = query.trim().toLowerCase();
-          return groups.flat().filter(run => !needle || `${run.name ?? ""} ${run.id ?? ""}`.toLowerCase().includes(needle)).slice(0, 30).map(run => ({
+          signal.throwIfAborted();
+          const needle = id.toLowerCase();
+          const found = groups.flat().filter(run => !needle || `${run.name ?? ""} ${run.id ?? ""}`.toLowerCase().includes(needle)).slice(0, 30).map(run => ({
             title: { text: displayName(run) },
             summary: { text: `${tr(config, listStatus(run))} · ${shortId(String(run.id))}` },
             type: { text: tr(config, "run") },
             icon: { kind: "system" as const, name: "play-circle" },
             route: routes.detail.to({ runId: String(run.id) }, { query: { status: listStatus(run) } })
           }));
+          return archiveFailed ? [...found, {
+            title: { text: tr(config, "archiveSearchFailed") }, summary: { text: tr(config, "archiveSearchRetry") },
+            type: { text: tr(config, "run") }, icon: { kind: "system" as const, name: "play-circle" },
+            route: routes.index.to(undefined, { query: listQuery("archived", "", id) })
+          }] : found;
         }
       }
     });

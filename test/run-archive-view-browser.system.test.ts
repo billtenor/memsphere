@@ -70,6 +70,12 @@ test("the archived list loads page by page, filters what is loaded, finds a comp
     await page.getByRole("button", { name: "重试" }).waitFor();
     await page.goto(`${base}/tasks?status=done`);
     await page.locator(`[data-item-id="${ids[0]}"]`).waitFor();
+    // The global search says it could not look there instead of finding nothing.
+    await page.locator("[data-view-search-trigger]").click();
+    await page.locator("[data-view-search-input]").fill(ids[1]);
+    await page.locator(".view-shell-search-result").filter({ hasText: "无法查找已归档的 Run" }).click();
+    await page.getByRole("button", { name: "重试" }).waitFor();
+    assert.equal(new URL(page.url()).searchParams.get("q"), ids[1]);
   });
 });
 
