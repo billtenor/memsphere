@@ -2,6 +2,7 @@ import { graphRuleGroup, type RuleProjection } from './graph-rules.js';
 import { createGraphCanvas, graphStatistics } from './graph-canvas.js';
 import type { ViewUi } from '@memsphere/view-sdk';
 import { loadGraphLayout } from './graph-layout-loader.js';
+import type { GraphNode } from './graph-layout.js';
 /** View-only structural contract; no dependency on host AST or persistence. */
 export type ProcedureAction = {
     id: string;
@@ -56,6 +57,34 @@ export function procedureEdges(p: ProcedureDefinition): ProcedureEdge[] {
             const group = Array.isArray(d.from) ? d.from : [d.from];
             return group.map(from => ({ dependencyIndex: i, id: `${a.id}:${i}:${from}`, from, to: a.id, when: d.when, group, collect: false }));
         }), ...(a.collect ?? []).map(from => ({ id: `${a.id}:collect:${from}`, from, to: a.id, group: [from], collect: true }))]);
+}
+const CONDITION_LIMIT = 28;
+/** Short label text for a condition edge; the full `when` stays available as the label's title. */
+export function conditionSummary(edge: Pick<ProcedureEdge, 'from' | 'when' | 'group'>): string {
+    if (!edge.when)
+        return '';
+    const prefix = `artifacts.${edge.from}.`;
+    const text = edge.group.length === 1 && edge.when.startsWith(prefix) ? edge.when.slice(prefix.length) : edge.when;
+    return [...text].length > CONDITION_LIMIT ? [...text].slice(0, CONDITION_LIMIT - 1).join('') + '…' : text;
+}
+type Size = { width: number; height: number };
+/**
+ * Layout input for a procedure: START first, then actions in declaration order; one dependency per edge with
+ * its id and, for condition edges, the measured label size. Pure, so tests reuse the product conversion.
+ */
+export function procedureLayoutInput(definition: ProcedureDefinition, sizes: { nodes: Map<string, Size>; labels?: Map<string, Size> }): GraphNode[] {
+    const edges = procedureEdges(definition);
+    return ['START', ...definition.actions.map(a => a.id)].map(id => {
+        const incoming = edges.filter(e => e.to === id), size = sizes.nodes.get(id);
+        return {
+            id,
+            width: size?.width || 178,
+            height: size?.height || 100,
+            dependencies: incoming.map(e => e.from),
+            dependencyIds: incoming.map(e => e.id),
+            dependencyLabels: incoming.map(e => e.when ? sizes.labels?.get(e.id) : undefined)
+        };
+    });
 }
 export function createProcedureGraph(initial: ProcedureDefinition, options: {
     ui?: Pick<ViewUi, 'modelDefinition'>;
@@ -301,6 +330,7 @@ export function createProcedureGraph(initial: ProcedureDefinition, options: {
     async function layout() {
         if (!visible()) return;
         const epoch = ++generation;
+        const labels = new Map<string, HTMLButtonElement>();
         failure.replaceChildren();
         root.dataset.layoutState = 'loading';
         viewport.hidden = false;
@@ -309,12 +339,28 @@ export function createProcedureGraph(initial: ProcedureDefinition, options: {
             if (disposed || !root.isConnected || epoch !== generation)
                 return;
             if (!visible()) { root.dataset.layoutState = 'deferred'; return; }
-            const input = [...nodes].map(([id, node]) => ({ id, width: node.offsetWidth || 178, height: node.offsetHeight || 100, dependencies: edges.filter(e => e.to === id).map(e => e.from), dependencyIds: edges.filter(e => e.to === id).map(e => e.id) }));
+            // The previous drawing stays until the new layout is ready. Condition labels are measured first so the layout reserves room for them.
+            const previous = [...world.querySelectorAll('svg,.pg-condition')];
+            for (const edge of edges.filter(edge => edge.when)) {
+                const label = button(conditionSummary(edge), () => openEdge(edge));
+                label.className = 'pg-button pg-condition';
+                label.dataset.edge = edge.id;
+                label.title = edge.when!;
+                label.style.visibility = 'hidden';
+                world.append(label);
+                labels.set(edge.id, label);
+            }
+            const input = procedureLayoutInput(definition, {
+                nodes: new Map([...nodes].map(([id, node]) => [id, { width: node.offsetWidth, height: node.offsetHeight }])),
+                labels: new Map([...labels].map(([id, label]) => [id, { width: label.offsetWidth, height: label.offsetHeight }]))
+            });
             layoutSizes = measuredSizes();
             const result = await api.layoutGraph(input);
-            if (disposed || !root.isConnected || epoch !== generation)
+            if (disposed || !root.isConnected || epoch !== generation) {
+                labels.forEach(label => label.remove());
                 return;
-            world.querySelectorAll('svg,.pg-condition').forEach(e => e.remove());
+            }
+            previous.forEach(e => e.remove());
             for (const [id, pos] of result.positions) {
                 const node = nodes.get(id)!;
                 node.style.left = pos.x + 'px';
@@ -364,31 +410,22 @@ export function createProcedureGraph(initial: ProcedureDefinition, options: {
                     });
                 };
                 wire(hit);
-                if (edge.when) {
-                    const label = button(t('条件', 'Condition'), () => openEdge(edge));
-                    label.className = 'pg-button pg-condition';
-                    label.dataset.edge = edge.id;
-                    label.title = edge.when;
-                    const lengths = route.points.slice(1).map((p, i) => Math.hypot(p.x - route.points[i].x, p.y - route.points[i].y));
-                    let remaining = lengths.reduce((a, b) => a + b, 0) / 2, point = route.points[0];
-                    for (let i = 0; i < lengths.length; i++) {
-                        if (remaining <= lengths[i]) {
-                            const a = route.points[i], b = route.points[i + 1], ratio = lengths[i] ? remaining / lengths[i] : 0;
-                            point = { x: a.x + (b.x - a.x) * ratio, y: a.y + (b.y - a.y) * ratio };
-                            break;
-                        }
-                        remaining -= lengths[i];
-                    }
-                    label.style.left = (point.x - 20) + 'px';
-                    label.style.top = (point.y - 24) + 'px';
+                const label = labels.get(edge.id);
+                if (label) {
+                    const point = route.label ?? route.points[0];
+                    label.style.left = point.x + 'px';
+                    label.style.top = point.y + 'px';
+                    label.style.visibility = '';
                     wire(label);
-                    world.append(label);
                 }
             });
             canvas.setSize(result.width, result.height);
             root.dataset.layoutState = 'ready';
         }
         catch (error) {
+            // A superseded attempt removes the labels it created; the current one clears the whole drawing below.
+            if (epoch !== generation)
+                labels.forEach(label => label.remove());
             if (!disposed && epoch === generation) {
                 root.dataset.layoutState = 'failed';
                 viewport.hidden = false;
@@ -496,7 +533,7 @@ const procedureGraphStyles = `
 
 .pg-info{display:grid;grid-template-columns:70px minmax(0,1fr);gap:8px;margin:12px 0;font-size:12px}.pg-info dt{color:var(--mem-view-color-text-muted)}.pg-info dd{margin:0;overflow-wrap:anywhere}.pg-dependency{padding:8px 0 16px;border-bottom:1px solid var(--mem-view-color-border)}.pg-values{padding-left:20px;margin:8px 0;line-height:1.7}.pg-values li+li{margin-top:8px}.pg-dialog summary{cursor:pointer;font-size:12px}.pg-dialog details{margin-top:12px}
 
-.pg .pg-condition{padding:1px 5px;font-size:10px;line-height:1.5}.pg
+.pg .pg-condition{padding:1px 5px;font-size:10px;line-height:1.5;white-space:nowrap}.pg
 
 .pg-dialog .pg-action-details{padding:0 24px 20px;font-size:13px;line-height:1.65}
 .pg-detail-group{padding:12px 0;border-bottom:1px solid var(--mem-view-color-border)}

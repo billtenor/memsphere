@@ -1,0 +1,69 @@
+{
+  "source": "crossings: requirement contract baseline of the previous layout (upper bound). layoutCrossings and forwardBends: frozen results of this layout, which must not grow. Cards 178x130, START 44x44.",
+  "crossings": {
+    "agile-requirement-development": 2,
+    "bug-fix": 2,
+    "changeset-comment-processing": 0,
+    "full-ci-repair": 3,
+    "procedure-construction": 0,
+    "tutorial-chapter-01": 8,
+    "tutorial-chapter-02": 5,
+    "tutorial-chapter-03": 8,
+    "tutorial-chapter-03-review-experience": 0,
+    "usage-issue-reporting": 0
+  },
+  "layoutCrossings": {
+    "agile-requirement-development": 0,
+    "bug-fix": 0,
+    "changeset-comment-processing": 0,
+    "full-ci-repair": 0,
+    "procedure-construction": 0,
+    "tutorial-chapter-01": 2,
+    "tutorial-chapter-02": 2,
+    "tutorial-chapter-03": 2,
+    "tutorial-chapter-03-review-experience": 0,
+    "usage-issue-reporting": 0
+  },
+  "forwardBends": {
+    "agile-requirement-development": {
+      "max": 4,
+      "total": 18
+    },
+    "bug-fix": {
+      "max": 2,
+      "total": 14
+    },
+    "changeset-comment-processing": {
+      "max": 4,
+      "total": 6
+    },
+    "full-ci-repair": {
+      "max": 2,
+      "total": 4
+    },
+    "procedure-construction": {
+      "max": 2,
+      "total": 6
+    },
+    "tutorial-chapter-01": {
+      "max": 2,
+      "total": 10
+    },
+    "tutorial-chapter-02": {
+      "max": 2,
+      "total": 8
+    },
+    "tutorial-chapter-03": {
+      "max": 2,
+      "total": 8
+    },
+    "tutorial-chapter-03-review-experience": {
+      "max": 0,
+      "total": 0
+    },
+    "usage-issue-reporting": {
+      "max": 0,
+      "total": 0
+    }
+  }
+}

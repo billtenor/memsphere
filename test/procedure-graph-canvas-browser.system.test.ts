@@ -8,7 +8,7 @@ import { browserScope } from './helpers/browser.js';
 async function fixture(mode: 'normal' | 'resource-failure' | 'layout-failure' = 'normal') {
     const source = fileURLToPath(new URL('../modules/shared/view/procedure-graph.ts', import.meta.url));
     const layout = fileURLToPath(new URL('../modules/shared/view/graph-layout.ts', import.meta.url));
-    const [ui, engine] = await Promise.all([build({ stdin: { contents: `import {createProcedureGraph} from ${JSON.stringify(source)}; const p={actions:[{id:'a',description:'保留业务原文',actor:'agent',dependencies:[{from:'START'}],artifact:{name:'真实产物'}},{id:'b',description:'第二项',dependencies:[{from:'a',when:'artifacts.a.ok = true'},{from:'a'}],collect:['a']}]}; document.body.append(createProcedureGraph(p,{locale:new URLSearchParams(location.search).get('locale')||'zh-CN'}).element);`, resolveDir: process.cwd() }, bundle: true, format: 'esm', write: false }), build({ entryPoints: [layout], bundle: true, format: 'esm', write: false })]);
+    const [ui, engine] = await Promise.all([build({ stdin: { contents: `import {createProcedureGraph} from ${JSON.stringify(source)}; const p={actions:[{id:'a',description:'保留业务原文',actor:'agent',dependencies:[{from:'START'},{from:'c',when:'artifacts.c.route = "rework"'}],artifact:{name:'真实产物'}},{id:'b',description:'第二项',dependencies:[{from:'a',when:'artifacts.a.ok = true'},{from:'a'}],collect:['a']},{id:'c',description:'第三项',dependencies:[{from:'b'}]}]}; document.body.append(createProcedureGraph(p,{locale:new URLSearchParams(location.search).get('locale')||'zh-CN'}).element);`, resolveDir: process.cwd() }, bundle: true, format: 'esm', write: false }), build({ entryPoints: [layout], bundle: true, format: 'esm', write: false })]);
     let fail = mode !== 'normal';
     const server = createServer((req, res) => {
         const path = new URL(req.url!, 'http://local').pathname;
@@ -28,7 +28,7 @@ async function fixture(mode: 'normal' | 'resource-failure' | 'layout-failure' = 
             return;
         }
         res.setHeader('content-type', path.endsWith('.js') ? 'text/javascript' : 'text/html');
-        res.end(path === '/ui.js' ? ui.outputFiles[0].text : path === '/assets/procedure-graph-layout.js' ? engine.outputFiles[0].text : '<html><body><script type="module" src="/ui.js"></script></body></html>');
+        res.end(path === '/ui.js' ? ui.outputFiles[0].text : path === '/assets/procedure-graph-layout.js' ? engine.outputFiles[0].text : '<html><head><style>:root{--mem-view-color-text-muted:#697572}</style></head><body><script type="module" src="/ui.js"></script></body></html>');
     });
     await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
     return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => new Promise<void>(r => server.close(() => r())) };
@@ -62,11 +62,27 @@ test('canvas exposes definitions and raw conditions through the keyboard in eith
             assert.equal(await page.locator('.pg-dialog h3').innerText(), '保留业务原文');
             await page.keyboard.press('Escape');
             assert.equal(await action.evaluate(e => e === document.activeElement), true);
-            await page.locator('.pg-condition').focus();
+            // Condition labels show the summary, keep the full expression as their title and open the edge details.
+            const condition = page.locator('.pg-condition[data-edge="b:0:a"]');
+            assert.equal(await condition.innerText(), 'ok = true');
+            assert.equal(await condition.getAttribute('title'), 'artifacts.a.ok = true');
+            assert.equal(await page.locator('.pg-condition[data-edge="a:1:c"]').innerText(), 'route = "rework"');
+            await condition.focus();
             await page.keyboard.press('Enter');
             const body = await page.locator('.pg-dialog').innerText();
             assert.ok(body.includes('artifacts.a.ok = true'));
             assert.ok(body.includes(locale === 'en' ? 'Condition' : '条件'));
+            await page.keyboard.press('Escape');
+            // The back edge keeps the regular edge style (only its route differs) and opens from the keyboard.
+            const back = page.locator('.pg-edge[data-edge="a:1:c"]');
+            const styles = await page.evaluate(() => [...document.querySelectorAll<SVGPathElement>('.pg-edge')].map(e => ({ id: e.dataset.edge, stroke: getComputedStyle(e).stroke, dash: getComputedStyle(e).strokeDasharray })));
+            const backStyle = styles.find(s => s.id === 'a:1:c')!, forward = styles.find(s => s.id === 'b:1:a')!;
+            assert.equal(await back.count(), 1);
+            assert.deepEqual({ stroke: backStyle.stroke, dash: backStyle.dash }, { stroke: forward.stroke, dash: forward.dash });
+            await page.locator('.pg-hit[data-edge="a:1:c"]').focus();
+            assert.equal(await back.getAttribute('data-lit'), 'true');
+            await page.keyboard.press('Enter');
+            assert.ok((await page.locator('.pg-dialog').innerText()).includes('artifacts.c.route = "rework"'));
             await page.keyboard.press('Escape');
             await page.locator('.pg-hit').first().dispatchEvent('pointerenter');
             assert.equal(await page.locator('.pg-hit').first().evaluate(e => getComputedStyle(e).stroke), 'rgba(0, 0, 0, 0)');
@@ -84,9 +100,9 @@ for (const mode of ['resource-failure', 'layout-failure'] as const)
             const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
             await page.goto(f.url);
             await page.locator('.pg[data-layout-state=failed]').waitFor();
-            assert.equal(await page.locator('.pg-node:visible').count(), 2);
-            assert.equal(await page.locator('.pg-fallback-relations button').count(), 4);
-            for (const id of ['a', 'b']) {
+            assert.equal(await page.locator('.pg-node:visible').count(), 3);
+            assert.equal(await page.locator('.pg-fallback-relations button').count(), 6);
+            for (const id of ['a', 'b', 'c']) {
                 await page.locator(`.pg-node[data-action-id=${id}]`).focus();
                 await page.keyboard.press('Enter');
                 await page.locator('.pg-dialog[open]').waitFor();

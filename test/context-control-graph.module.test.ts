@@ -5,15 +5,18 @@ import test from "node:test";
 
 
 import { layoutGraph } from "../modules/org.memsphere.run/adapter/view/graph-layout.js";
+import { forwardDirectionViolations, sharedSegments } from "./support/graph-layout-metrics.js";
 
 const a = (id: string, dependencies: string[] = [], revisedFrom?: string) => ({ id, stepId: `step-${id}`, name: id, tags: ["default"], status: "submitted", dependencies: dependencies.map(id => ({ kind: "artifact", id })), ...(revisedFrom ? { revisedFrom } : {}) });
 
 test("measured layered layout retains every dependency and avoids unrelated nodes", async () => {
-  const nodes = [{ id: "source", dependencies: [] }, { id: "A", dependencies: ["source"] }, { id: "B", dependencies: ["source", "A"] }, { id: "C", dependencies: ["source", "A", "B"] }, { id: "disconnected", dependencies: [] }].map((n,i) => ({ ...n, width: 226, height: 150 + i * 25, cardHeight: 120 + i * 25 }));
+  const nodes = [{ id: "source", dependencies: [] }, { id: "A", dependencies: ["source"] }, { id: "B", dependencies: ["source", "A"] }, { id: "C", dependencies: ["source", "A", "B"] }, { id: "disconnected", dependencies: [] }].map((n,i) => ({ ...n, width: 226, height: 150 + i * 25 }));
   const layout = await layoutGraph(nodes);
   assert.equal(layout.edges.length, 6);
   const sourceEdges = layout.edges.filter(e => e.from === "source");
   assert.equal(new Set(sourceEdges.map(e => e.points[0].y)).size, 3);
+  assert.deepEqual(forwardDirectionViolations(nodes, layout), []);
+  assert.deepEqual(sharedSegments(layout), []);
   for (const edge of layout.edges) {
     for (const node of nodes.filter(n => n.id !== edge.from && n.id !== edge.to)) {
       const p = layout.positions.get(node.id)!;

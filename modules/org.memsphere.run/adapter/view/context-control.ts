@@ -189,8 +189,7 @@ export function createContextGraph(ui: ViewUi, request: (path: string, init?: Re
       const stacks = [...canvas.querySelectorAll<HTMLElement>(".cc-node-stack")];
       const measured = graphNodes.map(input => {
         const stack = stacks.find(s => s.querySelector<HTMLElement>("[data-node-key]")?.dataset.nodeKey === input.id)!;
-        const card = stack.querySelector<HTMLElement>(".cc-node")!;
-        return { ...input, width: stack.offsetWidth, height: stack.offsetHeight, cardHeight: card.offsetHeight };
+        return { ...input, width: stack.offsetWidth, height: stack.offsetHeight };
       });
       const layout = await layoutGraph(measured);
       if (disposed || requestId !== layoutGeneration) return;

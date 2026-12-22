@@ -204,20 +204,28 @@ test("External projection, full details, edge endpoints and two-axis grab pannin
     assert.equal(await page.locator('.cc-edge[data-highlighted="true"]').count(), 1);
     assert.equal(await page.locator('.cc-node[data-edge-highlighted="true"]').count(), 2);
     const canvas = page.locator(".cc-canvas-scroll"), box = (await canvas.boundingBox())!;
-    await page.mouse.move(box.x + box.width - 25, box.y + 210); await page.mouse.down();
-    await page.mouse.move(box.x + box.width - 205, box.y + 80, { steps: 8 }); await page.mouse.up();
+    // Grab bare canvas: card positions depend on the layout, so pick an empty point instead of a fixed coordinate.
+    const [sx, sy] = (await canvas.evaluate((host, b) => {
+      for (let y = b.y + 210; y < b.y + b.height - 10; y += 10) for (let x = b.x + b.width - 25; x > b.x + 200; x -= 10) {
+        const hit = document.elementFromPoint(x, y);
+        if (hit && host.contains(hit) && !hit.closest(".cc-node-stack, .cc-edge-hit")) return [x, y];
+      }
+      return undefined;
+    }, box))!;
+    await page.mouse.move(sx, sy); await page.mouse.down();
+    await page.mouse.move(sx - 180, sy - 130, { steps: 8 }); await page.mouse.up();
     const offset = await canvas.evaluate(e => [e.scrollLeft, e.scrollTop]); assert.ok(offset[0] > 0 && offset[1] > 0);
     await page.mouse.move(box.x + 50, box.y + 50); assert.deepEqual(await canvas.evaluate(e => [e.scrollLeft, e.scrollTop]), offset);
     for (const cancel of ["pointercancel", "lostpointercapture", "blur"]) {
       await canvas.evaluate(e => { e.scrollLeft = 0; e.scrollTop = 0; });
-      await page.mouse.move(box.x + box.width - 25, box.y + 210); await page.mouse.down();
-      await page.mouse.move(box.x + box.width - 105, box.y + 150);
+      await page.mouse.move(sx, sy); await page.mouse.down();
+      await page.mouse.move(sx - 80, sy - 60);
       await canvas.evaluate((e, name) => {
         if (name === "blur") window.dispatchEvent(new Event("blur"));
         else e.dispatchEvent(new PointerEvent(name, { pointerId: 1, bubbles: true }));
       }, cancel);
       const stopped = await canvas.evaluate(e => [e.scrollLeft, e.scrollTop]);
-      await page.mouse.move(box.x + box.width - 205, box.y + 80);
+      await page.mouse.move(sx - 180, sy - 130);
       assert.deepEqual(await canvas.evaluate(e => [e.scrollLeft, e.scrollTop]), stopped, cancel);
       await page.mouse.up();
     }
