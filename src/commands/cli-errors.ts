@@ -1,3 +1,4 @@
+import type { StoreMigration } from "../project/store-sets/migrate.js";
 import { actionRouter as cliOutputRouter } from "../prompts/contracts/actions.js";
 import { Command, CommanderError } from "commander";
 import { CliOutputError, cliCommand, emitCliError, flushCliOutput, previewText, withCliOutput, type CliFormat, type PublicCliError } from "./output.js";
@@ -87,6 +88,9 @@ export function publicCommandError(error: unknown, project?: string): PublicCliE
     const runId = identifier(details.runId), operation = details.operation === "restore" ? "restore" : "archive";
     if (runId) return { code, details: { runId, operation, reason: previewText(source.message as string, 300).text }, nextAction: cliCommand([...scope, "archive", ...(operation === "restore" ? ["restore"] : []), "run", runId]) };
   }
+  if (code === "STORE_SET_MIGRATE_UNSUPPORTED" && typeof details.reason === "string") return { code, details: { reason: previewText(details.reason, 300).text } };
+  if (code === "STORE_SET_MIGRATE_INCOMPLETE" && typeof details.reason === "string")
+    return { code, details: { from: identifier(details.from), to: identifier(details.to), reason: previewText(details.reason, 300).text, stores: details.stores as StoreMigration[] } };
   if (code === "FLOW_MEMORY_RETIRED") {
     const text = (value: unknown, limit: number) => typeof value === "string" && new RegExp(`^[^\\x00-\\x1f\\x7f-\\x9f]{1,${limit}}$`, "u").test(value) ? value : undefined;
     const kept = { reference: text(details.reference, 200), path: text(details.path, 4096), app: identifier(details.app) };

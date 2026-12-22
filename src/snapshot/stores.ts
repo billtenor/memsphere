@@ -1,12 +1,7 @@
 import { createHash } from "node:crypto";
-import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
-import { Config } from "../data/api/config.js";
 import type { ValueStore } from "../data/api/value-store.js";
 import type { ModelRuntime } from "../data/api/model-runtime.js";
-import { FilesystemJsonValueStoreFactory } from "../data/extensions/filesystem-json-valuestore/index.js";
-import { TosJsonValueStoreFactory } from "../data/extensions/tos-json-valuestore/index.js";
-import { resolveTosCredentials } from "../tos-credentials.js";
 import { failure } from "../context_control/errors.js";
 import { archiveStoreId, ENTITIES, modelId, storeId, type Entity } from "../context_control/model-assets.js";
 import { readProjectConfig } from "../config.js";
@@ -14,12 +9,12 @@ import { openBusinessStores, readBusinessProject } from "../project/business-sto
 import { openContextControlArchive } from "../project/context-control.js";
 import { createProjectModelHost } from "../project/models.js";
 import type { BusinessStoreBinding, ProjectConfigFile } from "../project/model.js";
-import { provideStorageRunQuery } from "../project/run-store-queries.js";
 import { canonicalPath, within } from "../project/model-storage-paths.js";
 import { previewStoreSet } from "../project/store-sets/activation.js";
 import { placementHook } from "../project/store-sets/bootstrap.js";
 import { renderStoreSet, storeSetDefinition } from "../project/store-sets/definitions.js";
 import { contextControlCoverage, resolveEffectiveBindings } from "../project/store-sets/effective.js";
+import { openRenderedStore } from "../project/store-sets/open-rendered.js";
 import { createActivationDeps } from "../project/store-sets/runtime-deps.js";
 
 /** Where a group of Run Stores lives: a Project and one of its StoreSets (default: its active context_control StoreSet). */
@@ -132,24 +127,12 @@ export async function openResolvedGroup(group: ResolvedGroup, write: boolean): P
       throw Object.assign(failure("SNAPSHOT_STORE_SET_INVALID", `StoreSet ${group.storeSet} of Project ${group.project} cannot hold Run records: ${(error as Error).message}`), { cause: error });
     }
   }
-  for (const entity of ENTITIES) stores[entity] = await openRendered(group.root, storeId(entity), group.bindings[entity], runtimes.get(storeId(entity))!, write);
-  return { ...group, stores };
-}
-
-async function openRendered(root: string, id: string, binding: BusinessStoreBinding, runtime: ModelRuntime, write: boolean): Promise<ValueStore> {
-  if (binding.factory === "memsphere/tos-json") {
-    const store = await new TosJsonValueStoreFactory(resolveTosCredentials).createStore({}, id, runtime, new Config(binding.config));
-    provideStorageRunQuery(store, undefined);
-    return store;
+  for (const entity of ENTITIES) {
+    const opened = await openRenderedStore({}, group.root, storeId(entity), group.bindings[entity], runtimes.get(storeId(entity))!, write);
+    if (!opened) throw failure("SNAPSHOT_SOURCE_NOT_FOUND", `The location of ${storeId(entity)} does not exist`);
+    stores[entity] = opened.store;
   }
-  const directory = resolve(root, String((binding.config as Record<string, unknown>).directory));
-  const config = new Config({ ...binding.config, directory });
-  const factory = new FilesystemJsonValueStoreFactory();
-  const exists = await stat(directory).then(s => s.isDirectory(), () => false);
-  if (!exists && !write) throw failure("SNAPSHOT_SOURCE_NOT_FOUND", `The location of ${id} does not exist`);
-  const store = exists ? await factory.openExisting({}, id, runtime, config) : await factory.createStore({}, id, runtime, config);
-  provideStorageRunQuery(store, directory);
-  return store;
+  return { ...group, stores };
 }
 
 /** The archive Stores of a group's Project with their locations; undefined when it configures none. */

@@ -13,13 +13,15 @@ import { Option } from "commander";
 import { readConfig, type MemsphereConfig } from "../config.js";
 import { findRetiredFlowRun, listRetiredFlowRuns, RetiredFlowRunError, retiredFlowRoots } from "../run/retired-flow-run.js";
 import { openContextControl } from "../project/context-control.js";
-import { locateRun } from "../project/run-archive.js";
+import { locateRun, openRunArchive } from "../project/run-archive.js";
+import { decodeArchivePosition, encodeArchivePosition, listArchivedRuns } from "../project/archived-runs.js";
+import { decodeListCursor, encodeListCursor, pageLimit } from "../pagination.js";
 import { failure, type ContextControl } from "../context_control/service.js";
 import { runNotFound } from "../context_control/errors.js";
 import { textContent, type Body, type ReportInput } from "../context_control/types.js";
 import { downstream, scopedSnapshot } from "../context_control/graph.js";
 import { emitReviewNodeList, emitReviewNodeResult } from "./review-node-output.js";
-import { registerResultAction, CliOutputError, cliCommand, commandFacts, paginateCliItems, previewText } from "./output.js";
+import { registerResultAction, CliOutputError, cliCommand, cliPageBudget, commandFacts, paginateCliItems, previewText } from "./output.js";
 import { runOverviewSchema, runPageSchema, runProgressSchema, runSnapshotSource } from "./run-result.js";
 import { graphCommand } from "./procedure-graph.js";
 import { isGraphRun } from "../context_control/graph-runtime.js";
@@ -485,17 +487,32 @@ export function registerExplorationCommands(run: import("commander").Command) {
     .option("--authorization <text>", "State the Human's explicit confirmation for free exploration")), o => contextOnlyCommand("finish", o));
 }
 
+/** Archived Runs are listed page by page: nothing beyond the page is read, so there is no total. */
+async function archivedRunList(o: Options, config: Awaited<ReturnType<typeof readConfig>>) {
+  const filter = parseRunListFilter({ tags: o.tag, search: o.search, archived: true });
+  const limit = pageLimit(o.limit, cliPageBudget("summary"));
+  const scope = { command: "run.status", scope: { project: config.project?.name ?? null }, filters: runListFilterScope(filter) };
+  const after = decodeArchivePosition(decodeListCursor(o.cursor, scope));
+  const page = await listArchivedRuns(config, await openRunArchive(config.scopeRoot), filter, limit, after);
+  return commandFacts(() => runPageSchema.parse({
+    runs: page.rows.map(run => ({ runId: run.id, name: previewText(run.name, 110).text, status: run.status, ...(run.retiredFlow ? { retiredFlow: true as const } : {}) })),
+    nextCursor: page.next && encodeListCursor(scope, encodeArchivePosition(page.next)), searchScope: page.searchScope,
+    ...(page.unmigrated ? { nextAction: cliCommand(["archive", "migrate"]) } : {})
+  }), { locale: config.language });
+}
+
 export async function contextRunList(options: object) {
-  const o = options as Options; const config = await readConfig(); const service = await openContextControl(config.scopeRoot);
+  const o = options as Options; const config = await readConfig();
+  if (o.archived) return archivedRunList(o, config);
+  const service = await openContextControl(config.scopeRoot);
   const [retired, current] = await Promise.all([listRetiredFlowRuns(retiredFlowRoots(config.runsRoot, config.archiveRoot)), service?.listRunEntries() ?? []]);
   if (current.some(entry => retired.some(old => old.id === entry.id))) throw failure("AMBIGUOUS_RUN", "Run ID exists in both storage sources");
-  const filter = parseRunListFilter({ tags: o.tag, search: o.search, archived: o.archived ? true : undefined });
-  // Retired flow Runs are listed as needing migration: active ones by default, archived ones with --archived.
-  const flowRows: RunListRow[] = retired.filter(run => filter.archived ? run.state === "archived" : run.state !== "archived").map(run => ({
-    id: run.id, name: run.name ?? run.id, status: run.status ?? "unknown", createdAt: run.createdAt ?? "", retiredFlow: true,
-    ...(run.state === "archived" ? { archived: true } : {})
+  const filter = parseRunListFilter({ tags: o.tag, search: o.search, archived: undefined });
+  // Retired flow Runs are listed as needing migration.
+  const flowRows: RunListRow[] = retired.filter(run => run.state !== "archived").map(run => ({
+    id: run.id, name: run.name ?? run.id, status: run.status ?? "unknown", createdAt: run.createdAt ?? "", retiredFlow: true
   }));
-  const rows: RunListRow[] = [...flowRows, ...current.filter(e => filter.archived || !e.run?.archived).map(e =>
+  const rows: RunListRow[] = [...flowRows, ...current.filter(e => !e.run?.archived).map(e =>
     e.run ?? { id: e.id, name: e.id, status: "unavailable", createdAt: "" }
   )].map(run => ({ ...run, name: run.name ?? run.id }));
   const filtered = filterRuns(rows, filter).sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));

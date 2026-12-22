@@ -61,6 +61,9 @@ const detailsByCode: Record<string, z.ZodTypeAny> = {
   NOT_FOUND: z.object({ runId: id }).strict(),
   RUNNER_VOTE_IN_SELF_CHECK: run,
   ARCHIVE_MOVE_INCOMPLETE: z.object({ runId: id, operation: z.enum(["archive", "restore"]), reason: id }).strict(),
+  STORE_SET_MIGRATE_UNSUPPORTED: z.object({ reason: id }).strict(),
+  STORE_SET_MIGRATE_INCOMPLETE: z.object({ from: id, to: id, reason: id, stores: z.array(z.object({
+    storeId: id, copied: count, existing: count, conflicts: count, conflictIds: z.array(id).max(20).optional() }).strict()) }).strict(),
   // The template picks the single next step: an App's Memory names the App, a Project file its location.
   FLOW_MEMORY_RETIRED: z.object({ reference: optional, path: optional, app: optional }).strict(),
   FLOW_RUN_RETIRED: z.object({ runId: id, state: z.enum(["running", "finished", "archived"]) }).strict(),

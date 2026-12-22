@@ -609,7 +609,7 @@ registerResultAction(run
   .description("Show either Run mode's status or list recent Runs.")
   .option("--run <id>", "run id")
   .option("--tag <tag>", "list only: require this tag; repeatable", (value: string, previous: string[] = []) => [...previous, value])
-  .option("--search <text>", "list only: match Run ID or name")
+  .option("--search <text>", "list only: match Run ID or name; with --archived, a complete Run ID is found among all archived Runs and any other text (like --tag) matches only the Runs read for the page")
   .option("--archived", "list archived Runs instead of active ones; with --run, the Run is archived (without it only Runs that are not archived are found)"), runStatusCommand);
 
 const runTag = run.command("tag").description("Add or remove free-form tags of a Run; tags are the caller's own labels.");

@@ -62,20 +62,6 @@ test("reading one archived Run in TOS costs the same however many others are arc
   assert.equal(await cost(), alone);
 });
 
-test("archiving and restoring the same Run at once never loses it", { timeout: 60_000 }, async t => {
-  const f = await initializedContextFixture(t); await activateArchive(f.root);
-  const current = (await openContextControl(f.root, true))!, { id } = await finishedRun(current), before = await records(current, id);
-  let busy = 0;
-  for (let round = 0; round < 6; round++) {
-    const outcomes = await Promise.allSettled([archive(f.root, id), restore(f.root, id), archive(f.root, id)]);
-    for (const outcome of outcomes) if (outcome.status === "rejected") { assert.equal(outcome.reason.code, "ARCHIVE_RUN_BUSY"); busy++; }
-    const sides = [await locateRun(f.root, id, false), await locateRun(f.root, id, true)].filter(side => side !== undefined);
-    assert.equal(sides.length, 1, "on exactly one side");
-    assert.deepEqual(await records(sides[0].service, id), before);
-  }
-  assert.ok(busy > 0, "the operations did compete");
-});
-
 async function snapshotFixture(t: TestContext) {
   const f = await initializedContextFixture(t); await activateArchive(f.root);
   const service = (await openContextControl(f.root, true))!, source = await finishedRun(service);

@@ -1600,6 +1600,11 @@
       "data store-set deactivate",
       "cli-data-store-set-deactivate-2"
     ],
+    "cli-data-store-set-migrate-1": [
+      "native",
+      "data store-set migrate",
+      "cli-data-store-set-migrate-1"
+    ],
     "cli-run-snapshot-create-1": [
       "native",
       "run snapshot create",
@@ -2820,7 +2825,9 @@
     "cli-run-status-7": {
       "runs": "[{name:string,retiredFlow?:true,runId:string,status:string}]",
       "nextCursor?": "string",
-      "total?": "int"
+      "total?": "int",
+      "searchScope?": "\"page\"",
+      "nextAction?": "Action"
     },
     "cli-run-enter-1": {
       "runId": "string",
@@ -2913,7 +2920,8 @@
     },
     "cli-archive-list-1": {
       "items": "[{archivedAt?:string,id:string,kind:\"changes\"|\"runs\",retiredFlow?:true}]",
-      "nextCursor?": "string"
+      "nextCursor?": "string",
+      "nextAction?": "Action"
     },
     "cli-archive-run-1": {
       "runId": "string",
@@ -3151,6 +3159,11 @@
       "warnings": "{apps:{ids:[string],reason?:string,status:string},procedures:{ids:[string],reason?:string,status:string},runs:{ids:[string],reason?:string,status:string}}",
       "noChange?": "boolean",
       "nextAction?": "Action"
+    },
+    "cli-data-store-set-migrate-1": {
+      "from": "string",
+      "to": "string",
+      "stores": "[{conflictIds?:[string],conflicts:int,copied:int,existing:int,storeId:string}]"
     },
     "cli-run-snapshot-create-1": {
       "runId": "string",

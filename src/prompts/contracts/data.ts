@@ -40,6 +40,13 @@ export const dataContracts = {
   "data store-set remove": storeSetWrite("remove").slice(0, 1),
   "data store-set activate": storeSetWrite("activate"),
   "data store-set deactivate": storeSetWrite("deactivate"),
+  "data store-set migrate": [
+    receipt("cli-data-store-set-migrate-1", "全部复制完成",
+      { rule: "逐个 Store 给出本次复制、目标已有且相同、内容不同三个数量；有冲突或未完成时不返回本回执，而是报 STORE_SET_MIGRATE_INCOMPLETE 并附同样的各 Store 结果。" }, {
+      from: text, to: text,
+      stores: list(object({ storeId: text, copied: integer, existing: integer, conflicts: integer, conflictIds: list(text).optional() }))
+    })
+  ],
   "data store list": [
     receipt("cli-data-store-list-1", "成功",
       { rule: "list 只给绑定摘要；read 增加 ID 规则、能力与内容类型映射。错误只给稳定码。" }, {

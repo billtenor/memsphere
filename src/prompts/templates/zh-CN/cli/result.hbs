@@ -11,6 +11,9 @@ failedAssignments：{{#each failures}}{{#unless @first}}；{{/unless}}{{actorId}
 {{#if retiredFlow}}
 retiredFlow 开头的字段所列为需迁移的 flow 记忆或 flow Run，当前版本不再支持；对其执行操作时，错误提示会给出迁移步骤。
 {{/if}}
+{{#if searchedPage}}
+筛选只作用于本页读取的已归档 Run；用 nextCursor 继续查找后续页，或用 --search 指定完整 Run ID 查找全部已归档 Run。
+{{/if}}
 {{#if startSyntaxRetired}}
 {{startSyntaxRetired}} 所列记忆未声明 syntax，当前版本不再支持，也不能为其升级 syntax：需先用 memsphere 0.1.5 执行 memsphere migrate syntax --write 升级这些记忆的 syntax；其中的 flow Procedure 再用当前版本的 memsphere migrate procedure-flow-graph 转换。
 {{/if}}

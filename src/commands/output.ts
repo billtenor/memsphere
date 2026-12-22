@@ -1,3 +1,4 @@
+import type { StoreMigration } from "../project/store-sets/migrate.js";
 import { nativeResultRoute, resultPresentation } from "../prompts/contracts/presentation.js";
 import { withActionScope } from "../prompts/contracts/actions.js";
 import { acceptsPublicError } from "../prompts/contracts/errors.js";
@@ -409,6 +410,7 @@ export function renderCliResult<Schema extends z.ZodTypeAny>(
       else output = render("cli.result", options.locale ?? cliLocale(), {
         command, facts: facts.filter(fact => fact.label !== "failedAssignments"), items: (items ?? []).map(itemText),
         ...(listsRetiredFlow(details) ? { retiredFlow: true } : {}),
+        ...(details.searchScope === "page" ? { searchedPage: true } : {}),
         ...(listedIssueCode(details, startSyntaxRetiredCodes) ? { startSyntaxRetired: listedIssueCode(details, startSyntaxRetiredCodes) } : {}),
         ...(listedIssueCode(details, ["FLOW_MEMORY_RETIRED"]) ? { flowMemoryBlocked: true } : {}),
         ...(Array.isArray(details.failedAssignments) ? { failures: (details.failedAssignments as Array<{ actorId: string; failureCode: string }>).map(item => ({ actorId: item.actorId, code: item.failureCode })) } : {}),
@@ -451,6 +453,9 @@ export type PublicCliError = {
     apps?: string[];
     operation?: string;
     reason?: string;
+    from?: string;
+    to?: string;
+    stores?: StoreMigration[];
     paths?: string[];
     state?: "running" | "finished" | "archived";
     storeIds?: string[];

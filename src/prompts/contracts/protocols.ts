@@ -23,6 +23,7 @@ export const nativeProtocols = {
   "data store-set remove": "result",
   "data store-set activate": "result",
   "data store-set deactivate": "result",
+  "data store-set migrate": "result",
   "data list": "result",
   "data read": "result",
   "data has": "result",

@@ -49,6 +49,10 @@ JSON：{"body":"…","severity":"blocking|risk|suggestion"}；规则意见另带
 - apps：配置中使用本次改动的 Store 的已安装 App。
 status 为 known 表示结果完整，incomplete 表示扫描到达上限、只列出部分，unknown 表示无法检查，reason 说明原因。
 {{/ifEq}}
+{{#ifEq topic "store-set-migrate"}}
+只复制，不删除来源，不覆盖目标，也不改变哪个 StoreSet 生效；切换仍用 data store-set activate。参数只提供给未生效的一方，生效的一方使用已保存的参数。
+从开始迁移到切换完成，不要写入这两个 StoreSet：命令只复制执行时已有的数据，期间的写入可能遗漏或留下过时记录。中断后重新执行同一命令即可继续。
+{{/ifEq}}
 {{#ifEq topic "project-upgrade"}}
 回执 models.conflicts 列出与系统模型同 ID 的本 Project 模型时，按 models.steps 的顺序执行。这些步骤不删除、不移动数据：从停用到再激活之间，使用这些 Store 的命令会失败，跨越这段过程仍在执行的命令可能报 STORE_CHANGED，重跑即可；按原参数再激活后，原有 Run 和记录照常可用；停用预览 warnings.procedures 列出的 Run 冻结了这些 Store 作为业务写入目标，再激活后仍不能写入，需要重新发起。每一步的实际影响以其 --dry-run 回执的 warnings 为准。
 {{/ifEq}}

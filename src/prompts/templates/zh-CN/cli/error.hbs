@@ -58,6 +58,12 @@ Run 记录来自当前生效的 StoreSet；如果刚切换过方案，请检查�
 {{#ifEq code "ARCHIVE_MOVE_INCOMPLETE"}}
 移动没有完成，数据没有丢失，Run 仍可用 --archived 查看。请重新执行同一命令；若提示两处内容不同，两处都已保留，需先核对。
 {{/ifEq}}
+{{#ifEq code "STORE_SET_MIGRATE_UNSUPPORTED"}}
+只能在 Store ID 与模型都一致、且全部为 ValueStore 的两个 StoreSet 之间迁移，本次没有复制数据。
+{{/ifEq}}
+{{#ifEq code "STORE_SET_MIGRATE_INCOMPLETE"}}
+迁移没有全部完成，来源数据未改动，目标中已有的内容没有被覆盖。处理 reason 中的问题后重新执行同一命令，已复制的不会重复写入；conflicts 是目标中同 ID 但内容不同的记录，需先核对保留哪一份。
+{{/ifEq}}
 {{#ifEq code "ARCHIVE_RUN_BUSY"}}
 该 Run 正在被归档、恢复或修改标签，本次未做改动，请稍后重试。
 {{/ifEq}}

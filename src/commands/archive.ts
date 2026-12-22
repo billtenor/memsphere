@@ -6,9 +6,11 @@ import {
 } from "../archive/store.js";
 import { readConfig } from "../config.js";
 import { resolve } from "node:path";
-import { compareStrings, parseListLimit, type PaginationOptions } from "../pagination.js";
+import { decodeListCursor, encodeListCursor, parseListLimit, type PaginationOptions } from "../pagination.js";
 import { z } from "zod";
-import { savedResult, commandFacts, paginateCliItems } from "./output.js";
+import { savedResult, cliCommand, commandFacts } from "./output.js";
+import { nextAction } from "../prompts/cli-output.js";
+import { archivedRunCandidates, decodeArchivePosition, encodeArchivePosition, readArchivePage, type ArchiveCandidate } from "../project/archived-runs.js";
 
 const archiveListResult = z.object({
   items: z.array(z.object({
@@ -17,7 +19,8 @@ const archiveListResult = z.object({
     archivedAt: z.string().optional(),
     retiredFlow: z.literal(true).optional()
   }).strict()),
-  nextCursor: z.string().optional()
+  nextCursor: z.string().optional(),
+  nextAction: nextAction.optional()
 }).strict();
 
 const archiveRunResult = z.object({ runId: z.string(), archived: z.boolean(), moved: z.boolean() }).strict();
@@ -39,28 +42,29 @@ async function contextArchiveRun(config: MemsphereConfig, id: string) {
 }
 
 export async function archiveListCommand(kind?: string, options: PaginationOptions & { output?: "text" | "json" } = {}) {
-  parseListLimit(options.limit);
+  const limit = parseListLimit(options.limit);
   const normalizedKind = normalizeArchiveKind(kind);
   const config = await readConfig();
-  // File archives hold only retired flow Runs, listed as needing migration.
-  const entries: Array<Awaited<ReturnType<typeof listArchived>>[number] & { retiredFlow?: true }> = (await listArchived({
-    archiveRoot: config.archiveRoot,
-    kind: normalizedKind
-  })).map(entry => entry.kind === "runs" ? { ...entry, retiredFlow: true as const } : entry);
-  if (!normalizedKind || normalizedKind === "runs") {
-    const service = config.project && await openContextControl(config.scopeRoot);
-    if (service) for (const run of await service.listRuns()) {
-      await contextArchiveRun(config, run.id);
-      if (run.archived) entries.push({ kind: "runs", id: run.id, path: `context_control/runs/${run.id}` });
-    }
+  const scope = { command: "archive list", scope: { archiveRoot: resolve(config.archiveRoot) }, filters: { kind: normalizedKind } };
+  const after = decodeArchivePosition(decodeListCursor(options.cursor, scope));
+  type Row = { item: z.infer<typeof archiveListResult>["items"][number]; unmigrated?: true };
+  const candidates: Array<ArchiveCandidate<Row>> = [];
+  if (normalizedKind !== "changes") {
+    const sides = config.project ? await openRunArchive(config.scopeRoot) : {};
+    const archivedAt = new Map((await listArchived({ archiveRoot: config.archiveRoot, kind: "runs" })).map(entry => [entry.id, entry.archivedAt]));
+    for (const candidate of await archivedRunCandidates(config, sides)) candidates.push({ ...candidate, read: async () => {
+      const run = await candidate.read();
+      // File archives hold only retired flow Runs, listed as needing migration.
+      return run && { item: { kind: "runs", id: run.id, ...(run.retiredFlow ? { archivedAt: archivedAt.get(run.id), retiredFlow: true as const } : {}) }, ...(run.unmigrated ? { unmigrated: true as const } : {}) };
+    } });
   }
-  const page = paginateCliItems(entries.sort((a, b) => compareStrings(b.archivedAt ?? b.id, a.archivedAt ?? a.id)
-    || compareStrings(a.kind, b.kind) || compareStrings(a.id, b.id)), options, {
-    command: "archive list", scope: { archiveRoot: resolve(config.archiveRoot) }, filters: { kind: normalizedKind }
-  }, "established");
+  if (normalizedKind !== "runs") for (const { id, archivedAt } of await listArchived({ archiveRoot: config.archiveRoot, kind: "changes" }))
+    candidates.push({ id, at: Date.parse(archivedAt ?? "") || 0, read: async () => ({ item: { kind: "changes", id, archivedAt } }) });
+  const page = await readArchivePage(candidates, limit, after);
   return commandFacts(() => archiveListResult.parse({
-    items: page.items.map(({ kind, id, archivedAt, retiredFlow }) => ({ kind, id, archivedAt, ...(retiredFlow ? { retiredFlow } : {}) })),
-    nextCursor: page.nextCursor
+    items: page.rows.map(row => row.item),
+    nextCursor: page.next && encodeListCursor(scope, encodeArchivePosition(page.next)),
+    ...(page.rows.some(row => row.unmigrated) ? { nextAction: cliCommand(["archive", "migrate"]) } : {})
   }));
 }
 

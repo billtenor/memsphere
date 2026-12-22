@@ -62,6 +62,8 @@ test("every command that reads a finished Run finds it only on the side the call
   for (const side of ["in place", "moved"]) {
     if (side === "moved") {
       await activateArchive(f.root);
+      for (const command of [["run", "status", "--archived"], ["archive", "list"]])
+        assert.deepEqual((await f.call(...command)).nextAction.args.slice(-2), ["archive", "migrate"]);
       assert.deepEqual(await f.call("archive", "migrate"), { movedCount: 2, remainingCount: 0 });
       assert.deepEqual(await f.call("archive", "migrate"), { movedCount: 0, remainingCount: 0 });
     } else {
@@ -70,6 +72,16 @@ test("every command that reads a finished Run finds it only on the side the call
     }
     for (const args of reads) { await f.call(...args(), "--archived"); await f.fails("NOT_FOUND", ...args()); }
   }
+  for (const command of [["run", "status", "--archived"], ["archive", "list", "runs"]]) {
+    const first = await f.call(...command, "--limit", "1"), field = first.runs ? "runs" : "items", idOf = (row: { runId?: string; id?: string }) => row.runId ?? row.id;
+    const second = await f.call(...command, "--limit", "1", "--cursor", first.nextCursor);
+    assert.deepEqual([first[field], second[field]].flat().map(idOf).sort(), [run, graph.runId].sort());
+    assert.deepEqual([first.total, second.nextCursor, first.nextAction], [undefined, undefined, undefined]);
+    await f.fails("INVALID_CURSOR", ...command, "--cursor", "other");
+  }
+  const searched = await f.call("run", "status", "--archived", "--search", "自由");
+  assert.deepEqual([searched.runs.map((row: { runId: string }) => row.runId), searched.searchScope], [[run], "page"]);
+  assert.deepEqual(await f.call("run", "status", "--archived", "--search", run), { runs: [{ runId: run, name: "自由探索", status: "done" }] });
   assert.deepEqual((await f.call("run", "status", "--run", run, "--archived")).details.args.slice(-4), ["show", "--run", run, "--archived"], "follow-ups name the same side");
   const tagged = await f.call("run", "tag", "remove", "--run", run, "--tag", "kept", "--archived");
   assert.deepEqual([tagged.tags, tagged.changed], [[], true]);
