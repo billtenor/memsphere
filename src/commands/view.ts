@@ -1684,7 +1684,8 @@ async function handleRequest(
       const runId = decodeURIComponent(directArtifactReviewRoundMatch[1]);
       const reviewId = decodeURIComponent(directArtifactReviewRoundMatch[2]);
       const roundId = decodeURIComponent(directArtifactReviewRoundMatch[3]);
-      const located = isModelReviewHandle(reviewId) && contextLocation ? { runsRoot, ...await withContextControlViewRead(config.scopeRoot,async()=>findArtifactReview({ runsRoot, reviewId,service:contextLocation.service,...(compact?{viewRoundId:roundId,viewMaterialIndex:material.startsWith("context:")?Number(material.slice(8)):undefined}:{}) })) } : await refuseRetiredFlowRun(config, runId);
+      // Without a Project no side can be named; the Review repository then opens the Stores next to runsRoot itself.
+      const located = isModelReviewHandle(reviewId) && (contextLocation || !config.project) ? { runsRoot, ...await withContextControlViewRead(config.scopeRoot,async()=>findArtifactReview({ runsRoot, reviewId,service:contextLocation?.service,...(compact?{viewRoundId:roundId,viewMaterialIndex:material.startsWith("context:")?Number(material.slice(8)):undefined}:{}) })) } : await refuseRetiredFlowRun(config, runId);
       if (located.run.id !== runId) throw new Error("Run/Review identity mismatch");
       const review = located.run.artifactReviews?.find((candidate) => candidate.id === reviewId);
       if (!review) throw new Error(`Artifact Review not found: ${reviewId}`);

@@ -194,7 +194,8 @@ test("a source record changed after copying stops the move", async t => {
 
 test("switching the Stores stops a move and leaves later Runs alone", async t => {
   const f = await fixture(t), ids = [await f.finishedRun("1"), await f.finishedRun("2")];
-  for (const id of ids) await f.service.archive(id);
+  // Runs move oldest change first; equal times would leave the order to their random IDs.
+  for (const id of ids) { f.clock.advance(1000); await f.service.archive(id); }
   let switched = false;
   f.inject(({ side, store, kind }, at) => { if (side === "current" && store === "run" && kind === "delete" && at === "after") switched = true; });
   f.onUnchanged(async () => { if (switched) throw failure("STORE_CHANGED", "switched"); });

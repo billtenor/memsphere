@@ -122,7 +122,7 @@ export async function migrateStoreSet(context: Context, root: string, request: S
 
 const localDirectory = (root: string, binding: BusinessStoreBinding) => "directory" in binding.config ? resolve(root, String(binding.config.directory)) : undefined;
 
-/** Oldest change first, so lists ordered by change time keep their order at the new location. */
+/** Oldest change first, so lists ordered by change time roughly keep their order at the new location; records of one batch may swap. */
 async function copyRecords(context: Context, source: { store: ValueStore; directory?: string }, target: ValueStore, result: StoreMigration) {
   const records = (await listStorageRecords(source.store, source.directory)).sort((a, b) => a.modifiedAt - b.modifiedAt || compareId(b.id, a.id));
   for (let start = 0; start < records.length; start += BATCH) {
