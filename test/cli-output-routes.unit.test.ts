@@ -256,3 +256,19 @@ test("review node commands carry their JSON usage in --help on both native and R
     }
   }
 });
+
+test("store-set change and project upgrade --help explain the impact of their warnings and conflict steps", () => {
+  const program = createCliProgram();
+  const helpOf = (path: string[]) => {
+    let command: Command = program;
+    for (const name of path) command = command.commands.find(c => c.name() === name)!;
+    let out = "";
+    command.configureOutput({ writeOut: text => { out += text; } }).outputHelp();
+    return out;
+  };
+  for (const action of ["activate", "deactivate"]) {
+    const help = helpOf(["data", "store-set", action]);
+    for (const field of ["runs", "procedures", "apps"]) assert.match(help, new RegExp(`- ${field}[:：]`), `${action}: ${field}`);
+  }
+  assert.match(helpOf(["project", "upgrade"]), /models\.steps/);
+});

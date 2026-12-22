@@ -42,3 +42,13 @@ JSON：{"body":"…","severity":"blocking|risk|suggestion"}；规则意见另带
 {{#ifEq topic "review-comment-delete"}}
 删除一条意见，不改变节点的适用判断和进度。
 {{/ifEq}}
+{{#ifEq topic "store-set-change"}}
+预览回执的 warnings 不阻止执行，数据不会被移动或删除：
+- runs：存放在本次改动的 context_control Store 中、正在进行的 Run；提供其原位置的 StoreSet 重新生效前，无法读取或继续。
+- procedures：冻结的业务写入目标在本次改动的 Store 中、正在进行的 Run；这些 Run 之后的业务写入会被拒绝；Store 停用或切换后再生效时是新的绑定，写入也不会恢复，需要重新发起。context_control Store 不会成为写入目标。
+- apps：配置中使用本次改动的 Store 的已安装 App。
+status 为 known 表示结果完整，incomplete 表示扫描到达上限、只列出部分，unknown 表示无法检查，reason 说明原因。
+{{/ifEq}}
+{{#ifEq topic "project-upgrade"}}
+回执 models.conflicts 列出与系统模型同 ID 的本 Project 模型时，按 models.steps 的顺序执行。这些步骤不删除、不移动数据：从停用到再激活之间，使用这些 Store 的命令会失败，跨越这段过程仍在执行的命令可能报 STORE_CHANGED，重跑即可；按原参数再激活后，原有 Run 和记录照常可用；停用预览 warnings.procedures 列出的 Run 冻结了这些 Store 作为业务写入目标，再激活后仍不能写入，需要重新发起。每一步的实际影响以其 --dry-run 回执的 warnings 为准。
+{{/ifEq}}

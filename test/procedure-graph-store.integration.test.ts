@@ -559,7 +559,7 @@ test("a Store provided by an active StoreSet receives graph artifact.store write
   const { run, steps } = await service.withGraph(g => g.start({ name: "StoreSet write", procedure: procedure("upsert") }));
   // The started graph Run froze its target before writing any artifact; changing that Store must still name it.
   const impact = (await previewStoreSet({}, f.root, { kind: "deactivate", storeSetId: "biz" }, deps)).preview.runtime;
-  assert.deepEqual(impact.procedures.ids, [run.id]);
+  assert.deepEqual(impact.procedures, { status: "known", ids: [run.id] }, "a completed scan is known");
   await service.withGraph(async g => {
     await g.enter(run.id, steps[0].id);
     await g.report(run.id, steps[0].id, { text: '{"name":"from graph"}', writeOptions: { data_id: "one" } });

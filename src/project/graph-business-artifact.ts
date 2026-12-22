@@ -16,7 +16,7 @@ export function graphBusinessStores(root: string): GraphBusinessStores {
   async function inspect(target: BusinessTarget) {
     const current = await inspectModelArtifactTarget(root, target.storeId, target.modelRef, target.operation);
     if (current.target.fingerprint !== target.fingerprint)
-      throw serviceError("MODEL_ARTIFACT_TARGET_CHANGED", `Restore the frozen Store binding and model before retrying: ${target.storeId}`);
+      throw serviceError("MODEL_ARTIFACT_TARGET_CHANGED", `Frozen business write target changed: ${target.storeId}. A changed model can be restored and retried; after the Store is deactivated or switched it is a new binding, so start a new Run`);
     return current.opened;
   }
   function acceptsBytes(opened: Awaited<ReturnType<typeof inspect>>) {

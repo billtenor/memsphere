@@ -8,7 +8,7 @@ import { listStoreSets, renderStoreSet, serviceError, storeSetDefinition } from 
 import { locationIdOf } from "../project/store-sets/locations.js";
 import { createActivationDeps } from "../project/store-sets/runtime-deps.js";
 import type { Vars } from "../config-template/index.js";
-import { addCliOutput, cliCommand, commandFacts, registerResultAction } from "./output.js";
+import { addCliOutput, cliCommand, cliHelpNote, commandFacts, registerResultAction } from "./output.js";
 import { parseJsonInput, readInputText } from "./input.js";
 import { nextAction } from "../prompts/cli-output.js";
 
@@ -141,6 +141,7 @@ export function registerDataStoreSetCommands(data: Command) {
   registerResultAction(addCliOutput(sets.command("remove <store-set-id>").description("Remove an inactive custom StoreSet; data is retained")), async id =>
     runWrite({ kind: "remove", storeSetId: id }, {}));
   registerResultAction(addCliOutput(sets.command("activate <store-set-id>").description("Activate a StoreSet: preview with --dry-run, then confirm with --confirm <digest>")
+    .addHelpText("after", () => cliHelpNote("store-set-change"))
     .option("--var <name=value>", "activation parameter (string)", collect).option("--var-json <name=json>", "activation parameter (JSON)", collect)
     .option("--vars-file <path>", "JSON object of activation parameters").option("--replace <store-set-id>", "deactivate a conflicting StoreSet in the same switch", collect)
 
@@ -149,5 +150,6 @@ export function registerDataStoreSetCommands(data: Command) {
     return runWrite({ kind: "activate", storeSetId: id, parameters: parseVars(options, file), replace: options.replace ?? [] }, options);
   });
   registerResultAction(addCliOutput(sets.command("deactivate <store-set-id>").description("Deactivate a StoreSet: preview with --dry-run, then confirm with --confirm <digest>")
+    .addHelpText("after", () => cliHelpNote("store-set-change"))
     .option("--dry-run").option("--confirm <digest>")), async (id, options) => runWrite({ kind: "deactivate", storeSetId: id }, options));
 }
