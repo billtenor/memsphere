@@ -11,11 +11,13 @@ defines:
   - Run 区分调度与依据：Action 的依赖决定 Step 何时执行；产物的 dependencies 记录它实际依据的 Artifact 与 External，供评审和追溯读取，不新增调度关系。依据来源变化时登记新的 External，已提交产物的依据保持不变。
   - Run 由 Runner 执行，Runner 的含义见 memsphere-runner。Action 的 actor 只区分 human 与 agent；human 表示该步骤由人完成，Runner 等待结果后上报，agent 表示由 Runner 执行。
   - Run 启动时冻结所依据的 Memory 快照；执行和历史阅读都以快照为准，使运行记录与当时的定义相对应，不受之后的 Memory 修改影响。
-  - Run 的 running、done 和 abandoned 分别表示进行中、已完成和已废弃；废弃保留已有产物与评审记录。自由探索上报产物后仍保持进行，只有 Human 确认成果并同意结束才完成，规则见 memsphere-exploration-artifact-rules。归档表示结束后的运行收存于历史视图，恢复归档表示重新展示原运行记录，二者不改变运行结果。
+  - Run 的 running、done 和 abandoned 分别表示进行中、已完成和已废弃；废弃保留已有产物与评审记录。自由探索上报产物后仍保持进行，只有 Human 确认成果并同意结束才完成，规则见 memsphere-exploration-artifact-rules。归档表示结束后的运行退出日常视图、收存备查，恢复归档表示让它回到日常视图，二者不改变运行结果。
   - 当前成果是一组代表本次运行结果的 Artifact，其依赖关系解释成果如何形成；历史修订保留先前的产物及其关联。
   - 回溯以新的 Step 替代一个已经开始的 Step；被替代的 Step 及其产物、依赖和评审保留为只读历史，但退出当前有效执行链，受影响的后继按依赖重新执行，独立分支保持进度。回溯只改变 Run 内的执行链，不撤销代码、Git 或外部业务副作用。
   - 自由探索与 graph Run 的记录保存在 context_control 的五个 Store 中，它们须由一个生效的 StoreSet 完整提供（见 memsphere-store-set）。新 Project 默认生效 context_control-local；没有生效方案时新建 Run 报 CONTEXT_STORE_SET_INACTIVE，用 data store-set activate 恢复；切换到另一组位置后，原有 Run 只在原位置可见，切回即可继续。尚未升级的老 Project 报 STORE_SET_MIGRATION_REQUIRED，先执行 project upgrade。
-  - Run 可带调用方自定的标签（tags）；Memsphere 不解释标签含义。标签在创建时用 --tag 指定，之后用 run tag add/remove 随时增减（含已结束和已归档的 Run）；run status --tag 与 View Run 列表按标签筛选，可与搜索、归档组合，先过滤再分页并给出总数。
+  - 归档的 Run 可以存放在另一组 Store（context_control_archive/runs、steps、artifacts、externals、reviews），与日常 Run 的位置分开选择，例如日常存本机、归档存 TOS。这组 Store 生效时，归档把 Run 连同步骤、产物、外部资料和评审移到那里，恢复时移回，任何时候只有一份有效记录；没有生效时，归档只加标记。新 Project 默认生效 context_control_archive-local，已有 Project 由用户决定是否启用。
+  - 已归档与未归档的 Run 分开查找，由使用方指明查哪一边，查不到即不存在，不会转查另一边。
+  - Run 可带调用方自定的标签（tags）；Memsphere 不解释标签含义。标签在创建时用 --tag 指定，之后用 run tag add/remove 随时增减（含已结束和已归档的 Run）；run status --tag 与 View Run 列表按标签筛选。未归档的 Run 先过滤再分页并给出总数；已归档的 Run 逐页读取，名称搜索与标签筛选只作用于已读取的部分，完整的 Run ID 才查找全部。
   - Run 快照（run snapshot create）从一个 Project 的 StoreSet 中的源 Run 生成另一条普通 Run，写入目标 Project 的 StoreSet（省略时都取各自生效的 context_control StoreSet）。切片点是一组已提交的 Artifact 版本，每个注明停在提交时（submitted，待评审）还是评审后（reviewed，保留评审结论）；快照带上这些版本提交时实际依赖的记录（Step、Artifact、External、Review），按源 Run 的现状原样复制，不取「最新」版本。direct 只带实际依赖的版本，full 再带上每个被带入 Artifact 的早期版本，早期版本出自被回滚替换的实例时，该实例只作为历史带入，不会重新执行；带不全时报错，不做删减。被带入的 Artifact 上尚未结束的评审作为历史带入并标为已取消，需要结论时在新 Run 中重新发起评审。切片点未依赖的后续任务在新 Run 中重新待执行；切片点之后发生的回滚不带入。快照 Run 有新的 run_id，之后的查看、导出与续跑都用普通 Run 入口，run show 显示其来源、切片点与方式；业务写入目标在续跑第一次写入时才冻结；评审人与权限不从源 Run 带入，取目标 Project 的 control_plane（创建时已有则随即冻结，否则在续跑第一次需要时冻结），切在 submitted 的版本若目标当时配不齐评审人，该步骤先保持执行中，进入该步骤时才开启评审，缺配置由该入口报错；同一请求标识重试返回同一快照。
   - run export 把 Store 中的 graph 或自由探索 Run 的当前记录及正文导出为离线目录，run export verify 只用目录自身核对完整性与摘要。
   - 当前版本不再支持 flow Procedure 的 Run：Run 列表与归档列表把它标为需迁移，已结束的可以归档与恢复归档，其它操作被拒绝，错误提示给出迁移步骤。

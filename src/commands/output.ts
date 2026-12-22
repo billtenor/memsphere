@@ -411,6 +411,7 @@ export function renderCliResult<Schema extends z.ZodTypeAny>(
         command, facts: facts.filter(fact => fact.label !== "failedAssignments"), items: (items ?? []).map(itemText),
         ...(listsRetiredFlow(details) ? { retiredFlow: true } : {}),
         ...(details.searchScope === "page" ? { searchedPage: true } : {}),
+        ...((details.archiveStores as { status?: string } | undefined)?.status === "inactive" ? { archiveStoresInactive: true } : {}),
         ...(listedIssueCode(details, startSyntaxRetiredCodes) ? { startSyntaxRetired: listedIssueCode(details, startSyntaxRetiredCodes) } : {}),
         ...(listedIssueCode(details, ["FLOW_MEMORY_RETIRED"]) ? { flowMemoryBlocked: true } : {}),
         ...(Array.isArray(details.failedAssignments) ? { failures: (details.failedAssignments as Array<{ actorId: string; failureCode: string }>).map(item => ({ actorId: item.actorId, code: item.failureCode })) } : {}),

@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { publishLegacyContextModel } from "./helpers/context-control.js";
 import { definitionHash, readContextControlModels } from "../src/context_control/model-assets.js";
+import { activateArchive } from "./helpers/run-archive.js";
 import { alterDefinition, definitionPath, fixture, managedDrift, memoryPath, registrations, runSteps, systemModel } from "./helpers/project-upgrade.js";
 
 test("project upgrade CLI upgrades both Managed resources through dedicated publication and repeats without writes", async () => {
@@ -31,6 +32,7 @@ test("project upgrade CLI upgrades both Managed resources through dedicated publ
     assert.equal(await readFile(join(project, definitionPath), "utf8"), systemModel.source);
     assert.equal(await readFile(user, "utf8"), userBytes);
     assert.deepEqual(await registrations(project), beforeRecords, "Definition upgrades preserve unchanged registration bytes and identities");
+    assert.equal(first.value.archiveStores, undefined, "a new Project already has archive Stores");
     const revision = JSON.parse(await readFile(join(project, "config.json"), "utf8")).store.published_revision;
     const changeIds = await readdir(join(project, "changes"));
     const repeat = f.upgrade("managed");
@@ -42,6 +44,16 @@ test("project upgrade CLI upgrades both Managed resources through dedicated publ
     assert.equal(JSON.parse(await readFile(join(project, "config.json"), "utf8")).store.published_revision, revision);
     assert.deepEqual(await readdir(join(project, "changes")), changeIds);
     assert.deepEqual(await registrations(project), beforeRecords);
+    // Archive Stores are the user's choice: once turned off, every upgrade tells how to enable them and enables nothing.
+    await activateArchive(project, "deactivate");
+    const config = await readFile(join(project, "config.json"), "utf8");
+    for (let round = 0; round < 2; round++) {
+      const { archiveStores } = f.upgrade("managed").value;
+      assert.equal(archiveStores.status, "inactive");
+      assert.deepEqual(archiveStores.steps.map((step: { args: string[] }) => step.args.join(" ")),
+        ["--project managed data store-set activate context_control_archive-local --dry-run", "--project managed archive migrate"]);
+      assert.equal(await readFile(join(project, "config.json"), "utf8"), config);
+    }
   } finally { await f.cleanup(); }
 });
 

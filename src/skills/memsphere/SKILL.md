@@ -23,7 +23,7 @@ CLI 需要 Node.js 22+；原生 Windows 还需 Git for Windows，支持 PowerShe
 
 未绑定时先 `memsphere project list`，由已有上下文或用户确定目标，再 `project bind <name>`；临时目标用全局 `--project <name>`。
 
-创建 Managed Project 用 `project create <name> --bind`（新 Project 默认生效 StoreSet `context_control-local`）；在已有 Git 仓库内创建 Embedded Project 用 `project create <name> --embedded <memory-path> --bind`。已有目录的登记、克隆与只读挂载分别查 `project register/clone/mount --help`，不猜 Project 或扩大到全部项目。
+创建 Managed Project 用 `project create <name> --bind`（新 Project 默认生效 StoreSet `context_control-local` 与 `context_control_archive-local`）；在已有 Git 仓库内创建 Embedded Project 用 `project create <name> --embedded <memory-path> --bind`。已有目录的登记、克隆与只读挂载分别查 `project register/clone/mount --help`，不猜 Project 或扩大到全部项目。
 
 Managed Memory 通过受控 ChangeSet 修改。Embedded CLI 使用当前 Git worktree 的 Memory Root，View 读取主 worktree；当前分支缺 Memory Root 时不回退到主 worktree。Mounted Project 只读。
 
@@ -114,7 +114,7 @@ Procedure 一律声明 `syntax: memsphere-20261027-stable`（或更新的受支�
 
 collect Action 由命令自动完成，Agent 不执行 enter/report；结果是按 Step 创建序固定的具体 Artifact 引用数组，空数组保留，无额外聚合 Artifact 或 Review。普通依赖只传本次正式采用的产物；when 使用 JSONata 且严格返回 boolean，不提供全局业务 State。原始 MIME 解码、现有模型校验或求值失败应按错误修复，不能当作 false 跳过。
 
-`run status --run R` 可恢复未完成写入并推进；`run show`、`step show`、列表和 View 详情只读。使用 `memory list/read --run R` 阅读固定 Memory 快照。全部 Step 完成且没有未齐 Join 后通过 `run finish --run R` 结束；归档恢复只改变历史可见性。Run 的五个上下文模型是只读系统模型，CLI 升级后报 `MODEL_INCOMPATIBLE` 时执行 `project upgrade`。graph 与自由探索共用模型 Store，它们由一个生效的 StoreSet 提供；新建 Run 报 `CONTEXT_STORE_SET_INACTIVE` 时用 `data store-set activate` 恢复，报 `STORE_SET_MIGRATION_REQUIRED` 时先 `project upgrade`。切换 StoreSet 后原有 Run 只在原位置可见，切回即可继续；查询 Run 报 `NOT_FOUND` 时按其下一步 `data store-set list` 核对当前生效方案。自由探索可通过 report 完整成果或 enter-schema 撰写草稿创建 Step。
+`run status --run R` 可恢复未完成写入并推进；`run show`、`step show`、列表和 View 详情只读。使用 `memory list/read --run R` 阅读固定 Memory 快照。全部 Step 完成且没有未齐 Join 后通过 `run finish --run R` 结束；归档与恢复见“废弃与归档”。Run 的五个上下文模型是只读系统模型，CLI 升级后报 `MODEL_INCOMPATIBLE` 时执行 `project upgrade`。graph 与自由探索共用模型 Store，它们由一个生效的 StoreSet 提供；新建 Run 报 `CONTEXT_STORE_SET_INACTIVE` 时用 `data store-set activate` 恢复，报 `STORE_SET_MIGRATION_REQUIRED` 时先 `project upgrade`。切换 StoreSet 后原有 Run 只在原位置可见，切回即可继续；查询 Run 报 `NOT_FOUND` 时按其下一步 `data store-set list` 核对当前生效方案。自由探索可通过 report 完整成果或 enter-schema 撰写草稿创建 Step。
 
 
 graph 可用 `run external add --run R --source S --content C` 登记原始依据，或用 `--change C --checkpoint D` 捕获同一固定 ChangeSet 的完整证据；两种来源互斥。External 由当前 Step 生产的 Artifact.dependencies 引用，不由 Step 直接引用。上报时用 `--depends-on artifact:A|external:E` 或结构化 `--file` 的 dependencies（互斥），补充 Artifact 须是本实例固定数据/控制来源中已接纳且当前有效的具体版本。强制输入不变；修订省略继承前身补充依赖，空数组清空，非空完整替换。不要为传递验收依据增加调度边或默认读取同 Action 最新产物。
@@ -171,13 +171,18 @@ Agent Reviewer 收到节点提示时，系统已冻结材料并建树，按当�
 
 ### Run 标签与快照
 
-`run start`、自由探索与 `run snapshot create` 可用可重复的 `--tag` 记录调用方自定的标签，Memsphere 不解释标签含义。之后用 `run tag add|remove --run R --tag X` 随时增减标签（已结束、已归档的 Run 也可以）。`run status --tag X`（可与 `--search`、`--archived` 组合）先过滤再分页，并返回筛选范围的 `total`。
+`run start`、自由探索与 `run snapshot create` 可用可重复的 `--tag` 记录调用方自定的标签，Memsphere 不解释标签含义。之后用 `run tag add|remove --run R --tag X` 随时增减标签（已结束、已归档的 Run 也可以）。`run status --tag X`（可与 `--search` 组合）先过滤再分页，并返回筛选范围的 `total`；带 `--archived` 时的规则见“废弃与归档”。
 
 `run snapshot create --from-project P [--from-store-set S] [--to-project Q] [--to-store-set T] --source-run R --snapshot-at '<JSON>' --mode full|direct --request-id ID` 从 P 的 StoreSet（省略时为 P 生效的 context_control StoreSet）中的源 Run 生成一条新的普通 Run，写入目标 Project（省略为当前 Project）的 StoreSet。`--snapshot-at` 是切片点列表：`[{"artifactId":…,"stage":"submitted"|"reviewed"}, …]`，submitted 停在该版本待评审，reviewed 保留其评审结论（评审未结束时报错；会写业务数据的版本只能在已接受后用 reviewed）。`--mode direct` 只带切片点实际依赖的版本，`full` 再带上早期版本；源 Run 的标签随快照带上。同一 `--request-id` 重试返回同一快照，换参数报冲突；名称与标签也属于请求。之后按回执中的 run_id 使用普通入口：`run show` 显示快照来源，`run step enter`、`run report`、评审入口继续执行。评审人与权限取目标 Project 的 control_plane，不从源 Run 带入；目标缺评审配置时快照照样创建，submitted 的步骤保持执行中，`run step enter` 该步骤时才开启评审，缺配置在此报错。`run export --run R --out DIR` 把 Store 中的 graph 或自由探索 Run 的当前记录与正文导出为目录，`run export verify --dir DIR` 只用目录自身核验。快照按依赖闭包原样复制现有记录，不判断摘录能否投喂。
 
 ### 废弃与归档
 
-只有 Human 明确决定停止时才 `run abandon --run <id> --reason <text>`（多行用 `--reason-file`）。终态只读，不能恢复执行；done/abandoned 可 `archive run <id>`，用 `archive list runs` 查找、`archive restore run <id>` 恢复展示，归档与废弃分别决定。缺 Memory manifest 导致无法读取或归档时，按“修复历史 Run 的 Memory 清单”处理。
+只有 Human 明确决定停止时才 `run abandon --run <id> --reason <text>`（多行用 `--reason-file`）。终态只读，不能恢复执行；done/abandoned 可 `archive run <id>`，用 `archive list runs` 查找、`archive restore run <id>` 恢复，归档与废弃分别决定。缺 Memory manifest 导致无法读取或归档时，按“修复历史 Run 的 Memory 清单”处理。
+
+- 按 ID 查看已归档的 Run 要加 `--archived`（`run status/show/export`、`run step/artifact/external/review` 的读取命令、`run tag`、`run snapshot create`、`memory list/read --run`），不加只查未归档的；查不到就是 `NOT_FOUND`，不会转查另一边。View 中对应链接里的 `status=archived`。
+- 归档 Store（`context_control_archive/*`）生效时，归档把 Run 的全部记录移过去，恢复时移回；未生效时只加标记。中断报 `ARCHIVE_MOVE_INCOMPLETE`，重跑同一命令即可完成，记录不会丢失；`ARCHIVE_RUN_BUSY` 表示同一 Run 正在移动，稍后重试；`ARCHIVE_STORE_UNAVAILABLE` 表示归档位置暂时连不上，不代表 Run 不存在。不支持在多台机器上同时归档或恢复同一个 Run。
+- `run status --archived` 与 `archive list runs` 逐页读取，没有 `total`；`--search`、`--tag` 只作用于本页，回执给 `searchScope: "page"`，用 `nextCursor` 继续；`--search` 为完整 Run ID 时查找全部。
+- 已有 Project 启用归档 Store：`project upgrade` 回执带 `archiveStores` 时按 `steps` 处理，由用户决定是否启用、存本机还是 TOS。启用后用 `archive migrate` 把存量归档移过去，`remainingCount` 不为 0 时按 `failures` 处理后重跑。
 
 ## 修改 Memory
 
@@ -248,7 +253,7 @@ memsphere data read order-001 --store orders --output json
 ```
 
 - model update 修改定义或登记，`--unset` 移除允许的登记字段；delete 可先 dry-run。创建/更新同时要求定义合法和 Runtime 支持，不把只读 definition 诊断当准入豁免。不支持跨模型引用，本模型内部引用可用；unavailable 模型先读诊断，不删规则让它勉强通过。
-- StoreSet（`data store-set list/read/create/update/remove/activate/deactivate`）是一组 Store 的配置模板：模板覆盖 factory、model、config（kind 由 factory 推导），用 `{{name}}` 插值，成员是显式 StoreId。生效、切换（`--replace`）、停用和会增删生效成员的 update 先 `--dry-run` 看影响与警告（runs 是切回原位置前不可读写的进行中 Run，procedures 是冻结业务写入目标受影响、之后不能写入（Store 再生效是新绑定，也不恢复）、需要重新发起的 Run，apps 是使用这些 Store 的 App；警告不阻止执行），再用回执 nextAction 中的 `--confirm <digest>` 执行；切换只换位置不迁移数据。生效参数用 `--var`、`--var-json` 或 `--vars-file` 只补成员未赋值的变量。context_control 的五个 Store 只能由同一个生效 StoreSet 完整提供，切换只换位置、使用目标位置中已有的数据。预置 `context_control-local`/`context_control-tos` 只读。`data store list/read` 的 `source` 标明来源；由 StoreSet 提供的 Store 不能用 `data store create/remove` 修改。
+- StoreSet（`data store-set list/read/create/update/remove/activate/deactivate/migrate`）是一组 Store 的配置模板：模板覆盖 factory、model、config（kind 由 factory 推导），用 `{{name}}` 插值，成员是显式 StoreId。生效、切换（`--replace`）、停用和会增删生效成员的 update 先 `--dry-run` 看影响与警告（runs 是切回原位置前不可读写的进行中 Run，procedures 是冻结业务写入目标受影响、之后不能写入（Store 再生效是新绑定，也不恢复）、需要重新发起的 Run，apps 是使用这些 Store 的 App；警告不阻止执行），再用回执 nextAction 中的 `--confirm <digest>` 执行；切换只换位置不迁移数据。要沿用原有数据，切换前先 `data store-set migrate --from-store-set A --to-store-set B`（两者成员与模型相同，且都是 ValueStore；参数只给未生效的一方）：它复制全部记录、不删来源、不覆盖目标，可重跑续作；从开始迁移到切换完成要请用户停止写入这两组位置，期间的写入不会同步。冲突或失败报 `STORE_SET_MIGRATE_INCOMPLETE`，按 `details.stores` 核对。生效参数用 `--var`、`--var-json` 或 `--vars-file` 只补成员未赋值的变量。context_control 的五个 Store 只能由同一个生效 StoreSet 完整提供，切换只换位置、使用目标位置中已有的数据。预置 `context_control-local`/`context_control-tos` 与归档用的 `context_control_archive-local`/`context_control_archive-tos` 只读。`data store list/read` 的 `source` 标明来源；由 StoreSet 提供的 Store 不能用 `data store create/remove` 修改。
 - `config.json.dataStores` 显式登记业务 Store 与模型；支持 `value + memsphere/filesystem-json`、`value + memsphere/tos-json`、`data + memsphere/filesystem` 和 `data + memsphere/tos`。配置文件例如 `{"directory":"data/orders"}`，相对 Project 根解析；目录不得与管理资源、其他业务 Store 或 Embedded 各 worktree Memory 重叠，不复用保留 Store ID。
 - ValueStore 的 update/delete 可用 `--expected-revision` 条件写；遇到冲突重新读取并判断，不盲目重试。`data edit --patch-file` 使用 JSON Patch，在副本校验后条件保存；`data read --path` 使用 JSONPath，结果为匹配数组。`data upsert` 整条写入，不支持条件 revision 或 patch。
 - DataStore 保存 Payload，支持文件/MIME 校验及流式导出，不支持 edit 或对二进制做 JSON 路径查询；条件写由 Store 能力决定，filesystem DataStore 不支持。`data export --out <file>` 的文件目标须不存在，`--out -` 只输出原始正文，不是 JSON 回执；`data store remove` 只解绑，不删除记录或 revision 历史。重新绑定非空目录需通过格式与模型兼容检查。
@@ -300,7 +305,7 @@ Agent Actor 指向 Home ACP Provider 实例和可选 model，Provider 当前支�
 |---|---|
 | CLI 程序 | 先核对实际 `memsphere` 路径、链接目标与 `memsphere --version`。npm 全局安装用 `npm install -g memsphere@latest`；项目依赖按原包管理方式更新。源码链接在真实源码仓库按约定同步已发布分支，安装变化的依赖并 `npm run build`，保留用户改动，不强行 reset。完成后重新核对执行路径、版本与 Help，不能只更新不在 PATH 的副本。 |
 | Agent Skill | `memsphere skill upgrade` 默认写当前目录的 `.agents/skills/memsphere/SKILL.md`；全局安装用 `--global`（用户 Home 的 `.agents/skills`），自定义位置用 `--directory <skills-root>`，两者互斥。按已识别的实际位置选参数；命令等价于同位置 `skill init --force`，首次安装仍用 init。检查目标文件及内容，不把项目资源升级当成 Skill 已更新。 |
-| Project 运行资源 | `memsphere project upgrade [name] --output json` 更新当前 CLI 随包的 System Memory 与系统模型/登记。目标优先显式 name、全局 --project、当前 Primary；保留用户 Memory、普通模型、数据与登记身份。`storeBindings` 阶段把旧的五条默认 context_control 配置转换为生效的 `context_control-local`（不迁移、不改写记录，在安装系统模型之前进行），没有旧配置时在安装系统模型之后直接生效 `context_control-local`，默认目录中已有的记录照常使用；`models` 阶段先转换已知旧版上下文模型的记录，再安装系统模型（含五个只读上下文模型）；本 Project 中与系统模型同 ID 的模型使其停止并列在回执 `models.conflicts`（model、file，有 Store 绑定时给 storeIds），按 `models.steps` 顺序执行：停用绑定它们的 StoreSet、删除这些模型、重跑升级、按原参数再激活该 StoreSet。这些步骤不删除、不移动数据；从停用到再激活之间，使用这些 Store 的命令会失败，跨越这段过程仍在执行的命令可能报 `STORE_CHANGED`，重跑即可；再激活后原有 Run 和记录照常可用，但停用预览 warnings.procedures 列出的 Run 仍不能写入，需要重新发起；每步的实际影响以 `--dry-run` 的 warnings 为准；有绑定的 Store 不来自 StoreSet 时只列 conflicts、不给 steps，需手工处理后重跑升级（普通 Store 可用 `data store remove` 移除配置；context_control 的旧配置不能用命令移除，只能编辑 config.json）；有 Store 绑定的模型不能直接删除（`MODEL_IN_USE`）；受阻时先看回执 `storeBindings.recovery`（`fix_configuration_then_retry`、`move_records_then_retry` 或 `unsupported_backend`），再按 `storeBindings.blocked` 处理：`missing` 补回指向默认目录的条目、`modelMismatch` 改正 model 与 kind，二者都不动数据；`locationNotDefault` 表示记录在本地其他目录，把记录移入空的默认目录并改配置后重试；`otherFactory` 表示记录在另一种后端（例如 TOS），当前不支持转换，需另行处理，在此之前继续使用 StoreSet 之前的 CLI 版本。检查各阶段、ChangeSet 和集成状态；repair/models initialize 的单项成功不能代替整体升级。 |
+| Project 运行资源 | `memsphere project upgrade [name] --output json` 更新当前 CLI 随包的 System Memory 与系统模型/登记。目标优先显式 name、全局 --project、当前 Primary；保留用户 Memory、普通模型、数据与登记身份。`storeBindings` 阶段把旧的五条默认 context_control 配置转换为生效的 `context_control-local`（不迁移、不改写记录，在安装系统模型之前进行），没有旧配置时在安装系统模型之后直接生效 `context_control-local`，默认目录中已有的记录照常使用；`models` 阶段先转换已知旧版上下文模型的记录，再安装系统模型（含五个只读上下文模型）；本 Project 中与系统模型同 ID 的模型使其停止并列在回执 `models.conflicts`（model、file，有 Store 绑定时给 storeIds），按 `models.steps` 顺序执行：停用绑定它们的 StoreSet、删除这些模型、重跑升级、按原参数再激活该 StoreSet；没有配置任何归档 Store 时回执带 `archiveStores`，升级本身不启用、不搬数据。这些步骤不删除、不移动数据；从停用到再激活之间，使用这些 Store 的命令会失败，跨越这段过程仍在执行的命令可能报 `STORE_CHANGED`，重跑即可；再激活后原有 Run 和记录照常可用，但停用预览 warnings.procedures 列出的 Run 仍不能写入，需要重新发起；每步的实际影响以 `--dry-run` 的 warnings 为准；有绑定的 Store 不来自 StoreSet 时只列 conflicts、不给 steps，需手工处理后重跑升级（普通 Store 可用 `data store remove` 移除配置；context_control 的旧配置不能用命令移除，只能编辑 config.json）；有 Store 绑定的模型不能直接删除（`MODEL_IN_USE`）；受阻时先看回执 `storeBindings.recovery`（`fix_configuration_then_retry`、`move_records_then_retry` 或 `unsupported_backend`），再按 `storeBindings.blocked` 处理：`missing` 补回指向默认目录的条目、`modelMismatch` 改正 model 与 kind，二者都不动数据；`locationNotDefault` 表示记录在本地其他目录，把记录移入空的默认目录并改配置后重试；`otherFactory` 表示记录在另一种后端（例如 TOS），当前不支持转换，需另行处理，在此之前继续使用 StoreSet 之前的 CLI 版本。检查各阶段、ChangeSet 和集成状态；repair/models initialize 的单项成功不能代替整体升级。 |
 
 `project repair [name]` 只恢复/更新 System Memory，Managed 受控校验发布，Embedded 只写当前 worktree 的可审阅差异；不提交 Git。
 

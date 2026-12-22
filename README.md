@@ -415,9 +415,17 @@ memsphere data export one --store counters --as json --out one.json --output jso
 
 TOS Store 在“设置 → 火山云配置 → TOS 凭据”按名称新增、编辑或删除多组 AK/SK（可选 STS Token），再在当前 Project 的“业务 Store”选择模型、已有 bucket、专用 prefix、region/endpoint 和 raw/revision 模式，并从下拉框选择已保存凭据；也可用 `data store create ... --kind data --factory memsphere/tos --config-file tos.json`。配置示例及限制见 [TOS DataStore](src/data/extensions/tos-datastore/README.md)。保存后模型、位置和模式固定，凭据引用可修改。删除凭据不会删除 Store 或云端数据，但引用它的 Store 需更换凭据；Store 列表外侧的删除按钮只解除绑定。只有接入 TOS 的 Store 数据在云端。revision 模式读取的删除态仍含 revision，以普通 update 携该版本及新 Payload 即可重新写入；没有额外恢复命令。首版最多 5 GiB 总对象大小，无分片，仅支持从未启用版本控制的桶。
 
-**StoreSet（配置方案）**：一组 Store 的配置模板，用 `{{name}}` 插值把公共配置渲染到每个成员 StoreId；同一批 Store 可以准备多套方案并切换生效。`memsphere data store-set list/read/create/update/remove/activate/deactivate` 管理方案，生效、切换（`--replace`）与停用先 `--dry-run` 查看影响和警告（runs 是切回原位置前不可读写的进行中 Run，procedures 是冻结业务写入目标受影响、之后不能写入（Store 再生效是新绑定，也不恢复）、需要重新发起的 Run，apps 是使用这些 Store 的 App；警告不阻止执行），再用 `--confirm <digest>` 执行；切换只换存储位置，不迁移数据。context_control 的五个 Store 由预置的 `context_control-local`（新 Project 默认生效）或 `context_control-tos`（位置与凭据作为生效参数）等方案整组提供；设置 → 业务 Store 页提供相同操作。概念见 System Memory `concepts/memsphere-store-set`。
+**StoreSet（配置方案）**：一组 Store 的配置模板，用 `{{name}}` 插值把公共配置渲染到每个成员 StoreId；同一批 Store 可以准备多套方案并切换生效。`memsphere data store-set list/read/create/update/remove/activate/deactivate/migrate` 管理方案，生效、切换（`--replace`）与停用先 `--dry-run` 查看影响和警告（runs 是切回原位置前不可读写的进行中 Run，procedures 是冻结业务写入目标受影响、之后不能写入（Store 再生效是新绑定，也不恢复）、需要重新发起的 Run，apps 是使用这些 Store 的 App；警告不阻止执行），再用 `--confirm <digest>` 执行；切换只换存储位置，不迁移数据；需要沿用原有数据时先用 `memsphere data store-set migrate --from-store-set A --to-store-set B` 复制（保留来源、不覆盖目标，仅支持 ValueStore，从开始迁移到切换完成请停止写入）。context_control 的五个 Store 由预置的 `context_control-local`（新 Project 默认生效）或 `context_control-tos`（位置与凭据作为生效参数）等方案整组提供；设置 → 业务 Store 页提供相同操作。概念见 System Memory `concepts/memsphere-store-set`。
 
-全部六种 `list`（model、data、data store、project、memory、archive）都支持 `--limit <n>` 和 `--cursor <token>`，默认 100，范围 1–1000。先筛选再分页；JSON/YAML 输出为 `{ "items": [...], "nextCursor": "..." }`，末页省略 nextCursor，空页为 items 空数组。继续时可改 limit，必须保持命令、Project/Store/Run、筛选条件及 Memory 父节点等查询范围。Memory 子节点保持声明顺序；Reviewer 列表继续使用 Session 绑定的 Project 与冻结 Run。
+**归档 Run 的存放位置**：归档的 Run 可以和日常 Run 分开存放，例如日常存本机、归档存 TOS。归档 Store `context_control_archive/*` 由 `context_control_archive-local`（新 Project 默认生效）或 `context_control_archive-tos` 提供，用上面的 StoreSet 命令或设置页选择。生效时，`archive run` 把 Run 的全部记录移过去，`archive restore run` 移回；未生效时归档只加标记。
+
+- 已有 Project 升级后不会自动启用，`project upgrade` 回执的 `archiveStores.steps` 给出启用和迁移命令；启用后执行 `memsphere archive migrate` 移动存量归档。
+- 从本机换到 TOS：先 `memsphere data store-set migrate --from-store-set context_control_archive-local --to-store-set context_control_archive-tos --var region=… --var endpoint=… --var bucket=… --var prefix=… --var-json 'credentials=…'`，再用 `data store-set activate context_control_archive-tos --replace context_control_archive-local` 切换；期间不要归档、恢复或修改已归档 Run 的标签。
+- 按 ID 查看已归档的 Run 需加 `--archived`，例如 `memsphere run show --run R --archived`；View 链接带 `status=archived`。
+- 已归档的 Run 按最近变动时间倒序、逐页读取，不给总数；名称搜索和标签筛选只作用于已读取的部分，输入完整 Run ID 查找全部。
+- 限制：不支持多台机器同时归档或恢复同一个 Run；启用一个已有大量数据的归档位置时会逐条检查，耗时较长；配置了归档 Store 的 Project 不能再用旧版 CLI 打开。
+
+全部六种 `list`（model、data、data store、project、memory、archive）都支持 `--limit <n>` 和 `--cursor <token>`，默认 100，范围 1–1000。先筛选再分页（已归档 Run 例外，筛选只作用于本页）；JSON/YAML 输出为 `{ "items": [...], "nextCursor": "..." }`，末页省略 nextCursor，空页为 items 空数组。继续时可改 limit，必须保持命令、Project/Store/Run、筛选条件及 Memory 父节点等查询范围。Memory 子节点保持声明顺序；Reviewer 列表继续使用 Session 绑定的 Project 与冻结 Run。
 
 ```sh
 memsphere model list --origin project --limit 20 --output json

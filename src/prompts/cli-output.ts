@@ -25,6 +25,8 @@ export const cliResultPromptSchema = z.object({
   retiredFlow: z.boolean().optional(),
   /** The list matched only the Runs read for this page. */
   searchedPage: z.boolean().optional(),
+  /** The Project has no archive Stores and is told how to enable them. */
+  archiveStoresInactive: z.boolean().optional(),
   /** The issue code of Memory without a declared syntax, when the result lists such issues. */
   startSyntaxRetired: z.string().optional(),
   /** The result is blocked by flow Memories it changes (FLOW_MEMORY_RETIRED issues). */

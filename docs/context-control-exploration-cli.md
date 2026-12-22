@@ -92,6 +92,6 @@ memsphere --project P archive list runs
 memsphere --project P archive restore run R
 ```
 
-仅 done / abandoned 可归档。归档设置 Run.archived=true，普通列表隐藏该 Run；Run 模块“已归档”入口可找回，原地址仍可只读查看。归档不移动或删除绑定 Store 内的数据及 contentRef。恢复设置 archived=false，保留结束状态和产物关系。
+仅 done / abandoned 可归档。归档设置 Run.archived=true；归档 Store（`context_control_archive/*`）生效时，再把 Run 及其步骤、产物、外部资料和评审移到归档 Store，未生效时记录留在原处。普通列表不含已归档的 Run，在 Run 模块“已归档”入口查找；按 ID 读取时 CLI 加 `--archived`，View 链接带 `status=archived`，否则只查未归档的 Run。恢复把记录移回并设置 archived=false，保留结束状态和产物关系。移动中断后重跑同一命令即可完成。
 
-View 顶部：运行中显示“结束运行”“废弃”，终态显示“归档”，归档记录原地址显示“恢复归档”。结束确认显示成果数量与名称，并提交这次确认的具体成果集合；无成果时显示“无交付成果”。依赖图使用内置的分层布局，测量实际节点尺寸，连线不穿过卡片、端点错开，悬停高亮仍关联直接端点。
+View 顶部：运行中显示“结束运行”“废弃”，终态显示“归档”，归档记录显示“恢复归档”。结束确认显示成果数量与名称，并提交这次确认的具体成果集合；无成果时显示“无交付成果”。依赖图使用内置的分层布局，测量实际节点尺寸，连线不穿过卡片、端点错开，悬停高亮仍关联直接端点。
