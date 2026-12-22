@@ -35,7 +35,11 @@ const zh: Readonly<Record<string, string>> = Object.freeze({
   needsMigration: "需迁移",
   retiredFlowRunning: "这是 flow Run，当前版本无法继续或查看。请先用旧版本 memsphere（0.1.5）结束或放弃它，再用 memsphere migrate run-flow-graph 迁移。",
   retiredFlowFinished: "这是已结束的 flow Run，当前版本无法查看。请用 memsphere migrate run-flow-graph 迁移后查看。",
-  runNotFound: "未找到这个运行。运行记录来自当前生效的上下文控制存储集；如果刚切换过，请在“设置 → 业务存储”中检查当前生效的存储集并切回原来的存储集。",
+  loadMore: "加载更多", loadMoreFailed: "加载失败，点击重试", loadedCount: "已加载 {count} 条", searchLoaded: "仅搜索已加载的 {count} 条", noLoadedMatch: "没有匹配的 Run。",
+  archiveMoves: "数据会移到归档位置，恢复归档时再移回。", restoreConfirm: "确认恢复这个 Run？归档位置中的数据会移回当前位置。",
+  unmigrated: "部分已归档的 Run 还在当前位置，会拖慢列表加载。", migrateAll: "全部移到归档位置", migrating: "正在移动…",
+  migrated: "已移动 {moved} 个 Run。", migrateRemaining: "已移动 {moved} 个 Run，还有 {remaining} 个未移动，可重试。",
+  runNotFound: "Run 不存在。运行记录来自当前生效的上下文控制存储集；如果刚切换过，请在“设置 → 业务存储”中检查当前生效的存储集并切回原来的存储集。",
   retry: "重试", refresh: "刷新", archive: "归档", abandon: "废弃", review: "产物评审", jumpCurrent: "跳到当前步骤",
   finish: "结束运行", finishConfirm: "以当前成果结束这个 Run？结束后产物与评审记录将保持只读。", restore: "恢复归档", archived: "已归档",
   archiveConfirm: "确认归档这个 Run？", abandonConfirm: "确认废弃这个 Run？",
@@ -74,6 +78,10 @@ const en: Readonly<Record<string, string>> = Object.freeze({
   needsMigration: "Needs migration",
   retiredFlowRunning: "This is a flow Run, which this version cannot continue or show. Finish or abandon it with memsphere 0.1.5 first, then migrate it with memsphere migrate run-flow-graph.",
   retiredFlowFinished: "This is a finished flow Run, which this version cannot show. Migrate it with memsphere migrate run-flow-graph to view it.",
+  loadMore: "Load more", loadMoreFailed: "Loading failed. Select to retry", loadedCount: "{count} loaded", searchLoaded: "Searching only the {count} loaded Runs", noLoadedMatch: "No matching Runs.",
+  archiveMoves: "Its data moves to the archive location and moves back when the Run is restored.", restoreConfirm: "Restore this run? Data in the archive location moves back to the current location.",
+  unmigrated: "Some archived Runs are still in the current location, which slows this list down.", migrateAll: "Move all to the archive location", migrating: "Moving…",
+  migrated: "Moved {moved} Runs.", migrateRemaining: "Moved {moved} Runs; {remaining} were not moved. You can retry.",
   runNotFound: "Run not found. Run records come from the active StoreSet; if it was just switched, check the active StoreSet in Settings → Business Stores and switch back to the original location.",
   retry: "Retry", refresh: "Refresh", archive: "Archive", abandon: "Abandon", review: "Artifact review", jumpCurrent: "Jump to current step",
   finish: "Finish run", finishConfirm: "Finish this run with its current outputs? Artifacts and reviews will become read-only.", restore: "Restore", archived: "Archived",
@@ -190,17 +198,19 @@ export default defineViewPlugin<RunConfig>({
         label: { text: tr(config, "run") },
         icon: { kind: "system", name: "play-circle" },
         async search({ query, signal }) {
-          const groups = await Promise.all(["running", "done", "abandoned", "archived"].map(async status => {
-            const payload = await summaries.read(projectApiUrl(config, `/api/runs?${new URLSearchParams({ representation: "summary", ...(status === "archived" ? { archived: "true" } : { status }) })}`), signal);
-            return (payload.runs as Json[] | undefined) ?? [];
-          }));
+          const read = async (filter: Record<string, string>) => ((await summaries.read(projectApiUrl(config, `/api/runs?${new URLSearchParams({ representation: "summary", ...filter })}`), signal)).runs as Json[] | undefined) ?? [];
+          // The archive is only searched by a complete Run ID; when it is unavailable the other Runs are still found.
+          const groups = await Promise.all([
+            ...["running", "done", "abandoned"].map(status => read({ status })),
+            ...(isRunId(query.trim()) ? [read({ archived: "true", q: query.trim() }).catch(() => [])] : [])
+          ]);
           const needle = query.trim().toLowerCase();
           return groups.flat().filter(run => !needle || `${run.name ?? ""} ${run.id ?? ""}`.toLowerCase().includes(needle)).slice(0, 30).map(run => ({
             title: { text: displayName(run) },
-            summary: { text: `${tr(config, String(run.status ?? "running"))} · ${shortId(String(run.id))}` },
+            summary: { text: `${tr(config, listStatus(run))} · ${shortId(String(run.id))}` },
             type: { text: tr(config, "run") },
             icon: { kind: "system" as const, name: "play-circle" },
-            route: routes.detail.to({ runId: String(run.id) }, { query: { status: String(run.status ?? "running") } })
+            route: routes.detail.to({ runId: String(run.id) }, { query: { status: listStatus(run) } })
           }));
         }
       }
@@ -562,7 +572,7 @@ class RunApplication {
     this.#disposeInlineReview();
     const body=document.createElement("div"),right=document.createElement("div");right.textContent=tr(this.#config,"loading");content.append(body);panel.append(right);
     const controller=new AbortController();
-    const session=new ArtifactReviewSession({config:this.#config,ui:this.#ui,controller,root:container,detail:()=>({id:runId}),route:()=>this.#route,request:async path=>{const response=await fetch(projectApiUrl(this.#config,path),{signal:controller.signal});if(!response.ok)throw new Error(await response.text());return response.json();}});
+    const session=new ArtifactReviewSession({config:this.#config,ui:this.#ui,controller,root:container,detail:()=>({id:runId}),route:()=>this.#route,request:async path=>{const response=await fetch(runApiUrl(this.#config,this.#route,path),{signal:controller.signal});if(!response.ok)throw new Error(await response.text());return response.json();}});
     session.inline={container,content:body,panel:right,history,notes};session.reviewRoundId=roundId;
     let busy=false, rendered="";
     const refresh=async()=>{if(busy||controller.signal.aborted||right.closest<HTMLElement>(".cc-pane-review")?.hidden)return;if(session.reviewContext&&(session.reviewRoundId!==session.reviewContext.review.currentRoundId||["passed","cancelled","awaiting_revision"].includes(session.reviewContext.review.status)))return;busy=true;try{await session.reloadReview(runId,reviewId);if(controller.signal.aborted)return;const next=JSON.stringify(session.reviewContext);if(rendered!==next&&!container.querySelector(".inline-comment-editor")&&!container.querySelector("textarea:focus")){session.renderReview(runId,reviewId);rendered=next;}await session.pollActivities();}catch(error){if(!controller.signal.aborted){const message=document.createElement("p");message.textContent=error instanceof Error?error.message:String(error);right.querySelector(".artifact-review-load-error")?.remove();const feedback=document.createElement("div");feedback.className="artifact-review-load-error";feedback.append(message);right.append(feedback);const retry=this.#ui.button({label:{text:tr(this.#config,"retry")},run:refresh});right.querySelector(".artifact-review-load-error")!.append(retry);}}finally{busy=false;}};
@@ -597,7 +607,7 @@ class RunApplication {
   get status(): string { return this.#status; }
   get location(): RouteLocation { return this.#route; }
   secondaryBadges(): Readonly<Record<string, number>> {
-    if(this.#listCursor)return {};
+    if(this.#listCursor||this.#status==="archived")return {};
     return Object.fromEntries(["running", "done", "abandoned", "archived"].map(status => [status, this.#runs.filter(run => status === "archived" ? run.archived : !run.archived && run.status === status).length]));
   }
   headerTitle(): HeaderTitleDescriptor {
@@ -631,7 +641,7 @@ class RunApplication {
   }
   attachDetail(root: HTMLElement): void { this.#detailRoot = root; this.#render(); }
   detachDetail(root: HTMLElement): void { if (this.#detailRoot === root) this.#detailRoot = null; }
-  async #loadReviewRun(runId:string):Promise<void>{this.#detail=this.#runDetailCache.get(runId)??{id:runId};}
+  async #loadReviewRun(runId:string):Promise<void>{this.#detail=this.#runDetailCache.get(`${isArchivedSide(this.#route)}:${runId}`)??{id:runId};}
   async updateRoute(route: RouteLocation): Promise<void> {
     const previousStatus = `${this.#status}|${this.#tag}|${this.#q}`;
     this.#route = route;
@@ -645,7 +655,8 @@ class RunApplication {
       this.#detailError = "";
       this.#detailErrorRunId = "";
       await this.#load(runId);
-      void this.#loadSummaries();
+      // Filtering loaded archived Runs reads nothing again.
+      if (this.#status !== "archived" || this.#archiveLoaded !== this.#archiveKey()) void this.#loadSummaries();
       this.#render();
       return;
     }
@@ -702,12 +713,40 @@ class RunApplication {
       return this.#summaries.read(projectApiUrl(this.#config, path), this.#controller.signal);
     }
     const signal = init?.signal ? AbortSignal.any([this.#controller.signal, init.signal]) : this.#controller.signal;
-    const response = await fetch(projectApiUrl(this.#config, path), { ...init, signal });
+    const response = await fetch(runApiUrl(this.#config, this.#route, path), { ...init, signal });
     if (!response.ok) throw new Error((await response.text()) || `${response.status}`);
     return response.status === 204 ? null : response.json();
   }
   #listCursor="";#listLoading=false;
+  #archiveLoaded="";#archiveGeneration=0;#archiveError="";#unmigrated=false;#migrating=false;#migrationResult="";
+  /** What the archived list was read for: one complete Run ID, or everything page by page. Empty for other lists. */
+  #archiveKey():string{return this.#status!=="archived"?"":`archived:${isRunId(this.#q.trim())?this.#q.trim():""}`;}
+  async #loadArchived(more:boolean):Promise<void>{
+    const generation=++this.#archiveGeneration,key=this.#archiveKey(),id=key.slice("archived:".length);
+    const current=()=>generation===this.#archiveGeneration&&key===this.#archiveKey()&&!this.#controller.signal.aborted;
+    if(!more){this.#runs=[];this.#listCursor="";this.#unmigrated=false;}
+    this.#listLoading=true;this.#archiveError="";this.#onListChange();
+    try{
+      const payload=await this.#request(`/api/runs?${new URLSearchParams({representation:"summary",archived:"true",limit:"30",...(id?{q:id}:{}),...(more?{cursor:this.#listCursor}:{})})}`);
+      if(!current())return;
+      this.#runs=[...new Map([...this.#runs,...(payload.runs??[])].map((run:Json)=>[run.id,run])).values()];
+      this.#listCursor=payload.nextCursor??"";this.#unmigrated||=payload.unmigrated===true;this.#archiveLoaded=key;
+    }catch(error){if(current())this.#archiveError=requestError(error);}
+    finally{if(current()){this.#listLoading=false;this.#onListChange();}}
+  }
+  async #migrateArchived():Promise<void>{
+    this.#migrating=true;this.#migrationResult="";this.#onListChange();
+    try{
+      const {movedCount,remainingCount,failures=[]}=await this.#request("/api/archive/migrate",{method:"POST",headers:{"content-type":"application/json"},body:"{}"});
+      const text=tr(this.#config,remainingCount?"migrateRemaining":"migrated").replace("{moved}",String(movedCount)).replace("{remaining}",String(remainingCount));
+      this.#migrationResult=[text,...failures.slice(0,5).map((failure:Json)=>`${failure.runId}: ${failure.reason}`)].join(" ");
+    }catch(error){this.#migrationResult=requestError(error);}
+    finally{this.#migrating=false;this.#onListChange();}
+    if(this.#status==="archived")await this.#loadSummaries();
+  }
   async #loadSummaries(initial=false,more=false):Promise<void>{
+    if(this.#status==="archived")return this.#loadArchived(more);
+    this.#archiveLoaded="";this.#archiveGeneration++;this.#archiveError="";this.#migrationResult="";
     const status=this.#status,listKey=`${status}|${this.#tag}|${this.#q}`;this.#listLoading=true;this.#onListChange();
     try{const query=new URLSearchParams({representation:"summary",...(status==="archived"?{archived:"true"}:{status}),...(this.#tag?{tag:this.#tag}:{}),...(this.#q?{q:this.#q}:{})});
       const path=`/api/runs?${query}`,cached=initial?await this.#summaries?.peek(projectApiUrl(this.#config,path),this.#createdAt):undefined;
@@ -761,7 +800,7 @@ class RunApplication {
     } catch (error) { if (!this.#controller.signal.aborted) console.error("Unable to refresh Runs", error); }
   }
   #rememberRun(run: Json | null | undefined): Json | null {
-    if (run?.id) this.#runDetailCache.set(String(run.id), run);
+    if (run?.id) this.#runDetailCache.set(`${Boolean(run.archived)}:${run.id}`, run);
     return run ?? null;
   }
   #renderLoading(): void { const box=document.createElement("div"); box.className=`run-panel run-loading${this.#reviewOnly?" run-review-loading":""}`; box.textContent=tr(this.#config,"loading"); this.#root.append(box); }
@@ -799,9 +838,27 @@ class RunApplication {
     if(this.#status===status)return;
     await this.#navigate(this.#routes.index.to(undefined, { query: status === "running" ? {} : { status } }));
   }
-  #visible(): Json[] { return this.#runs.filter(run=>(this.#status === "archived" ? run.archived : !run.archived && run.status === this.#status)); }
+  #visible(): Json[] {
+    if (this.#status !== "archived") return this.#runs.filter(run => !run.archived && run.status === this.#status);
+    const needle = this.#q.trim().toLowerCase();
+    return this.#runs.filter(run => run.archived && (!this.#tag || run.tags?.includes(this.#tag)) && (!needle || `${run.name ?? ""}\n${run.id}`.toLowerCase().includes(needle)));
+  }
+  /** Above the archived list: Runs still to be moved, and how the last move went. */
+  #migrationSection(): ContentListDescriptor["sections"] {
+    if (this.#status !== "archived" || !this.#unmigrated && !this.#migrating && !this.#migrationResult) return [];
+    const label = tr(this.#config, this.#migrating ? "migrating" : "migrateAll");
+    return [{
+      id: "run-archive-migration",
+      label: { text: [this.#migrationResult, this.#unmigrated ? tr(this.#config, "unmigrated") : ""].filter(Boolean).join(" ") || label },
+      items: this.#unmigrated || this.#migrating ? [{ id: "run-archive-migrate", title: { text: label }, icon: { kind: "system", name: "archive" }, disabled: this.#migrating, action: { label: { text: label }, run: () => this.#migrateArchived() } }] : []
+    }];
+  }
   contentListDescriptor(): ContentListDescriptor {
-    const runs = this.#visible();
+    const runs = this.#visible(), archived = this.#status === "archived", loaded = this.#runs.length;
+    const filtering = Boolean(this.#tag || this.#q.trim());
+    const loadMore = tr(this.#config, archived && this.#archiveError ? "loadMoreFailed" : "loadMore");
+    const archiveFailed = archived && this.#archiveError && !loaded;
+    const migration = this.#migrationSection();
     const retiredFlowActions = (run: Json) => run.archived
       ? [{ label: { text: tr(this.#config, "restore") }, icon: { kind: "system" as const, name: "archive" }, run: () => this.#restoreRetiredFlow(run) }]
       : run.status === "done" || run.status === "abandoned"
@@ -820,9 +877,11 @@ class RunApplication {
           run: () => this.#loadSummaries()
         }
       },
-      ...(this.#listLoading&&!runs.length?{state:"loading" as const}:{empty:{title:{text:tr(this.#config,"empty")}}}),
-      sections: [{
+      ...(archiveFailed ? { state: "error" as const, error: { state: "error" as const, title: { text: tr(this.#config, "loadFailed") }, description: { text: this.#archiveError }, icon: { kind: "system" as const, name: "warning-circle" }, action: { label: { text: tr(this.#config, "retry") }, run: () => this.#loadSummaries() } } }
+        : this.#listLoading&&!runs.length?{state:"loading" as const}:{empty:{title:{text:tr(this.#config,archived&&filtering?"noLoadedMatch":"empty")}}}),
+      sections: [...migration, {
         id: this.#status,
+        ...(archived && loaded && !isRunId(this.#q.trim()) ? { label: { text: tr(this.#config, filtering ? "searchLoaded" : "loadedCount").replace("{count}", String(loaded)) } } : {}),
         items: runs.map(run => {
           const id = String(run.id);
           const destructive = run.status === "running";
@@ -844,7 +903,7 @@ class RunApplication {
               run: () => destructive ? this.#abandon(run) : this.#archive(run)
             }]
           };
-        }).concat(this.#listCursor?[{id:"run-list-more",title:{text:this.#config.locale?.startsWith("en")?"Load more":"加载更多"},action:{label:{text:this.#config.locale?.startsWith("en")?"Load more":"加载更多"},run:()=>this.#loadSummaries(false,true)}} as any]:[])
+        }).concat(this.#listCursor?[{id:"run-list-more",title:{text:loadMore},...(archived&&this.#archiveError?{description:{text:this.#archiveError}}:{}),action:{label:{text:loadMore},run:()=>this.#loadSummaries(false,true)}} as any]:[])
       }]
     };
   }
@@ -915,16 +974,22 @@ class RunApplication {
     try { await this.#request(`/api/archive/runs/${encodeURIComponent(run.id)}/restore`, { method: "POST" }); await this.#navigate(this.#routes.index.to(undefined, { query: { status: this.#status } })); void this.#loadSummaries(); }
     finally { this.#busy = false; }
   }
+  /** Whether archiving moves data, i.e. the archive Stores are enabled. When that cannot be read, say it may. */
+  async #archiveMoves(): Promise<boolean> {
+    try { return ((await this.#request("/api/settings/project/store-sets")).bindings as Json[]).some(binding => binding.storeId === "context_control_archive/runs"); }
+    catch { return true; }
+  }
   async #restore(run: Json): Promise<void> {
+    if (await this.#archiveMoves() && !await this.#ui.confirm({ title: { text: tr(this.#config, "restore") }, description: { text: tr(this.#config, "restoreConfirm") }, confirmLabel: { text: tr(this.#config, "restore") }, cancelLabel: { text: tr(this.#config, "cancel") }, closeLabel: { text: tr(this.#config, "close") } })) return;
     this.#busy = true;
     try {
       const payload = await this.#request(`/api/archive/runs/${encodeURIComponent(run.id)}/restore`, { method: "POST" });
       this.#detail = this.#rememberRun(payload.run);
       await this.#navigate(this.#routes.detail.to({ runId: run.id }, { query: { status: run.status } }));
       await this.#refresh();
-    } finally { this.#busy = false; }
+    } catch (error) { throw new Error(requestError(error)); } finally { this.#busy = false; }
   }
-  async #archive(run:Json):Promise<void>{if(!await this.#ui.confirm({title:{text:tr(this.#config,"archive")},description:{text:tr(this.#config,"archiveConfirm")},confirmLabel:{text:tr(this.#config,"archive")},cancelLabel:{text:tr(this.#config,"cancel")},closeLabel:{text:tr(this.#config,"close")}}))return;this.#busy=true;try{await this.#request(`/api/archive/runs/${encodeURIComponent(run.id)}`,{method:"POST"});await this.#navigate(this.#routes.index.to(undefined,{query:{status:this.#status}}));void this.#loadSummaries();}finally{this.#busy=false;}}
+  async #archive(run:Json):Promise<void>{const moves=!run.retiredFlow&&await this.#archiveMoves();if(!await this.#ui.confirm({title:{text:tr(this.#config,"archive")},description:{text:[tr(this.#config,"archiveConfirm"),...(moves?[tr(this.#config,"archiveMoves")]:[])].join("\n")},confirmLabel:{text:tr(this.#config,"archive")},cancelLabel:{text:tr(this.#config,"cancel")},closeLabel:{text:tr(this.#config,"close")}}))return;this.#busy=true;try{await this.#request(`/api/archive/runs/${encodeURIComponent(run.id)}`,{method:"POST"});await this.#navigate(this.#routes.index.to(undefined,{query:{status:this.#status}}));void this.#loadSummaries();}catch(error){throw new Error(requestError(error));}finally{this.#busy=false;}}
   async #abandon(run:Json):Promise<void>{if(!await this.#ui.confirm({title:{text:tr(this.#config,"abandon")},description:{text:tr(this.#config,"abandonConfirm")},confirmLabel:{text:tr(this.#config,"abandon")},cancelLabel:{text:tr(this.#config,"cancel")},closeLabel:{text:tr(this.#config,"close")},tone:"danger"}))return;this.#busy=true;try{await this.#request(`/api/runs/${encodeURIComponent(run.id)}/abandon`,{method:"POST",headers:{"content-type":"application/json"},body:"{}"});await this.#refresh();}finally{this.#busy=false;}}
   async #openReview(runId:string,reviewId:string,roundId?:string):Promise<void>{
     this.#reviewSession.reviewRoundId=roundId??"";
@@ -1135,11 +1200,11 @@ class ArtifactReviewSession {
   async #saveDraft(context:Json,runId:string,draft:Json,composer?:HTMLTextAreaElement,rerender=true):Promise<void>{
     await this.#persistDraft(context,runId,draft);if(composer){composer.value="";const key=composer.dataset.reviewComposerKey;if(key){this.composerByActor.delete(context.assignment.actorId);this.expandedComposers.delete(key);}}if(rerender)this.renderReview(runId,context.review.id);
   }
-  async #persistDraft(context:Json,runId:string,draft:Json):Promise<Json>{let active:Json=this.reviewContext?.assignment?.actorId===context.assignment.actorId?this.reviewContext!:context;const payload:{vote?:string;comments:Json[]}={comments:draft.comments||[]};if(draft.vote)payload.vote=draft.vote;let saved:Response|null=null;for(let attempt=0;attempt<5;attempt+=1){const response=await fetch(projectApiUrl(this.#config,this.#assignmentUrl(active,"draft")),{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({...payload,expectedRevision:active.review.round.revision}),signal:this.#controller.signal});if(response.status!==409){saved=response;break;}if(attempt===4)throw new Error(tr(this.#config,"conflict"));active=await this.#request(`/api/runs/${encodeURIComponent(runId)}/artifact-reviews/${encodeURIComponent(context.review.id)}/rounds/${encodeURIComponent(this.reviewRoundId)}?actor_id=${encodeURIComponent(context.assignment.actorId)}`);}if(!saved||!saved.ok)throw new Error(saved?await this.#responseError(saved):tr(this.#config,"conflict"));const result=await saved.json();this.reviewContext=result;return result;}
+  async #persistDraft(context:Json,runId:string,draft:Json):Promise<Json>{let active:Json=this.reviewContext?.assignment?.actorId===context.assignment.actorId?this.reviewContext!:context;const payload:{vote?:string;comments:Json[]}={comments:draft.comments||[]};if(draft.vote)payload.vote=draft.vote;let saved:Response|null=null;for(let attempt=0;attempt<5;attempt+=1){const response=await fetch(runApiUrl(this.#config,this.#route,this.#assignmentUrl(active,"draft")),{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({...payload,expectedRevision:active.review.round.revision}),signal:this.#controller.signal});if(response.status!==409){saved=response;break;}if(attempt===4)throw new Error(tr(this.#config,"conflict"));active=await this.#request(`/api/runs/${encodeURIComponent(runId)}/artifact-reviews/${encodeURIComponent(context.review.id)}/rounds/${encodeURIComponent(this.reviewRoundId)}?actor_id=${encodeURIComponent(context.assignment.actorId)}`);}if(!saved||!saved.ok)throw new Error(saved?await this.#responseError(saved):tr(this.#config,"conflict"));const result=await saved.json();this.reviewContext=result;return result;}
   async #submitReview(context:Json,runId:string):Promise<void>{
     let latest=this.reviewContext||context;const actorKey=latest.assignment.actorId;const localVote=this.voteByActor.get(actorKey);if(localVote)latest=await this.#persistDraft(latest,runId,{vote:localVote,comments:latest.assignment?.draft?.comments||[]});let response=await this.#submitAssignment(latest);if(response.status===409){latest=await this.#request(`/api/runs/${encodeURIComponent(runId)}/artifact-reviews/${encodeURIComponent(context.review.id)}/rounds/${encodeURIComponent(this.reviewRoundId)}?actor_id=${encodeURIComponent(actorKey)}`);this.reviewContext=latest;if(localVote)latest=await this.#persistDraft(latest,runId,{vote:localVote,comments:latest.assignment?.draft?.comments||[]});response=await this.#submitAssignment(latest);}if(!response.ok)throw new Error(response.status===409?tr(this.#config,"conflict"):await this.#responseError(response));this.reviewContext=await response.json();this.voteByActor.delete(actorKey);this.renderReview(runId,context.review.id);
   }
-  #submitAssignment(context:Json):Promise<Response>{return fetch(projectApiUrl(this.#config,this.#assignmentUrl(context,"submit")),{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({expectedRevision:context.review.round.revision}),signal:this.#controller.signal});}
+  #submitAssignment(context:Json):Promise<Response>{return fetch(runApiUrl(this.#config,this.#route,this.#assignmentUrl(context,"submit")),{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({expectedRevision:context.review.round.revision}),signal:this.#controller.signal});}
   async #responseError(response:Response):Promise<string>{const text=await response.text();try{const payload=JSON.parse(text);return typeof payload?.error==="string"?payload.error:text;}catch{return text||tr(this.#config,"conflict");}}
   /** The review holding a session, named by the server (or else the Run on this page), with its round when known; IDs otherwise. */
   #sessionHolder(holder:{stepId:string;roundId:string;stepName?:string;roundNumber?:number}):string{
@@ -1292,6 +1357,20 @@ function runDetailError(config: Readonly<RunConfig>, error: unknown): string {
 }
 function tr(config: Readonly<RunConfig>, key: string): string { const candidate=config.messages?.[key];return typeof candidate==="string"?candidate:((config.locale||document.documentElement.lang).startsWith("en")?en:zh)[key]||key; }
 function projectApiUrl(config: Readonly<RunConfig>, path: string): string { return path.startsWith("/api/") && config.projectApiBase ? `${config.projectApiBase}${path.slice(4)}` : path; }
+/** `status=archived` names the side a Run is read from: everything below it is asked for on that side only. */
+function runApiUrl(config: Readonly<RunConfig>, route: RouteLocation, path: string): string {
+  const url = projectApiUrl(config, path);
+  return isArchivedSide(route) && /^\/api\/(?:runs|artifact-reviews)\//.test(path) ? `${url}${path.includes("?") ? "&" : "?"}archived=true` : url;
+}
+function isArchivedSide(route: RouteLocation): boolean { return normalizedRunStatus(route.query.status) === "archived"; }
+function listStatus(run: Json): string { return run.archived ? "archived" : String(run.status ?? "running"); }
+function isRunId(value: string): boolean { return /^run-[A-Za-z0-9_-]+$/.test(value); }
+/** The readable part of a failed request, whose message is the response body. */
+function requestError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  try { const body = JSON.parse(message) as { error?: unknown }; if (typeof body.error === "string") return body.error; } catch { /* not a JSON error body */ }
+  return message;
+}
 function normalizedRunStatus(value: unknown): string { return ["running", "done", "abandoned", "archived"].includes(String(value)) ? String(value) : "running"; }
 const CACHED_LIST_CURSOR = "\u0000cached";
 /** Shareable list state: status, tag filter and search all live in the URL; defaults are omitted. */
