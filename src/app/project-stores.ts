@@ -3,7 +3,7 @@ import { realpath } from "node:fs/promises";
 import { AppError } from "./contracts.js";
 import type { AppInstallation, AppProject } from "./state.js";
 import { openBusinessStore } from "../project/business-stores.js";
-import { ENTITIES, storeId } from "../context_control/model-assets.js";
+import { isRunStoreId } from "../context_control/model-assets.js";
 
 export interface ProjectStoreBindingAdapters {
   /** One read yields the binding, its generation and the handle, so the token and the handle always match. */
@@ -18,7 +18,7 @@ export function createProjectStoreBindingResolver(adapters: ProjectStoreBindingA
     if (!declaration) throw new AppError("APP_STORE_NOT_FOUND", `Undeclared Project Store: ${key}`);
     const id = app.config[declaration.configKey];
     if (typeof id !== "string" || !id.trim()) throw new AppError("APP_STORE_UNBOUND", `Missing Project Store binding: ${key}`);
-    if (ENTITIES.some(entity => storeId(entity) === id)) throw new AppError("APP_STORE_FORBIDDEN", `System Store cannot be bound: ${id}`);
+    if (isRunStoreId(id)) throw new AppError("APP_STORE_FORBIDDEN", `System Store cannot be bound: ${id}`);
     const opened = await adapters.openStore({ signal }, project.paths.root, id);
     if (opened.binding.model !== declaration.model || (opened.binding.kind === "value" ? "ValueStore" : "DataStore") !== declaration.kind)
       throw new AppError("APP_STORE_MISMATCH", `Incompatible Project Store: ${key} -> ${id}`);

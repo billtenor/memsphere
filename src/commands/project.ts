@@ -118,9 +118,10 @@ export async function projectCreateFacts(
     const models = await initializeProjectModelRegistrations({}, { root });
     config.modelRegistration = models.config;
     await writeProjectMetadata(root, name, config);
-    // New Projects start migrated with the default local StoreSet providing context_control.
+    // New Projects start migrated with the default local StoreSets for current and archived Runs.
+    const { DEFAULT_ARCHIVE_STORE_SET } = await import("../project/store-sets/definitions.js");
     const { activateDefaultContextControl } = await import("../project/store-sets/bootstrap.js");
-    await activateDefaultContextControl(root, { writer: "project-create" });
+    await activateDefaultContextControl(root, { writer: "project-create", also: [DEFAULT_ARCHIVE_STORE_SET] });
     if (options.embedded) await bootstrapEmbeddedSystemMemory(name);
     else await bootstrapManagedSystemMemory(name);
     await registerCreatedProject(home, name, root, options.bind);

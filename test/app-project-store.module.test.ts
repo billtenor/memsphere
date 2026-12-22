@@ -53,9 +53,10 @@ test("App binding rejects the internal context-control Stores", async () => {
   const fixture = appStoreModuleFixture();
   const projectStoreBinding = createProjectStoreBindingResolver(fixture.adapters);
   const manifest = appManifestSchema.parse({ schemaVersion: 1, id: "example.app", name: "Example", version: "1.0.0", description: "Example", projectStores: [{ key: "runs", model: "record.json", kind: "ValueStore", configKey: "store" }] });
-  const app = { manifest, config: { store: "context_control/runs" } } as AppInstallation;
   const project = { paths: { root: fixture.root }, memoryRoot: `${fixture.root}/memory` } as AppProject;
-  await assert.rejects(projectStoreBinding(project, app, "runs"), { code: "APP_STORE_FORBIDDEN" });
+  // Bound directly, bypassing the candidate list: archived Runs are as internal as current ones.
+  for (const store of ["context_control/runs", "context_control_archive/runs", "context_control_archive/reviews"])
+    await assert.rejects(projectStoreBinding(project, { manifest, config: { store } } as AppInstallation, "runs"), { code: "APP_STORE_FORBIDDEN" });
 });
 
 test("a declared DataStore resolves the Project's existing DataStore", async () => {

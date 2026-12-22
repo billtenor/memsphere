@@ -154,7 +154,7 @@ async function openBoundStore(context: Context, root: string, id: string, state:
     return { ...state, store, runtime };
   }
   const config = new Config({ ...state.binding.config, directory: state.directory! });
-  await assertDirectoryProtocol(context, state.directory!, state.binding);
+  await assertDirectoryProtocol(context, state.directory!, state.binding, false);
   const factory = state.binding.kind === "value" ? new FilesystemJsonValueStoreFactory() : new FilesystemDataStoreFactory();
   let store: ValueStore | DataStore;
   if (factory instanceof FilesystemJsonValueStoreFactory) store = await factory.openExisting(context, id, runtime, config);
@@ -163,7 +163,8 @@ async function openBoundStore(context: Context, root: string, id: string, state:
   await assertModelOperationStamp(root, state.stamp);
   return { ...state, store, runtime };
 }
-async function assertDirectoryProtocol(context: Context, directory: string, binding: BusinessStoreBinding) {
+/** `checkRetained` also reads the retained revision of every record ever deleted: an activation check, not an everyday one. */
+async function assertDirectoryProtocol(context: Context, directory: string, binding: BusinessStoreBinding, checkRetained: boolean) {
   if ((binding.factory === "memsphere/tos" || binding.factory === "memsphere/tos-json")) throw new TypeError("A remote Store has no local directory");
   const extensions = binding.kind === "data" ? parseFilesystemDataStoreConfig(new Config(binding.config)).extensions : undefined;
   const visit = async (folder: string, prefix = ""): Promise<void> => {
@@ -175,7 +176,8 @@ async function assertDirectoryProtocol(context: Context, directory: string, bind
       // They may still belong to a live writer; validate their name/type, never delete them.
       if (file.isFile() && /^\.memsphere-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/.test(file.name)) continue;
       if (binding.kind === "value" && !prefix && file.name === FILESYSTEM_JSON_METADATA_DIRECTORY && file.isDirectory()) {
-        await validateFilesystemJsonStoreMetadata(context, directory); continue;
+        if (checkRetained) await validateFilesystemJsonStoreMetadata(context, directory);
+        continue;
       }
       if (file.name.toLowerCase().startsWith(".memsphere-")) throw serviceError("STORE_INCOMPATIBLE", `Unknown internal Store entry: ${name}`);
       if (file.isDirectory()) { validateRelativeFilePath(name); await visit(join(folder, file.name), name); continue; }
@@ -195,7 +197,7 @@ async function validateExistingDirectory(context: Context, id: string, directory
   if ((binding.factory === "memsphere/tos" || binding.factory === "memsphere/tos-json")) throw new TypeError("A remote Store has no local directory");
   try { if (!(await stat(directory)).isDirectory()) throw new TypeError(`Not a directory: ${directory}`); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return; throw error; }
-  await assertDirectoryProtocol(context, directory, binding);
+  await assertDirectoryProtocol(context, directory, binding, true);
   const config = new Config({ ...binding.config, directory });
   const store = binding.kind === "value"
     ? await new FilesystemJsonValueStoreFactory().openExisting(context, id, runtime, config)
