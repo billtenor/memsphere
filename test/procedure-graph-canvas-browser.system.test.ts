@@ -28,7 +28,7 @@ async function fixture(mode: 'normal' | 'resource-failure' | 'layout-failure' = 
             return;
         }
         res.setHeader('content-type', path.endsWith('.js') ? 'text/javascript' : 'text/html');
-        res.end(path === '/ui.js' ? ui.outputFiles[0].text : path === '/assets/procedure-graph-layout.js' ? engine.outputFiles[0].text : '<html><head><style>:root{--mem-view-color-text-muted:#697572;--mem-view-color-info:#2563a6}</style></head><body><script type="module" src="/ui.js"></script></body></html>');
+        res.end(path === '/ui.js' ? ui.outputFiles[0].text : path === '/assets/procedure-graph-layout.js' ? engine.outputFiles[0].text : '<html><head><style>:root{--mem-view-color-text-muted:#697572}</style></head><body><script type="module" src="/ui.js"></script></body></html>');
     });
     await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
     return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => new Promise<void>(r => server.close(() => r())) };
@@ -73,14 +73,12 @@ test('canvas exposes definitions and raw conditions through the keyboard in eith
             assert.ok(body.includes('artifacts.a.ok = true'));
             assert.ok(body.includes(locale === 'en' ? 'Condition' : '条件'));
             await page.keyboard.press('Escape');
-            // The back edge has its own line style, distinct from forward and collection edges, and opens from the keyboard.
-            const back = page.locator('.pg-edge-back[data-edge="a:1:c"]');
+            // The back edge keeps the regular edge style (only its route differs) and opens from the keyboard.
+            const back = page.locator('.pg-edge[data-edge="a:1:c"]');
             const styles = await page.evaluate(() => [...document.querySelectorAll<SVGPathElement>('.pg-edge')].map(e => ({ id: e.dataset.edge, stroke: getComputedStyle(e).stroke, dash: getComputedStyle(e).strokeDasharray })));
-            const backStyle = styles.find(s => s.id === 'a:1:c')!, forward = styles.find(s => s.id === 'b:1:a')!, collect = styles.find(s => s.id === 'b:collect:a')!;
+            const backStyle = styles.find(s => s.id === 'a:1:c')!, forward = styles.find(s => s.id === 'b:1:a')!;
             assert.equal(await back.count(), 1);
-            assert.notEqual(backStyle.stroke, forward.stroke);
-            assert.notEqual(backStyle.dash, 'none');
-            assert.notEqual(backStyle.dash, collect.dash);
+            assert.deepEqual({ stroke: backStyle.stroke, dash: backStyle.dash }, { stroke: forward.stroke, dash: forward.dash });
             await page.locator('.pg-hit[data-edge="a:1:c"]').focus();
             assert.equal(await back.getAttribute('data-lit'), 'true');
             await page.keyboard.press('Enter');

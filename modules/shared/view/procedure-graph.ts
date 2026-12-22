@@ -377,7 +377,7 @@ export function createProcedureGraph(initial: ProcedureDefinition, options: {
                     return;
                 const line = document.createElementNS(svg.namespaceURI, 'path');
                 line.setAttribute('d', route.path);
-                line.setAttribute('class', route.kind === 'back' ? 'pg-edge pg-edge-back graph-edge' : 'pg-edge graph-edge');
+                line.setAttribute('class', 'pg-edge graph-edge');
                 line.setAttribute('data-edge', edge.id);
                 if (edge.collect)
                     line.setAttribute('stroke-dasharray', '5 5');
@@ -533,8 +533,7 @@ const procedureGraphStyles = `
 
 .pg-info{display:grid;grid-template-columns:70px minmax(0,1fr);gap:8px;margin:12px 0;font-size:12px}.pg-info dt{color:var(--mem-view-color-text-muted)}.pg-info dd{margin:0;overflow-wrap:anywhere}.pg-dependency{padding:8px 0 16px;border-bottom:1px solid var(--mem-view-color-border)}.pg-values{padding-left:20px;margin:8px 0;line-height:1.7}.pg-values li+li{margin-top:8px}.pg-dialog summary{cursor:pointer;font-size:12px}.pg-dialog details{margin-top:12px}
 
-.pg .pg-condition{padding:1px 5px;font-size:10px;line-height:1.5;white-space:nowrap}
-.pg-canvas .graph-edge.pg-edge-back{stroke-dasharray:6 4}.pg-canvas .graph-edge.pg-edge-back:not([data-lit=true]):not([data-highlighted=true]){stroke:var(--mem-view-color-info)}.pg
+.pg .pg-condition{padding:1px 5px;font-size:10px;line-height:1.5;white-space:nowrap}.pg
 
 .pg-dialog .pg-action-details{padding:0 24px 20px;font-size:13px;line-height:1.65}
 .pg-detail-group{padding:12px 0;border-bottom:1px solid var(--mem-view-color-border)}
