@@ -25,6 +25,7 @@ import { runGit } from "../git.js";
 import { contextControlCoverage, resolveEffectiveBindings, type EffectiveBinding } from "./store-sets/effective.js";
 import { locationIdOf } from "./store-sets/locations.js";
 import { CONTEXT_CONTROL_STORE_IDS, isReservedContextControlId } from "./store-sets/definitions.js";
+import { provideStorageRunQuery } from "./run-store-queries.js";
 import { validateHistoryPlacement } from "./store-sets/placement.js";
 import { commitBindingChange, planBindingChange } from "./store-sets/ledger.js";
 
@@ -148,6 +149,7 @@ async function openBoundStore(context: Context, root: string, id: string, state:
     const store = state.binding.factory === "memsphere/tos-json"
       ? await new TosJsonValueStoreFactory(resolveTosCredentials).createStore(context, id, runtime, new Config(state.binding.config))
       : await new TosDataStoreFactory(resolveTosCredentials).createStore(context, id, state.binding.model, new Config(state.binding.config));
+    if (store.kind === "ValueStore") provideStorageRunQuery(store, undefined);
     await assertModelOperationStamp(root, state.stamp);
     return { ...state, store, runtime };
   }
@@ -157,6 +159,7 @@ async function openBoundStore(context: Context, root: string, id: string, state:
   let store: ValueStore | DataStore;
   if (factory instanceof FilesystemJsonValueStoreFactory) store = await factory.openExisting(context, id, runtime, config);
   else store = await factory.openExisting(context, id, state.binding.model, config);
+  if (store.kind === "ValueStore") provideStorageRunQuery(store, state.directory!);
   await assertModelOperationStamp(root, state.stamp);
   return { ...state, store, runtime };
 }

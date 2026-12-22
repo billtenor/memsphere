@@ -7,13 +7,16 @@ import type { TosConnectionConfig, TosCredentials } from "./config.js";
 
 export type ObjectHeaders = Record<string, string | undefined>;
 export type ObjectRead = { headers: ObjectHeaders; stream: Readable; status: number };
+/** `modifiedAt` holds the last modification time (milliseconds) of the key at the same position. */
+export type ObjectPage = { keys: string[]; modifiedAt?: number[]; token?: string };
+export const MAX_LIST_KEYS = 1000;
 export interface TosObjectClient {
   versioning(context: Context): Promise<string>;
   head(context: Context, key: string): Promise<ObjectHeaders>;
   read(context: Context, key: string, options?: { range?: string; ifMatch?: string }): Promise<ObjectRead>;
   put(context: Context, key: string, body: Readable, options: { meta: Record<string, string>; contentType: string; ifMatch?: string; create?: boolean }): Promise<ObjectHeaders>;
   delete(context: Context, key: string): Promise<void>;
-  list(context: Context, options: { prefix: string; limit: number; token?: string }): Promise<{ keys: string[]; token?: string }>;
+  list(context: Context, options: { prefix: string; limit: number; token?: string }): Promise<ObjectPage>;
 }
 
 /** Narrow object protocol over the official SDK; tests can replace this boundary. */
@@ -49,11 +52,11 @@ export function bindTosClient(sdk: ContextTosSdk, bucket: string, timeouts: { da
     async delete(context, key) { await sdk.operate(context, [204], () => sdk.deleteObject({ bucket, key }), { timeoutMs: timeouts.controlTimeoutMs }); },
     async list(context, options) {
       const response = await sdk.operate(context, [200], () => sdk.listObjectsType2({ bucket, prefix: options.prefix,
-        maxKeys: Math.min(128, options.limit), ...(options.token === undefined ? {} : { continuationToken: options.token }), listOnlyOnce: true }), { timeoutMs: timeouts.controlTimeoutMs });
+        maxKeys: Math.min(MAX_LIST_KEYS, options.limit), ...(options.token === undefined ? {} : { continuationToken: options.token }), listOnlyOnce: true }), { timeoutMs: timeouts.controlTimeoutMs });
       const page = response.data;
-      if (typeof page.IsTruncated !== "boolean" || !Array.isArray(page.Contents) || page.Contents.length > Math.min(128, options.limit) || page.Contents.some(row => typeof row.Key !== "string") ||
+      if (typeof page.IsTruncated !== "boolean" || !Array.isArray(page.Contents) || page.Contents.length > Math.min(MAX_LIST_KEYS, options.limit) || page.Contents.some(row => typeof row.Key !== "string") ||
         (page.IsTruncated && (typeof page.NextContinuationToken !== "string" || !page.NextContinuationToken))) throw new TypeError("Invalid TOS list response");
-      return { keys: page.Contents.map(row => row.Key), ...(page.IsTruncated ? { token: page.NextContinuationToken } : {}) };
+      return { keys: page.Contents.map(row => row.Key), modifiedAt: page.Contents.map(row => Date.parse(row.LastModified)), ...(page.IsTruncated ? { token: page.NextContinuationToken } : {}) };
     }
   };
 }

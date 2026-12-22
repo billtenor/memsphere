@@ -8,7 +8,7 @@ import type { DeleteOptions, UpdateOptions, ListOptions, ListResult } from "../.
 import { assertJsonDescriptor } from "../json-serializer/index.js";
 import { snapshotJsonValue, encodeJsonChunks, parseJsonChunks, jsonCheckpoint, JsonStreamError } from "../json-serializer/streaming.js";
 import type { TosConnectionConfig } from "../tos-datastore/config.js";
-import type { ObjectHeaders, TosObjectClient } from "../tos-datastore/client.js";
+import { MAX_LIST_KEYS, type ObjectHeaders, type TosObjectClient } from "../tos-datastore/client.js";
 import { TosRequestError, writeOutcome } from "../tos-datastore/response.js";
 import { assertEtag } from "../tos-datastore/revision.js";
 import { cursorScope, objectKey, encodeCursor, decodeCursor } from "../tos-datastore/keys.js";
@@ -20,11 +20,18 @@ type Metadata = { etag: string; length: number; is_delete: boolean; createdAt?: 
 type RecordBody = { storageVersion: 1; id: string; model: string; mutationId: string; is_delete: boolean;
   value?: unknown; createdAt?: number; updatedAt?: number; createdBy?: string };
 
+/**
+ * List record IDs under an ID prefix with their last modification time, without reading or probing any record.
+ * Deleted records are included: only reading a record tells whether it is live. Not part of the package exports.
+ */
+export let listTosRecordKeys: (context: Context, store: TosJsonValueStore, idPrefix?: string) => Promise<Array<{ id: string; modifiedAt: number }>>;
+
 /** JSON values and their HEAD mirror are committed in one conditional PUT. */
 export class TosJsonValueStore implements ValueStore {
   readonly kind = "ValueStore" as const;
   readonly model: string;
   private readonly scope: string;
+  static { listTosRecordKeys = (context, store, idPrefix = "") => store.recordKeys(context, idPrefix); }
   constructor(readonly id: string, private readonly runtime: ModelRuntime, private readonly config: TosConnectionConfig,
     private readonly client: TosObjectClient, private readonly clock = () => Date.now(),
     private readonly mutation = () => randomBytes(8).toString("hex")) {
@@ -188,6 +195,21 @@ export class TosJsonValueStore implements ValueStore {
       if (!token || items.length >= limit) break;
     }
     return { items, ...(token ? { nextCursor: encodeCursor(this.scope, token) } : {}) };
+  }
+  private async recordKeys(context: Context, idPrefix: string): Promise<Array<{ id: string; modifiedAt: number }>> {
+    const result: Array<{ id: string; modifiedAt: number }> = [];
+    let token: string | undefined;
+    do {
+      const page = await this.client.list(context, { prefix: this.config.prefix + idPrefix, limit: MAX_LIST_KEYS, token });
+      page.keys.forEach((key, index) => {
+        const modifiedAt = page.modifiedAt?.[index];
+        if (modifiedAt === undefined || !Number.isFinite(modifiedAt)) fail("INVALID_RESPONSE", "TOS listing has no valid modification time");
+        result.push({ id: this.idFromKey(key), modifiedAt });
+      });
+      if (token && page.token === token) fail("INVALID_RESPONSE", "TOS pagination made no progress");
+      token = page.token;
+    } while (token);
+    return result;
   }
   async *inspectPhysicalRecords(context: Context): AsyncGenerator<RecordBody> {
     let token: string | undefined;

@@ -5,9 +5,10 @@ import { ENTITIES, modelId, readContextControlModels, storeId, type Entity } fro
 import { checkModelDefinition } from "../project/model-validation.js";
 import { validateGraphBody } from "../context_control/graph-content.js";
 import { projectGraphRound } from "../context_control/graph-review.js";
+import { Records } from "../context_control/records.js";
 import { resolvedArtifact } from "../context_control/schema-contract.js";
 import { ensureRecord, publishImportedRun, recordDigest, recordKey, recordPlan, type ImportedRunRecords, type ImportStores, type PlannedRecord, type PublishErrors } from "../context_control/import-publish.js";
-import { textContent, type External, type Run, type Step } from "../context_control/types.js";
+import { textContent, type Artifact, type External, type Review, type Run, type Step } from "../context_control/types.js";
 import { discoverLegacyRuns, readLegacyRun, type LegacyRoots, type LegacyRunEntry, type LegacyRunSource } from "./legacy-flow-run-source.js";
 import { selectGraphProcedure, type ProcedureInput } from "./run-flow-graph-procedure.js";
 import { rebuildHistory, type HistoryNotice, type RunHistory } from "./run-flow-graph-history.js";
@@ -92,17 +93,9 @@ const importRuntime = {
 } as unknown as ConstructorParameters<typeof ContextControl>[2];
 
 async function readAll(stores: Stores, runId: string): Promise<ImportedRunRecords> {
-  const rows = async <T>(entity: Entity): Promise<T[]> => {
-    const out: T[] = []; let cursor: string | undefined;
-    do {
-      const page = await stores[entity].list({}, { limit: 1000, cursor });
-      for (const item of page.items) if (entity === "run" ? item.id === runId : item.id.startsWith(`${runId}/`)) out.push((await stores[entity].get({}, item.id))!.value as T);
-      cursor = page.nextCursor;
-    } while (cursor);
-    return out;
-  };
-  const [run] = await rows<Run>("run");
-  return { run, steps: await rows("step"), artifacts: await rows("artifact"), externals: await rows("external"), reviews: await rows("review") };
+  const records = new Records(stores);
+  const run = (await records.require<Run>("run", runId, runId)).value;
+  return { run, steps: await records.list<Step>("step", runId), artifacts: await records.list<Artifact>("artifact", runId), externals: await records.list<External>("external", runId), reviews: await records.list<Review>("review", runId) };
 }
 
 type Built = { ok: true; records: ImportedRunRecords; notices: HistoryNotice[] } | { ok: false; issues: MigrationIssue[] };

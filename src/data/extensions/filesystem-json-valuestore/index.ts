@@ -8,10 +8,10 @@ import type { StoredValue, ValueStore, ValueStoreFactory } from "../../api/value
 import { assertJsonDescriptor, assertJsonValue, JsonPayloadSerializer } from "../json-serializer/index.js";
 import { assertPlainValue } from "../shared/reflection.js";
 import {
-  atomicPublish, cleanupCreatedDirectories, deleteFile, findFile, listRelativeFilenames, openExistingDirectory, paginate, prepareDirectory,
-  readFileSnapshot, requirePositiveInteger, requireString, resolveFileParent, validateRelativeFilePath, withRecordLock
+  atomicPublish, cleanupCreatedDirectories, deleteFile, findFile, isCode, listRelativeFilenames, openExistingDirectory, paginate, prepareDirectory,
+  readFileSnapshot, removeEmptyParents, requirePositiveInteger, requireString, resolveFileParent, validateRelativeFilePath, withRecordLock
 } from "../shared/filesystem.js";
-import { readDeletedRevision, retainDeletedRevision, validateFilesystemJsonStoreMetadata } from "./revision-state.js";
+import { assertMetadataDirectory, readDeletedRevision, retainDeletedRevision } from "./revision-state.js";
 
 export { FILESYSTEM_JSON_METADATA_DIRECTORY } from "../shared/filesystem.js";
 export { validateFilesystemJsonStoreMetadata } from "./revision-state.js";
@@ -26,7 +26,8 @@ type JsonRecord = Omit<StoredValue, "revision"> & { revision: number; createdAt:
  * Same-record writes share a native file lock across all Store instances and
  * processes. Permanent lock files and deleted revision high-water marks live in
  * .memsphere-json-store and are excluded from list. Recreating a deleted record
- * does not reuse its revision. External editors are outside this guarantee.
+ * does not reuse its revision. Deleting the last record of a directory removes
+ * that directory. External editors are outside this guarantee.
  * Configuration contains only the required directory. openExisting is pure.
  */
 export class FilesystemJsonValueStoreFactory implements ValueStoreFactory {
@@ -127,14 +128,22 @@ class FilesystemJsonValueStore implements ValueStore {
       if (previous === undefined) return false;
       await this.checkRetainedRevision(context, filename, previous.revision);
       await retainDeletedRevision(context, this.directory, filename, previous.revision);
-      const target = await resolveFileParent(context, this.directory, filename);
-      return target ? deleteFile(context, target.directory, target.filename) : false;
+      const remove = async () => {
+        const target = await resolveFileParent(context, this.directory, filename);
+        if (!target) return false;
+        const deleted = await deleteFile(context, target.directory, target.filename);
+        await removeEmptyParents(this.directory, target.directory);
+        return deleted;
+      };
+      return filename.includes("/") ? this.withNamespaceLock(context, filename, remove) : remove();
     });
   }
 
   async list(context: Context, options?: ListOptions): Promise<ListResult> {
     const captured = options === undefined ? undefined : { limit: options.limit, cursor: options.cursor };
-    await validateFilesystemJsonStoreMetadata(context, this.directory);
+    // Retained revisions are checked when used and when a Store is activated. Reading them here would make
+    // every listing slower with each record ever deleted.
+    await assertMetadataDirectory(context, this.directory);
     const filenames = await listRelativeFilenames(context, this.directory);
     const ids = filenames.filter((name) => name.endsWith(".json")).map((name) => {
       const id = name.slice(0, -5);
@@ -162,10 +171,24 @@ class FilesystemJsonValueStore implements ValueStore {
     }
   }
 
+  /** Directory creation, publication and removal share one lock per top-level name; other names stay independent. */
+  private withNamespaceLock<T>(context: Context, filename: string, action: () => Promise<T>): Promise<T> {
+    return withRecordLock(context, this.directory, filename.split("/")[0], action);
+  }
+
+  /** Look a record up in its parent directory; a parent removed with its last record means the record is missing. */
+  private async inParent<T>(context: Context, filename: string, action: (target: { directory: string; filename: string }) => Promise<T>): Promise<T | undefined> {
+    try {
+      const target = await resolveFileParent(context, this.directory, filename);
+      return target ? await action(target) : undefined;
+    } catch (error) {
+      if (filename.includes("/") && isCode(error, "ENOENT") && await openExistingDirectory(context, new Config({ directory: this.directory })).then(() => true, () => false)) return undefined;
+      throw error;
+    }
+  }
+
   private async read(context: Context, id: DataId, filename: string): Promise<JsonRecord | undefined> {
-    const target = await resolveFileParent(context, this.directory, filename);
-    if (!target) return undefined;
-    const file = await readFileSnapshot(context, target.directory, target.filename);
+    const file = await this.inParent(context, filename, target => readFileSnapshot(context, target.directory, target.filename));
     if (file === undefined) return undefined;
     const record: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes));
     assertRecord(record, id);
@@ -181,8 +204,7 @@ class FilesystemJsonValueStore implements ValueStore {
   }
 
   private async find(context: Context, filename: string) {
-    const target = await resolveFileParent(context, this.directory, filename);
-    return target ? findFile(context, target.directory, target.filename) : undefined;
+    return this.inParent(context, filename, target => findFile(context, target.directory, target.filename));
   }
 
   private async publish(context: Context, filename: string, record: JsonRecord, mode: "create" | "replace") {
@@ -201,7 +223,7 @@ class FilesystemJsonValueStore implements ValueStore {
     // Arbitrate creation/publication within their top-level namespace; other
     // namespaces and updates of existing records keep their independent locks.
     return mode === "create" && filename.includes("/")
-      ? withRecordLock(context, this.directory, filename.split("/")[0], publish)
+      ? this.withNamespaceLock(context, filename, publish)
       : publish();
   }
 }

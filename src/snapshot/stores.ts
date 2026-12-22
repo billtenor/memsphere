@@ -13,6 +13,7 @@ import { readProjectConfig } from "../config.js";
 import { openBusinessStores, readBusinessProject } from "../project/business-stores.js";
 import { createProjectModelHost } from "../project/models.js";
 import type { BusinessStoreBinding, ProjectConfigFile } from "../project/model.js";
+import { provideStorageRunQuery } from "../project/run-store-queries.js";
 import { canonicalPath, within } from "../project/model-storage-paths.js";
 import { previewStoreSet } from "../project/store-sets/activation.js";
 import { placementHook } from "../project/store-sets/bootstrap.js";
@@ -135,14 +136,19 @@ export async function openResolvedGroup(group: ResolvedGroup, write: boolean): P
 }
 
 async function openRendered(root: string, id: string, binding: BusinessStoreBinding, runtime: ModelRuntime, write: boolean): Promise<ValueStore> {
-  if (binding.factory === "memsphere/tos-json")
-    return new TosJsonValueStoreFactory(resolveTosCredentials).createStore({}, id, runtime, new Config(binding.config));
+  if (binding.factory === "memsphere/tos-json") {
+    const store = await new TosJsonValueStoreFactory(resolveTosCredentials).createStore({}, id, runtime, new Config(binding.config));
+    provideStorageRunQuery(store, undefined);
+    return store;
+  }
   const directory = resolve(root, String((binding.config as Record<string, unknown>).directory));
   const config = new Config({ ...binding.config, directory });
   const factory = new FilesystemJsonValueStoreFactory();
-  if (await stat(directory).then(s => s.isDirectory(), () => false)) return factory.openExisting({}, id, runtime, config);
-  if (!write) throw failure("SNAPSHOT_SOURCE_NOT_FOUND", `The location of ${id} does not exist`);
-  return factory.createStore({}, id, runtime, config);
+  const exists = await stat(directory).then(s => s.isDirectory(), () => false);
+  if (!exists && !write) throw failure("SNAPSHOT_SOURCE_NOT_FOUND", `The location of ${id} does not exist`);
+  const store = exists ? await factory.openExisting({}, id, runtime, config) : await factory.createStore({}, id, runtime, config);
+  provideStorageRunQuery(store, directory);
+  return store;
 }
 
 /** Fingerprint of a Project's Store configuration; a change between opening and publishing aborts the publish. */
