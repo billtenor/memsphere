@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { rename, writeFile } from "node:fs/promises";
+import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -14,20 +15,31 @@ import { initializedContextFixture } from "./helpers/initialized-context.js";
 import { migrateArchivedRuns, openRunArchive } from "../src/project/run-archive.js";
 import { activateArchive } from "./helpers/run-archive.js";
 
-/** 32 Runs archived before the archive Stores were enabled. */
+/** 32 Runs archived before the archive Stores were enabled. The page, the check and the server stop before the fixture is removed. */
 async function archivedPage(t: TestContext, check: (page: Page, f: { root: string; base: string; ids: string[] }) => Promise<void>) {
-  const f = await initializedContextFixture(t), service = (await openContextControl(f.root, true))!, ids: string[] = [];
-  for (let index = 1; index <= 32; index++) {
-    const { id } = await service.start(`存量 ${String(index).padStart(2, "0")}`);
-    await service.finish(id); await service.archive(id); ids.push(id);
-  }
-  const server = createViewServer(await readProjectConfig("test-project", f.home));
-  server.listen(0, "127.0.0.1"); await once(server, "listening");
-  const browser = await browserScope();
-  try {
+  const f = await initializedContextFixture(t), browser = await browserScope();
+  let server: Server | undefined, stopping: Promise<void> | undefined;
+  const work = (async () => {
+    const service = (await openContextControl(f.root, true))!, ids: string[] = [];
+    for (let index = 1; index <= 32; index++) {
+      t.signal.throwIfAborted();
+      const { id } = await service.start(`存量 ${String(index).padStart(2, "0")}`);
+      await service.finish(id); await service.archive(id); ids.push(id);
+    }
+    server = createViewServer(await readProjectConfig("test-project", f.home));
+    server.listen(0, "127.0.0.1"); await once(server, "listening");
+    t.signal.throwIfAborted();
     const page = await browser.newPage(); page.setDefaultTimeout(15_000);
+    t.signal.throwIfAborted();
     await check(page, { root: f.root, base: `http://127.0.0.1:${(server.address() as AddressInfo).port}/projects/test-project`, ids });
-  } finally { try { await browser.close(); } finally { await new Promise<void>(resolve => server.close(() => resolve())); } }
+  })();
+  // Closing the page rejects what the check still waits for, so the check ends before the server does.
+  const stop = () => stopping ??= (async () => {
+    try { await browser.close(); }
+    finally { await work.catch(() => undefined); await browser.close(); if (server?.listening) await new Promise<void>(resolve => server!.close(() => resolve())); }
+  })();
+  f.beforeCleanup(stop);
+  try { await work; } finally { await stop(); }
 }
 const rows = (page: Page) => page.locator(".mem-view-list-item[data-item-id^='run-']:not([data-item-id='run-list-more'])");
 const filter = (page: Page) => page.locator(".mem-view-list-filter input");

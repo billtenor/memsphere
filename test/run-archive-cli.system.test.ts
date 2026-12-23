@@ -13,6 +13,7 @@ import { openRunArchive } from "../src/project/run-archive.js";
 import { invokeCliModule } from "./helpers/cli-module.js";
 import { initializedContextFixture } from "./helpers/initialized-context.js";
 import { activateArchive } from "./helpers/run-archive.js";
+import { ownedSetup } from "./support/owned-setup.js";
 
 const cli = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
 const procedure = parseMemoryEntity("procedures", { tag: "!procedure", syntax: graphMemorySyntax, mode: "graph", names: ["archive-flow"], defines: ["g"], actions: [{
@@ -23,7 +24,9 @@ async function fixture(t: TestContext) {
   const f = await initializedContextFixture(t);
   await writeFile(join(f.home, "config.json"), "{}");
   const env = { ...process.env, MEMSPHERE_HOME: f.home, CODEX_THREAD_ID: "", TRAECLI_THREAD_ID: "", CLAUDE_CODE_SESSION_ID: "" };
-  const call = async (...args: string[]) => JSON.parse((await invokeCliModule(["--project", "test-project", ...args, "--output", "json"], f.cwd, env, cli, t.signal)).stdout);
+  // A command runs in this process and ignores a timeout, so the directory is removed only after it has returned.
+  const owner = ownedSetup(t.signal, async () => {}); f.beforeCleanup(owner.stop);
+  const call = async (...args: string[]) => JSON.parse((await owner.acquire(() => invokeCliModule(["--project", "test-project", ...args, "--output", "json"], f.cwd, env, cli, t.signal))).stdout);
   const fails = async (code: string, ...args: string[]) => {
     const error = await call(...args).then(value => assert.fail(`${args.join(" ")} returned ${JSON.stringify(value)}`), error => error as { stderr: string; message: string });
     const result = JSON.parse(error.stderr).error;

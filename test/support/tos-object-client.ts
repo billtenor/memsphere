@@ -11,9 +11,9 @@ export class MemoryTosClient implements TosObjectClient {
   readonly calls: Array<{ method: string; key?: string; ifMatch?: string; create?: boolean }> = [];
   beforeCommit?: (key: string, context: Context) => Promise<void>;
   version = "";
-  /** Clock of the simulated service, reported as each object's last modification. */
+  /** Clock of the simulated service. Like the real one, it reports an object's last modification in whole seconds. */
   now = () => Date.now();
-  async versioning(context: Context = {}) { context.signal?.throwIfAborted(); this.calls.push({ method: "VERSIONING" }); return this.version; }
+  async versioning(context: Context = {}, _bucket?: string): Promise<string> { context.signal?.throwIfAborted(); this.calls.push({ method: "VERSIONING" }); return this.version; }
   async head(context: Context, key: string) {
     context.signal?.throwIfAborted(); this.calls.push({ method: "HEAD", key });
     const object = this.objects.get(key);
@@ -49,7 +49,7 @@ export class MemoryTosClient implements TosObjectClient {
     const bytes = Buffer.concat(chunks);
     const headers: ObjectHeaders = { etag: '"' + createHash("md5").update(bytes).digest("hex") + '"', "content-length": String(bytes.length), "content-type": options.contentType };
     for (const [key, value] of Object.entries(options.meta)) headers[`x-tos-meta-${key}`] = value;
-    this.objects.set(key, { bytes, headers, modifiedAt: this.now() }); return { ...headers };
+    this.objects.set(key, { bytes, headers, modifiedAt: Math.floor(this.now() / 1000) * 1000 }); return { ...headers };
   }
   async delete(context: Context, key: string) { context.signal?.throwIfAborted(); this.calls.push({ method: "DELETE", key }); this.objects.delete(key); }
   async list(context: Context, options: { prefix: string; limit: number; token?: string }) {
