@@ -23,7 +23,7 @@ async function fixture(t: TestContext) {
   const f = await initializedContextFixture(t);
   await writeFile(join(f.home, "config.json"), "{}");
   const env = { ...process.env, MEMSPHERE_HOME: f.home, CODEX_THREAD_ID: "", TRAECLI_THREAD_ID: "", CLAUDE_CODE_SESSION_ID: "" };
-  const call = async (...args: string[]) => JSON.parse((await invokeCliModule(["--project", "test-project", ...args, "--output", "json"], f.cwd, env, cli)).stdout);
+  const call = async (...args: string[]) => JSON.parse((await invokeCliModule(["--project", "test-project", ...args, "--output", "json"], f.cwd, env, cli, t.signal)).stdout);
   const fails = async (code: string, ...args: string[]) => {
     const error = await call(...args).then(value => assert.fail(`${args.join(" ")} returned ${JSON.stringify(value)}`), error => error as { stderr: string; message: string });
     const result = JSON.parse(error.stderr).error;
@@ -118,7 +118,7 @@ test("an interrupted move names the command that finishes it", { timeout: 60_000
   }
 });
 
-test("a migration that leaves Runs or records behind exits with 1 and reports them", { timeout: 60_000 }, async t => {
+test("archive migrate exits with 1 while a Run is left, and names it and the command to run again", { timeout: 60_000 }, async t => {
   const f = await fixture(t), { exploration: run, graph } = f;
   for (const id of [run, graph.runId]) await f.call("archive", "run", id);
   await activateArchive(f.root);
@@ -127,7 +127,13 @@ test("a migration that leaves Runs or records behind exits with 1 and reports th
   await archive!.stores.run.create({}, run, { ...row, name: "另一个" });
   const partial = await f.call("archive", "migrate").then(() => assert.fail("exits with 1"), error => JSON.parse(error.stdout));
   assert.deepEqual([partial.movedCount, partial.remainingCount, partial.failures.map((item: { runId: string }) => item.runId)], [1, 1, [run]]);
+  assert.doesNotMatch(partial.failures[0].reason, /memsphere/, "the reason carries no command of its own");
+  assert.deepEqual(partial.nextAction.args, ["--project", "test-project", "archive", "migrate"]);
+});
 
+test("store-set migrate exits with 1 on records that differ and names them", { timeout: 60_000 }, async t => {
+  const f = await fixture(t), { exploration: run, graph } = f; await activateArchive(f.root);
+  for (const id of [run, graph.runId]) await f.call("archive", "run", id);
   const members = Object.fromEntries(["run", "step", "artifact", "external", "review"].map(entity => [`context_control_archive/${entity}s`, { entity }])), file = join(f.cwd, "copy.json");
   await writeFile(file, JSON.stringify({ template: { factory: "memsphere/filesystem-json", model: "memsphere/context_control/{{entity}}.json", config: { directory: "data/copy/{{entity}}" } }, members }));
   await f.call("data", "store-set", "create", "copy", "--file", file);

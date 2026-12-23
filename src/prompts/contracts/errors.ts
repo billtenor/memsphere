@@ -60,7 +60,7 @@ const detailsByCode: Record<string, z.ZodTypeAny> = {
   INPUT_UNREADABLE: z.object({ cause: optional }).strict(),
   NOT_FOUND: z.object({ runId: id }).strict(),
   RUNNER_VOTE_IN_SELF_CHECK: run,
-  ARCHIVE_MOVE_INCOMPLETE: z.object({ runId: id, operation: z.enum(["archive", "restore"]), reason: id }).strict(),
+  ARCHIVE_MOVE_INCOMPLETE: z.object({ runId: id, operation: z.enum(["archive", "restore", "migrate"]), reason: id }).strict(),
   STORE_SET_MIGRATE_UNSUPPORTED: z.object({ reason: id }).strict(),
   STORE_SET_MIGRATE_INCOMPLETE: z.object({ from: id, to: id, reason: id, stores: z.array(z.object({
     storeId: id, copied: count, existing: count, conflicts: count, conflictIds: z.array(id).max(20).optional() }).strict()) }).strict(),

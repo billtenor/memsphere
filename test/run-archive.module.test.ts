@@ -235,7 +235,7 @@ test("migration fails when a current Run cannot be read, instead of reporting th
   const query = runStoreQuery(store), order = await query.byLastChange();
   provideRunStoreQuery(store, { recordsOfRun: runId => query.recordsOfRun(runId), byLastChange: async () => order });
   store.get = async (context, id, ...rest) => { if (failing && id === ids[1]) throw Object.assign(new Error("permission denied"), { code: "EACCES" }); return get(context, id, ...rest); };
-  await assert.rejects(migrateArchivedRuns(f.access), { code: "EACCES" });
+  await assert.rejects(migrateArchivedRuns(f.access), { code: "ARCHIVE_MOVE_INCOMPLETE", details: { runId: ids[1], operation: "migrate" }, message: /permission denied.*No Run was moved/ });
   for (const id of ids) assert.deepEqual(await contents(f.archive, id), {}, "nothing moved");
   failing = false;
   assert.deepEqual(await migrateArchivedRuns(f.access), { movedCount: 2, remainingCount: 0 });

@@ -7,8 +7,9 @@ import { readStableRun } from "../src/context_control/stable-read.js";
 import type { ContextControl } from "../src/context_control/service.js";
 import { textContent } from "../src/context_control/types.js";
 import { openContextControl, openContextControlArchive } from "../src/project/context-control.js";
-import { archiveRunRecords, locateRun, openRunArchive, restoreRunRecords } from "../src/project/run-archive.js";
+import { archiveRunRecords, locateRun, migrateArchivedRuns, openRunArchive, restoreRunRecords } from "../src/project/run-archive.js";
 import { createSnapshot } from "../src/snapshot/service.js";
+import { listFixture } from "./helpers/archived-run-list.js";
 import { initializedContextFixture } from "./helpers/initialized-context.js";
 import { activateArchive, changeStoreSet } from "./helpers/run-archive.js";
 import { useTosService } from "./support/tos-sdk-service.js";
@@ -62,6 +63,19 @@ test("reading one archived Run in TOS costs the same however many others are arc
   assert.equal(await cost(), alone);
 });
 
+test("the five archive Stores in TOS are opened together, so a command waits for one connection and not for five", { timeout: 30_000 }, async t => {
+  process.env.ARCHIVE_TOS_AK = "fake-ak"; process.env.ARCHIVE_TOS_SK = "fake-sk";
+  const client = useTosService(t), f = await initializedContextFixture(t);
+  await changeStoreSet(f.root, { kind: "activate", storeSetId: "context_control_archive-tos", parameters: tosParameters("archive/") } as never);
+  // No Store finishes opening until all of them have asked the service; one after another would never get there.
+  let waiting = 0, release!: () => void; const all = new Promise<void>(resolve => { release = resolve; });
+  const stopped = new Promise<never>((_, reject) => t.signal.addEventListener("abort", () => reject(t.signal.reason), { once: true }));
+  stopped.catch(() => undefined);
+  client.versioning = async () => { if (++waiting === ENTITIES.length) release(); await Promise.race([all, stopped]); return ""; };
+  assert.ok(await openContextControlArchive(f.root));
+  assert.equal(waiting, ENTITIES.length);
+});
+
 async function snapshotFixture(t: TestContext, sourceArchive = true) {
   const f = await initializedContextFixture(t); if (sourceArchive) await activateArchive(f.root);
   const service = (await openContextControl(f.root, true))!, source = await finishedRun(service);
@@ -104,4 +118,17 @@ test("an archived source is read only when named, and moving it keeps a retry th
   const run = (await locateRun(s.target, moved.runId, false))!.run;
   assert.equal(run.origin!.snapshot!.sourceStoreSet, "context_control_archive-local");
   assert.ok(!run.archived);
+});
+
+test("text and tags match the page that was read; a complete Run ID is found among all", { timeout: 60_000 }, async t => {
+  const f = await listFixture(t), [a, b, c, d, e] = f.ids;
+  await activateArchive(f.root); await migrateArchivedRuns(await openRunArchive(f.root));
+  await f.changedInOrder([a, b, c, d, e]);
+  const tagged = await f.list({ tags: ["a"] }, 2);
+  assert.deepEqual([tagged.rows.map(row => row.id), tagged.searchScope, Boolean(tagged.next)], [[e], "page", true]);
+  const named = await f.list({ search: "甲" }, 2);
+  assert.deepEqual([named.rows, named.searchScope, Boolean(named.next)], [[], "page", true], "not on this page, more to load");
+  const exact = await f.list({ search: a }, 2);
+  assert.deepEqual([exact.rows.map(row => row.id), exact.searchScope, exact.next], [[a], undefined, undefined]);
+  assert.deepEqual((await f.list({ search: a, tags: ["b"] }, 2)).rows, []);
 });

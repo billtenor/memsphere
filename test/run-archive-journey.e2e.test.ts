@@ -1,5 +1,5 @@
 // User journey over the public CLI entry: archive on this machine, move the archive to TOS, read it there, restore.
-// The TOS service is substituted at the SDK boundary; a real bucket is verified separately.
+// The TOS service is substituted at the SDK boundary; it says nothing about how a real bucket behaves.
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";

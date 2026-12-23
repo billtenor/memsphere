@@ -91,7 +91,11 @@ export async function migrateArchivedRuns(access: RunArchive): Promise<ArchiveMi
   if (current) for (const { id } of (await runStoreQuery(current.stores.run).byLastChange()).reverse()) {
     // A damaged record says nothing about being archived, and Run lists report it. A storage failure stops here, before
     // anything moves: skipping the Run would report it as moved while no archived read finds it.
-    const row = await current.stores.run.get({}, id).catch(error => { if (isStorageUnavailable(error)) throw error; return undefined; });
+    const row = await current.stores.run.get({}, id).catch(error => {
+      if (isStorageUnavailable(error)) throw Object.assign(failure("ARCHIVE_MOVE_INCOMPLETE", `Run ${id} cannot be read from the current Stores: ${reasonOf(error)}. No Run was moved`),
+        { cause: error, details: { runId: id, operation: "migrate" } });
+      return undefined;
+    });
     if ((row?.value as Run | undefined)?.archived) pending.push(id);
   }
   const failures: NonNullable<ArchiveMigration["failures"]> = [];
@@ -102,7 +106,8 @@ export async function migrateArchivedRuns(access: RunArchive): Promise<ArchiveMi
     catch (error) {
       const unreachable = errorCode(error) === "ARCHIVE_STORE_UNAVAILABLE";
       if (errorCode(error) === "STORE_CHANGED" || unreachable && !movedCount && !failures.length) throw error;
-      failures.push({ runId, reason: reasonOf(error) });
+      // Only the cause: what finishes the migration is running it again, not the command for this one Run.
+      failures.push({ runId, reason: reasonOf(errorCode(error) === "ARCHIVE_MOVE_INCOMPLETE" ? (error as Error).cause : error) });
       if (unreachable) break;
     }
   }

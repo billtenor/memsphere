@@ -2930,7 +2930,8 @@
     "cli-archive-migrate-1": {
       "movedCount": "int",
       "remainingCount": "int",
-      "failures?": "[{reason:string,runId:string}]"
+      "failures?": "[{reason:string,runId:string}]",
+      "nextAction?": "Action"
     },
     "cli-run-review-show-5": {
       "progress": "{phase:string,processed:int,total:int}",

@@ -8,7 +8,8 @@ import { readConfig } from "../config.js";
 import { resolve } from "node:path";
 import { decodeListCursor, encodeListCursor, parseListLimit, type PaginationOptions } from "../pagination.js";
 import { z } from "zod";
-import { savedResult, commandFacts } from "./output.js";
+import { savedResult, commandFacts, cliCommand } from "./output.js";
+import { nextAction } from "../prompts/cli-output.js";
 import { archivedRunCandidates, decodeArchivePosition, encodeArchivePosition, readArchivePage, type ArchiveCandidate } from "../project/archived-runs.js";
 
 const archiveListResult = z.object({
@@ -24,7 +25,8 @@ const archiveListResult = z.object({
 const archiveRunResult = z.object({ runId: z.string(), archived: z.boolean(), moved: z.boolean() }).strict();
 const archiveMigrateResult = z.object({
   movedCount: z.number().int(), remainingCount: z.number().int(),
-  failures: z.array(z.object({ runId: z.string(), reason: z.string() }).strict()).optional()
+  failures: z.array(z.object({ runId: z.string(), reason: z.string() }).strict()).optional(),
+  nextAction
 }).strict();
 import { findRetiredFlowRun, retiredFlowRoots } from "../run/retired-flow-run.js";
 import { openContextControl } from "../project/context-control.js";
@@ -95,7 +97,8 @@ export async function archiveMigrateCommand() {
   const config = await readConfig();
   const result = await migrateArchivedRuns(await openRunArchive(config.scopeRoot));
   if (result.remainingCount) process.exitCode = 1;
-  return commandFacts(() => archiveMigrateResult.parse(result), { locale: config.language });
+  const again = result.remainingCount ? { nextAction: cliCommand(["--project", config.project!.name, "archive", "migrate"]) } : {};
+  return commandFacts(() => archiveMigrateResult.parse({ ...result, ...again }), { locale: config.language });
 }
 
 function normalizeArchiveKind(kind: string | undefined): ArchiveKind | undefined {

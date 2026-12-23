@@ -85,8 +85,9 @@ export function publicCommandError(error: unknown, project?: string): PublicCliE
     if (runId) return { code, details: { runId }, nextAction: cliCommand([...scope, "data", "store-set", "list"]) };
   }
   if (code === "ARCHIVE_MOVE_INCOMPLETE") {
-    const runId = identifier(details.runId), operation = details.operation === "restore" ? "restore" : "archive";
-    if (runId) return { code, details: { runId, operation, reason: previewText(source.message as string, 300).text }, nextAction: cliCommand([...scope, "archive", ...(operation === "restore" ? ["restore"] : []), "run", runId]) };
+    const runId = identifier(details.runId), operation = details.operation === "restore" || details.operation === "migrate" ? details.operation : "archive";
+    const command = operation === "migrate" ? ["migrate"] : [...(operation === "restore" ? ["restore"] : []), "run", runId!];
+    if (runId) return { code, details: { runId, operation, reason: previewText(source.message as string, 300).text }, nextAction: cliCommand([...scope, "archive", ...command]) };
   }
   if (code === "STORE_SET_MIGRATE_UNSUPPORTED" && typeof details.reason === "string") return { code, details: { reason: previewText(details.reason, 300).text } };
   if (code === "STORE_SET_MIGRATE_INCOMPLETE" && typeof details.reason === "string")

@@ -131,11 +131,11 @@ export function openBusinessStores(context: Context, root: string, runtimes: Rea
     const snapshot = await readBusinessBindings(root);
     if ([...runtimes.keys()].some(isReservedContextControlId)) await assertContextControlLocationGroup(root, snapshot);
     await assertModelOperationStamp(root, snapshot.stamp);
-    const stores = new Map<string, Awaited<ReturnType<typeof openBoundStore>>>();
-    for (const [id, runtime] of runtimes) {
-      stores.set(id, await openBoundStore(context, root, id, selectBusinessBinding(snapshot, id), runtime));
-    }
-    return stores;
+    // Opening a remote Store costs a connection, so they open together. Every one settles before this returns or
+    // reports the first failure in the caller's order.
+    const opened = await Promise.allSettled([...runtimes].map(async ([id, runtime]) =>
+      [id, await openBoundStore(context, root, id, selectBusinessBinding(snapshot, id), runtime)] as const));
+    return new Map(opened.map(result => { if (result.status === "rejected") throw result.reason; return result.value; }));
   });
 }
 
