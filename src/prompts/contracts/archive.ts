@@ -1,14 +1,13 @@
-import { action, bool, integer, list, object, text } from "./types.js";
+import { bool, integer, list, object, text } from "./types.js";
 import { publicArchiveListEntryItem } from "./fields.js";
 import { receipt } from "./types.js";
 
 export const archiveContracts = {
   "archive list": [
     receipt("cli-archive-list-1", "成功",
-      { rule: "只给本页归档对象 kind、id、archivedAt?、retiredFlow?（flow Run 需迁移）和 nextCursor?；本页有未移到归档 Store 的 Run 时 nextAction 为 archive migrate。" }, {
+      { rule: "只给本页归档对象 kind、id、archivedAt?、retiredFlow?（flow Run 需迁移）和 nextCursor?。" }, {
       items: list(publicArchiveListEntryItem),
       nextCursor: text.optional(),
-      nextAction: action.optional(),
     }),
   ],
   "archive run": [

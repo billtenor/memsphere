@@ -37,8 +37,7 @@ const zh: Readonly<Record<string, string>> = Object.freeze({
   retiredFlowFinished: "这是已结束的 flow Run，当前版本无法查看。请用 memsphere migrate run-flow-graph 迁移后查看。",
   loadMore: "加载更多", loadMoreFailed: "加载失败，点击重试", loadedCount: "已加载 {count} 条", searchLoaded: "仅搜索已加载的 {count} 条", noLoadedMatch: "没有匹配的 Run。",
   archiveMoves: "数据会移到归档位置，恢复归档时再移回。", restoreConfirm: "确认恢复这个 Run？归档位置中的数据会移回当前位置。",
-  unmigrated: "部分已归档的 Run 还在当前位置，会拖慢列表加载。", migrateAll: "全部移到归档位置", migrating: "正在移动…", archiveSearchFailed: "无法查找已归档的 Run", archiveSearchRetry: "打开归档列表查看原因并重试",
-  migrated: "已移动 {moved} 个 Run。", migrateRemaining: "已移动 {moved} 个 Run，还有 {remaining} 个未移动，可重试。",
+  archiveSearchFailed: "无法查找已归档的 Run", archiveSearchRetry: "打开归档列表查看原因并重试",
   runNotFound: "Run 不存在。运行记录来自当前生效的上下文控制存储集；如果刚切换过，请在“设置 → 业务存储”中检查当前生效的存储集并切回原来的存储集。",
   retry: "重试", refresh: "刷新", archive: "归档", abandon: "废弃", review: "产物评审", jumpCurrent: "跳到当前步骤",
   finish: "结束运行", finishConfirm: "以当前成果结束这个 Run？结束后产物与评审记录将保持只读。", restore: "恢复归档", archived: "已归档",
@@ -80,8 +79,7 @@ const en: Readonly<Record<string, string>> = Object.freeze({
   retiredFlowFinished: "This is a finished flow Run, which this version cannot show. Migrate it with memsphere migrate run-flow-graph to view it.",
   loadMore: "Load more", loadMoreFailed: "Loading failed. Select to retry", loadedCount: "{count} loaded", searchLoaded: "Searching only the {count} loaded Runs", noLoadedMatch: "No matching Runs.",
   archiveMoves: "Its data moves to the archive location and moves back when the Run is restored.", restoreConfirm: "Restore this run? Data in the archive location moves back to the current location.",
-  unmigrated: "Some archived Runs are still in the current location, which slows this list down.", migrateAll: "Move all to the archive location", migrating: "Moving…", archiveSearchFailed: "Archived Runs could not be searched", archiveSearchRetry: "Open the archived list to see why and retry",
-  migrated: "Moved {moved} Runs.", migrateRemaining: "Moved {moved} Runs; {remaining} were not moved. You can retry.",
+  archiveSearchFailed: "Archived Runs could not be searched", archiveSearchRetry: "Open the archived list to see why and retry",
   runNotFound: "Run not found. Run records come from the active StoreSet; if it was just switched, check the active StoreSet in Settings → Business Stores and switch back to the original location.",
   retry: "Retry", refresh: "Refresh", archive: "Archive", abandon: "Abandon", review: "Artifact review", jumpCurrent: "Jump to current step",
   finish: "Finish run", finishConfirm: "Finish this run with its current outputs? Artifacts and reviews will become read-only.", restore: "Restore", archived: "Archived",
@@ -726,35 +724,25 @@ class RunApplication {
     return response.status === 204 ? null : response.json();
   }
   #listCursor="";#listLoading=false;
-  #archiveLoaded="";#archiveGeneration=0;#archiveError="";#unmigrated=false;#migrating=false;#migrationResult="";
+  #archiveLoaded="";#archiveGeneration=0;#archiveError="";
   /** What the archived list was read for: one complete Run ID, or everything page by page. Empty for other lists. */
   #archiveKey():string{return this.#status!=="archived"?"":`archived:${isRunId(this.#q.trim())?this.#q.trim():""}`;}
   async #loadArchived(more:boolean):Promise<void>{
     const generation=++this.#archiveGeneration,key=this.#archiveKey(),id=key.slice("archived:".length);
     const current=()=>generation===this.#archiveGeneration&&key===this.#archiveKey()&&!this.#controller.signal.aborted;
-    if(!more){this.#runs=[];this.#listCursor="";this.#unmigrated=false;}
+    if(!more){this.#runs=[];this.#listCursor="";}
     this.#listLoading=true;this.#archiveError="";this.#onListChange();
     try{
       const payload=await this.#request(`/api/runs?${new URLSearchParams({representation:"summary",archived:"true",limit:"30",...(id?{q:id}:{}),...(more?{cursor:this.#listCursor}:{})})}`);
       if(!current())return;
       this.#runs=[...new Map([...this.#runs,...(payload.runs??[])].map((run:Json)=>[run.id,run])).values()];
-      this.#listCursor=payload.nextCursor??"";this.#unmigrated||=payload.unmigrated===true;this.#archiveLoaded=key;
+      this.#listCursor=payload.nextCursor??"";this.#archiveLoaded=key;
     }catch(error){if(current())this.#archiveError=requestError(error);}
     finally{if(current()){this.#listLoading=false;this.#onListChange();}}
   }
-  async #migrateArchived():Promise<void>{
-    this.#migrating=true;this.#migrationResult="";this.#onListChange();
-    try{
-      const {movedCount,remainingCount,failures=[]}=await this.#request("/api/archive/migrate",{method:"POST",headers:{"content-type":"application/json"},body:"{}"});
-      const text=tr(this.#config,remainingCount?"migrateRemaining":"migrated").replace("{moved}",String(movedCount)).replace("{remaining}",String(remainingCount));
-      this.#migrationResult=[text,...failures.slice(0,5).map((failure:Json)=>`${failure.runId}: ${failure.reason}`)].join(" ");
-    }catch(error){this.#migrationResult=requestError(error);}
-    finally{this.#migrating=false;this.#onListChange();}
-    if(this.#status==="archived")await this.#loadSummaries();
-  }
   async #loadSummaries(initial=false,more=false):Promise<void>{
     if(this.#status==="archived")return this.#loadArchived(more);
-    this.#archiveLoaded="";this.#archiveGeneration++;this.#archiveError="";this.#migrationResult="";
+    this.#archiveLoaded="";this.#archiveGeneration++;this.#archiveError="";
     const status=this.#status,listKey=`${status}|${this.#tag}|${this.#q}`;this.#listLoading=true;this.#onListChange();
     try{const query=new URLSearchParams({representation:"summary",...(status==="archived"?{archived:"true"}:{status}),...(this.#tag?{tag:this.#tag}:{}),...(this.#q?{q:this.#q}:{})});
       const path=`/api/runs?${query}`,cached=initial?await this.#summaries?.peek(projectApiUrl(this.#config,path),this.#createdAt):undefined;
@@ -851,22 +839,11 @@ class RunApplication {
     const needle = this.#q.trim().toLowerCase();
     return this.#runs.filter(run => run.archived && (!this.#tag || run.tags?.includes(this.#tag)) && (!needle || `${run.name ?? ""}\n${run.id}`.toLowerCase().includes(needle)));
   }
-  /** Above the archived list: Runs still to be moved, and how the last move went. */
-  #migrationSection(): ContentListDescriptor["sections"] {
-    if (this.#status !== "archived" || !this.#unmigrated && !this.#migrating && !this.#migrationResult) return [];
-    const label = tr(this.#config, this.#migrating ? "migrating" : "migrateAll");
-    return [{
-      id: "run-archive-migration",
-      label: { text: [this.#migrationResult, this.#unmigrated ? tr(this.#config, "unmigrated") : ""].filter(Boolean).join(" ") || label },
-      items: this.#unmigrated || this.#migrating ? [{ id: "run-archive-migrate", title: { text: label }, icon: { kind: "system", name: "archive" }, disabled: this.#migrating, action: { label: { text: label }, run: () => this.#migrateArchived() } }] : []
-    }];
-  }
   contentListDescriptor(): ContentListDescriptor {
     const runs = this.#visible(), archived = this.#status === "archived", loaded = this.#runs.length;
     const filtering = Boolean(this.#tag || this.#q.trim());
     const loadMore = tr(this.#config, archived && this.#archiveError ? "loadMoreFailed" : "loadMore");
     const archiveFailed = archived && this.#archiveError && !loaded;
-    const migration = this.#migrationSection();
     const retiredFlowActions = (run: Json) => run.archived
       ? [{ label: { text: tr(this.#config, "restore") }, icon: { kind: "system" as const, name: "archive" }, run: () => this.#restoreRetiredFlow(run) }]
       : run.status === "done" || run.status === "abandoned"
@@ -887,7 +864,7 @@ class RunApplication {
       },
       ...(archiveFailed ? { state: "error" as const, error: { state: "error" as const, title: { text: tr(this.#config, "loadFailed") }, description: { text: this.#archiveError }, icon: { kind: "system" as const, name: "warning-circle" }, action: { label: { text: tr(this.#config, "retry") }, run: () => this.#loadSummaries() } } }
         : this.#listLoading&&!runs.length?{state:"loading" as const}:{empty:{title:{text:tr(this.#config,archived&&filtering?"noLoadedMatch":"empty")}}}),
-      sections: [...migration, {
+      sections: [{
         id: this.#status,
         ...(archived && loaded && !isRunId(this.#q.trim()) ? { label: { text: tr(this.#config, filtering ? "searchLoaded" : "loadedCount").replace("{count}", String(loaded)) } } : {}),
         items: runs.map(run => {

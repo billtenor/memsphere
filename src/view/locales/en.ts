@@ -122,7 +122,7 @@ export const enViewMessages = {
   "settings.ss.noRunPlan": "No context_control StoreSet is active, so new Runs will fail. Activate one.",
   "settings.ss.otherPlans": "Business Stores",
   "settings.ss.archivePlans": "Run archive",
-  "settings.ss.archivePlansHelp": "While one is active, archiving moves a Run's data here. While none is active, archiving only marks the Run.",
+  "settings.ss.archivePlansHelp": "While one is active, archiving moves a Run's data here. While none is active, archiving only marks the Run. Runs archived before that are found only after the command memsphere archive migrate has moved them here.",
   "settings.ss.migrate": "Migrate data",
   "settings.ss.migrateTitle": "Migrate StoreSet data",
   "settings.ss.migrateHelp": "Copies every record of the source to the target; which StoreSet is active does not change. The source is kept and records already in the target are not overwritten. Run it again to continue after an interruption.",

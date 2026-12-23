@@ -794,8 +794,9 @@ registerResultAction(addCliOutput(archive
   .command("migrate")
   .description("Move archived Runs still in the current Stores to the archive Stores (context_control_archive/*).")
   .addHelpText("after", `
-Needed once after archive Stores are activated on a Project that already had archived Runs. Each Run is copied and
-checked before its original is deleted. A Run that fails is listed with its reason and stays readable; rerun to continue.
+Needed once after archive Stores are activated on a Project that already had archived Runs; until then those Runs are not
+found. Each Run is copied and checked before its original is deleted. A Run that fails is listed with its reason and stays
+where it was; rerun to continue.
 `)), archiveMigrateCommand);
 
 const restore = archive

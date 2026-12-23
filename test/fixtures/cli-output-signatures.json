@@ -2827,8 +2827,7 @@
       "runs": "[{name:string,retiredFlow?:true,runId:string,status:string}]",
       "nextCursor?": "string",
       "total?": "int",
-      "searchScope?": "\"page\"",
-      "nextAction?": "Action"
+      "searchScope?": "\"page\""
     },
     "cli-run-enter-1": {
       "runId": "string",
@@ -2921,8 +2920,7 @@
     },
     "cli-archive-list-1": {
       "items": "[{archivedAt?:string,id:string,kind:\"changes\"|\"runs\",retiredFlow?:true}]",
-      "nextCursor?": "string",
-      "nextAction?": "Action"
+      "nextCursor?": "string"
     },
     "cli-archive-run-1": {
       "runId": "string",

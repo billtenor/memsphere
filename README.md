@@ -419,7 +419,7 @@ TOS Store 在“设置 → 火山云配置 → TOS 凭据”按名称新增、�
 
 **归档 Run 的存放位置**：归档的 Run 可以和日常 Run 分开存放，例如日常存本机、归档存 TOS。归档 Store `context_control_archive/*` 由 `context_control_archive-local`（新 Project 默认生效）或 `context_control_archive-tos` 提供，用上面的 StoreSet 命令或设置页选择。生效时，`archive run` 把 Run 的全部记录移过去，`archive restore run` 移回；未生效时归档只加标记。
 
-- 已有 Project 升级后不会自动启用，`project upgrade` 回执的 `archiveStores.steps` 给出启用和迁移命令；启用后执行 `memsphere archive migrate` 移动存量归档。
+- 已有 Project 升级后不会自动启用，`project upgrade` 回执的 `archiveStores.steps` 给出启用和迁移命令；启用后，此前归档的 Run 要先执行 `memsphere archive migrate` 移过去，才能在归档列表和 `--archived` 中查到。
 - 从本机换到 TOS：先 `memsphere data store-set migrate --from-store-set context_control_archive-local --to-store-set context_control_archive-tos --var region=… --var endpoint=… --var bucket=… --var prefix=… --var-json 'credentials=…'`，再用 `data store-set activate context_control_archive-tos --replace context_control_archive-local` 切换；期间不要归档、恢复或修改已归档 Run 的标签。
 - 按 ID 查看已归档的 Run 需加 `--archived`，例如 `memsphere run show --run R --archived`；View 链接带 `status=archived`。
 - 已归档的 Run 按最近变动时间倒序、逐页读取，不给总数；名称搜索和标签筛选只作用于已读取的部分，输入完整 Run ID 查找全部。

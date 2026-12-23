@@ -56,7 +56,7 @@ Run 记录来自当前生效的 StoreSet；如果刚切换过方案，请检查�
 当前 Project 没有启用归档 Store。先启用，例如 data store-set activate context_control_archive-local --dry-run，确认后再重试。
 {{/ifEq}}
 {{#ifEq code "ARCHIVE_MOVE_INCOMPLETE"}}
-移动没有完成，数据没有丢失，Run 仍可用 --archived 查看。请重新执行同一命令；若提示两处内容不同，两处都已保留，需先核对。
+移动没有完成，数据没有丢失，完成前可能查不到该 Run。请重新执行同一命令；若提示两处内容不同，两处都已保留，需先核对。
 {{/ifEq}}
 {{#ifEq code "STORE_SET_MIGRATE_UNSUPPORTED"}}
 只能在 Store ID 与模型都一致、且全部为 ValueStore 的两个 StoreSet 之间迁移，本次没有复制数据。

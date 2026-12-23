@@ -107,7 +107,8 @@ async function readSourceRun(group: ResolvedGroup, target: ResolvedGroup, input:
   const missing = () => failure("SNAPSHOT_SOURCE_NOT_FOUND", `Run ${runId} is not in StoreSet ${group.storeSet} of Project ${group.project}; snapshots support Store-backed graph and free exploration Runs`);
   if (input.archived) {
     const archive = await openArchiveGroup(group);
-    if (archive && await archive.stores.run.get({}, runId)) {
+    if (archive) {
+      if (!await archive.stores.run.get({}, runId)) throw missing();
       if (groupsOverlap(archive, target)) throw failure("SNAPSHOT_STORE_SET_INVALID", `The target StoreSet ${target.storeSet} overlaps the storage of the source archive ${archive.storeSet}; a snapshot never writes back to its source`);
       return { source: archive, records: await readStableRun(archive.stores, runId, missing) };
     }

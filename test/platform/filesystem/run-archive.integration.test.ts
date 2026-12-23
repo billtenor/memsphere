@@ -61,30 +61,29 @@ async function listFixture(t: TestContext) {
   const list = async (input: { search?: string; tags?: string[] } = {}, limit = 30, after?: ArchivePosition) =>
     listArchivedRuns(config, await openRunArchive(f.root), parseRunListFilter({ ...input, archived: true }), limit, after);
   const all = async (limit: number) => { const seen: string[] = []; let after: ArchivePosition | undefined; do { const page = await list({}, limit, after); seen.push(...page.rows.map(row => row.id)); after = page.next; } while (after); return seen; };
-  return { ...f, ids, list, all, changedInOrder };
+  return { ...f, ids, list, all, changedInOrder, recordFile };
 }
 
-test("archived Runs are listed last changed first from both places, each once", { timeout: 60_000 }, async t => {
+test("archived Runs are listed last changed first; the archive Stores alone are read once they are active", { timeout: 60_000 }, async t => {
   const f = await listFixture(t), [a, b, c, d, e] = f.ids;
   await f.changedInOrder([c, a, e, b, d]);
   assert.deepEqual(await f.all(2), [d, b, e, a, c], "without archive Stores");
-  assert.equal((await f.list()).unmigrated, false, "nowhere to move them to");
   await activateArchive(f.root);
   const access = await openRunArchive(f.root);
   for (const id of [a, b]) await archiveRunRecords(access, id);
   await f.changedInOrder([c, a, e, b, d]);
-  assert.deepEqual(await f.all(2), [d, b, e, a, c], "some moved, some not");
-  assert.equal((await f.list()).unmigrated, true);
-  // An interrupted move left the Run on both sides.
+  // No Run of the current Stores is read, whether archived or not.
+  for (const id of [c, d, e]) assert.equal((await f.list({ search: id })).rows.length, 0);
+  await writeFile(await f.recordFile(e), "damaged");
+  assert.deepEqual(await f.all(2), [b, a]);
+  // An interrupted move left the Run on both sides; it is listed once.
   const row = (await access.current!.stores.run.get({}, c))!;
   await access.archive!.stores.run.create({}, c, row.value);
-  assert.deepEqual((await f.all(2)).sort(), [...f.ids].sort());
+  assert.deepEqual((await f.all(2)).sort(), [a, b, c].sort());
   await access.archive!.stores.run.delete({}, c);
-  await f.changedInOrder([c, a, e, b, d]);
-  assert.deepEqual(await migrateArchivedRuns(access), { movedCount: 3, remainingCount: 0 });
+  assert.deepEqual(await migrateArchivedRuns(access), { movedCount: 2, remainingCount: 0 }, "a damaged record is not known to be archived");
   // Their new order follows the real file times of the move, which may be equal; the order of moving is a module contract.
-  assert.deepEqual((await f.all(2)).sort(), [...f.ids].sort(), "every moved Run is still listed once");
-  assert.equal((await f.list()).unmigrated, false);
+  assert.deepEqual((await f.all(2)).sort(), [a, b, c, d].sort(), "every moved Run is listed once");
 });
 
 test("text and tags match the page that was read; a complete Run ID is found among all", { timeout: 60_000 }, async t => {

@@ -11,6 +11,7 @@ import { readProjectConfig } from "../src/config.js";
 import { openContextControl } from "../src/project/context-control.js";
 import { browserScope } from "./helpers/browser.js";
 import { initializedContextFixture } from "./helpers/initialized-context.js";
+import { migrateArchivedRuns, openRunArchive } from "../src/project/run-archive.js";
 import { activateArchive } from "./helpers/run-archive.js";
 
 /** 32 Runs archived before the archive Stores were enabled. */
@@ -28,10 +29,10 @@ async function archivedPage(t: TestContext, check: (page: Page, f: { root: strin
     await check(page, { root: f.root, base: `http://127.0.0.1:${(server.address() as AddressInfo).port}/projects/test-project`, ids });
   } finally { try { await browser.close(); } finally { await new Promise<void>(resolve => server.close(() => resolve())); } }
 }
-const rows = (page: Page) => page.locator(".mem-view-list-item[data-item-id^='run-']:not([data-item-id='run-list-more']):not([data-item-id='run-archive-migrate'])");
+const rows = (page: Page) => page.locator(".mem-view-list-item[data-item-id^='run-']:not([data-item-id='run-list-more'])");
 const filter = (page: Page) => page.locator(".mem-view-list-filter input");
 
-test("the archived list loads page by page, filters what is loaded, finds a complete Run ID and moves old archives", { timeout: 90_000 }, async t => {
+test("the archived list loads page by page, filters what is loaded, finds a complete Run ID and explains restoring", { timeout: 90_000 }, async t => {
   await archivedPage(t, async (page, { root, base, ids }) => {
     await page.goto(`${base}/tasks?status=archived`);
     await page.getByText("已加载 30 条", { exact: true }).waitFor();
@@ -47,13 +48,9 @@ test("the archived list loads page by page, filters what is loaded, finds a comp
     await page.locator(`[data-item-id="${ids[0]}"]`).waitFor();
     assert.equal(await rows(page).count(), 1);
 
-    assert.equal(await page.getByRole("button", { name: "全部移到归档位置" }).count(), 0);
-    await activateArchive(root);
+    await activateArchive(root); await migrateArchivedRuns(await openRunArchive(root));
     await page.goto(`${base}/tasks?status=archived`);
-    await page.getByRole("button", { name: "全部移到归档位置" }).click();
-    await page.getByText("已移动 32 个 Run。", { exact: true }).waitFor();
     await page.getByText("已加载 30 条", { exact: true }).waitFor();
-    assert.equal(await page.getByRole("button", { name: "全部移到归档位置" }).count(), 0);
 
     // Restoring moves data, so it is explained first.
     await page.goto(`${base}/tasks/${ids[0]}?status=archived`);

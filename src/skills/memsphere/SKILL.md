@@ -180,9 +180,9 @@ Agent Reviewer 收到节点提示时，系统已冻结材料并建树，按当�
 只有 Human 明确决定停止时才 `run abandon --run <id> --reason <text>`（多行用 `--reason-file`）。终态只读，不能恢复执行；done/abandoned 可 `archive run <id>`，用 `archive list runs` 查找、`archive restore run <id>` 恢复，归档与废弃分别决定。缺 Memory manifest 导致无法读取或归档时，按“修复历史 Run 的 Memory 清单”处理。
 
 - 按 ID 查看已归档的 Run 要加 `--archived`（`run status/show/export`、`run step/artifact/external/review` 的读取命令、`run tag`、`run snapshot create`、`memory list/read --run`），不加只查未归档的；查不到就是 `NOT_FOUND`，不会转查另一边。View 中对应链接里的 `status=archived`。
-- 归档 Store（`context_control_archive/*`）生效时，归档把 Run 的全部记录移过去，恢复时移回；未生效时只加标记。中断报 `ARCHIVE_MOVE_INCOMPLETE`，重跑同一命令即可完成，记录不会丢失；`ARCHIVE_RUN_BUSY` 表示同一 Run 正在移动，稍后重试；`ARCHIVE_STORE_UNAVAILABLE` 表示归档位置暂时连不上，不代表 Run 不存在。不支持在多台机器上同时归档或恢复同一个 Run。
+- 归档 Store（`context_control_archive/*`）生效时，归档把 Run 的全部记录移过去，恢复时移回；未生效时只加标记。中断报 `ARCHIVE_MOVE_INCOMPLETE`，记录不会丢失，但完成前可能查不到该 Run，重跑同一命令即可完成；`ARCHIVE_RUN_BUSY` 表示同一 Run 正在移动，稍后重试；`ARCHIVE_STORE_UNAVAILABLE` 表示归档位置暂时连不上，不代表 Run 不存在。不支持在多台机器上同时归档或恢复同一个 Run。
 - `run status --archived` 与 `archive list runs` 逐页读取，没有 `total`；`--search`、`--tag` 只作用于本页，回执给 `searchScope: "page"`，用 `nextCursor` 继续；`--search` 为完整 Run ID 时查找全部。
-- 已有 Project 启用归档 Store：`project upgrade` 回执带 `archiveStores` 时按 `steps` 处理，由用户决定是否启用、存本机还是 TOS。启用后用 `archive migrate` 把存量归档移过去，`remainingCount` 不为 0 时按 `failures` 处理后重跑。
+- 已有 Project 启用归档 Store：`project upgrade` 回执带 `archiveStores` 时按 `steps` 处理，由用户决定是否启用、存本机还是 TOS。启用后，此前归档的 Run 查不到，执行一次 `archive migrate` 移过去即可，`remainingCount` 不为 0 时按 `failures` 处理后重跑。
 
 ## 修改 Memory
 

@@ -844,7 +844,7 @@ report.md
 
 Run 业务层管理产物清单、阶段和关联关系；DataStore 负责按 ID 保存和读取内容，不通过 `list()` 推断业务归属。当前存储与归档存储可以复用同一 Artifact 模型，使用不同 StoreId；搬运与跨 Store 一致性由 Run 业务层组织。
 
-归档 Run 的搬运在 `src/project/run-archive.ts`：当前 Store 为 `context_control/*`，归档 Store 为 `context_control_archive/*`，五个模型相同。移动先给 Run 标记已归档，再复制步骤、产物、外部资料、评审，最后复制 Run 并逐条核对，然后先删来源的 Run、再删子记录；恢复同样先复制后删除，最后取消归档标记。某一侧有 Run 记录即表示该侧完整，两侧都有时以归档位置为准，因此任何一步中断都能重跑完成。同一 Run 的移动由本机文件锁串行，跨机器不协调。
+归档 Run 的搬运在 `src/project/run-archive.ts`：当前 Store 为 `context_control/*`，归档 Store 为 `context_control_archive/*`，五个模型相同。移动先给 Run 标记已归档，再复制步骤、产物、外部资料、评审，最后复制 Run 并逐条核对，然后先删来源的 Run、再删子记录；恢复同样先复制后删除，最后取消归档标记。某一侧有 Run 记录即表示该侧完整，因此任何一步中断都能重跑完成。归档 Store 生效时，归档列表和按 ID 查已归档的 Run 只读归档 Store；仍在当前 Store 的已归档 Run 只由 `archive migrate` 扫描和移动，移动后才能查到。同一 Run 的移动由本机文件锁串行，跨机器不协调。
 
 Run 需要的两种查询（一个 Run 的全部记录、按最近变动列出 Run）由内部的 Run 查询契约提供，本地文件与 TOS 各有实现，其他 Store 用 `list` 与 `get` 兜底；`ValueStore` 的公开接口不含查询条件。
 

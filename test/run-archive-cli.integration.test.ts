@@ -62,8 +62,9 @@ test("every command that reads a finished Run finds it only on the side the call
   for (const side of ["in place", "moved"]) {
     if (side === "moved") {
       await activateArchive(f.root);
-      for (const command of [["run", "status", "--archived"], ["archive", "list"]])
-        assert.deepEqual((await f.call(...command)).nextAction.args, ["--project", "test-project", "archive", "migrate"], "it works outside the Project's Workspace");
+      // Runs archived earlier are found only once they are moved; nothing looks in the current Stores for them.
+      assert.deepEqual([await f.call("run", "status", "--archived"), await f.call("archive", "list", "runs")], [{ runs: [] }, { items: [] }]);
+      await f.fails("NOT_FOUND", "run", "show", "--run", run, "--archived"); await f.fails("NOT_FOUND", "run", "show", "--run", run);
       assert.deepEqual(await f.call("archive", "migrate"), { movedCount: 2, remainingCount: 0 });
       assert.deepEqual(await f.call("archive", "migrate"), { movedCount: 0, remainingCount: 0 });
     } else {
@@ -76,7 +77,7 @@ test("every command that reads a finished Run finds it only on the side the call
     const first = await f.call(...command, "--limit", "1"), field = first.runs ? "runs" : "items", idOf = (row: { runId?: string; id?: string }) => row.runId ?? row.id;
     const second = await f.call(...command, "--limit", "1", "--cursor", first.nextCursor);
     assert.deepEqual([first[field], second[field]].flat().map(idOf).sort(), [run, graph.runId].sort());
-    assert.deepEqual([first.total, second.nextCursor, first.nextAction], [undefined, undefined, undefined]);
+    assert.deepEqual([first.total, second.nextCursor], [undefined, undefined]);
     await f.fails("INVALID_CURSOR", ...command, "--cursor", "other");
   }
   const searched = await f.call("run", "status", "--archived", "--search", "自由");

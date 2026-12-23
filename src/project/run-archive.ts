@@ -18,7 +18,7 @@ import { contextControlBindingsUnchanged, openContextControl, openContextControl
  * otherwise only the archived mark changes. There is no transaction across the two, so every step keeps two facts true:
  * the Run is marked archived for as long as a move is unfinished, and a side that holds the Run record holds all of the
  * Run (children are written before it and removed after it). Repeating the same operation finishes an interrupted one.
- * While both sides hold the Run the archive's record counts: that is where archived reads look first.
+ * Archived reads use the archive Stores alone, so a Run appears there once its record has been copied.
  */
 export type RunArchive = {
   current?: ContextControl;
@@ -63,12 +63,15 @@ async function exclusiveRun<T>(root: string, runId: string, action: () => Promis
   }
 }
 
-/** Find a Run on the side the caller names. Nothing looks on the other side or hints at it. */
+/**
+ * Find a Run on the side the caller names. Nothing looks on the other side or hints at it. Archived Runs are read from
+ * the archive Stores when the Project configures them; those still in the current Stores appear once they are moved.
+ */
 export async function locateRun(root: string, runId: string, archived: boolean): Promise<LocatedRun | undefined> {
-  if (archived) {
-    const archive = await openContextControlArchive(root);
-    const run = await archive?.findRun(runId);
-    if (run) return { service: archive!, run };
+  const archive = archived ? await openContextControlArchive(root) : undefined;
+  if (archive) {
+    const run = await archive.findRun(runId);
+    return run && { service: archive, run };
   }
   const current = await openContextControl(root);
   const run = await current?.findRun(runId);
@@ -164,8 +167,7 @@ export async function restoreRunRecords(access: RunArchive, runId: string): Prom
 /** Tag an archived Run. It takes the same lock as a move, so a tag is never written to a copy about to be removed. */
 export async function setArchivedRunTags(access: RunArchive, runId: string, change: { add?: string[]; remove?: string[] }) {
   return access.exclusive(runId, async () => {
-    const inArchive = access.archive && await runRow(access.archive.stores, runId);
-    const service = inArchive ? access.archive : access.current;
+    const service = access.archive ?? access.current;
     if (!service) throw runNotFound(runId);
     return service.setTags(runId, change, true);
   });

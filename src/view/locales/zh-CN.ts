@@ -103,7 +103,7 @@ export const zhCNViewMessages = {
   "settings.ss.noRunPlan": "当前没有生效的上下文控制存储集，新建 Run 会失败。请让其中一个生效。",
   "settings.ss.otherPlans": "业务存储",
   "settings.ss.archivePlans": "Run 归档",
-  "settings.ss.archivePlansHelp": "生效后，归档会把 Run 的数据移到这里。未启用时，归档只改标记。",
+  "settings.ss.archivePlansHelp": "生效后，归档会把 Run 的数据移到这里。未启用时，归档只改标记。启用前归档的 Run，用命令 memsphere archive migrate 移过来后才能查到。",
   "settings.ss.migrate": "迁移数据",
   "settings.ss.migrateTitle": "迁移存储集数据",
   "settings.ss.migrateHelp": "把来源的全部记录复制到目标，不改变哪个生效。来源数据会保留，目标中已有的记录不会被覆盖；中断后可以重新执行。",

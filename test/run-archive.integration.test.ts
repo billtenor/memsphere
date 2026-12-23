@@ -62,8 +62,8 @@ test("reading one archived Run in TOS costs the same however many others are arc
   assert.equal(await cost(), alone);
 });
 
-async function snapshotFixture(t: TestContext) {
-  const f = await initializedContextFixture(t); await activateArchive(f.root);
+async function snapshotFixture(t: TestContext, sourceArchive = true) {
+  const f = await initializedContextFixture(t); if (sourceArchive) await activateArchive(f.root);
   const service = (await openContextControl(f.root, true))!, source = await finishedRun(service);
   // The target is another Project: its own archive decides whether an earlier snapshot was archived.
   const other = await initializedContextFixture(t); await activateArchive(other.root);
@@ -90,12 +90,14 @@ test("a snapshot archived in its own Project is reused, not created again", { ti
 });
 
 test("an archived source is read only when named, and moving it keeps a retry the same request", { timeout: 60_000 }, async t => {
-  const s = await snapshotFixture(t);
+  const s = await snapshotFixture(t, false);
   await assert.rejects(createSnapshot({ ...s.request, archived: true }), { code: "SNAPSHOT_SOURCE_NOT_FOUND" });
   await (await openContextControl(s.root, true))!.archive(s.source.id);
   await assert.rejects(createSnapshot(s.request), { code: "SNAPSHOT_SOURCE_NOT_FOUND" });
   await assert.rejects(createSnapshot({ ...s.request, archived: true, from: { project: "test-project", storeSet: "context_control-local" } }), { code: "INVALID_ARGUMENT" });
   const inPlace = await createSnapshot({ ...s.request, archived: true });
+  await activateArchive(s.root);
+  await assert.rejects(createSnapshot({ ...s.request, archived: true, requestId: "req-2" }), { code: "SNAPSHOT_SOURCE_NOT_FOUND" }, "not moved to the archive Stores yet");
   await archive(s.root, s.source.id);
   assert.equal((await createSnapshot({ ...s.request, archived: true })).runId, inPlace.runId);
   const moved = await createSnapshot({ ...s.request, archived: true, requestId: "req-2" });

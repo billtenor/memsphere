@@ -56,7 +56,7 @@ The archive Stores (context_control_archive/*) cannot be reached; archived Runs 
 This Project has no active archive Stores. Activate them first, for example data store-set activate context_control_archive-local --dry-run, confirm, then retry.
 {{/ifEq}}
 {{#ifEq code "ARCHIVE_MOVE_INCOMPLETE"}}
-The move did not finish. No data was lost and the Run is still readable with --archived. Rerun the same command; if the two locations hold different content, both are kept and must be compared first.
+The move did not finish. No data was lost, but the Run may not be found until the move is complete. Rerun the same command; if the two locations hold different content, both are kept and must be compared first.
 {{/ifEq}}
 {{#ifEq code "STORE_SET_MIGRATE_UNSUPPORTED"}}
 Data can be migrated only between StoreSets with the same Store IDs and models, all of them ValueStores. Nothing was copied.

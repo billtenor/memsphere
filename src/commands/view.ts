@@ -16,7 +16,7 @@ import { findRetiredFlowRun, listRetiredFlowRuns, RetiredFlowRunError, retiredFl
 import { isGraphRun } from "../context_control/graph-runtime.js";
 import { isModelReviewHandle } from "../context_control/exploration-review.js";
 import { openContextControl, openContextControlArchive } from "../project/context-control.js";
-import { archiveRunRecords, migrateArchivedRuns, openRunArchive, restoreRunRecords, setArchivedRunTags } from "../project/run-archive.js";
+import { archiveRunRecords, openRunArchive, restoreRunRecords, setArchivedRunTags } from "../project/run-archive.js";
 import { decodeArchivePosition, encodeArchivePosition, listArchivedRuns } from "../project/archived-runs.js";
 import { decodeListCursor, encodeListCursor } from "../pagination.js";
 import { contextRunDetailPayload, lazyRunPayload, contextRunPayload, contextRunSummaries, contextRunSummary, assertUniqueRunSources } from "../context_control/view.js";
@@ -1866,12 +1866,6 @@ async function handleRequest(
   }
 
 
-  if (request.method === "POST" && url.pathname === "/api/archive/migrate") {
-    if (!authorizeSettingsRequest(request, response, config, options, true)) return;
-    try { sendJson(response, 200, await migrateArchivedRuns(await openRunArchive(config.scopeRoot))); }
-    catch (error) { sendRunRouteError(response, error); }
-    return;
-  }
   const restoreRunMatch = url.pathname.match(/^\/api\/archive\/runs\/([^/]+)\/restore$/);
   if (request.method === "POST" && restoreRunMatch) {
     const id = decodeURIComponent(restoreRunMatch[1]);
@@ -2397,14 +2391,12 @@ async function viewContextServiceKey(root: string): Promise<string> {
 /** Find a Run on the side the caller names, like locateRun but through the cached services. */
 async function contextRunForView(config: MemsphereConfig, runId: string, archived: boolean) {
   return withContextControlViewRead(config.scopeRoot, async () => {
-    for (const inArchive of archived ? [true, false] : [false]) {
-      const service = await contextControlForView(config, inArchive);
-      const run = service && await service.findViewRun(runId);
-      if (!run || !inArchive && Boolean(run.archived) !== archived) continue;
-      if (await findRetiredFlowRun(retiredFlowRoots(config.runsRoot, config.archiveRoot), runId)) throw new Error("Run ID exists in both storage sources");
-      return { service: service!, run };
-    }
-    return undefined;
+    const archive = archived ? await contextControlForView(config, true) : undefined;
+    const service = archive ?? await contextControlForView(config);
+    const run = service && await service.findViewRun(runId);
+    if (!run || !archive && Boolean(run.archived) !== archived) return undefined;
+    if (await findRetiredFlowRun(retiredFlowRoots(config.runsRoot, config.archiveRoot), runId)) throw new Error("Run ID exists in both storage sources");
+    return { service: service!, run };
   });
 }
 
@@ -2435,10 +2427,10 @@ async function sendArchivedRuns(url: URL, response: ServerResponse, config: Mems
   catch (error) { sendJson(response, 400, { error: error instanceof Error ? error.message : String(error), code: "INVALID_ARGUMENT" }); return; }
   const page = await withContextControlViewRead(config.scopeRoot, async () => listArchivedRuns(config,
     { current: await contextControlForView(config), archive: await contextControlForView(config, true) }, filter, limit, after));
-  const runs = page.rows.map(({ run, unmigrated: _unmigrated, ...row }) => run ? { ...contextRunSummary(run), archived: true, readOnly: true }
+  const runs = page.rows.map(({ run, ...row }) => run ? { ...contextRunSummary(run), archived: true, readOnly: true }
     : { procedureName: "", updatedAt: row.createdAt, ...row, readOnly: true });
   sendJson(response, 200, { runs, ...(page.next ? { nextCursor: encodeListCursor(scope, encodeArchivePosition(page.next)) } : {}),
-    ...(page.searchScope ? { searchScope: page.searchScope } : {}), ...(page.unmigrated ? { unmigrated: true } : {}) });
+    ...(page.searchScope ? { searchScope: page.searchScope } : {}) });
 }
 
 function archiveErrorStatus(code: string | undefined): number {

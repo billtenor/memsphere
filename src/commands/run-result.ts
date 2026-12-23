@@ -14,8 +14,7 @@ export const runPageSchema = z.object({
   total: z.number().int().nonnegative().optional(),
   nextCursor: z.string().optional(),
   /** Archived Runs with --search or --tag: only the Runs read for this page were matched. */
-  searchScope: z.literal("page").optional(),
-  nextAction: nextAction.optional()
+  searchScope: z.literal("page").optional()
 }).strict();
 
 /** Where a snapshot Run came from; present only for Runs created by run snapshot create. */

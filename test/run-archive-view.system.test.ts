@@ -12,6 +12,7 @@ import { parseMemoryEntity } from "../src/memory/store.js";
 import type { GraphProcedureMemory } from "../src/memory/ast.js";
 import { openContextControl } from "../src/project/context-control.js";
 import { initializedContextFixture } from "./helpers/initialized-context.js";
+import { migrateArchivedRuns, openRunArchive } from "../src/project/run-archive.js";
 import { activateArchive } from "./helpers/run-archive.js";
 
 const procedure = parseMemoryEntity("procedures", { tag: "!procedure", syntax: graphMemorySyntax, mode: "graph", names: ["archive-view"], defines: ["g"], actions: [{
@@ -57,9 +58,9 @@ test("Run endpoints read a Run only on the side the request names, in place and 
   await expectSide(false);
   assert.deepEqual((await f.post(`/archive/runs/${f.id}`)).body, { archived: { kind: "runs", id: f.id, archived: true }, moved: false });
   await expectSide(true);
-  assert.deepEqual([(await f.post("/archive/migrate")).status, (await f.post("/archive/migrate")).body.code], [409, "ARCHIVE_STORE_INACTIVE"]);
   await activateArchive(f.root);
-  assert.deepEqual((await f.post("/archive/migrate")).body, { movedCount: 1, remainingCount: 0 });
+  for (const path of [run, onArchive(run)]) assert.equal((await f.call(path)).status, 404, `${path} archived earlier and not moved yet`);
+  assert.deepEqual(await migrateArchivedRuns(await openRunArchive(f.root)), { movedCount: 1, remainingCount: 0 });
   await expectSide(true);
   const exported = (await f.call(onArchive(`${run}/export`))).body.bodies as Array<{ url: string }>;
   assert.ok(exported.length && exported.every(body => body.url.endsWith("&archived=true")), "material links stay on the archived side");
@@ -78,17 +79,17 @@ test("Reviews of an archived Run are read only when the request names the archiv
   for (const path of reads) assert.deepEqual([(await f.call(path)).status, (await f.call(onArchive(path))).status], [404, 200], path);
 });
 
-test("archived Runs are listed by page without a total and name the ones still to be moved", { timeout: 60_000 }, async t => {
+test("archived Runs are listed by page without a total, only from the archive Stores once they are active", { timeout: 60_000 }, async t => {
   const f = await fixture(t), list = (query = "") => f.call(`/runs?representation=summary&archived=true${query}`);
   const second = (await f.service.start("另一个")).id; await f.service.finish(second);
   for (const id of [f.id, second]) await f.service.archive(id);
   assert.deepEqual(Object.keys((await list()).body), ["runs"]);
   await activateArchive(f.root);
-  assert.equal((await list()).body.unmigrated, true);
-  await f.post("/archive/migrate");
+  assert.deepEqual((await list()).body, { runs: [] });
+  await migrateArchivedRuns(await openRunArchive(f.root));
   const first = (await list("&limit=1")).body, next = (await list(`&limit=1&cursor=${encodeURIComponent(first.nextCursor)}`)).body;
   assert.deepEqual([...first.runs, ...next.runs].map((run: { id: string }) => run.id).sort(), [f.id, second].sort());
-  assert.deepEqual([first.unmigrated, next.nextCursor], [undefined, undefined]);
+  assert.equal(next.nextCursor, undefined);
   assert.equal((await list(`&q=x&cursor=${encodeURIComponent(first.nextCursor)}`)).status, 400, "a cursor belongs to its filter");
   assert.equal((await list(`&q=${encodeURIComponent("另一")}`)).body.searchScope, "page");
   const exact = (await list(`&q=${f.id}&limit=1`)).body;
