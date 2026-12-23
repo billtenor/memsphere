@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { failure } from "../src/context_control/errors.js";
 import { ENTITIES } from "../src/context_control/model-assets.js";
+import { provideRunStoreQuery, runStoreQuery } from "../src/context_control/run-store-query.js";
 import type { ContextControl, Stores } from "../src/context_control/service.js";
 import { textContent } from "../src/context_control/types.js";
 import type { ValueStore } from "../src/data/api/value-store.js";
@@ -83,7 +84,7 @@ test("archiving moves every record and restoring brings them back unchanged, rep
   }
 });
 
-test("without archive Stores only the mark changes; missing and running Runs are refused", async t => {
+test("without archive Stores only the mark changes", async t => {
   const f = await fixture(t, { archive: false }), id = await f.finishedRun(), before = await contents(f.current, id);
   assert.deepEqual(await archiveRunRecords(f.access, id), { moved: false });
   assert.deepEqual(await contents(f.current, id), before);
@@ -91,7 +92,10 @@ test("without archive Stores only the mark changes; missing and running Runs are
   assert.deepEqual(await restoreRunRecords(f.access, id), { moved: false });
   assert.equal((await runOf(f.current, id))!.archived, false);
   await assert.rejects(migrateArchivedRuns(f.access), { code: "ARCHIVE_STORE_INACTIVE" });
-  const both = await fixture(t), running = (await both.service.start("进行中")).id;
+});
+
+test("missing and running Runs are refused, with and without archive Stores", async t => {
+  const f = await fixture(t, { archive: false }), both = await fixture(t), running = (await both.service.start("进行中")).id;
   for (const access of [f.access, both.access]) for (const action of [archiveRunRecords, restoreRunRecords]) await assert.rejects(action(access, "run-missing"), { code: "NOT_FOUND" });
   await assert.rejects(archiveRunRecords(both.access, running), { code: "RUN_RUNNING" });
 });
@@ -112,7 +116,8 @@ for (const [operation, act] of [["archive", archiveRunRecords], ["restore", rest
         if (current) assert.deepEqual(await contents(f.current, id), before, `write ${stopAt}: a side with the Run holds all of it`);
         if (archived) assert.deepEqual(await contents(f.archive, id), before, `write ${stopAt}: a side with the Run holds all of it`);
         if (archived) assert.ok(!current || current.archived, `write ${stopAt}: shown on one side only`);
-        if (outcome && outcome.code !== "ARCHIVE_MOVE_INCOMPLETE") assert.ok(stopAt === 1 || operation === "restore", `write ${stopAt}: ${outcome.code}`);
+        // Only a failure to mark the Run as archived is not a move that began: nothing was changed.
+        if (outcome && !(operation === "archive" && stopAt === 1)) assert.equal(outcome.code, "ARCHIVE_MOVE_INCOMPLETE", `write ${stopAt}`);
         f.inject(() => {});
         await act(f.access, id);
         const [to, from] = operation === "archive" ? [f.archive, f.current] : [f.current, f.archive];
@@ -220,6 +225,20 @@ test("migration moves all archived Runs oldest change first, and one failure doe
   assert.deepEqual(await migrateArchivedRuns(f.access), { movedCount: 1, remainingCount: 0 });
   assert.deepEqual(await migrateArchivedRuns(f.access), { movedCount: 0, remainingCount: 0 });
   assert.ok(!(await runOf(f.current, active))!.archived);
+});
+
+test("migration fails when a current Run cannot be read, instead of reporting the rest as everything", async t => {
+  const f = await fixture(t), ids = [await f.finishedRun("1"), await f.finishedRun("2")];
+  for (const id of ids) { f.clock.advance(1000); await f.service.archive(id); }
+  const store = f.access.current!.stores.run, get = store.get.bind(store); let failing = true;
+  // Like the real Stores, listing by last change reads no record, so only reading the Run itself fails.
+  const query = runStoreQuery(store), order = await query.byLastChange();
+  provideRunStoreQuery(store, { recordsOfRun: runId => query.recordsOfRun(runId), byLastChange: async () => order });
+  store.get = async (context, id, ...rest) => { if (failing && id === ids[1]) throw Object.assign(new Error("permission denied"), { code: "EACCES" }); return get(context, id, ...rest); };
+  await assert.rejects(migrateArchivedRuns(f.access), { code: "EACCES" });
+  for (const id of ids) assert.deepEqual(await contents(f.archive, id), {}, "nothing moved");
+  failing = false;
+  assert.deepEqual(await migrateArchivedRuns(f.access), { movedCount: 2, remainingCount: 0 });
 });
 
 test("migration stops at an archive that cannot be reached", async t => {

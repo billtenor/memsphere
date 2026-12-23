@@ -10,6 +10,7 @@ import type { ContextControl, Stores } from "../context_control/service.js";
 import type { Run } from "../context_control/types.js";
 import type { StoredValue } from "../data/api/value-store.js";
 import { withNativeFileLock } from "../file-lock.js";
+import { isStorageUnavailable } from "./archive-availability.js";
 import { withContextControlAccess } from "./context-control-access.js";
 import { contextControlBindingsUnchanged, openContextControl, openContextControlArchive } from "./context-control.js";
 
@@ -88,8 +89,9 @@ export async function migrateArchivedRuns(access: RunArchive): Promise<ArchiveMi
   if (!archive) throw failure("ARCHIVE_STORE_INACTIVE", "This Project has no archive Stores to move archived Runs to; activate them first, for example: memsphere data store-set activate context_control_archive-local --dry-run");
   const pending: string[] = [];
   if (current) for (const { id } of (await runStoreQuery(current.stores.run).byLastChange()).reverse()) {
-    // An unreadable Run record says nothing about being archived; Run lists report it.
-    const row = await current.stores.run.get({}, id).catch(() => undefined);
+    // A damaged record says nothing about being archived, and Run lists report it. A storage failure stops here, before
+    // anything moves: skipping the Run would report it as moved while no archived read finds it.
+    const row = await current.stores.run.get({}, id).catch(error => { if (isStorageUnavailable(error)) throw error; return undefined; });
     if ((row?.value as Run | undefined)?.archived) pending.push(id);
   }
   const failures: NonNullable<ArchiveMigration["failures"]> = [];

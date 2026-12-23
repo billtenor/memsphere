@@ -34,7 +34,7 @@ async function fixture(t: TestContext) {
   });
   const server = createViewServer(await readProjectConfig("test-project", f.home));
   server.listen(0, "127.0.0.1"); await once(server, "listening");
-  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+  f.beforeCleanup(() => new Promise<void>(resolve => server.close(() => resolve())));
   const address = server.address(); assert(address && typeof address === "object");
   const origin = `http://127.0.0.1:${address.port}`, api = `${origin}/api/projects/test-project`;
   const call = async (path: string, init?: RequestInit) => { const response = await fetch(`${api}${path}`, init); return { status: response.status, body: await response.json() as Record<string, any> }; };

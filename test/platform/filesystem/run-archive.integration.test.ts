@@ -34,7 +34,7 @@ test("archiving, restoring and tagging one Run never overlap", { timeout: 60_000
     await assert.rejects(archiveRunRecords(access, id), { code: "ARCHIVE_RUN_BUSY" });
     await assert.rejects(setArchivedRunTags(access, id, { add: ["late"] }), { code: "ARCHIVE_RUN_BUSY" });
     assert.deepEqual(await archiveRunRecords(access, other), { moved: true }, "another Run is not held up");
-  } finally { release(); }
+  } finally { release(); await Promise.allSettled([archiving]); }
   assert.deepEqual(await archiving, { moved: true });
   assert.equal(await locateRun(f.root, id, false), undefined);
   assert.deepEqual(await restoreRunRecords(access, id), { moved: true });
