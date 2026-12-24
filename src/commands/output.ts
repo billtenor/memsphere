@@ -1,3 +1,4 @@
+import type { StoreMigration } from "../project/store-sets/migrate.js";
 import { nativeResultRoute, resultPresentation } from "../prompts/contracts/presentation.js";
 import { withActionScope } from "../prompts/contracts/actions.js";
 import { acceptsPublicError } from "../prompts/contracts/errors.js";
@@ -120,7 +121,23 @@ export function cliHelpNote(topic: CliHelpPrompt["topic"]): string {
 }
 
 export function cliCommand(args: string[], launcher: CliCommand["launcher"] = "memsphere"): CliCommand {
-  return { kind: "command", launcher, args };
+  return { kind: "command", launcher, args: launcher === "memsphere" ? onNamedSide(args) : args };
+}
+
+/** A command invoked with --archived reads an archived Run; the follow-ups it prints for that Run must say so too. */
+function onNamedSide(args: string[]): string[] {
+  const state = invocation.getStore(), options = state?.scope?.options as { archived?: boolean; run?: string; review?: string } | undefined;
+  if (!options?.archived || !state?.program || args.includes("--archived")) return args;
+  const target = options.run ?? options.review;
+  if (!target || !args.some((arg, i) => ["--run", "--review"].includes(arg) && (args[i + 1] === target || args[i + 1]?.includes(target) || target.includes(args[i + 1])))) return args;
+  let command: Command = state.program;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--project") { i++; continue; }
+    const child = command.commands.find(item => item.name() === args[i]);
+    if (!child) break;
+    command = child;
+  }
+  return command.options.some(option => option.long === "--archived") ? [...args, "--archived"] : args;
 }
 
 export function previewText(value: string, maximum: number): { text: string; truncated: boolean } {
@@ -393,6 +410,8 @@ export function renderCliResult<Schema extends z.ZodTypeAny>(
       else output = render("cli.result", options.locale ?? cliLocale(), {
         command, facts: facts.filter(fact => fact.label !== "failedAssignments"), items: (items ?? []).map(itemText),
         ...(listsRetiredFlow(details) ? { retiredFlow: true } : {}),
+        ...(details.searchScope === "page" ? { searchedPage: true } : {}),
+        ...((details.archiveStores as { status?: string } | undefined)?.status === "inactive" ? { archiveStoresInactive: true } : {}),
         ...(listedIssueCode(details, startSyntaxRetiredCodes) ? { startSyntaxRetired: listedIssueCode(details, startSyntaxRetiredCodes) } : {}),
         ...(listedIssueCode(details, ["FLOW_MEMORY_RETIRED"]) ? { flowMemoryBlocked: true } : {}),
         ...(Array.isArray(details.failedAssignments) ? { failures: (details.failedAssignments as Array<{ actorId: string; failureCode: string }>).map(item => ({ actorId: item.actorId, code: item.failureCode })) } : {}),
@@ -434,6 +453,10 @@ export type PublicCliError = {
     app?: string;
     apps?: string[];
     operation?: string;
+    reason?: string;
+    from?: string;
+    to?: string;
+    stores?: StoreMigration[];
     paths?: string[];
     state?: "running" | "finished" | "archived";
     storeIds?: string[];

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { readConfig } from "../config.js";
 import { readBusinessProject } from "../project/business-stores.js";
 import { executeStoreSet, previewStoreSet, type StoreSetRequest } from "../project/store-sets/activation.js";
+import { migrateStoreSet } from "../project/store-sets/migrate.js";
 import { placementHook } from "../project/store-sets/bootstrap.js";
 import { listStoreSets, renderStoreSet, serviceError, storeSetDefinition } from "../project/store-sets/definitions.js";
 import { locationIdOf } from "../project/store-sets/locations.js";
@@ -37,6 +38,11 @@ export const storeSetWriteResult = z.object({
   warnings: z.object({ runs: impactEntry, apps: impactEntry, procedures: impactEntry }).strict().optional(),
   opId: text.optional(), durability: z.enum(["confirmed", "unconfirmed"]).optional(),
   nextAction
+}).strict();
+
+export const storeSetMigrateResult = z.object({
+  from: text, to: text,
+  stores: z.array(z.object({ storeId: text, copied: z.number().int(), existing: z.number().int(), conflicts: z.number().int(), conflictIds: z.array(text).optional() }).strict())
 }).strict();
 
 function parseVars(options: { var?: string[]; varJson?: string[] }, file?: unknown): Vars {
@@ -152,4 +158,14 @@ export function registerDataStoreSetCommands(data: Command) {
   registerResultAction(addCliOutput(sets.command("deactivate <store-set-id>").description("Deactivate a StoreSet: preview with --dry-run, then confirm with --confirm <digest>")
     .addHelpText("after", () => cliHelpNote("store-set-change"))
     .option("--dry-run").option("--confirm <digest>")), async (id, options) => runWrite({ kind: "deactivate", storeSetId: id }, options));
+  registerResultAction(addCliOutput(sets.command("migrate").description("Copy all records of one StoreSet to another with the same Stores; the source is kept and the active StoreSet does not change")
+    .addHelpText("after", () => cliHelpNote("store-set-migrate"))
+    .requiredOption("--from-store-set <store-set-id>", "StoreSet to copy from").requiredOption("--to-store-set <store-set-id>", "StoreSet to copy to")
+    .option("--var <name=value>", "parameter (string) of the StoreSet that is not active", collect).option("--var-json <name=json>", "parameter (JSON) of the StoreSet that is not active", collect)
+    .option("--vars-file <path>", "JSON object of those parameters")), async options => {
+    const file = options.varsFile ? parseJsonInput(await readInputText(options.varsFile)) : undefined, config = await readConfig(), root = config.scopeRoot;
+    const result = await migrateStoreSet({}, root, { from: options.fromStoreSet, to: options.toStoreSet, parameters: parseVars(options, file) },
+      createActivationDeps({ paths: { root } as never, memoryRoot: config.memoryRoot }));
+    return commandFacts(() => storeSetMigrateResult.parse(result));
+  });
 }

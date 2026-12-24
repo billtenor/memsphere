@@ -33,16 +33,23 @@ export async function retainDeletedRevision(context: Context, directory: string,
     new TextEncoder().encode(`${JSON.stringify(state)}\n`), previous === 0 ? "create" : "replace");
 }
 
-/** Pure validation for explicit registration of a nonempty Store directory. */
-export async function validateFilesystemJsonStoreMetadata(context: Context, directory: string): Promise<void> {
+/** Returns the metadata directory, or undefined when nothing was ever written; its files are not read. */
+export async function assertMetadataDirectory(context: Context, directory: string): Promise<string | undefined> {
   context.signal?.throwIfAborted();
   const metadata = join(directory, FILESYSTEM_JSON_METADATA_DIRECTORY);
   try {
     if (!(await fs.lstat(metadata)).isDirectory()) throw new TypeError(`Store metadata must be a directory, not a symlink or file: ${metadata}`);
+    return metadata;
   } catch (error) {
-    if (isCode(error, "ENOENT")) return;
+    if (isCode(error, "ENOENT")) return undefined;
     throw error;
   }
+}
+
+/** Pure validation for explicit registration of a nonempty Store directory. */
+export async function validateFilesystemJsonStoreMetadata(context: Context, directory: string): Promise<void> {
+  const metadata = await assertMetadataDirectory(context, directory);
+  if (!metadata) return;
   for (const entry of await fs.readdir(metadata, { withFileTypes: true })) {
     context.signal?.throwIfAborted();
     if (!entry.isFile()) throw new TypeError(`Unknown filesystem JSON Store metadata: ${join(metadata, entry.name)}`);

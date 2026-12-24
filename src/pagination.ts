@@ -60,14 +60,17 @@ export type PaginationBudget<T> = {
   rowBytes: (item: T) => number;
 };
 
+export function pageLimit(value: unknown, budget?: Pick<PaginationBudget<never>, "defaultLimit" | "maxLimit">): number {
+  const limit = value === undefined && budget ? budget.defaultLimit : parseListLimit(value);
+  if (budget && limit > budget.maxLimit) throw new PaginationError(`limit must be an integer between 1 and ${budget.maxLimit}`);
+  return limit;
+}
+
 /** Callers filter and order the complete collection before selecting a page. */
 export function paginateItems<T>(
   items: readonly T[], options: PaginationOptions, scope: CursorScope, budget?: PaginationBudget<T>
 ): Page<T> {
-  const limit = options.limit === undefined && budget ? budget.defaultLimit : parseListLimit(options.limit);
-  if (budget && limit > budget.maxLimit) {
-    throw new PaginationError(`limit must be an integer between 1 and ${budget.maxLimit}`);
-  }
+  const limit = pageLimit(options.limit, budget);
   const position = decodeListCursor(options.cursor, scope);
   const offset = position === undefined ? 0 : Number(position);
   if ((position !== undefined && !/^(0|[1-9][0-9]*)$/.test(position))

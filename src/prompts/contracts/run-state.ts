@@ -403,10 +403,11 @@ export const runStateContracts = {
       details: publicAction.optional(),
     }),
     receipt("cli-run-status-7", "不指定 Run · 列表页",
-      { rule: "无 --run 返回 Run 列表页；flow Run 只列为需迁移行（retiredFlow）。指定 Run 按下文状态规则选择当前事实。" }, {
+      { rule: "无 --run 返回 Run 列表页；flow Run 只列为需迁移行（retiredFlow）。已归档列表按页读取，不给 total；筛选只作用于本页时给 searchScope。指定 Run 按下文状态规则选择当前事实。" }, {
       runs: list(publicRunStatusRunsItem),
       total: integer.optional(),
       nextCursor: text.optional(),
+      searchScope: oneOf("page").optional(),
     }),
   ],
   "run enter": [

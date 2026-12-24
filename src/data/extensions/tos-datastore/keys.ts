@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
 import { validateRelativeFilePath } from "../shared/filesystem.js";
 
+/** Most keys one list request may ask for. */
+export const MAX_LIST_KEYS = 1000;
+
 export function objectKey(prefix: string, id: string): string {
   validateRelativeFilePath(id);
   const key = prefix + id;

@@ -5,9 +5,10 @@ import { ENTITIES, modelId, readContextControlModels, storeId, type Entity } fro
 import { checkModelDefinition } from "../project/model-validation.js";
 import { validateGraphBody } from "../context_control/graph-content.js";
 import { projectGraphRound } from "../context_control/graph-review.js";
+import { Records } from "../context_control/records.js";
 import { resolvedArtifact } from "../context_control/schema-contract.js";
 import { ensureRecord, publishImportedRun, recordDigest, recordKey, recordPlan, type ImportedRunRecords, type ImportStores, type PlannedRecord, type PublishErrors } from "../context_control/import-publish.js";
-import { textContent, type External, type Run, type Step } from "../context_control/types.js";
+import { textContent, type Artifact, type External, type Review, type Run, type Step } from "../context_control/types.js";
 import { discoverLegacyRuns, readLegacyRun, type LegacyRoots, type LegacyRunEntry, type LegacyRunSource } from "./legacy-flow-run-source.js";
 import { selectGraphProcedure, type ProcedureInput } from "./run-flow-graph-procedure.js";
 import { rebuildHistory, type HistoryNotice, type RunHistory } from "./run-flow-graph-history.js";
@@ -43,7 +44,10 @@ export type MigrationResult = { mode: "check" | "write"; runs: RunOutcome[] };
  * `baseline` is the target Project's Store configuration fingerprint, sampled before the target StoreSet was resolved;
  * `fingerprint()` samples it again.
  */
-export type GraphTarget = { baseline: string; open(write: boolean): Promise<ImportStores | undefined>; fingerprint(): Promise<string> };
+export type GraphTarget = { baseline: string; open(write: boolean): Promise<ImportStores | undefined>; fingerprint(): Promise<string>;
+  /** The target Project's archive Stores, when it has any: an exported Run may have been archived since. */
+  archive?(): Promise<ImportStores | undefined>;
+};
 /** Test-only fault points; production callers never pass them. */
 export type MigrationHooks = {
   stores?: (stores: ImportStores) => ImportStores;
@@ -92,17 +96,9 @@ const importRuntime = {
 } as unknown as ConstructorParameters<typeof ContextControl>[2];
 
 async function readAll(stores: Stores, runId: string): Promise<ImportedRunRecords> {
-  const rows = async <T>(entity: Entity): Promise<T[]> => {
-    const out: T[] = []; let cursor: string | undefined;
-    do {
-      const page = await stores[entity].list({}, { limit: 1000, cursor });
-      for (const item of page.items) if (entity === "run" ? item.id === runId : item.id.startsWith(`${runId}/`)) out.push((await stores[entity].get({}, item.id))!.value as T);
-      cursor = page.nextCursor;
-    } while (cursor);
-    return out;
-  };
-  const [run] = await rows<Run>("run");
-  return { run, steps: await rows("step"), artifacts: await rows("artifact"), externals: await rows("external"), reviews: await rows("review") };
+  const records = new Records(stores);
+  const run = (await records.require<Run>("run", runId, runId)).value;
+  return { run, steps: await records.list<Step>("step", runId), artifacts: await records.list<Artifact>("artifact", runId), externals: await records.list<External>("external", runId), reviews: await records.list<Review>("review", runId) };
 }
 
 type Built = { ok: true; records: ImportedRunRecords; notices: HistoryNotice[] } | { ok: false; issues: MigrationIssue[] };
@@ -244,6 +240,9 @@ export async function migrateRunFlowGraph(env: MigrationEnv, options: MigrationO
     stopped = "The target StoreSet configuration changed during the migration; rerun it";
     throw new RunFailure("publish", stopped);
   };
+  const archive = await env.target.archive?.();
+  // An unreachable archive cannot tell a first export from one archived since: stop before writing anything.
+  if (write && selected.length) await archive?.run.get({}, migratedRunId(env.sourceProject, selected[0].id));
   let stores = withStoreHooks(await env.target.open(false));
   // Writes always go through a write open, which runs the target's placement and activation checks even when
   // the target already exists; the read handle above is only used to look for earlier exports.
@@ -276,7 +275,9 @@ export async function migrateRunFlowGraph(env: MigrationEnv, options: MigrationO
     const read = await readLegacyRun(entry, { probe: env.probe });
     if (!read.ok) return { ...base, status: "blocked", issues: read.issues };
     const conflict = (detail: string): RunOutcome => ({ ...base, status: "blocked", issues: [{ code: "run_id_conflict", path: targetRunId, detail }] });
-    const target = await targetState(stores, targetRunId);
+    // The target first: archiving writes the archive before it removes the target's Run, so one of the two reads finds it.
+    const current = await targetState(stores, targetRunId), archived = current.run ? undefined : await targetState(archive, targetRunId);
+    const target = archived?.run ? archived : current;
     const expected = { sourceProject: env.sourceProject, sourceRunId: entry.id, sourceFingerprint: read.source.fingerprint };
     if (target.run && !sameSource(target.claim, expected)) return conflict(target.claim
       ? "The target Run was converted from this legacy Run before it changed; the target is kept as it is"

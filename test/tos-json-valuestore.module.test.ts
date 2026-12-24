@@ -45,7 +45,7 @@ test("failed input, wildcard revision and metadata mismatch never alter the exis
   client.objects.get("values/a.json")!.headers["x-tos-meta-memsphere-created-at"] = "999";
   await assert.rejects(store.get({}, "a"), { code: "STORE_INCOMPATIBLE" }); assert.deepEqual(client.objects.get("values/a.json")!.bytes, original);
 });
-test("permissions and transport errors are not treated as missing or retried", async () => {
+test("permission errors are not treated as missing", async () => {
   const { store, client } = fixture(); client.head = async () => { throw new TosRequestError("AccessDenied", 403); };
   await assert.rejects(store.has({}, "a"), { code: "AccessDenied" }); await assert.rejects(store.create({}, "a", { name: "x" }), { code: "AccessDenied" });
   assert.equal(client.objects.size, 0);

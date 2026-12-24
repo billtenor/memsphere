@@ -88,3 +88,14 @@ test("system model conflicts keep each model and its Project-relative file", () 
     { model: "memsphere/context_control/run.json", file: "models/memsphere/context_control/run.json" }
   ] } });
 });
+
+test("ARCHIVE_MOVE_INCOMPLETE names the Run and repeats the operation that stopped", () => {
+  const next = { archive: ["archive", "run", "run-1"], restore: ["archive", "restore", "run", "run-1"], migrate: ["archive", "migrate"] };
+  for (const [operation, args] of Object.entries(next)) {
+    const error = Object.assign(new Error("stopped"), { code: "ARCHIVE_MOVE_INCOMPLETE", details: { runId: "run-1", operation } });
+    assert.deepEqual(publicCommandError(error, "demo"), {
+      code: "ARCHIVE_MOVE_INCOMPLETE", details: { runId: "run-1", operation, reason: "stopped" },
+      nextAction: { kind: "command", launcher: "memsphere", args: ["--project", "demo", ...args] }
+    });
+  }
+});

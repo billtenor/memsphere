@@ -49,6 +49,24 @@ Run 记录来自当前生效的 StoreSet；如果刚切换过方案，请检查�
 {{#ifEq code "SNAPSHOT_REQUEST_CONFLICT"}}
 该 --request-id 已用于不同的请求；按原参数重试，或换一个新的 --request-id。
 {{/ifEq}}
+{{#ifEq code "ARCHIVE_STORE_UNAVAILABLE"}}
+无法访问归档 Store（context_control_archive/*），已归档的 Run 没有丢失。请检查网络、凭据或目录后重试；未归档的 Run 不受影响。
+{{/ifEq}}
+{{#ifEq code "ARCHIVE_STORE_INACTIVE"}}
+当前 Project 没有启用归档 Store。先启用，例如 data store-set activate context_control_archive-local --dry-run，确认后再重试。
+{{/ifEq}}
+{{#ifEq code "ARCHIVE_MOVE_INCOMPLETE"}}
+移动没有完成，数据没有丢失，完成前可能查不到该 Run。请重新执行同一命令；若提示两处内容不同，两处都已保留，需先核对。
+{{/ifEq}}
+{{#ifEq code "STORE_SET_MIGRATE_UNSUPPORTED"}}
+只能在 Store ID 与模型都一致、且全部为 ValueStore 的两个 StoreSet 之间迁移，本次没有复制数据。
+{{/ifEq}}
+{{#ifEq code "STORE_SET_MIGRATE_INCOMPLETE"}}
+迁移没有全部完成，来源数据未改动，目标中已有的内容没有被覆盖。处理 reason 中的问题后重新执行同一命令，已复制的不会重复写入；conflicts 是目标中同 ID 但内容不同的记录，需先核对保留哪一份。
+{{/ifEq}}
+{{#ifEq code "ARCHIVE_RUN_BUSY"}}
+该 Run 正在被归档、恢复或修改标签，本次未做改动，请稍后重试。
+{{/ifEq}}
 {{#ifEq code "SNAPSHOT_RESULT_UNKNOWN"}}
 写入结果未知，请用相同的 --request-id 重试。
 {{/ifEq}}

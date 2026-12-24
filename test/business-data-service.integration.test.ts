@@ -2,15 +2,18 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { createBusinessStore, removeBusinessStore, getBusinessBinding, openBusinessStore } from "../src/project/business-stores.js";
+import { createBusinessStore, removeBusinessStore, getBusinessBinding, openBusinessStore, openBusinessStores, readBusinessProject } from "../src/project/business-stores.js";
 import { writeData, upsertData, readData, hasData, listData, editData, deleteData, validateData, exportData } from "../src/project/data-service.js";
 import { withNativeFileLock } from "../src/file-lock.js";
 import { withConfigFileLock } from "../src/config-file-lock.js";
+import { TosRequestError } from "../src/data/extensions/tos-datastore/response.js";
 import { FilesystemJsonValueStoreFactory } from "../src/data/extensions/filesystem-json-valuestore/index.js";
 import { businessFixture, snapshotTree } from "./helpers/business-data.js";
 import { initializeProjectModelRegistrations } from "../src/project/model-registration.js";
 import { projectConfigSchema } from "../src/project/model.js";
+import { createProjectModelHost } from "../src/project/models.js";
 import { filesystemWorker } from "./helpers/filesystem-process.js";
+import { useTosService } from "./support/tos-sdk-service.js";
 
 test("Store binding mutations share the config file lock while ordinary CRUD remains independent", async (t) => {
   const { root, createStore } = await businessFixture(t);
@@ -297,4 +300,24 @@ test("business reads remain valid while a direct Factory has staged an atomic re
   } finally { worker.send("continue"); }
   assert.equal((await worker.next("result")).ok, true);
   assert.deepEqual((await readData({}, root, "records", "item")).value, { name: "published", count: 1 });
+});
+
+test("Stores opened together report the first failure in the caller's order, after every one has settled", { timeout: 30_000 }, async (t) => {
+  process.env.GROUP_TOS_AK = "fake-ak"; process.env.GROUP_TOS_SK = "fake-sk";
+  const client = useTosService(t), { root } = await businessFixture(t), ids = ["first", "last", "slow"];
+  for (const id of ids) await createBusinessStore({}, root, id, { model: "record.json", kind: "value", factory: "memsphere/tos-json",
+    config: { region: "cn-beijing", endpoint: "tos-cn-beijing.volces.com", bucket: id, prefix: "records/", credentials: { source: "env", accessKeyIdEnv: "GROUP_TOS_AK", accessKeySecretEnv: "GROUP_TOS_SK" } } });
+  const host = await createProjectModelHost({}, { root, ...await readBusinessProject(root) }), runtime = await host.runtime("record.json");
+  // `last` fails first, then `first`; `slow` answers only after both.
+  const settled: string[] = [], failed = new Map(ids.map(id => { let done!: () => void; return [id, { wait: new Promise<void>(resolve => { done = resolve; }), done }]; }));
+  const nextTurn = () => new Promise<void>(resolve => setImmediate(resolve));
+  client.versioning = async (_context, bucket) => {
+    if (bucket === "first") { await failed.get("last")!.wait; await nextTurn(); }
+    if (bucket === "slow") { await failed.get("first")!.wait; await nextTurn(); }
+    settled.push(bucket!); failed.get(bucket!)!.done();
+    if (bucket === "slow") return "";
+    throw new TosRequestError(`${bucket}-failed`, 403);
+  };
+  await assert.rejects(openBusinessStores({ signal: t.signal }, root, new Map(ids.map(id => [id, runtime]))), (error: TosRequestError) => { settled.push(`reported ${error.code}`); return true; });
+  assert.deepEqual(settled, ["last", "first", "slow", "reported first-failed"]);
 });

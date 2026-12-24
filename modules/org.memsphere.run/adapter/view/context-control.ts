@@ -18,7 +18,7 @@ export type InlineReviewHistory = { roundIds: readonly string[]; selectRound: (r
 export type InlineReview = { id: string; roundId: string; history?: InlineReviewHistory };
 export type InlineReviewNote = { reviewer: { source?: string }; comments: { body: string }[]; createdAt: string };
 type RunWorkflow = { procedure: ProcedureDefinition; work: WorkflowStep[] };
-type Snapshot = { lazy?:boolean; graph?: RunWorkflow; workflow?: RunWorkflow; explorationReviews?: ExplorationReview[]; run: { id: string; status: string; participantNames?: Record<string, string>; permissionConfig?: { actors?: Record<string, { name?: string }> }; frames?: Array<{ type: string; graphFrame?: JoinFrame }>; origin?: { snapshot?: { claimExternalId: string } } }; outputArtifactIds: string[]; artifacts: Artifact[]; externals?: Array<{ id: string; source: string }>; steps: Array<{ id: string; createdAt: string }>; completeIds: string[]; reviews: Array<InlineReviewNote & { artifactId: string }> };
+type Snapshot = { lazy?:boolean; graph?: RunWorkflow; workflow?: RunWorkflow; explorationReviews?: ExplorationReview[]; run: { id: string; status: string; archived?: boolean; participantNames?: Record<string, string>; permissionConfig?: { actors?: Record<string, { name?: string }> }; frames?: Array<{ type: string; graphFrame?: JoinFrame }>; origin?: { snapshot?: { claimExternalId: string } } }; outputArtifactIds: string[]; artifacts: Artifact[]; externals?: Array<{ id: string; source: string }>; steps: Array<{ id: string; createdAt: string }>; completeIds: string[]; reviews: Array<InlineReviewNote & { artifactId: string }> };
 const element = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text?: string): HTMLElementTagNameMap[K] => {
   const node = document.createElement(tag); node.className = className; if (text !== undefined) node.textContent = text; return node;
 };
@@ -449,7 +449,7 @@ export function createContextGraph(ui: ViewUi, request: (path: string, init?: Re
       if (disposed || generation !== currentGeneration) return;
       if (value.previewable === false) {
         const link = element("a", "cc-text-button", ref.kind === "artifact" ? label("下载产物内容", "Download content") : label("下载内容", "Download content"));
-        link.href = `${projectApiBase ?? "/api"}${path}?download=1`;
+        link.href = `${projectApiBase ?? "/api"}${path}?download=1${snapshot.run.archived ? "&archived=true" : ""}`;
         link.download = filename;
         body.replaceChildren(element("p", "", value.contentType), link);
       } else body.replaceChildren(renderArtifactValue(value));

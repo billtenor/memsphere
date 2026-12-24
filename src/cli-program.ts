@@ -19,6 +19,7 @@ import { registerDataCommands } from "./commands/data.js";
 import { memoryChangeShowCommand } from "./commands/memory-change-show.js";
 import {
   archiveListCommand,
+  archiveMigrateCommand,
   archiveRestoreRunCommand,
   archiveRunCommand
 } from "./commands/archive.js";
@@ -205,6 +206,7 @@ registerResultAction(memory
   .option("--query <text>", "match a top-level canonical name or alias")
   .option("--node <node-ref>", "list direct children of a memory node")
   .option("--run <run-id>", "read from a Run's frozen Memory snapshot")
+  .option("--archived", "with --run: the Run is archived; without it only Runs that are not archived are found")
   .option("--limit <n>", "maximum entries per page (1–1000; default 100)")
   .option("--cursor <token>", "continue with the previous page's nextCursor")
   .addOption(new Option("--output <format>", "output format").choices(["yaml", "json", "text"]).default("text")), (reference, options) => memoryListFacts(reference, options));
@@ -217,6 +219,7 @@ memory
   .option("--node <node-ref>", "read one memory node with its required context")
   .option("--effective", "include the resolved effective rules for the selected memory or node")
   .option("--run <run-id>", "read from a Run's frozen Memory snapshot")
+  .option("--archived", "with --run: the Run is archived; without it only Runs that are not archived are found")
   .addOption(new Option("--output <format>", "output format").choices(["yaml", "json"]).default("yaml"))
   .action((reference, options) => memoryReadCommand(reference, options));
 
@@ -606,13 +609,13 @@ registerResultAction(run
   .description("Show either Run mode's status or list recent Runs.")
   .option("--run <id>", "run id")
   .option("--tag <tag>", "list only: require this tag; repeatable", (value: string, previous: string[] = []) => [...previous, value])
-  .option("--search <text>", "list only: match Run ID or name")
-  .option("--archived", "list only: list archived Runs instead of active ones"), runStatusCommand);
+  .option("--search <text>", "list only: match Run ID or name; with --archived, a complete Run ID is found among all archived Runs and any other text (like --tag) matches only the Runs read for the page")
+  .option("--archived", "list archived Runs instead of active ones; with --run, the Run is archived (without it only Runs that are not archived are found)"), runStatusCommand);
 
 const runTag = run.command("tag").description("Add or remove free-form tags of a Run; tags are the caller's own labels.");
 const tagOption = (value: string, previous: string[] = []) => [...previous, value];
 registerResultAction(addCliOutput(runTag.command("add")
-  .description("Add tags to one Store-backed Run (active, finished or archived).")
+  .description("Add tags to one Store-backed Run (active, finished, or archived with --archived).")
   .requiredOption("--run <id>", "run id")
   .requiredOption("--tag <tag>", "tag to add; repeatable", tagOption)), runTagAddFacts);
 registerResultAction(addCliOutput(runTag.command("remove")
@@ -628,6 +631,7 @@ registerResultAction(addCliOutput(snapshot.command("create")
   .option("--to-project <project>", "target Project; default: the current Project")
   .option("--to-store-set <id>", "target StoreSet; default: that Project's active context_control StoreSet")
   .requiredOption("--source-run <id>", "source Run ID")
+  .option("--archived", "the source Run is archived; without it only Runs that are not archived are found. Not with --from-store-set")
   .requiredOption("--snapshot-at <json>", "cut points JSON list: [{\"artifactId\":…,\"stage\":\"submitted\"|\"reviewed\"}, …]; the snapshot carries what these submitted versions actually depended on")
   .requiredOption("--request-id <id>", "caller-saved request ID; the same ID retries the same snapshot")
   .requiredOption("--mode <mode>", "full: also carry earlier versions of every carried Artifact; direct: only the versions the cut points depended on")
@@ -644,6 +648,13 @@ registerResultAction(addCliOutput(runExport.command("verify")
 registerExplorationCommands(run);
 registerReviewNodeCommands(run);
 registerContinueCommand(program, run);
+
+// Reading by Run ID looks on one side only, and the caller names it.
+const archivedOption = "the Run is archived; without it only Runs that are not archived are found";
+for (const path of [["show"], ["step", "show"], ["artifact", "show"], ["artifact", "contract", "show"], ["artifact", "export"], ["artifact", "impact"],
+  ["external", "show"], ["review", "list"], ["review", "show"], ["export"], ["tag", "add"], ["tag", "remove"]]) {
+  path.reduce((command, name) => command.commands.find(child => child.name() === name)!, run).option("--archived", archivedOption);
+}
 
 const migrate = program
   .command("migrate")
@@ -776,8 +787,17 @@ registerResultAction(archive
 
 registerResultAction(addCliOutput(archive
   .command("run")
-  .description("Archive a done or abandoned run.")
+  .description("Archive a done or abandoned run. With archive Stores configured its records move there.")
   .argument("<id>", "run id")), archiveRunCommand);
+
+registerResultAction(addCliOutput(archive
+  .command("migrate")
+  .description("Move archived Runs still in the current Stores to the archive Stores (context_control_archive/*).")
+  .addHelpText("after", `
+Needed once after archive Stores are activated on a Project that already had archived Runs; until then those Runs are not
+found. Each Run is copied and checked before its original is deleted. A Run that fails is listed with its reason and stays
+where it was; rerun to continue.
+`)), archiveMigrateCommand);
 
 const restore = archive
   .command("restore")
@@ -785,7 +805,7 @@ const restore = archive
 
 registerResultAction(addCliOutput(restore
   .command("run")
-  .description("Restore an archived run.")
+  .description("Restore an archived run. Records moved by archiving move back.")
   .argument("<id>", "run id")), archiveRestoreRunCommand);
 
 installReviewerCommands(program);

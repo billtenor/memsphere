@@ -9,9 +9,10 @@ import type { Context } from "../data/api/context.js";
 import { JsonPayloadSerializer } from "../data/extensions/json-serializer/index.js";
 import { readAll } from "../data/extensions/shared/payload.js";
 import { ContextControl, failure, type Stores, type ContentReader } from "../context_control/service.js";
-import { ENTITIES, findStaleContextModel, modelId, storeId, type ContextModelCatalog } from "../context_control/model-assets.js";
+import { archiveStoreId, ENTITIES, findStaleContextModel, modelId, storeId, type ContextModelCatalog, type Entity } from "../context_control/model-assets.js";
+import { archiveUnavailable, isStorageUnavailable, reportUnavailableStore } from "./archive-availability.js";
 import { openBusinessStore, openBusinessStores, readBusinessProject } from "./business-stores.js";
-import { contextControlCoverage, resolveEffectiveBindings } from "./store-sets/effective.js";
+import { contextControlCoverage, resolveEffectiveBindings, type EffectiveBindings } from "./store-sets/effective.js";
 import { checkModelDefinition } from "./model-validation.js";
 import { createProjectModelHost } from "./models.js";
 
@@ -24,32 +25,63 @@ export async function openContextControl(root: string, requireActive = false, le
     if (!service) throw failure("CONTEXT_STORE_SET_INACTIVE", "No active StoreSet provides context_control; activate one, for example: memsphere data store-set activate context_control-local --dry-run");
     return service;
   }
+  return openGroup(root, () => openContextControlUnlocked(root, legacyUpgrade));
+}
+
+/**
+ * Open the Stores of archived Runs. Undefined when none of the five is configured: archived Runs then stay in the
+ * current Stores. Storage that cannot be reached is always ARCHIVE_STORE_UNAVAILABLE, never an empty archive.
+ */
+export async function openContextControlArchive(root: string): Promise<ContextControl | undefined> {
+  return openGroup(root, () => withConsistentModelRead(() => openArchiveSnapshot(root)));
+}
+
+/** The archive Stores a Project configures: none, all five, or only some (listed as problems). */
+export function archiveCoverage(effective: EffectiveBindings): { state: "none" | "complete" } | { state: "incomplete"; problems: string[] } {
+  const problems = ENTITIES.flatMap(entity => {
+    const item = effective.bindings.get(archiveStoreId(entity));
+    return !item ? [`${archiveStoreId(entity)} missing`] : item.binding.kind !== "value" || item.binding.model !== modelId(entity) ? [`${archiveStoreId(entity)} wrong_shape`] : [];
+  });
+  if (!problems.length) return { state: "complete" };
+  return ENTITIES.some(entity => effective.bindings.has(archiveStoreId(entity))) ? { state: "incomplete", problems } : { state: "none" };
+}
+
+/** Whether the Stores a service was opened on are still the ones the Project configures. */
+export async function contextControlBindingsUnchanged(root: string, service: ContextControl): Promise<boolean> {
+  const opened = openedGroups.get(service)!;
+  const { bindings } = resolveEffectiveBindings(await readBusinessProject(root));
+  return JSON.stringify(opened.storeIds.map(id => bindings.get(id)?.generation)) === opened.generations;
+}
+
+function openGroup(root: string, open: () => Promise<ContextControl | undefined>): Promise<ContextControl | undefined> {
   return withContextControlAccess(root, async () => {
-    const service = await openContextControlUnlocked(root, legacyUpgrade);
+    const service = await open();
     if (!service) return undefined;
     let stamp = await readModelOperationStamp(root);
-    const group = openedGroups.get(service);
-    return new Proxy(service, { get(target, property, receiver) {
+    const group = openedGroups.get(service)!;
+    const opened = new Proxy(service, { get(target, property, receiver) {
       const value = Reflect.get(target, property, receiver);
       if (typeof value !== "function") return value;
       return (...args: unknown[]) => withContextControlAccess(root, async () => {
         const latest = await readModelOperationStamp(root);
         if (latest !== stamp) {
-          const fresh = await openContextControlUnlocked(root, legacyUpgrade);
+          const fresh = await open();
           if (!fresh) throw failure("STORE_INCOMPATIBLE", "Context control bindings were removed");
           // Model maintenance may refresh the same Stores; the group actually reopened must be the one this request started on.
-          if (openedGroups.get(fresh) !== group)
+          if (openedGroups.get(fresh)!.generations !== group.generations)
             throw failure("STORE_CHANGED", "context_control was switched while this operation was running; rerun the command");
           Object.assign(target.stores, fresh.stores); stamp = latest;
         }
         return value.apply(target, args);
       });
     } });
+    openedGroups.set(opened, group);
+    return opened;
   });
 }
 
 /** Generations of the five Stores an instance actually opened, taken from the same binding snapshot (new on every switch or re-bind). */
-const openedGroups = new WeakMap<ContextControl, string>();
+const openedGroups = new WeakMap<ContextControl, { storeIds: string[]; generations: string }>();
 
 async function openContextControlUnlocked(root: string, legacyUpgrade: boolean): Promise<ContextControl | undefined> {
   return withConsistentModelRead(() => openContextControlSnapshot(root, legacyUpgrade));
@@ -67,6 +99,22 @@ async function openContextControlSnapshot(root: string, legacyUpgrade: boolean):
   }
   if (coverage.state === "invalid")
     throw failure("CONTEXT_CONTROL_INCOMPLETE", `context_control must be provided completely by one active StoreSet: ${coverage.problems.map(p => `${p.storeId} ${p.problem}${p.source ? ` (${p.source})` : ""}`).join("; ")}; activate a complete StoreSet with memsphere data store-set activate`);
+  return openEntityStores(root, config, stamp, storeId, legacyUpgrade);
+}
+
+async function openArchiveSnapshot(root: string): Promise<ContextControl | undefined> {
+  const stamp = await readModelOperationStamp(root);
+  const config = await readBusinessProject(root);
+  const coverage = archiveCoverage(resolveEffectiveBindings(config));
+  if (coverage.state === "none") return undefined;
+  if (coverage.state === "incomplete")
+    throw failure("CONTEXT_CONTROL_INCOMPLETE", `Archived Runs need all five context_control_archive Stores: ${coverage.problems.join("; ")}; activate a complete StoreSet with memsphere data store-set activate`);
+  try { return await openEntityStores(root, config, stamp, archiveStoreId, false, reportUnavailableStore); }
+  catch (error) { throw isStorageUnavailable(error) ? archiveUnavailable(error) : error; }
+}
+
+async function openEntityStores(root: string, config: Awaited<ReturnType<typeof readBusinessProject>>, stamp: Awaited<ReturnType<typeof readModelOperationStamp>>,
+  idOf: (entity: Entity) => string, legacyUpgrade: boolean, adapt: (store: Stores[Entity]) => Stores[Entity] = store => store): Promise<ContextControl> {
   // One operation-local host reads the same model catalog for all five Stores.
   // It is discarded after opening, and the operation stamp fences the snapshot.
   const host = await createProjectModelHost({}, { root, ...config });
@@ -75,14 +123,14 @@ async function openContextControlSnapshot(root: string, legacyUpgrade: boolean):
   for (const entity of ENTITIES) {
     const oldSource = legacyUpgrade ? (await host.source(modelId(entity))).source : undefined;
     const runtime = oldSource === undefined ? await host.runtime(modelId(entity)) : (await checkModelDefinition({}, { modelRef: modelId(entity), source: oldSource, definition: JSON.parse(oldSource.replace(/^\uFEFF/, "")) })).runtime;
-    runtimes.set(storeId(entity), runtime!);
+    runtimes.set(idOf(entity), runtime!);
   }
   const openedStores = await openBusinessStores({}, root, runtimes);
   const stores = {} as Stores;
   for (const entity of ENTITIES) {
-    const opened = openedStores.get(storeId(entity))!;
-    if (opened.store.kind !== "ValueStore" || opened.binding.model !== modelId(entity)) throw failure("STORE_INCOMPATIBLE", `Wrong context control Store: ${storeId(entity)}`);
-    stores[entity] = opened.store;
+    const opened = openedStores.get(idOf(entity))!;
+    if (opened.store.kind !== "ValueStore" || opened.binding.model !== modelId(entity)) throw failure("STORE_INCOMPATIBLE", `Wrong context control Store: ${idOf(entity)}`);
+    stores[entity] = adapt(opened.store);
   }
   const contentReader: ContentReader = async (ref, context) => {
     const opened = await openBusinessStore(context, root, ref.storeId);
@@ -94,7 +142,7 @@ async function openContextControlSnapshot(root: string, legacyUpgrade: boolean):
   };
   await assertModelOperationStamp(root, stamp);
   const service = new ContextControl(stores, contentReader, { ...systemContextRuntime, reviewSessions: reviewSessionRuntime(root, projectPaths(root).runsRoot) }, graphBusinessStores(root), async () => (await readConfigAt(projectPaths(root).configPath)).controlPlane);
-  openedGroups.set(service, JSON.stringify(ENTITIES.map(entity => openedStores.get(storeId(entity))!.generation)));
+  openedGroups.set(service, { storeIds: ENTITIES.map(idOf), generations: JSON.stringify(ENTITIES.map(entity => openedStores.get(idOf(entity))!.generation)) });
   return service;
 }
 

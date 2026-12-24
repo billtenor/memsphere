@@ -4,6 +4,7 @@ import { createMemoryCatalogForConfig } from "../memory/factory.js";
 import { MemoryNotFoundError } from "../memory/catalog.js";
 import type { MemoryKind } from "../memory/kinds.js";
 import { openResolvedGroup, resolveStoreSetGroup, storeConfigFingerprint } from "../snapshot/stores.js";
+import { openContextControlArchive } from "../project/context-control.js";
 import { exitCode, migrateRunFlowGraph, MigrationCommandError, summarize, type MigrationResult, type RunOutcome } from "../migration/run-flow-graph.js";
 import type { ProjectMemory } from "../migration/run-flow-graph-procedure.js";
 import { cliCommand, commandFacts } from "./output.js";
@@ -59,6 +60,7 @@ export async function migrateRunFlowGraphCommand(options: RunFlowGraphOptions) {
         // Reading never creates a Store location: a target StoreSet whose locations do not exist yet holds nothing.
         open: async write => write ? (await openResolvedGroup(group, true)).stores
           : (await openResolvedGroup(group, false).catch((error: { code?: string }) => { if (error?.code === "SNAPSHOT_SOURCE_NOT_FOUND") return undefined; throw error; }))?.stores,
+        archive: async () => (await openContextControlArchive(group.root))?.stores,
         baseline,
         fingerprint: () => storeConfigFingerprint(group.project, config.homeRoot)
       },
