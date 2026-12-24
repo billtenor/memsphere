@@ -194,6 +194,8 @@ async function withAgentReviewFixture(
       kind: "agent" as const, name: "Fake Reviewer", permissions: ["artifact.read" as const, "decision.decide" as const],
       systemPrompt: "Check the candidate independently.",
       agent: { provider: "traex", providerType: "traex" as const, command: process.execPath, args: [fakeReviewer, mode], env: {},
+        // These tests exercise per-attempt directories and cleanup, including retries.
+        contextContinuity: "round" as const,
         startupTimeoutMs: 10_000, idleTimeoutMs: 10_000, maxRuntimeMs: null }
     };
     const result = await service.withGraph(async g => {
