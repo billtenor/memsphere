@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { SessionContinuity } from "../control-plane/index.js";
@@ -74,7 +74,7 @@ export async function enterReviewSession(input: SessionEntryInput): Promise<Ente
       if (previous && !knowsSession(record, previous)) return { failure: `session ${previous} is not on this machine` };
       const root = join(input.callerDirectory, "tmp");
       await mkdir(root, { recursive: true });
-      const created = addSession(record, input.attemptId, { directory: await mkdtemp(join(root, REVIEW_SESSION_DIRECTORY_PREFIX)), provider: input.provider, mode: input.mode,
+      const created = addSession(record, input.attemptId, { directory: await realpath(await mkdtemp(join(root, REVIEW_SESSION_DIRECTORY_PREFIX))), provider: input.provider, mode: input.mode,
         ...(input.mode === "review" ? { stepId: input.stepId } : {}) });
       return { entered: { key, session: structuredClone(created), entries: [] } };
     }, { create: true });

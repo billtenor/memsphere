@@ -168,6 +168,7 @@ Agent Reviewer 收到节点提示时，系统已冻结材料并建树，按当�
 - 代提交前核对当前 Run/Round/Assignment 与 Human Draft 无冲突；意见写为严格 JSON array（无意见用 `[]`），使用返回的 `run review submit-for-human`，提供 `--comments-file` 与 `--authorization-note-file`。不覆盖 Human 草稿或已有票；成功后继续 wait，并在需要时另投 Runner 票。具体参数查该命令 Help。
 - 后续轮次需换参与者时，先 `run binding show --run <id>`，再 `run binding update --run <id> --slot <procedure::slot> --actor <id>` 或 `--skip`。只选 Run 已冻结 Actor；graph Run 也可用 `--actor runner` 让 Runner 自检该视角。不改当前/历史轮次。正式 Artifact 意见绑定当时 Submission；Memory 修改意见另走 ChangeSet。
 - graph Run 的 Agent 参与者可在多轮之间保留上下文：`run binding show --run <id>` 的 participants 给出各参与者的 `round`、`review`、`run`（Traex 为 unsupported）；需要调整时 `run binding continuity --run <id> --actor <id> --mode <round|review|run>`，自下一轮生效，改为 round 时本轮重试也新开会话。启动时也可在 review-config 顶层写 `"participants": {"<actor>": {"context_continuity": "review"}}`。`run review wait`/`run status` 的 waitingForSession 表示该参与者在排队等待会话及占用会话的评审，属正常等待。Attempt 以 `agent_session_resume_failed`，或显式设置 review/run 的参与者以 `agent_session_resume_unsupported` 失败时，不会自动改用新会话：修复后 `run review retry`，或先 `run binding continuity ... --mode round` 再重试。
+- ACP Reviewer 会话随工作目录首次释放尽力归档一次，保留历史。仍有使用者或排队者时不归档。能力不足、身份或停机状态不明时跳过，归档失败不补扫。查看 Agent Activity 了解处理结果。续用时先直接恢复，仅当 Codex 明确因同一会话已归档而拒绝，且评审仍持有该会话，才取消归档并按原 ID 重试恢复一次。
 
 ### Run 标签与快照
 

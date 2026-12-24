@@ -3,6 +3,7 @@
 import { readFile } from 'node:fs/promises';
 import { runArtifactReviewAgentWorker } from '../../dist/acp/review-worker.js';
 
+import { codex } from "../../dist/acp/providers/codex.js";
 const input = JSON.parse(await readFile(process.argv[2], 'utf8'));
 await runArtifactReviewAgentWorker({
   config: input.config, review: input.review, round: input.round, assignment: input.assignment, workspaceRoot: input.workspaceRoot,
@@ -10,6 +11,6 @@ await runArtifactReviewAgentWorker({
   providerResolver: () => ({ id: 'claude', buildLaunch: ({ workspaceRoot, sessionEnv }) => ({
     provider: 'fake-test-provider', command: process.execPath, args: input.providerArgs, cwd: workspaceRoot,
     env: { ...process.env, ...sessionEnv, ...input.providerEnv },
-    startupTimeoutMs: 10000, idleTimeoutMs: input.idleTimeoutMs, maxRuntimeMs: null, runtime: { permissionControl: 'unrestricted' }
+    startupTimeoutMs: 10000, idleTimeoutMs: input.idleTimeoutMs, maxRuntimeMs: null, runtime: input.providerEnv.FAKE_ACP_ARCHIVE ? codex : { permissionControl: 'unrestricted' }
   }) })
 });

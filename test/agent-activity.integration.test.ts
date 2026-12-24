@@ -204,3 +204,19 @@ test("Agent Activity bounds each attempt and exposes a truncation marker", async
 function update(value: Record<string, unknown>): SessionUpdate {
   return value as SessionUpdate;
 }
+
+test("a final worker flush keeps a cleanup event appended by a second recorder", async t => {
+  const root = await mkdtemp(join(tmpdir(), "memsphere-activity-interleave-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const location = { runsRoot: root, ...ids, workspaceRoot: root };
+  const worker = new AgentActivityRecorder(location);
+  worker.recordLifecycle("running", "started");
+  await worker.flush();
+  const cleanup = new AgentActivityRecorder(location);
+  cleanup.recordLifecycle("session_archive", "archived");
+  await cleanup.close();
+  worker.recordLifecycle("stopped", "closed");
+  await worker.close();
+  const events = agentActivityDelta(await readAgentActivitySnapshot(location), 0).events;
+  assert.deepEqual(events.map(e => e.title), ["started", "archived", "closed"]);
+});

@@ -17,6 +17,12 @@ export type ReviewSessionSweepState = {
   openStepIds: string[];
   /** When each ended Review Attempt of the Run ended. */
   attemptEndedAt: Record<string, string>;
+  /** In-memory provenance from the same Run snapshot. Never copied into the local registry. */
+  owners?: {
+    runId: string;
+    actors: NonNullable<import("./types.js").Run["permissionConfig"]>["actors"];
+    attempts: Map<string, { actorId: string; stepId: string; roundId: string; attempt: import("./types.js").ReviewAttempt }>;
+  };
 };
 /** Local continuous Reviewer sessions; provided by the ACP layer, absent where no Reviewer runs. */
 export type ReviewSessionRuntime = {
