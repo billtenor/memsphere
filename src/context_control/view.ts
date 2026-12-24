@@ -24,7 +24,8 @@ export function contextRunSummary(run: Run & { unavailable?: boolean; error?: st
 
 
 /** Keep retry eligibility in the stored round, separate from the current View bindings. */
-function viewStep(step: Step): Step {
+function viewStep({ frames: _recovery, ...step }: Step): Step {
+  // A pending submission can already contain a round. Its recovery frame is private.
   if (!step.reviewRounds?.length) return step;
   const reviewRounds = step.reviewRounds.map(round => {
     const reviewers = Object.fromEntries(Object.entries(round.reviewConfig.reviewers).map(
@@ -59,7 +60,12 @@ export function contextRunPayload(snapshot: Snapshot, lightweight = false, actio
   return { ...run, artifactReviewSummaries, outputArtifactIds: snapshot.outputArtifactIds, representation: "context-control", procedureName: p?.names[0] ?? "", updatedAt: run.endedAt ?? snapshot.steps.map(s => s.endedAt ?? s.createdAt).sort().at(-1) ?? run.createdAt,
     contextRevision: createHash("sha256").update(JSON.stringify(snapshot)).digest("hex"), eventCount: snapshot.completeIds.length, archived: Boolean(run.archived), readOnly: Boolean(run.archived), context: { ...snapshot, steps, reviews: snapshot.reviews.filter(r => !r.exploration), workflow, explorationReviews,
       artifacts: snapshot.artifacts.map(a => {
-        if (!a.schemaContract) return { ...a, ...(a.writing ? { writingProgress: writingProgress(a, snapshot) } : {}) };
+        if (!a.schemaContract) {
+          if (!a.writing) return { ...a };
+          // A sealed draft holds the same recovery frame even before the Step is saved.
+          const { submission: _recovery, ...writing } = a.writing;
+          return { ...a, writing, writingProgress: writingProgress(a, snapshot) };
+        }
         const { content: _content, contentRef: _ref, writing: _writing, schemaContract, initialStepReviewConfiguration: _configuration, ...metadata } = a;
         return { ...metadata, schema: schemaContract.sources.source.memoryRef, ...(a.writing ? { writingProgress: writingProgress(a, snapshot) } : {}) };
       }), ...(graph ? { graph } : {}) } };

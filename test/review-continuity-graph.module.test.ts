@@ -8,6 +8,8 @@ import type { GraphRuntime } from "../src/context_control/graph-runtime.js";
 import { createGraphRound, graphReviewId, projectGraphRound, roundSessionWaits } from "../src/context_control/graph-review.js";
 import type { Review, Run, Step } from "../src/context_control/types.js";
 import { ContextControl } from "../src/context_control/service.js";
+import { contextRunDetailPayload } from "../src/context_control/view.js";
+import { MEMSPHERE_SCHEMA_MODEL } from "../src/memory/schema-model.js";
 import { participantUsesDefault } from "../src/context_control/review-continuity.js";
 import type { ReviewSessionSweepState } from "../src/context_control/runtime.js";
 import type { ControlPlaneActor, ControlPlaneConfig, RunReviewConfiguration } from "../src/control-plane/index.js";
@@ -34,6 +36,40 @@ async function fixture(t: TestContext) {
   const f = await contextModuleFixture(t); const service = f.reopen();
   return { service, use: <T>(fn: (g: GraphRuntime) => Promise<T>) => service.withGraph(fn) };
 }
+
+test("a sealed Schema draft keeps the pending round private until the Step submission recovers", async t => {
+  const f = await fixture(t);
+  const schema = structuredClone(procedure);
+  schema.actions[0].artifact!.model = { definedBy: MEMSPHERE_SCHEMA_MODEL,
+    definition: `!schema\nsyntax: ${graphMemorySyntax}\ntype: object\nfields: [summary]\n` };
+  await f.use(async g => {
+    const start = await g.start({ name: "sealed", procedure: schema, reviewConfiguration: review(),
+      controlPlane: { ...cp, runner: { permissions: [...cp.runner.permissions, "artifact.write"] } } });
+    const id = start.run.id, step = start.steps[0].id;
+    await g.enter(id, step);
+    const draft = await g.enterSchema(id, step);
+    const text = '{"summary":"done"}';
+    await g.schemaWrite(id, step, "report", draft.position!, text);
+    const store = f.service.stores.step;
+    const update = store.update.bind(store);
+    store.update = async (...args) => {
+      if ((args[2] as Step).frames?.length) {
+        store.update = update;
+        throw Error("step interrupted");
+      }
+      return update(...args);
+    };
+    await assert.rejects(g.report(id, step, { text }), /step interrupted/);
+    const pending = await g.snapshot(id);
+    const round = pending.artifacts[0].writing!.submission!.frame.round!;
+    assert.equal(round.reviewConfig.reviewers.traex.contextContinuityDefaulted, true);
+    const body = JSON.stringify(await contextRunDetailPayload(pending));
+    assert.equal(body.includes('"contextContinuityDefaulted"'), false);
+    assert.equal(JSON.parse(body).context.graph.work[0].schemaWriting.phase, "submitting");
+    assert.deepEqual(await g.snapshot(id), pending);
+    assert.deepEqual((await g.advance(id)).steps[0].reviewRounds, [round]);
+  });
+});
 
 test("run start freezes participant continuity: Run override, then the Project value; others use the default", async t => {
   const f = await fixture(t);
