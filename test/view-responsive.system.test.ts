@@ -1,4 +1,5 @@
 import { browserScope, type TestBrowser } from "./helpers/browser.js";
+import { waitForViewHostReady } from "./helpers/view-host.js";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -6,12 +7,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { type Page } from "playwright";
-import { createViewServer } from "../src/commands/view.js";
-import type { MemsphereConfig } from "../src/config.js";
-import { parseControlPlaneConfig } from "../src/control-plane.js";
-import { currentMemorySyntax } from "../src/memory/syntax.js";
-import { runGit } from "../src/git.js";
-import { editMemories, validateMemoryChange } from "../src/memory/changeset.js";
+// Use the server and assets built by pretest. The source server compiles each
+// missing browser asset on the request path, including on every reload.
+import { createViewServer } from "../dist/commands/view.js";
+import type { MemsphereConfig } from "../dist/config.js";
+import { parseControlPlaneConfig } from "../dist/control-plane.js";
+import { currentMemorySyntax } from "../dist/memory/syntax.js";
+import { runGit } from "../dist/git.js";
+import { editMemories, validateMemoryChange } from "../dist/memory/changeset.js";
 
 const runId = "run-responsive-view";
 const legacyRunId = "run-responsive-legacy";
@@ -25,7 +28,6 @@ async function withResponsiveView(
   const homeRoot = join(dir, "home");
   const memoryRoot = join(dir, "memory");
   const reservedRoot = join(dir, "reserved-memory");
-  const reviewsRoot = join(dir, "reviews");
   const runsRoot = join(dir, "runs");
   const runDir = join(runsRoot, runId);
   const legacyRunDir = join(runsRoot, legacyRunId);
@@ -36,7 +38,6 @@ async function withResponsiveView(
     mkdir(join(memoryRoot, "statements"), { recursive: true }),
     mkdir(join(reservedRoot, "concepts"), { recursive: true }),
     mkdir(homeRoot, { recursive: true }),
-    mkdir(reviewsRoot, { recursive: true }),
     mkdir(runDir, { recursive: true }),
     mkdir(legacyRunDir, { recursive: true })
   ]);
@@ -216,7 +217,8 @@ async function withResponsiveView(
     scopeRoot: dir,
     homeRoot,
     memoryRoot,
-    reviewsRoot,
+    language: "zh-CN",
+    debug: { agentReview: false, root: join(dir, "debug") },
     runsRoot,
     archiveRoot: join(dir, "archives"),
     controlPlane: parseControlPlaneConfig({
@@ -299,7 +301,7 @@ test("Shell panel widths support pointer drag, reload persistence, keyboard adju
     page.setDefaultTimeout(5_000);
     try {
       await page.goto(`${url}/projects/responsive/memories`);
-      await page.locator('html[data-view-host-state="ready"]').waitFor();
+      await waitForViewHostReady(page);
       const secondary = page.locator('[data-view-resizer="secondary"]');
       const contentList = page.locator('[data-view-resizer="content-list"]');
       await secondary.waitFor();
@@ -323,7 +325,7 @@ test("Shell panel widths support pointer drag, reload persistence, keyboard adju
       );
 
       await page.reload();
-      await page.locator('html[data-view-host-state="ready"]').waitFor();
+      await waitForViewHostReady(page);
       const restoredSecondary = page.locator('[data-view-resizer="secondary"]');
       assert.equal(Number(await restoredSecondary.getAttribute("aria-valuenow")), initialSecondary + 60);
       await restoredSecondary.press("ArrowRight");
@@ -370,7 +372,7 @@ test("builtin Memory, ChangeSet, and Settings stay within desktop and mobile vie
       try {
         await page.goto(url + path);
         await page.locator(ready).waitFor().catch(async () => assert.fail(JSON.stringify({ url: page.url(), body: await page.locator("body").innerText() }, null, 2)));
-        await page.locator('html[data-view-host-state="ready"]').waitFor();
+        await waitForViewHostReady(page);
         if (path.includes("/changes/")) {
           const bodyText = await page.locator("body").innerText();
           assert.match(bodyText, new RegExp(changeId), bodyText);
