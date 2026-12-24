@@ -25,14 +25,6 @@ function assertFacts(text: string, value: unknown, id: string) {
   }
 }
 
-const runBindingReceipts = new Set(["cli-run-binding-show-1", "cli-run-binding-update-1", "cli-run-binding-continuity-1"]);
-function withContinuityWords(value: Record<string, unknown>, locale: "en" | "zh-CN"): Record<string, unknown> {
-  const word = locale === "en" ? "not supported yet" : "暂不支持";
-  const map = (modes: unknown) => Object.fromEntries(Object.entries((modes ?? {}) as Record<string, string>).map(([actor, mode]) => [actor, mode === "unsupported" ? word : mode]));
-  return { ...value, participants: map(value.participants),
-    rounds: (value.rounds as Array<Record<string, unknown>>).map(round => ({ ...round, participants: map(round.participants) })) };
-}
-
 function assertLabeledFacts(text: string, value: Record<string, unknown>, id: string) {
   const lines = text.split(/\r?\n/);
   for (const [key, item] of Object.entries(value)) {
@@ -176,11 +168,8 @@ test("reviewed examples select exactly their authorized case and preserve every 
           continue;
         }
         assert.ok(text.includes(route), row.id);
-        // graph Run binding receipts word an unsupported participant's context continuity; JSON keeps the value.
-        const facts = runBindingReceipts.has(row.id) ? withContinuityWords(expected, locale) : expected;
-        if (facts !== expected) assert.doesNotMatch(text, /unsupported/, row.id);
-        assertLabeledFacts(text, facts, row.id);
-        assertFacts(text, facts, row.id);
+        assertLabeledFacts(text, expected, row.id);
+        assertFacts(text, expected, row.id);
       }
     });
   }

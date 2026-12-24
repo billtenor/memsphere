@@ -75,13 +75,13 @@ test("a review-mode retry resumes its session, continues from saved progress, an
 
 // The default is review, but a Provider that does not declare session resume reviews a defaulted participant as
 // round in the same Attempt; an explicit review keeps failing with agent_session_resume_unsupported.
-for (const explicit of [false, true]) test(`a Provider without session resume ${explicit ? "fails an explicit review" : "falls back to round for the default"}`, { timeout: 120000 }, async t => {
+for (const explicit of [false, true]) test(explicit ? "Traex without resume fails explicit review" : "Traex without resume falls back on retry, then enforces the new run binding next round", { timeout: 120000 }, async t => {
   const f = await initializedContextFixture(t);
   const service = (await openContextControl(f.root))!;
   const scratch = await mkdtemp(join(tmpdir(), "memsphere-continuity-system-"));
   t.after(() => rm(scratch, { recursive: true, force: true }));
   const transcript = join(scratch, "transcript.jsonl");
-  const actor = { kind: "agent" as const, name: "Agent", permissions: ["artifact.read" as const, "decision.assess" as const], agent: { provider: "claude", providerType: "claude" as const, command: process.execPath, args: [fake], env: {}, startupTimeoutMs: 10000, idleTimeoutMs: 10000, maxRuntimeMs: null } };
+  const actor = { kind: "agent" as const, name: "Agent", permissions: ["artifact.read" as const, "decision.assess" as const], agent: { provider: "traex", providerType: "traex" as const, command: process.execPath, args: [fake], env: {}, startupTimeoutMs: 10000, idleTimeoutMs: 10000, maxRuntimeMs: null } };
   const result = await service.withGraph(async g => {
     const start = await g.start({ name: "fallback", procedure, controlPlane: { runner: { permissions: ["artifact.read", "artifact.submit", "decision.decide"] }, actors: { reviewer: actor }, acpProviders: {} },
       reviewConfiguration: { reviews: { "continuity#actions[A]": { policy: "artifact_acceptance.unanimous" } }, slots: { "continuity::approval": { actorIds: ["reviewer"] } }, ...(explicit ? { participants: { reviewer: { contextContinuity: "review" as const } } } : {}) } });
@@ -92,12 +92,23 @@ for (const explicit of [false, true]) test(`a Provider without session resume ${
   const oldHome = process.env.MEMSPHERE_HOME; process.env.MEMSPHERE_HOME = f.home;
   try {
     const initial = await reviews.readArtifactReviewForActor(input);
-    await runArtifactReviewAgentWorker({ signal: t.signal, config: join(f.root, "config.json"), review: input.reviewId, round: input.roundId, assignment: initial.assignment.id!, workspaceRoot: f.root,
+    const runId = result.snapshot.run.id;
+    // Simulate a failed launch before a session exists. An edit before retry only affects the next round.
+    if (!explicit) {
+      await runArtifactReviewAgentWorker({ signal: t.signal, config: join(f.root, "config.json"), review: input.reviewId, round: input.roundId,
+        assignment: initial.assignment.id!, workspaceRoot: f.root, nodeExecutable: process.execPath, cliEntrypoint: fileURLToPath(new URL("../dist/cli.js", import.meta.url)),
+        runSession: async () => { throw new Error("agent_startup_timeout: test before initialize"); } });
+      assert.equal((await reviews.readArtifactReviewForActor(input)).assignment.status, "failed");
+      await service.withGraph(g => g.updateContinuity(runId, "reviewer", "run"));
+      await reviews.retryArtifactReviewAgentAssignment(input);
+    }
+    const launch = (round: string, assignment: string) => runArtifactReviewAgentWorker({ signal: t.signal, config: join(f.root, "config.json"), review: input.reviewId, round, assignment, workspaceRoot: f.root,
       nodeExecutable: process.execPath, cliEntrypoint: fileURLToPath(new URL("../dist/cli.js", import.meta.url)),
       // No FAKE_ACP_RESUME: the fake Agent does not declare session resume.
-      providerResolver: () => ({ id: "claude", buildLaunch: ({ workspaceRoot, sessionEnv }) => ({ provider: "fake-test-provider", command: process.execPath, args: [fake, "approve"], cwd: workspaceRoot,
+      providerResolver: () => ({ id: "traex", buildLaunch: ({ workspaceRoot, sessionEnv }) => ({ provider: "fake-test-provider", command: process.execPath, args: [fake, "approve"], cwd: workspaceRoot,
         env: { ...process.env, MEMSPHERE_HOME: f.home, ...sessionEnv, FAKE_ACP_TRANSCRIPT: transcript },
         startupTimeoutMs: 10000, idleTimeoutMs: 10000, maxRuntimeMs: null, runtime: { permissionControl: "unrestricted" } }) }) });
+    await launch(input.roundId, initial.assignment.id!);
     const done = await reviews.readArtifactReviewForActor(input);
     const attempt = done.assignment.attempts!.at(-1)!;
     const registry = join(f.root, ".runtime", "review-sessions");
@@ -116,6 +127,14 @@ for (const explicit of [false, true]) test(`a Provider without session resume ${
     // The round prompt, not the continuous one.
     assert.doesNotMatch(JSON.stringify(requests.find(r => r.method === "session/prompt")!.params.prompt), /kept for the later reviews of this session|在本会话后续的评审中保留/);
     for (const key of await readdir(registry).catch(() => [] as string[])) assert.doesNotMatch(await readFile(join(registry, key), "utf8").catch(() => ""), /"localId"/);
+    await reviews.submitArtifactReviewRunnerVote({ ...input, vote: "request_changes", comment: "Revise" });
+    const revised = await service.withGraph(g => g.report(runId, result.step.id, { text: "# Revision", revisionSummary: "Updated" }));
+    const next = { ...input, roundId: revised.step.reviewRounds!.at(-1)!.id };
+    assert.equal(revised.step.reviewRounds!.at(-1)!.reviewConfig.reviewers.reviewer.contextContinuity, "run");
+    await launch(next.roundId, (await reviews.readArtifactReviewForActor(next)).assignment.id!);
+    const failed = await reviews.readArtifactReviewForActor(next);
+    assert.equal(failed.assignment.status, "failed");
+    assert.match(JSON.stringify(failed.assignment), /agent_session_resume_unsupported/);
   } finally { if (oldHome === undefined) delete process.env.MEMSPHERE_HOME; else process.env.MEMSPHERE_HOME = oldHome; }
 });
 

@@ -4,7 +4,7 @@ import type { ReviewRound, Run } from "./types.js";
 /**
  * Reviewer context continuity, read-time normalized in one place: a Runner, a Human or an unknown participant
  * always reads as `round`. A Run freezes only the values set explicitly (Run override or Project configuration);
- * an Agent participant without one uses the Provider default. A Run started before continuity existed has no
+ * an Agent participant without one uses the default. A Run started before continuity existed has no
  * participants at all and keeps reading `round`, without any migration.
  */
 
@@ -15,7 +15,7 @@ export function participantContinuity(run: Pick<Run, "reviewConfig" | "permissio
   const participants = run.reviewConfig?.participants;
   const value = participants?.[actorId]?.contextContinuity;
   if (isContextContinuity(value)) return value;
-  return participants ? defaultContextContinuity(actor.agent.providerType) : "round";
+  return participants ? defaultContextContinuity : "round";
 }
 
 /**
@@ -36,7 +36,7 @@ export function roundContinuity(round: Pick<ReviewRound, "reviewConfig">, actorI
 
 /**
  * The values frozen when a Run starts: the Run-level override, else the Project's value, for the Agent participants
- * that have one. The others are left out and use the Provider default (`review`, or `round` without session resume).
+ * that have one. The others are left out and use the default (`review`).
  */
 export function freezeParticipants(actors: Record<string, ControlPlaneActor>, overrides: Record<string, { contextContinuity: ContextContinuity }> = {}): Record<string, { contextContinuity: ContextContinuity }> {
   const frozen: Record<string, { contextContinuity: ContextContinuity }> = {};
@@ -49,9 +49,10 @@ export function freezeParticipants(actors: Record<string, ControlPlaneActor>, ov
 }
 
 /** The field a round freezes for one reviewer; `round` is written as absence. */
-export function frozenRoundContinuity(run: Pick<Run, "reviewConfig" | "permissionConfig">, actorId: string): { contextContinuity?: SessionContinuity } {
+export function frozenRoundContinuity(run: Pick<Run, "reviewConfig" | "permissionConfig">, actorId: string): { contextContinuity?: SessionContinuity; contextContinuityDefaulted?: boolean } {
   const value = participantContinuity(run, actorId);
-  return value === "round" ? {} : { contextContinuity: value };
+  // A later binding change must not alter fallback eligibility on a retry of this round.
+  return value === "round" ? {} : { contextContinuity: value, contextContinuityDefaulted: participantUsesDefault(run, actorId) };
 }
 
 /**

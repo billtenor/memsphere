@@ -74,7 +74,7 @@ export function createContextGraph(ui: ViewUi, request: (path: string, init?: Re
   async function loadParticipants(run: Snapshot["run"]) {
     const key = JSON.stringify([run.id, run.status]);
     participantsKey = key;
-    let payload: { participants?: Record<string, string> };
+    let payload: { participants?: Record<string, string>; defaultParticipants?: string[] };
     try { payload = await request(`/api/runs/${encodeURIComponent(run.id)}/bindings`); }
     catch (error) { if (participantsKey === key) participantsBody.replaceChildren(element("div", "cc-state", error instanceof Error ? error.message : String(error))); return; }
     if (participantsKey !== key || disposed) return;
@@ -84,16 +84,17 @@ export function createContextGraph(ui: ViewUi, request: (path: string, init?: Re
     for (const [actorId, mode] of entries) {
       // The overview carries only the frozen names; a full Run payload still has its permission configuration.
       const name = run.participantNames?.[actorId] || run.permissionConfig?.actors?.[actorId]?.name || actorId;
-      if (mode === "unsupported") {
-        const row = element("div", "cc-participant"); row.append(element("strong", "", name), element("span", "", ` · ${label("暂不支持", "Not supported yet")}`));
-        participantsBody.append(row); continue;
-      }
-      const descriptor = { label: { text: name }, value: mode, disabled: run.status !== "running",
-        options: Object.entries(continuityLabels).map(([value, text]) => ({ value, label: { text } })),
+      const options = Object.entries(continuityLabels).map(([value, text]) => ({ value, label: { text } }));
+      const defaulted = payload.defaultParticipants?.includes(actorId);
+      const descriptor = { label: { text: name }, value: defaulted ? "default" : mode, disabled: run.status !== "running",
+        options: defaulted ? [{ value: "default", label: { text: label("默认（同一评审延续）", "Default (continue within a review)") } }, ...options] : options,
         onChange: async (value: string) => {
+          if (value === "default") return;
           try {
             await request(`/api/runs/${encodeURIComponent(run.id)}/bindings`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ participant: actorId, contextContinuity: value }) });
-            descriptor.value = value; field.update(descriptor);
+            descriptor.value = value;
+            descriptor.options = options;
+            field.update(descriptor);
           } catch (error) {
             // A rejected change keeps the saved value and says why.
             field.update({ ...descriptor, error: { text: error instanceof Error ? error.message : String(error) } });

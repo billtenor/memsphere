@@ -444,11 +444,11 @@ test("invalid Home JSON diagnostics never include parser excerpts from the crede
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
 
-test("Settings save a participant's context continuity, and reject a continuous Traex participant without writing", async () => {
+test("Settings preserve explicit Traex continuity and reject invalid modes without writing", async () => {
   const fixture = await fixtureConfig();
   try {
     const draft = editableProjectConfigDraft(fixture.projectDocument);
-    draft.control_plane!.actors.agent!.agent = { provider: "codex", context_continuity: "review" } as never;
+    draft.control_plane!.actors.agent!.agent = { provider: "traex", context_continuity: "review" } as never;
     const saved = await writeProjectConfigDraft({ document: fixture.projectDocument, expectedRevision: fixture.projectDocument.revision,
       draft, globalConfigPath: fixture.globalConfigPath });
     const savedAgent = (saved.raw.control_plane as { actors: Record<string, { agent?: Record<string, unknown> }> }).actors.agent!.agent;
@@ -456,10 +456,10 @@ test("Settings save a participant's context continuity, and reject a continuous 
 
     const before = await readFile(fixture.configPath, "utf8");
     const traex = editableProjectConfigDraft(saved);
-    traex.control_plane!.actors.agent!.agent = { provider: "traex", context_continuity: "run" } as never;
+    traex.control_plane!.actors.agent!.agent = { provider: "traex", context_continuity: "invalid" } as never;
     const validation = validateProjectConfigDraft(saved, traex, fixture.globalDocument.raw);
     assert.equal(validation.valid, false);
-    assert.match(validation.errors.map(error => error.message).join("\n"), /context_continuity/);
+    assert.match(validation.errors.map(error => error.path).join("\n"), /context_continuity/);
     await assert.rejects(writeProjectConfigDraft({ document: saved, expectedRevision: saved.revision, draft: traex, globalConfigPath: fixture.globalConfigPath }), ConfigDraftValidationError);
     assert.equal(await readFile(fixture.configPath, "utf8"), before);
   } finally {

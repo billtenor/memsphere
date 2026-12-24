@@ -556,6 +556,32 @@ test("Settings shows partial ACP detection results and clears the error after re
   });
 });
 
+test("Settings distinguish default from explicit review and keep the mode when switching to Traex", async () => {
+  await withActorSettingsBrowser(async (page, config) => {
+    const bot = page.locator('[data-participant="bot"]');
+    const field = bot.locator('[data-select-field="actor.bot.context_continuity"]');
+    const choose = async (key: string, value: string) => {
+      await bot.locator(`[data-select-field="actor.bot.${key}"]`).click();
+      await bot.locator(`[data-select-option="actor.bot.${key}"][data-value="${value}"]`).click();
+    };
+    const read = async () => JSON.parse(await readFile(config.configPath, "utf8")).control_plane.actors.bot.agent;
+    await bot.locator("summary").click();
+    assert.match(await field.innerText(), /默认/);
+    await choose("context_continuity", "run");
+    await choose("provider", "traex");
+    assert.match(await field.innerText(), /整个 Run/);
+    await choose("context_continuity", "review");
+    await saveActorSettings(page);
+    assert.deepEqual(await read(), { provider: "traex", context_continuity: "review" });
+    await page.reload();
+    await bot.locator("summary").click();
+    assert.doesNotMatch(await field.innerText(), /默认/);
+    await choose("context_continuity", "");
+    await saveActorSettings(page);
+    assert.deepEqual(await read(), { provider: "traex" });
+  });
+});
+
 test("Settings saves an empty Actor name and shows its ID before and after reload", async () => {
   await withActorSettingsBrowser(async (page, config) => {
     const person = page.locator('[data-participant="person"]');

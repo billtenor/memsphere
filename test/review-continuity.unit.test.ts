@@ -38,15 +38,18 @@ test("Runs without participants read as round, and so do Runner, Human and unkno
 test("start freezes the Run override first, then the Project value, and leaves out Agent participants without one", () => {
   const frozen = freezeParticipants({ a: agent("review"), b: agent(), c: agent("run"), d: agent(), h: human }, { c: { contextContinuity: "round" }, b: { contextContinuity: "run" } });
   assert.deepEqual(frozen, { a: { contextContinuity: "review" }, b: { contextContinuity: "run" }, c: { contextContinuity: "round" } });
-  assert.deepEqual(frozenRoundContinuity(run({ a: { contextContinuity: "run" } }), "a"), { contextContinuity: "run" });
+  assert.deepEqual(frozenRoundContinuity(run({ a: { contextContinuity: "run" } }), "a"), { contextContinuity: "run", contextContinuityDefaulted: false });
   assert.deepEqual(frozenRoundContinuity(run({ a: { contextContinuity: "round" } }), "a"), {});
 });
 
-test("a participant without a frozen value uses the default: review, or round for a Provider without session resume", () => {
+test("all Agents including Traex default to review without changing frozen rounds", () => {
   const traex: ControlPlaneActor = { ...agent(), agent: { ...(agent() as Extract<ControlPlaneActor, { kind: "agent" }>).agent, provider: "traex", providerType: "traex" } };
   const started = { ...run({}), permissionConfig: { ...run().permissionConfig!, actors: { a: agent(), t: traex, h: human } } };
   assert.equal(participantContinuity(started, "a"), "review");
-  assert.equal(participantContinuity(started, "t"), "round");
+  assert.equal(participantContinuity(started, "t"), "review");
+  assert.deepEqual(frozenRoundContinuity(started, "t"), { contextContinuity: "review", contextContinuityDefaulted: true });
+  const frozen = roundContinuity(round({ t: { id: "t", kind: "agent", name: "T", permissions: [] } }), "t");
+  assert.equal(effectiveContinuity({ frozen, current: participantContinuity(started, "t"), earlierAttempt: true }), "round");
   // Only a default may fall back to round; an explicit value, an old Run or a non-Agent never does.
   assert.equal(participantUsesDefault(started, "a"), true);
   assert.equal(participantUsesDefault(run({ a: { contextContinuity: "review" } }), "a"), false);

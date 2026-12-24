@@ -75,9 +75,6 @@ This is a flow Run, which this version can no longer continue. Next: finish or a
 This is a finished flow Run, which this version can no longer read or continue. Next: migrate it to a graph Run with memsphere migrate run-flow-graph.
 {{/ifEq}}
 {{/ifEq}}
-{{#ifEq code "CONTEXT_CONTINUITY_UNSUPPORTED"}}
-Context continuity is not supported yet for this Agent participant's Provider; only round is available.
-{{/ifEq}}
 {{#ifEq code "APP_ALREADY_INSTALLED"}}
 This App is installed with different content. To replace it, use app upgrade <id> <directory>.
 {{/ifEq}}

@@ -45,7 +45,6 @@ export const cliErrorPromptSchema = z.object({
 
 export type CliResultPrompt = z.infer<typeof cliResultPromptSchema>;
 
-/** Run binding receipts: participants' context continuity is worded, so an unsupported Provider reads as such. */
 const continuityEntries = z.array(z.object({ actorId: z.string(), mode: z.string() }).strict());
 export const cliRunBindingPromptSchema = cliResultPromptSchema.omit({ items: true, content: true }).extend({
   rounds: z.array(z.object({ stepId: z.string(), roundId: z.string(), bindings: z.string(), participants: continuityEntries }).strict()),

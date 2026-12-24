@@ -75,9 +75,6 @@ Run 记录来自当前生效的 StoreSet；如果刚切换过方案，请检查�
 这是一个已结束的 flow Run，当前版本已不能读取或继续操作。下一步：用 memsphere migrate run-flow-graph 把它迁移为 graph Run。
 {{/ifEq}}
 {{/ifEq}}
-{{#ifEq code "CONTEXT_CONTINUITY_UNSUPPORTED"}}
-该 Agent 参与者的 Provider 暂不支持上下文连续性，只能使用 round。
-{{/ifEq}}
 {{#ifEq code "APP_ALREADY_INSTALLED"}}
 该 App 已以不同内容安装。要以新内容替换，请用 app upgrade <id> <directory>。
 {{/ifEq}}

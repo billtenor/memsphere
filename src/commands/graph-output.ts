@@ -44,7 +44,7 @@ export const graphRewindResult = z.object({
 }).strict();
 
 const binding = z.object({ actorIds: idList, skipped: z.boolean() }).strict();
-const continuity = z.enum(["round", "review", "run", "unsupported"]);
+const continuity = z.enum(["round", "review", "run"]);
 export const graphBindingResult = z.object({
   runId: str, nextRound: z.record(binding),
   rounds: z.array(z.object({ stepId: str, roundId: str, bindings: z.record(binding), participants: z.record(continuity) }).strict()),

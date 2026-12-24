@@ -96,7 +96,7 @@ export type ReviewRound = {
     policy: Omit<DecisionPolicyDefinitionSnapshot, "version">;
     bindings: Record<string, { actorIds: string[]; skipped?: boolean }>;
     /** `contextContinuity` is frozen when the round opens; absent means `round`. */
-    reviewers: Record<string, { id: string; kind: "human" | "agent"; name: string; permissions: PermissionId[]; contextContinuity?: SessionContinuity }>;
+    reviewers: Record<string, { id: string; kind: "human" | "agent"; name: string; permissions: PermissionId[]; contextContinuity?: SessionContinuity; contextContinuityDefaulted?: boolean }>;
     runner: { permissions: PermissionId[] };
   };
   resolutionSummary?: string;
