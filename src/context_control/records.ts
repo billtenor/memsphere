@@ -2,6 +2,7 @@ import type { ValueStore, StoredValue } from "../data/api/value-store.js";
 import type { Context } from "../data/api/context.js";
 import type { Entity } from "./model-assets.js";
 import { failure, runNotFound } from "./errors.js";
+import { runConcurrently } from "./run-concurrently.js";
 import { runStoreQuery } from "./run-store-query.js";
 
 export class Records {
@@ -25,15 +26,14 @@ export class Records {
     return this.stores[entity].update({}, this.key(entity, runId, value.id), value, { expectedRevision: row.revision });
   }
   async listRows<T extends { id: string; runId?: string }>(entity: Exclude<Entity, "run">, runId: string): Promise<Array<StoredValue & { value: T }>> {
-    const result: Array<StoredValue & { value: T }> = [];
-    for (const key of await runStoreQuery(this.stores[entity]).recordsOfRun(runId)) {
+    const rows = await runConcurrently(await runStoreQuery(this.stores[entity]).recordsOfRun(runId), async key => {
       const row = await this.stores[entity].get({}, key);
-      if (!row) continue;
+      if (!row) return undefined;
       const value = row.value as T;
       if (this.key(entity, runId, value.id) !== key || value.runId !== undefined && value.runId !== runId) throw failure("INVALID_STATE", `Stored ${entity} Run mismatch: ${key}`);
-      result.push(row as StoredValue & { value: T });
-    }
-    return result;
+      return row as StoredValue & { value: T };
+    });
+    return rows.filter(row => row !== undefined);
   }
   async list<T extends { id: string; runId?: string }>(entity: Exclude<Entity, "run">, runId: string): Promise<T[]> {
     return (await this.listRows<T>(entity, runId)).map(row => row.value);

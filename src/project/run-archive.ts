@@ -5,6 +5,7 @@ import { failure, runNotFound } from "../context_control/errors.js";
 import { publishImportedRun, type ImportedRunRecords, type PublishErrors } from "../context_control/import-publish.js";
 import { ENTITIES, type Entity } from "../context_control/model-assets.js";
 import { Records } from "../context_control/records.js";
+import { runConcurrently } from "../context_control/run-concurrently.js";
 import { runStoreQuery } from "../context_control/run-store-query.js";
 import type { ContextControl, Stores } from "../context_control/service.js";
 import type { Run } from "../context_control/types.js";
@@ -186,9 +187,8 @@ const updateRun = async (stores: Stores, row: RunRow, value: Run) => await new R
 const markArchived = (stores: Stores, row: RunRow, archived: boolean) => updateRun(stores, row, { ...row.value, archived });
 
 async function childrenOf(stores: Stores, runId: string): Promise<Child[]> {
-  const records = new Records(stores), result: Child[] = [];
-  for (const entity of CHILDREN) for (const row of await records.listRows(entity, runId)) result.push({ entity, row });
-  return result;
+  const records = new Records(stores);
+  return (await runConcurrently(CHILDREN, async entity => (await records.listRows(entity, runId)).map(row => ({ entity, row })))).flat();
 }
 const childKey = ({ entity, row }: Child) => `${entity} ${row.id}`;
 const content = (child: Child) => JSON.stringify(child.row.value);
@@ -235,7 +235,7 @@ async function removeRun(stores: Stores, row: RunRow, children: Child[]) {
   await removeChildren(stores, children);
 }
 async function removeChildren(stores: Stores, children: Child[]) {
-  for (const { entity, row } of children) await stores[entity].delete({}, row.id, { expectedRevision: row.revision });
+  await runConcurrently(children, ({ entity, row }) => stores[entity].delete({}, row.id, { expectedRevision: row.revision }));
 }
 
 /** `from` lost its Run record in an earlier move that `to` completed: remove what is left there. */

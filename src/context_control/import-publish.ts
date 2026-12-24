@@ -1,15 +1,17 @@
 import { createHash } from "node:crypto";
 import type { ValueStore } from "../data/api/value-store.js";
 import type { Entity } from "./model-assets.js";
+import { runConcurrently } from "./run-concurrently.js";
 import type { Artifact, External, Review, Run, Step } from "./types.js";
 
 /**
  * Publication of a graph Run that was built elsewhere (in memory) with fixed identities.
  *
  * The contract shared by every importer (run snapshot, flow Run migration):
- * - every child record is written with an idempotent ensure (create, else read back and compare);
- * - right before the publication point every planned child record must read back exactly as planned (only the
- *   planned keys are read: Stores cannot list by Run, so a full scan would grow with the whole target);
+ * - every child record is written with an idempotent ensure (create, else read back and compare), several at a time and
+ *   in no particular order; after a failure the writes already started settle before it is reported;
+ * - right before the publication point every planned child record must read back exactly as planned (only the planned
+ *   keys are read);
  * - the Run record is written last and is the publication point: without it no entry point sees the Run;
  * - when a write reports an error its result is read back before deciding what happened.
  *
@@ -77,12 +79,12 @@ export async function publishImportedRun(stores: ImportStores, records: Imported
   errors: PublishErrors; extra?: PlannedRecord[]; beforePublish?: () => Promise<void>;
 }): Promise<"created" | "existing"> {
   const runId = records.run.id;
-  for (const { entity, value } of childRecords(records)) await ensureRecord(stores, entity, runId, value, options.errors);
-  for (const planned of [...recordPlan(records).filter(r => r.entity !== "run"), ...(options.extra ?? [])]) {
+  await runConcurrently(childRecords(records), ({ entity, value }) => ensureRecord(stores, entity, runId, value, options.errors));
+  await runConcurrently([...recordPlan(records).filter(r => r.entity !== "run"), ...(options.extra ?? [])], async planned => {
     const row = await stores[planned.entity].get({}, recordKey(planned.entity, runId, planned.id));
     if (!row || recordDigest(row.value) !== planned.digest)
       throw options.errors.conflict(`Target returned a different ${planned.entity} ${planned.id} than planned for Run ${runId}`);
-  }
+  });
   await options.beforePublish?.();
   try { await stores.run.create({}, runId, records.run); return "created"; }
   catch (error) {
