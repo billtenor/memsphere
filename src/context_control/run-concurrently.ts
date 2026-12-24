@@ -1,4 +1,4 @@
-/** One Run may hold over a hundred records and remote storage answers each in its own round trip. */
+/** Per call: one Run may hold over a hundred records and remote storage answers each in its own round trip. Reading a Run's four kinds of records together makes four calls. */
 const LIMIT = 16;
 
 /**

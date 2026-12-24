@@ -54,6 +54,7 @@ class FilesystemJsonValueStore implements ValueStore {
   readonly kind = "ValueStore" as const;
   readonly model: ModelRef;
   private readonly serializer = new JsonPayloadSerializer();
+  private readonly namespaceTurns = new Map<string, Promise<void>>();
 
   constructor(readonly id: StoreId, private readonly runtime: ModelRuntime, private readonly directory: string) {
     this.model = runtime.descriptor.id;
@@ -171,9 +172,18 @@ class FilesystemJsonValueStore implements ValueStore {
     }
   }
 
-  /** Directory creation, publication and removal share one lock per top-level name; other names stay independent. */
-  private withNamespaceLock<T>(context: Context, filename: string, action: () => Promise<T>): Promise<T> {
-    return withRecordLock(context, this.directory, filename.split("/")[0], action);
+  /**
+   * Directory creation, publication and removal share one lock per top-level name; other names stay independent.
+   * Writes of this instance take turns in order: polling for the file lock is unordered, so among many of them one
+   * could wait past its time limit. The file lock then only waits for other instances and processes.
+   */
+  private async withNamespaceLock<T>(context: Context, filename: string, action: () => Promise<T>): Promise<T> {
+    const name = filename.split("/")[0], previous = this.namespaceTurns.get(name) ?? Promise.resolve();
+    const turn = previous.then(() => withRecordLock(context, this.directory, name, action));
+    const settled = turn.then(() => undefined, () => undefined);
+    this.namespaceTurns.set(name, settled);
+    try { return await turn; }
+    finally { if (this.namespaceTurns.get(name) === settled) this.namespaceTurns.delete(name); }
   }
 
   /** Look a record up in its parent directory; a parent removed with its last record means the record is missing. */

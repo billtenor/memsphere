@@ -127,6 +127,29 @@ for (const [operation, act] of [["archive", archiveRunRecords], ["restore", rest
       }
     });
 
+test("a write that fails while later ones succeed keeps the Run whole, and repeating finishes the move", async t => {
+  const f = await fixture(t), id = await f.finishedRun(), before = { ...await contents(f.current, id) };
+  for (let i = 0; i < 40; i++) {
+    const external = { id: `external-${i}`, runId: id, source: `s${i}`, capturedAt: "2026-01-01T00:00:00.000Z" };
+    await f.current.external.create({}, `${id}/${external.id}`, external); before[`external ${id}/${external.id}`] = external;
+  }
+  for (const [act, side, target, source] of [[archiveRunRecords, "archive", f.archive, f.current], [restoreRunRecords, "current", f.current, f.archive]] as const) {
+    let failed: string | undefined, later = 0, release!: () => void; const others = new Promise<void>(resolve => { release = resolve; });
+    f.inject(async (write, at) => {
+      if (write.side !== side || write.kind !== "create") return;
+      if (at === "after") { if (++later === 5) release(); return; }
+      if (failed === undefined) { failed = write.id; await others; throw new Error("connection lost"); }
+    });
+    await assert.rejects(act(f.access, id), { code: "ARCHIVE_MOVE_INCOMPLETE" });
+    assert.ok(later >= 5, "writes started with the failed one were completed");
+    assert.equal(await runOf(target, id), undefined, "the Run record is not published");
+    assert.deepEqual(await contents(source, id), before);
+    f.inject(() => {});
+    assert.deepEqual(await act(f.access, id), { moved: true });
+    assert.deepEqual(await contents(target, id), before); assert.deepEqual(await contents(source, id), {});
+  }
+});
+
 test("an unreachable archive leaves the Run as it was", async t => {
   const f = await fixture(t), id = await f.finishedRun(), row = await f.current.run.get({}, id);
   f.access.archive!.stores.run.get = async () => { throw failure("ARCHIVE_STORE_UNAVAILABLE", "offline"); };
