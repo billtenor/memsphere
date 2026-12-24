@@ -1,21 +1,22 @@
 import { browserScope } from "./helpers/browser.js";
+import { waitForViewHostReady } from "./helpers/view-host.js";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
+import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
 import { ModuleKind, ScriptTarget, transpileModule } from "typescript";
 import { builtinModuleCatalog } from "../src/module/builtin-catalog.js";
 import { renderViewHostHtml, viewRuntimeBundlePath, viewSdkBundlePath, type ViewHostBootInstance } from "../src/view/host.js";
 
-const memoryBundlePath = "/assets/modules/org.memsphere.memory/index.js";
-const runBundlePath = "/assets/modules/org.memsphere.run/index.js";
+const bundlePath = (moduleId: string) => `/assets/modules/${moduleId}/index.js`;
 
 test("Memory builtin keeps valid Memory usable and isolates an unavailable ChangeSet detail", async () => {
   await withBuiltinFixture(["org.memsphere.memory"], async ({ page, origin }) => {
     await page.goto(`${origin}/memories`);
-    await assertHostReady(page);
+    await waitForViewHostReady(page);
     const initialBody = await page.locator("body").innerText();
     assert.match(initialBody, /demo-memory/, initialBody);
     assert.equal(await page.getByText("invalid persisted ChangeSet", { exact: false }).count(), 0);
@@ -32,7 +33,7 @@ test("Memory builtin keeps valid Memory usable and isolates an unavailable Chang
 test("a failed Run detail remains local to the Run page instead of failing ViewHost", async () => {
   await withBuiltinFixture(["org.memsphere.run"], async ({ page, origin }) => {
     await page.goto(`${origin}/tasks`);
-    await assertHostReady(page);
+    await waitForViewHostReady(page);
     await page.getByRole("button", { name: /Invalid historical Run/ }).click();
     await page.locator(".run-error").waitFor();
     assert.match(await page.locator(".run-error").textContent() ?? "", /invalid persisted Run detail/);
@@ -49,19 +50,29 @@ async function withBuiltinFixture(
     browserModule("../src/view/view-sdk.ts"),
     browserRuntimeBundle()
   ]);
-  const bundleByModule = new Map(bundles);
+  // Match the View server's compressed script delivery, outside the navigation budget.
+  const scripts = new Map([
+    [viewSdkBundlePath, gzipSync(sdk)],
+    [viewRuntimeBundlePath, gzipSync(runtime)],
+    ...bundles.map(([id, source]) => [bundlePath(id), gzipSync(source)] as const)
+  ]);
   const selected = builtinModuleCatalog.filter(entry => moduleIds.includes(entry.moduleId));
   const instances: ViewHostBootInstance[] = selected.map(entry => ({
-    pluginPath: entry.moduleId === "org.memsphere.memory" ? memoryBundlePath : runBundlePath,
+    pluginPath: bundlePath(entry.moduleId),
     routeGrants: entry.routes,
     module: { projectId: "demo", moduleId: entry.moduleId, moduleVersion: "0.1.2", instanceId: entry.instanceId }
   }));
+  const html = renderViewHostHtml("en", instances);
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://localhost");
-    if (url.pathname === memoryBundlePath) return send(response, 200, "text/javascript", bundleByModule.get("org.memsphere.memory") ?? "");
-    if (url.pathname === runBundlePath) return send(response, 200, "text/javascript", bundleByModule.get("org.memsphere.run") ?? "");
-    if (url.pathname === viewSdkBundlePath) return send(response, 200, "text/javascript", sdk);
-    if (url.pathname === viewRuntimeBundlePath) return send(response, 200, "text/javascript", runtime);
+    const script = scripts.get(url.pathname);
+    if (script) {
+      response.writeHead(200, { "content-type": "text/javascript", "content-encoding": "gzip" });
+      response.end(script);
+      return;
+    }
+    if (url.pathname.startsWith("/assets/system-icons/")) return send(response, 200, "image/svg+xml", '<svg xmlns="http://www.w3.org/2000/svg"/>');
+    if (url.pathname === "/api/market/memories" && url.searchParams.get("representation") === "count") return json(response, 200, { count: 0 });
     if (url.pathname === "/api/projects") return json(response, 200, { current: "demo", projects: [{ name: "demo" }] });
     if (url.pathname === "/api/memories") return json(response, 200, { memories: [{ id: "concepts/demo-memory", kind: "concepts", path: "concepts/demo-memory.yaml", names: ["demo-memory"], system: false }] });
     if (url.pathname === "/api/memories/concepts/demo-memory") return json(response, 200, { memory: { id: "concepts/demo-memory", kind: "concepts", path: "concepts/demo-memory.yaml", entity: { names: ["demo-memory"], defines: ["A valid Memory remains visible."] } } });
@@ -69,7 +80,8 @@ async function withBuiltinFixture(
     if (url.pathname === "/api/changes/change-invalid") return json(response, 500, { error: "invalid persisted ChangeSet" });
     if (url.pathname === "/api/runs" && url.searchParams.get("representation") === "summary") return json(response, 200, { runs: [{ id: "run-invalid-detail", name: "Invalid historical Run", status: "running", procedureName: "procedure", createdAt: "2026-08-28T00:00:00.000Z", updatedAt: "2026-08-28T00:00:00.000Z", readOnly: false, eventCount: 1 }] });
     if (url.pathname === "/api/runs/run-invalid-detail") return json(response, 500, { error: "invalid persisted Run detail" });
-    return send(response, 200, "text/html", renderViewHostHtml("en", instances));
+    if (url.pathname === "/memories" || url.pathname === "/tasks") return send(response, 200, "text/html", html);
+    return send(response, 404, "text/plain", "Unknown fixture route");
   });
   const origin = await listen(server);
   const browser = await browserScope();
@@ -86,10 +98,6 @@ async function withBuiltinFixture(
 async function bundle(packageDirectory: string): Promise<string> {
   const result = await build({ entryPoints: [`modules/${packageDirectory}/adapter/view/index.ts`], bundle: true, write: false, format: "esm", platform: "browser", target: "es2022", external: ["@memsphere/view-sdk"], logLevel: "silent" });
   return result.outputFiles[0]?.text ?? "";
-}
-
-async function assertHostReady(page: import("playwright").Page): Promise<void> {
-  await page.locator('html[data-view-host-state="ready"]').waitFor();
 }
 
 async function browserModule(relativePath: string): Promise<string> {
