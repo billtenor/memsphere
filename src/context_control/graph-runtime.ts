@@ -15,7 +15,7 @@ import { parseMemoryEntity } from "../memory/store.js";
 import { parseMemoryYaml } from "../memory/yaml.js";
 import { serializeMemoryYaml } from "../memory/serializer.js";
 import { resolveRuleParts } from "../memory/rules.js";
-import { contextContinuityModes, createControlPlaneSnapshot, isContextContinuity, type ContextContinuity, type ControlPlaneConfig, type PermissionId, type RunReviewConfiguration } from "../control-plane/index.js";
+import { CONTEXT_CONTINUITY_UNSUPPORTED, CONTEXT_CONTINUITY_UNSUPPORTED_DISPLAY, contextContinuityModes, contextContinuityUnsupportedReason, createControlPlaneSnapshot, isContextContinuity, providerSupportsContextContinuity, type ContextContinuity, type ControlPlaneConfig, type PermissionId, type RunReviewConfiguration } from "../control-plane/index.js";
 import { buildRunReviewPreflight, validateRunReviewConfiguration } from "../control-plane/review-preflight.js";
 import type { RunProcedureTemplate } from "../procedure-steps/types.js";
 import type { ArtifactReviewComment, ArtifactReviewVoteValue } from "../artifact-review.js";
@@ -37,17 +37,17 @@ const newId = (kind: string) => `${kind}-${randomUUID()}`;
 const own = (value: object, key: string) => Object.hasOwn(value, key);
 export const isGraphRun = (run: Run) => run.frames?.some(frame => frame.type === "graph") === true;
 export const graphRunnerActorConflict = "Graph Actor id runner conflicts with the Runner permission identity; use a distinct Actor id";
-/** Agent participants and their continuity as configuration surfaces show it. */
-function participantDisplay(run: Run, actorIds: string[], value: (actorId: string) => ContextContinuity): Record<string, ContextContinuity> {
-  const result: Record<string, ContextContinuity> = {};
+/** A Project Actor may be valid while its ID is reserved in Graph: drop it and record why. */
+/** Agent participants and their continuity as configuration surfaces show it; `unsupported` for a Provider without continuity. */
+function participantDisplay(run: Run, actorIds: string[], value: (actorId: string) => ContextContinuity): Record<string, ContextContinuity | typeof CONTEXT_CONTINUITY_UNSUPPORTED_DISPLAY> {
+  const result: Record<string, ContextContinuity | typeof CONTEXT_CONTINUITY_UNSUPPORTED_DISPLAY> = {};
   for (const id of [...actorIds].sort()) {
     const actor = run.permissionConfig?.actors[id];
     if (actor?.kind !== "agent") continue;
-    result[id] = value(id);
+    result[id] = providerSupportsContextContinuity(actor.agent.providerType) ? value(id) : CONTEXT_CONTINUITY_UNSUPPORTED_DISPLAY;
   }
   return result;
 }
-/** A Project Actor may be valid while its ID is reserved in Graph: drop it and record why. */
 export function graphControlPlane(controlPlane: ControlPlaneConfig): ControlPlaneConfig {
   if (!Object.hasOwn(controlPlane.actors, "runner")) return controlPlane;
   const { runner: _reserved, ...actors } = controlPlane.actors;
@@ -352,7 +352,6 @@ export class GraphRuntime {
       runId, bindings: run.reviewConfig?.reviewBindings ?? {},
       rounds: snapshot.steps.flatMap(step => (step.reviewRounds ?? []).map(round => ({ stepId: step.id, roundId: round.id, bindings: round.reviewConfig.bindings,
         participants: participantDisplay(run, Object.keys(round.reviewConfig.reviewers).filter(id => round.reviewConfig.reviewers[id].kind === "agent"), id => roundContinuity(round, id)) }))),
-      defaultParticipants: Object.keys(run.permissionConfig?.actors ?? {}).filter(id => participantUsesDefault(run, id)),
       participants: participantDisplay(run, Object.keys(run.permissionConfig?.actors ?? {}), id => participantContinuity(run, id))
     };
   }
@@ -363,8 +362,9 @@ export class GraphRuntime {
     if (!isContextContinuity(mode)) throw failure("INVALID_ARGUMENT", `Context continuity must be one of ${contextContinuityModes.join(", ")}`);
     const actor = run.permissionConfig && Object.hasOwn(run.permissionConfig.actors, actorId) ? run.permissionConfig.actors[actorId] : undefined;
     if (actor?.kind !== "agent") throw failure("NOT_FOUND", `Agent participant is not part of this Run: ${actorId}`);
-    // An explicit choice of the current default disables fallback for future rounds.
-    if (participantContinuity(run, actorId) !== mode || participantUsesDefault(run, actorId)) {
+    if (mode !== "round" && !providerSupportsContextContinuity(actor.agent.providerType)) throw failure(CONTEXT_CONTINUITY_UNSUPPORTED, contextContinuityUnsupportedReason(actorId, actor.agent.providerType));
+    // Explicit continuity disables fallback. Re-selecting TraeX's default round remains a no-op.
+    if (participantContinuity(run, actorId) !== mode || (mode !== "round" && participantUsesDefault(run, actorId))) {
       run.reviewConfig ??= { reviewPolicies: {}, reviewBindings: {} };
       // A Run started before continuity existed reads every participant as round: keep that explicit first.
       const participants = run.reviewConfig.participants ?? Object.fromEntries(Object.entries(run.permissionConfig?.actors ?? {})
@@ -824,9 +824,7 @@ export class GraphRuntime {
     const own = attempts.filter(attempt => attempt.roundId === roundId);
     return {
       runId, stepId, roundId, actorId,
-      frozen: roundContinuity(round, actorId), current: participantContinuity(run, actorId),
-      // Older continuous rounds did not store the source. Keep their previous read-time behavior.
-      defaulted: round.reviewConfig.reviewers[actorId]?.contextContinuityDefaulted ?? participantUsesDefault(run, actorId),
+      frozen: roundContinuity(round, actorId), current: participantContinuity(run, actorId), defaulted: participantUsesDefault(run, actorId),
       earlierAttempt: own.findIndex(attempt => attempt.attemptId === attemptId) > 0,
       otherAttempts: attempts.filter(attempt => attempt.attemptId !== attemptId)
     };

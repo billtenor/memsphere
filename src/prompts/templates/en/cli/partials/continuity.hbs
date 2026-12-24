@@ -1,1 +1,1 @@
-{{#each items}}{{#unless @first}}, {{/unless}}{{actorId}}: {{mode}}{{/each}}
+{{#each items}}{{#unless @first}}, {{/unless}}{{actorId}}: {{#ifEq mode "unsupported"}}not supported yet{{else}}{{mode}}{{/ifEq}}{{/each}}

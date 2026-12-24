@@ -23,11 +23,7 @@ function removeGraphBusinessFields(entity: string, model: any) {
 /** Context continuity (participants, frozen round continuity, Attempt continuity and session wait) is the newest additive change. */
 function removeContinuityFields(entity: string, model: any) {
   if (entity === "run") delete model.definitions.ReviewConfig.properties.participants;
-  if (entity === "step") {
-    const fields = model.definitions.ReviewConfig.properties.reviewers.additionalProperties.properties;
-    delete fields.contextContinuityDefaulted;
-    delete fields.contextContinuity;
-  }
+  if (entity === "step") delete model.definitions.ReviewConfig.properties.reviewers.additionalProperties.properties.contextContinuity;
   if (entity === "review") {
     delete model.definitions.ReviewAttempt.properties.session.properties.continuity;
     delete model.definitions.ReviewAttempt.properties.sessionWait;
@@ -245,27 +241,6 @@ for (const fixtureName of ["context-control-review-before-job.json", "context-co
   assert.equal((await upgradeContextModels(f.root))?.changed, false);
 });
 
-
-test("adding the frozen fallback flag upgrades the previous Step model without rewriting stored Steps", async t => {
-  const { readContextControlModels, definitionHash } = await import("../src/context_control/model-assets.js");
-  const f = await businessFixture(t, {}), service = await openNewContextControl(f.root);
-  const run = await service.start("Existing Run");
-  const { step } = await service.report(run.id, { name: "Existing Step", content: textContent("unchanged") });
-  const key = `${run.id}/${step.id}`;
-  const path = join(f.root, "data/context_control/steps", key + ".json");
-  const before = await readFile(path, "utf8");
-  const record = await service.stores.step.get({}, key);
-  const asset = readContextControlModels().find(item => item.entity === "step")!;
-  const previous = JSON.parse(JSON.stringify(asset.definition));
-  delete previous.definitions.ReviewConfig.properties.reviewers.additionalProperties.properties.contextContinuityDefaulted;
-  assert.equal(definitionHash(previous), "22732f10ca3daeab16584d6b1c2ddc2185035f4589bb44b204bbbd5fd7ca54d7");
-  await publishLegacyContextModel(f.root, asset.id, JSON.stringify(previous));
-  await assert.rejects(openContextControl(f.root), { code: "MODEL_INCOMPATIBLE" });
-  assert.deepEqual(await upgradeContextModels(f.root), { changed: true, records: 0 });
-  const reopened = (await openContextControl(f.root))!;
-  assert.deepEqual(await reopened.stores.step.get({}, key), record);
-  assert.equal(await readFile(path, "utf8"), before);
-});
 
 test("context continuity upgrade accepts the previous release definitions without rewriting records", async t => {
   const { readContextControlModels, definitionHash } = await import("../src/context_control/model-assets.js");

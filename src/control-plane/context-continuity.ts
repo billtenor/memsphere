@@ -10,7 +10,7 @@ export type ContextContinuity = typeof contextContinuityModes[number];
 /** The modes that keep a session beyond one round. */
 export type SessionContinuity = Exclude<ContextContinuity, "round">;
 
-export const defaultContextContinuity: ContextContinuity = "review";
+export const CONTEXT_CONTINUITY_UNSUPPORTED = "CONTEXT_CONTINUITY_UNSUPPORTED";
 
 export function isContextContinuity(value: unknown): value is ContextContinuity {
   return typeof value === "string" && (contextContinuityModes as readonly string[]).includes(value);
@@ -19,3 +19,21 @@ export function isContextContinuity(value: unknown): value is ContextContinuity 
 export function isSessionContinuity(value: unknown): value is SessionContinuity {
   return value === "review" || value === "run";
 }
+
+/** All current Providers allow configuration. ACP still checks sessionCapabilities.resume at launch. */
+export function providerSupportsContextContinuity(_providerType: string): boolean {
+  return true;
+}
+
+/** TraeX keeps its previous per-round isolation unless the participant opts into continuity. */
+export function defaultContextContinuity(providerType: string): ContextContinuity {
+  return providerType === "traex" ? "round" : "review";
+}
+
+/** The reason a configuration is rejected when it gives an unsupported Provider a continuous mode. */
+export function contextContinuityUnsupportedReason(actorId: string, providerType: string): string {
+  return `${CONTEXT_CONTINUITY_UNSUPPORTED}: context continuity is not supported yet for the ${providerType} Provider of Actor ${actorId}; only round is available`;
+}
+
+/** The value a configuration surface shows for an Agent participant whose Provider cannot use continuous modes. */
+export const CONTEXT_CONTINUITY_UNSUPPORTED_DISPLAY = "unsupported";

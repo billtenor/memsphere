@@ -436,7 +436,7 @@ export const zhCNViewMessages = {
   "settings.systemPrompt": "系统提示词",
   "settings.model": "模型",
   "settings.contextContinuity": "评审上下文连续性",
-  "settings.contextContinuity.default": "默认（同一评审延续）",
+  "settings.contextContinuityUnsupported": "暂不支持",
   "settings.contextContinuity.round": "每轮新会话",
   "settings.contextContinuity.review": "同一评审延续",
   "settings.contextContinuity.run": "整个 Run 延续",

@@ -51,12 +51,7 @@ export function artifactHistory(records: Artifact[]) {
   return { latest, around, versions: (id: string) => groups.get(family(id))!, family };
 }
 
-export function continuityOptions(translate: (key: string) => string, defaulted = false) {
-  const modes = defaulted ? ["default", "round", "review", "run"] : ["round", "review", "run"];
-  return modes.map(value => ({ value, label: { text: translate(`settings.contextContinuity.${value}`) } }));
-}
-
-export function createContextGraph(ui: ViewUi, request: (path: string, init?: RequestInit) => Promise<any>, translate: (key: string) => string, locale?: string, projectApiBase?: string, mountReview?: (runId: string, container: HTMLElement, content: HTMLElement, panel: HTMLElement, notes: InlineReviewNote[], review?: InlineReview) => Promise<void>, disposeReview?:()=>void) {
+export function createContextGraph(ui: ViewUi, request: (path: string, init?: RequestInit) => Promise<any>, locale?: string, projectApiBase?: string, mountReview?: (runId: string, container: HTMLElement, content: HTMLElement, panel: HTMLElement, notes: InlineReviewNote[], review?: InlineReview) => Promise<void>, disposeReview?:()=>void) {
   const english = locale?.startsWith("en");
   const label = (zh: string, en: string) => english ? en : zh;
   const root = element("section", "cc-exploration"); root.dataset.contextControl = "";
@@ -75,10 +70,11 @@ export function createContextGraph(ui: ViewUi, request: (path: string, init?: Re
   const participantsBody = element("div", "cc-participants-body");
   participantsInfo.append(participantsBody);
   let participantsKey = "";
+  const continuityLabels: Record<string, string> = { round: label("每轮新会话", "New session each round"), review: label("同一评审延续", "Continue within a review"), run: label("整个 Run 延续", "Continue across the Run") };
   async function loadParticipants(run: Snapshot["run"]) {
     const key = JSON.stringify([run.id, run.status]);
     participantsKey = key;
-    let payload: { participants?: Record<string, string>; defaultParticipants?: string[] };
+    let payload: { participants?: Record<string, string> };
     try { payload = await request(`/api/runs/${encodeURIComponent(run.id)}/bindings`); }
     catch (error) { if (participantsKey === key) participantsBody.replaceChildren(element("div", "cc-state", error instanceof Error ? error.message : String(error))); return; }
     if (participantsKey !== key || disposed) return;
@@ -88,16 +84,16 @@ export function createContextGraph(ui: ViewUi, request: (path: string, init?: Re
     for (const [actorId, mode] of entries) {
       // The overview carries only the frozen names; a full Run payload still has its permission configuration.
       const name = run.participantNames?.[actorId] || run.permissionConfig?.actors?.[actorId]?.name || actorId;
-      const defaulted = payload.defaultParticipants?.includes(actorId);
-      const descriptor = { label: { text: name }, value: defaulted ? "default" : mode, disabled: run.status !== "running",
-        options: continuityOptions(translate, defaulted),
+      if (mode === "unsupported") {
+        const row = element("div", "cc-participant"); row.append(element("strong", "", name), element("span", "", ` · ${label("暂不支持", "Not supported yet")}`));
+        participantsBody.append(row); continue;
+      }
+      const descriptor = { label: { text: name }, value: mode, disabled: run.status !== "running",
+        options: Object.entries(continuityLabels).map(([value, text]) => ({ value, label: { text } })),
         onChange: async (value: string) => {
-          if (value === "default") return;
           try {
             await request(`/api/runs/${encodeURIComponent(run.id)}/bindings`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ participant: actorId, contextContinuity: value }) });
-            descriptor.value = value;
-            descriptor.options = continuityOptions(translate);
-            field.update(descriptor);
+            descriptor.value = value; field.update(descriptor);
           } catch (error) {
             // A rejected change keeps the saved value and says why.
             field.update({ ...descriptor, error: { text: error instanceof Error ? error.message : String(error) } });

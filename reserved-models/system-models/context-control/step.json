@@ -734,11 +734,6 @@
                 },
                 "uniqueItems": true
               },
-              "contextContinuityDefaulted": {
-                "type": "boolean",
-                "title": "使用默认上下文连续性",
-                "description": "本轮开启时是否使用默认连续模式，决定适配器未声明会话恢复时能否回退。"
-              },
               "contextContinuity": {
                 "type": "string",
                 "title": "上下文连续性",

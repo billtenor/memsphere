@@ -8,8 +8,6 @@ import type { GraphRuntime } from "../src/context_control/graph-runtime.js";
 import { createGraphRound, graphReviewId, projectGraphRound, roundSessionWaits } from "../src/context_control/graph-review.js";
 import type { Review, Run, Step } from "../src/context_control/types.js";
 import { ContextControl } from "../src/context_control/service.js";
-import { contextRunDetailPayload } from "../src/context_control/view.js";
-import { MEMSPHERE_SCHEMA_MODEL } from "../src/memory/schema-model.js";
 import { participantUsesDefault } from "../src/context_control/review-continuity.js";
 import type { ReviewSessionSweepState } from "../src/context_control/runtime.js";
 import type { ControlPlaneActor, ControlPlaneConfig, RunReviewConfiguration } from "../src/control-plane/index.js";
@@ -37,40 +35,6 @@ async function fixture(t: TestContext) {
   return { service, use: <T>(fn: (g: GraphRuntime) => Promise<T>) => service.withGraph(fn) };
 }
 
-test("a sealed Schema draft keeps the pending round private until the Step submission recovers", async t => {
-  const f = await fixture(t);
-  const schema = structuredClone(procedure);
-  schema.actions[0].artifact!.model = { definedBy: MEMSPHERE_SCHEMA_MODEL,
-    definition: `!schema\nsyntax: ${graphMemorySyntax}\ntype: object\nfields: [summary]\n` };
-  await f.use(async g => {
-    const start = await g.start({ name: "sealed", procedure: schema, reviewConfiguration: review(),
-      controlPlane: { ...cp, runner: { permissions: [...cp.runner.permissions, "artifact.write"] } } });
-    const id = start.run.id, step = start.steps[0].id;
-    await g.enter(id, step);
-    const draft = await g.enterSchema(id, step);
-    const text = '{"summary":"done"}';
-    await g.schemaWrite(id, step, "report", draft.position!, text);
-    const store = f.service.stores.step;
-    const update = store.update.bind(store);
-    store.update = async (...args) => {
-      if ((args[2] as Step).frames?.length) {
-        store.update = update;
-        throw Error("step interrupted");
-      }
-      return update(...args);
-    };
-    await assert.rejects(g.report(id, step, { text }), /step interrupted/);
-    const pending = await g.snapshot(id);
-    const round = pending.artifacts[0].writing!.submission!.frame.round!;
-    assert.equal(round.reviewConfig.reviewers.traex.contextContinuityDefaulted, true);
-    const body = JSON.stringify(await contextRunDetailPayload(pending));
-    assert.equal(body.includes('"contextContinuityDefaulted"'), false);
-    assert.equal(JSON.parse(body).context.graph.work[0].schemaWriting.phase, "submitting");
-    assert.deepEqual(await g.snapshot(id), pending);
-    assert.deepEqual((await g.advance(id)).steps[0].reviewRounds, [round]);
-  });
-});
-
 test("run start freezes participant continuity: Run override, then the Project value; others use the default", async t => {
   const f = await fixture(t);
   await f.use(async g => {
@@ -96,23 +60,6 @@ test("run start rejects every invalid participant entry before any Run is writte
   });
 });
 
-test("changing the binding keeps the current round's fallback eligibility and freezes the new source next round", async t => {
-  const f = await fixture(t);
-  await f.use(async g => {
-    const start = await g.start({ name: "source", procedure, controlPlane: cp, reviewConfiguration: review() });
-    const id = start.run.id, stepId = start.steps[0].id;
-    await g.enter(id, stepId);
-    const round = (await g.report(id, stepId, { text: '"first"' })).step.reviewRounds![0];
-    const changed = await g.updateContinuity(id, "traex", "run");
-    assert.deepEqual(changed.defaultParticipants, ["codex"]);
-    const facts = await g.reviewContinuityFacts(id, stepId, round.id, "traex", "retry");
-    assert.deepEqual([facts.frozen, facts.current, facts.defaulted], ["review", "run", true]);
-    assert.equal((await g.reviewContinuityFacts(id, stepId, round.id, "claude", "first")).defaulted, false);
-    const next = createGraphRound((await g.snapshot(id)).run, procedure, A, "next")!.reviewConfig.reviewers.traex;
-    assert.deepEqual([next.contextContinuity, next.contextContinuityDefaulted], ["run", false]);
-  });
-});
-
 test("rounds freeze the participant value so an adjustment applies from the next round", async t => {
   const f = await fixture(t);
   await f.use(async g => {
@@ -127,8 +74,8 @@ test("rounds freeze the participant value so an adjustment applies from the next
     assert.equal(Object.hasOwn(round1.reviewConfig.reviewers.human, "contextContinuity"), false);
 
     const updated = await g.updateContinuity(runId, "codex", "run");
-    assert.deepEqual(updated.participants, { claude: "review", codex: "run", traex: "review" });
-    assert.deepEqual(updated.rounds.map(r => r.participants), [{ claude: "review", codex: "review", traex: "review" }]);
+    assert.deepEqual(updated.participants, { claude: "review", codex: "run", traex: "round" });
+    assert.deepEqual(updated.rounds.map(r => r.participants), [{ claude: "review", codex: "review", traex: "round" }]);
     // The same value again is a successful no-op.
     const before = (await g.records.require<Run>("run", runId, runId)).revision;
     await g.updateContinuity(runId, "codex", "run");
@@ -157,7 +104,13 @@ test("updateContinuity accepts Agent participants only and writes nothing on fai
     await assert.rejects(g.updateContinuity(runId, "claude", "forever" as never), { code: "INVALID_ARGUMENT" });
     assert.equal(await revision(), before);
     assert.equal((await g.updateContinuity(runId, "traex", "round")).participants.traex, "round");
+    assert.equal(await revision(), before);
+    assert.equal((await g.updateContinuity(runId, "traex", "run")).participants.traex, "run");
     assert.notEqual(await revision(), before);
+    await g.updateContinuity(runId, "traex", "round");
+    const explicit = await revision();
+    await g.updateContinuity(runId, "traex", "round");
+    assert.equal(await revision(), explicit);
 
     await g.abandon(runId, "stop");
     await assert.rejects(g.updateContinuity(runId, "claude", "run"));
@@ -171,6 +124,9 @@ test("Runs without participant records read as round everywhere", async t => {
     const row = await g.records.require<Run>("run", start.run.id, start.run.id);
     const legacy = structuredClone(row.value); delete legacy.reviewConfig!.participants;
     await g.records.update("run", start.run.id, row, legacy);
+    const before = (await g.records.require<Run>("run", start.run.id, start.run.id)).revision;
+    await g.updateContinuity(start.run.id, "traex", "round");
+    assert.equal((await g.records.require<Run>("run", start.run.id, start.run.id)).revision, before);
     const shown = await g.bindingSnapshot(start.run.id);
     assert.deepEqual(shown.participants, { claude: "round", codex: "round", traex: "round" });
     // Adjusting one participant of such a Run keeps the others at round instead of the newer default.

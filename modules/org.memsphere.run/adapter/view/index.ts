@@ -775,7 +775,7 @@ class RunApplication {
       if (!this.#contextGraph || this.#contextGraphRun !== this.#detail.id) {
         this.#contextGraph?.dispose();
     this.#disposeInlineReview();
-        this.#contextGraph = createContextGraph(this.#ui, (path, init) => this.#request(path, init), key => tr(this.#config, key), this.#config.locale, this.#config.projectApiBase, (...args) => this.#mountInlineReview(...args), ()=>this.#disposeInlineReview());
+        this.#contextGraph = createContextGraph(this.#ui, (path, init) => this.#request(path, init), this.#config.locale, this.#config.projectApiBase, (...args) => this.#mountInlineReview(...args), ()=>this.#disposeInlineReview());
         this.#contextGraphRun = this.#detail.id;
       }
       if (!this.#detailRoot.contains(this.#contextGraph.element)) {

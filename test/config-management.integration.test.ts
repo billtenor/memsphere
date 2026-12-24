@@ -444,11 +444,11 @@ test("invalid Home JSON diagnostics never include parser excerpts from the crede
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
 
-test("Settings preserve explicit Traex continuity and reject invalid modes without writing", async () => {
+for (const provider of ["codex", "traex"]) test(`Settings save ${provider} continuity and reject invalid TraeX modes without writing`, async () => {
   const fixture = await fixtureConfig();
   try {
     const draft = editableProjectConfigDraft(fixture.projectDocument);
-    draft.control_plane!.actors.agent!.agent = { provider: "traex", context_continuity: "review" } as never;
+    draft.control_plane!.actors.agent!.agent = { provider, context_continuity: "review" } as never;
     const saved = await writeProjectConfigDraft({ document: fixture.projectDocument, expectedRevision: fixture.projectDocument.revision,
       draft, globalConfigPath: fixture.globalConfigPath });
     const savedAgent = (saved.raw.control_plane as { actors: Record<string, { agent?: Record<string, unknown> }> }).actors.agent!.agent;

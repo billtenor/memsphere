@@ -10,7 +10,6 @@ import { initializedContextFixture } from "./helpers/initialized-context.js";
 import { ownTestProcess } from "./helpers/owned-process.js";
 import { readProjectConfig } from "../src/config.js";
 import { createViewServer } from "../src/commands/view.js";
-import { openContextControl } from "../src/project/context-control.js";
 
 // Participant context continuity through the real CLI and the View API: the Project default, a Run override at
 // start, every rejection, the adjustment command in both languages, and the View binding endpoint.
@@ -59,70 +58,12 @@ async function fixture(t: test.TestContext, language: "zh-CN" | "en") {
   return { ...f, procedure, run, call, reviewConfig };
 }
 
-test("Run details hide frozen fallback eligibility while bindings reflect an explicit choice of the default mode", async t => {
-  const f = await fixture(t, "en");
-  const { runId } = await f.call("run", "start", "--file", f.procedure, "--name", "Details", "--review-config", await f.reviewConfig());
-  const service = (await openContextControl(f.root))!;
-  const createReview = service.stores.review.create.bind(service.stores.review);
-  service.stores.review.create = async () => {
-    service.stores.review.create = createReview;
-    throw Error("review interrupted");
-  };
-  await service.withGraph(async graph => {
-    const step = (await graph.snapshot(runId)).steps[0];
-    await graph.enter(runId, step.id);
-    await assert.rejects(graph.report(runId, step.id, { text: "first" }), /review interrupted/);
-  });
-  const server = createViewServer(await readProjectConfig("test-project", f.home));
-  await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
-  t.after(() => { server.close(); });
-  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/projects/test-project/runs/${runId}`;
-  const pending = (await service.inspect(runId)).steps[0];
-  const round = pending.frames![0].submissionFrame.round!;
-  assert.equal(round.reviewConfig.reviewers.traex.contextContinuityDefaulted, true);
-  assert.equal(round.reviewConfig.reviewers.claude.contextContinuityDefaulted, false);
-  const interrupted = await fetch(url);
-  assert.equal(interrupted.status, 200);
-  assert.equal((await interrupted.text()).includes('"contextContinuityDefaulted"'), false);
-  assert.deepEqual((await service.inspect(runId)).steps[0], pending);
-  const recovered = await service.withGraph(graph => graph.advance(runId));
-  assert.equal(recovered.steps[0].status, "awaiting_review");
-  assert.deepEqual(recovered.steps[0].reviewRounds, [round]);
-  const bindings = async () => (await fetch(url + "/bindings")).json() as Promise<{ defaultParticipants: string[]; participants: Record<string, string> }>;
-  const before = await bindings();
-  assert.equal(before.participants.traex, "review");
-  assert.ok(before.defaultParticipants.includes("traex"));
-  const saved = await fetch(url + "/bindings", { method: "POST", headers: { "content-type": "application/json", origin: new URL(url).origin },
-    body: JSON.stringify({ participant: "traex", contextContinuity: "review" }) });
-  assert.equal(saved.status, 200);
-  const after = await bindings();
-  assert.equal(after.participants.traex, "review");
-  assert.deepEqual(after.defaultParticipants, ["codex"]);
-  for (const query of ["", "?representation=action&action=A", "?representation=artifacts", "?representation=overview"]) {
-    const response = await fetch(url + query);
-    assert.equal(response.status, 200, query);
-    const body = await response.text();
-    assert.equal(body.includes('"contextContinuityDefaulted"'), false, query || "full");
-    const { context } = JSON.parse(body).run;
-    if (!query.endsWith("overview")) for (const [step] of [context.steps, context.graph.work]) {
-      const reviewers = step.reviewRounds[0].reviewConfig.reviewers;
-      assert.equal(reviewers.traex.contextContinuity, "review");
-      assert.equal(reviewers.claude.contextContinuity, "review");
-    }
-  }
-  const frozen = (await service.inspect(runId)).steps[0].reviewRounds![0].reviewConfig.reviewers;
-  assert.equal(frozen.traex.contextContinuityDefaulted, true);
-  assert.equal(frozen.claude.contextContinuityDefaulted, false);
-  const facts = await service.withGraph(graph => graph.reviewContinuityFacts(runId, pending.id, round.id, "traex", "retry"));
-  assert.equal(facts.defaulted, true);
-});
-
 for (const language of ["zh-CN", "en"] as const) test(`participant context continuity is set at start, adjusted by command and through the View in ${language}`, { timeout: 180000 }, async t => {
   const f = await fixture(t, language);
   const preflight = await f.call("run", "start", "--file", f.procedure, "--name", "Preflight");
   assert.equal(preflight.status, "review_configuration_required");
   const actors = Object.fromEntries(preflight.actors.map((a: { id: string; contextContinuity?: string }) => [a.id, a.contextContinuity]));
-  assert.deepEqual(actors, { runner: undefined, claude: "review", codex: "review", traex: "review", human: undefined });
+  assert.deepEqual(actors, { runner: undefined, claude: "review", codex: "review", traex: "round", human: undefined });
 
   for (const [participants, code] of [
     [{ traex: { context_continuity: "invalid" } }, "INVALID_ARGUMENT"],

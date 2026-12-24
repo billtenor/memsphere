@@ -1,5 +1,6 @@
 import { AppSettingsPage } from "./app-settings-page.js";
 import { appSettingsText } from "../../../../src/view/app-settings-copy.js";
+import { defaultContextContinuity, providerSupportsContextContinuity } from "../../../../src/control-plane/context-continuity.js";
 import { modelRegistrationSetupEnabled } from "../../../shared/model-browser-features.js";
 import type { RouteLocation, RouteTarget, RouteToken, ViewMount, ViewUi, SlotRegistry } from "@memsphere/view-sdk";
 import type { SettingsViewConfig } from "./index.js";
@@ -1061,11 +1062,16 @@ ${modelRegistrationSetupEnabled ? `<button class="btn" data-action="initialize-m
     return `<details class="settings-participant" data-participant="${escapeAttr(id)}"${open ? " open" : ""}><summary class="settings-participant-summary"><div><strong>${escapeHtml(runner ? this.t("runner", "执行者") : actor.name?.trim() ? actor.name : id)}</strong> ${pill(runner ? "runner" : actor.kind)}<div class="settings-participant-summary-meta">${escapeHtml(this.t("settings.permissionCount", `${count} 项权限`, { count }))}</div></div></summary><div class="settings-participant-body"><div class="settings-participant-actions"><button class="btn danger" data-remove-participant="${escapeAttr(id)}"${runner ? " disabled" : ""}>${escapeHtml(this.t("common.delete", "删除"))}</button></div>${basic}<h4>${escapeHtml(this.t("settings.permissions", "权限"))}</h4><div class="settings-permissions">${permissions}</div>${runtime}</div></details>`;
   }
 
-  /** Only an unset mode allows fallback when the Provider lacks session resume. */
+  private actorProviderType(actor: JsonObject): string {
+    const provider = actor.agent?.provider ?? "traex";
+    return String(this.#scopes.global.draft?.acp_providers?.[provider]?.type ?? provider);
+  }
+
   continuityField(id: string, actor: JsonObject): string {
     const label = this.t("settings.contextContinuity", "评审上下文连续性");
-    return selectField(`actor.${id}.context_continuity`, label, actor.agent?.context_continuity ?? "", [
-      ["", this.t("settings.contextContinuity.default", "默认（同一评审延续）")],
+    const providerType = this.actorProviderType(actor);
+    if (!providerSupportsContextContinuity(providerType)) return `<div class="settings-field"><div class="settings-label">${escapeHtml(label)}</div><p class="settings-help">${escapeHtml(this.t("settings.contextContinuityUnsupported", "暂不支持"))}</p></div>`;
+    return selectField(`actor.${id}.context_continuity`, label, actor.agent?.context_continuity ?? defaultContextContinuity(providerType), [
       ["round", this.t("settings.contextContinuity.round", "每轮新会话")],
       ["review", this.t("settings.contextContinuity.review", "同一评审延续")],
       ["run", this.t("settings.contextContinuity.run", "整个 Run 延续")]
@@ -1431,8 +1437,11 @@ ${modelRegistrationSetupEnabled ? `<button class="btn" data-action="initialize-m
     else if (key === "system_prompt") setOptional(actor, "system_prompt", value);
     else if (key === "provider") { actor.agent ??= {}; actor.agent.provider = value; }
     else if (key === "model") { actor.agent ??= {}; setOptional(actor.agent, "model", value); }
-    // Only the default option allows fallback when the adapter cannot resume.
-    else if (key === "context_continuity") { actor.agent ??= {}; setOptional(actor.agent, "context_continuity", value); }
+    else if (key === "context_continuity") {
+      actor.agent ??= {};
+      const defaultMode = defaultContextContinuity(this.actorProviderType(actor));
+      setOptional(actor.agent, "context_continuity", value === defaultMode ? "" : value);
+    }
   }
 
   updatePermission(input: HTMLInputElement): void {

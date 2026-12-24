@@ -2315,7 +2315,7 @@
       "status": "\"review_configuration_required\"",
       "reviews": "[{artifact:string,policies:[string],scope:string,slots:[string]}]",
       "slots": "[{key:string,name:string,procedure:string}]",
-      "actors": "[{contextContinuity?:\"review\"|\"round\"|\"run\",id:string,kind:\"agent\"|\"human\"|\"runner\",name:string,permissions:[string]}]",
+      "actors": "[{contextContinuity?:\"review\"|\"round\"|\"run\"|\"unsupported\",id:string,kind:\"agent\"|\"human\"|\"runner\",name:string,permissions:[string]}]",
       "example": "{reviews:map<{policy:string}>,slots:map<{actors:[string]}|{skip:true}>}",
       "nextAction?": "Action"
     },
@@ -2371,8 +2371,8 @@
     "cli-run-binding-show-1": {
       "runId": "string",
       "nextRound": "map<{actorIds:[string],skipped:boolean}>",
-      "rounds": "[{bindings:map<{actorIds:[string],skipped:boolean}>,participants:map<\"review\"|\"round\"|\"run\">,roundId:string,stepId:string}]",
-      "participants": "map<\"review\"|\"round\"|\"run\">"
+      "rounds": "[{bindings:map<{actorIds:[string],skipped:boolean}>,participants:map<\"review\"|\"round\"|\"run\"|\"unsupported\">,roundId:string,stepId:string}]",
+      "participants": "map<\"review\"|\"round\"|\"run\"|\"unsupported\">"
     },
     "cli-run-step-store-retry-1": {
       "runId": "string",

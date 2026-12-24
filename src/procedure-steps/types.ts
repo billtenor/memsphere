@@ -100,8 +100,8 @@ export type RunReviewPreflight = {
     name: string;
     kind: "human" | "agent" | "runner";
     permissions: string[];
-    /** Graph Runs only, Agent participants only: the Project default. */
-    contextContinuity?: "round" | "review" | "run";
+    /** Graph Runs only, Agent participants only: the Project default, or `unsupported` for a Provider without continuity. */
+    contextContinuity?: "round" | "review" | "run" | "unsupported";
   }>;
   example: {
     reviews: Record<string, { policy: string }>;
