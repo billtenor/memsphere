@@ -1,13 +1,8 @@
 import type { Context } from "../../api/context.js";
-import { TosRequestError } from "../tos-datastore/response.js";
+import { TosRequestError, isTransientTosError } from "../tos-datastore/response.js";
 
 const STALL_MS = 20_000, MAX_FAILURES = 3, PAUSE_MS = 500;
 const DEFAULT_TOTAL_MS = 120_000;
-
-function transient(error: unknown): boolean {
-  return error instanceof TosRequestError &&
-    (error.code === "TOS_TRANSPORT_ERROR" || error.code === "TOS_DEADLINE" || error.status === 429 || (error.status ?? 0) >= 500);
-}
 
 /**
  * Send a read again when its connection stalls or fails: a Run has hundreds of records, and one lost answer would
@@ -28,7 +23,7 @@ export async function retryRead<T>(context: Context, totalMs: number | undefined
         return await read({ ...context, signal: AbortSignal.any([outer, stall.signal]) }, () => { clearTimeout(timer); timer = watch(); });
       } catch (error) {
         // A stall is limited by the total time; a failure that comes at once is limited by count.
-        if (outer.aborted || !transient(error) || (!stall.signal.aborted && ++failures >= MAX_FAILURES)) throw error;
+        if (outer.aborted || !isTransientTosError(error) || (!stall.signal.aborted && ++failures >= MAX_FAILURES)) throw error;
       } finally { clearTimeout(timer); }
       if (failures) await pause(PAUSE_MS * failures, outer);
     }

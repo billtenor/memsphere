@@ -1,6 +1,6 @@
 import { failure } from "../context_control/errors.js";
 import { provideRunStoreQuery, runStoreQuery } from "../context_control/run-store-query.js";
-import { TosRequestError } from "../data/extensions/tos-datastore/response.js";
+import { TosRequestError, isTransientTosError } from "../data/extensions/tos-datastore/response.js";
 import type { ValueStore } from "../data/api/value-store.js";
 
 /** The storage itself failed (network, credentials, missing directory, disk), as opposed to an answer about a record. */
@@ -12,6 +12,9 @@ export function isStorageUnavailable(error: unknown): boolean {
 
 export const archiveUnavailable = (cause: unknown) => Object.assign(failure("ARCHIVE_STORE_UNAVAILABLE",
   `The Store of archived Runs cannot be reached: ${cause instanceof Error ? cause.message : String(cause)}; nothing says the archived Runs are gone, retry once it is reachable`), { cause });
+
+/** A storage failure that may pass by itself, also when it was already reported as ARCHIVE_STORE_UNAVAILABLE. */
+export const isTransientFailure = (error: unknown) => isTransientTosError(error) || isTransientTosError((error as { cause?: unknown } | undefined)?.cause);
 
 /** The same Store, reporting storage failures as ARCHIVE_STORE_UNAVAILABLE. */
 export function reportUnavailableStore(store: ValueStore): ValueStore {

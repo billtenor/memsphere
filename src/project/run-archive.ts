@@ -2,16 +2,16 @@ import { mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { failure, runNotFound } from "../context_control/errors.js";
-import { publishImportedRun, type ImportedRunRecords, type PublishErrors } from "../context_control/import-publish.js";
+import { WRITE_TRIES, publishImportedRun, type ImportedRunRecords, type PublishErrors } from "../context_control/import-publish.js";
 import { ENTITIES, type Entity } from "../context_control/model-assets.js";
 import { Records } from "../context_control/records.js";
 import { runConcurrently } from "../context_control/run-concurrently.js";
 import { runStoreQuery } from "../context_control/run-store-query.js";
 import type { ContextControl, Stores } from "../context_control/service.js";
 import type { Run } from "../context_control/types.js";
-import type { StoredValue } from "../data/api/value-store.js";
+import type { StoredValue, ValueStore } from "../data/api/value-store.js";
 import { withNativeFileLock } from "../file-lock.js";
-import { isStorageUnavailable } from "./archive-availability.js";
+import { isStorageUnavailable, isTransientFailure } from "./archive-availability.js";
 import { withContextControlAccess } from "./context-control-access.js";
 import { contextControlBindingsUnchanged, openContextControl, openContextControlArchive } from "./context-control.js";
 
@@ -217,7 +217,8 @@ async function assertSameRun(from: Stores, fromRow: RunRow, to: Stores, toRow: R
 
 const publishErrors: PublishErrors = {
   conflict: message => failure("ARCHIVE_MOVE_INCOMPLETE", message),
-  unknown: (operation, cause) => Object.assign(failure("ARCHIVE_MOVE_INCOMPLETE", `${operation}: ${reasonOf(cause)}`), { cause })
+  unknown: (operation, cause) => Object.assign(failure("ARCHIVE_MOVE_INCOMPLETE", `${operation}: ${reasonOf(cause)}`), { cause }),
+  transient: isTransientFailure
 };
 
 /** Write the whole Run to `to`, the Run record last. Records an earlier attempt left there are reused only when identical. */
@@ -235,7 +236,19 @@ async function removeRun(stores: Stores, row: RunRow, children: Child[]) {
   await removeChildren(stores, children);
 }
 async function removeChildren(stores: Stores, children: Child[]) {
-  await runConcurrently(children, ({ entity, row }) => stores[entity].delete({}, row.id, { expectedRevision: row.revision }));
+  await runConcurrently(children, ({ entity, row }) => removeChild(stores[entity], row));
+}
+/** After a failure that may pass, the record tells whether it was deleted; if not, the same revision is deleted again. */
+async function removeChild(store: ValueStore, row: StoredValue, tries = WRITE_TRIES): Promise<void> {
+  try { await store.delete({}, row.id, { expectedRevision: row.revision }); }
+  catch (error) {
+    const passing = isTransientFailure(error);
+    if (!passing && tries === WRITE_TRIES) throw error;
+    // Also when a repeated delete is refused: the one before it may have arrived meanwhile.
+    if (!await store.get({}, row.id)) return;
+    if (!passing || tries <= 1) throw error;
+    await removeChild(store, row, tries - 1);
+  }
 }
 
 /** `from` lost its Run record in an earlier move that `to` completed: remove what is left there. */

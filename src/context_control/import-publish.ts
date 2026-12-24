@@ -30,12 +30,16 @@ export type PublishErrors = {
    * `runRecord` is true when it was the Run record, i.e. whether the Run may now be published is unknown.
    */
   unknown: (operation: string, cause: unknown, effect: { runRecord: boolean }) => Error;
+  /** Whether a failed write of a child record may pass by itself; it is then written again, up to WRITE_TRIES times. */
+  transient?: (cause: unknown) => boolean;
 };
 
 export const recordKey = (entity: Entity, runId: string, id: string) => entity === "run" ? id : `${runId}/${id}`;
 /** Content JSON keeps key order: map order is delivered to readers, so it is part of the content. */
 export const recordDigest = (value: unknown) => "sha256:" + createHash("sha256").update(JSON.stringify(value), "utf8").digest("hex");
 const errorCode = (error: unknown) => (error as { code?: string } | undefined)?.code;
+/** How often one child record is written while its Store fails for a moment. */
+export const WRITE_TRIES = 3;
 /** Store errors that prove nothing was written. */
 const DEFINITIVE = ["REVISION_CONFLICT", "INVALID_ARGUMENT", "STORE_INCOMPATIBLE", "PERMISSION_DENIED", "EACCES"];
 
@@ -55,7 +59,7 @@ export function recordPlan(records: ImportedRunRecords): PlannedRecord[] {
 }
 
 /** create, treating "already exists with identical value" as done; a different value is a conflict. */
-export async function ensureRecord(stores: ImportStores, entity: Entity, runId: string, value: { id: string }, errors: PublishErrors): Promise<"created" | "existing"> {
+export async function ensureRecord(stores: ImportStores, entity: Entity, runId: string, value: { id: string }, errors: PublishErrors, tries = WRITE_TRIES): Promise<"created" | "existing"> {
   const key = recordKey(entity, runId, value.id);
   let failed: unknown;
   try { await stores[entity].create({}, key, value); return "created"; }
@@ -65,6 +69,8 @@ export async function ensureRecord(stores: ImportStores, entity: Entity, runId: 
   if (existing && JSON.stringify(existing.value) === JSON.stringify(value)) return "existing";
   if (!["ALREADY_EXISTS", "EEXIST"].includes(errorCode(failed) ?? "")) {
     if (DEFINITIVE.includes(errorCode(failed) ?? "")) throw failed;
+    // create never replaces a record, so writing again is safe even if the failed write still arrives.
+    if (tries > 1 && errors.transient?.(failed)) return ensureRecord(stores, entity, runId, value, errors, tries - 1);
     throw errors.unknown(`writing ${entity} ${value.id}`, failed, { runRecord: false });
   }
   throw errors.conflict(`Target already holds a different ${entity} ${value.id}`);

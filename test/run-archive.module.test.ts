@@ -7,6 +7,7 @@ import type { ContextControl, Stores } from "../src/context_control/service.js";
 import { textContent } from "../src/context_control/types.js";
 import type { ValueStore } from "../src/data/api/value-store.js";
 import { archiveRunRecords, migrateArchivedRuns, restoreRunRecords, setArchivedRunTags, type RunArchive } from "../src/project/run-archive.js";
+import { TosRequestError } from "../src/data/extensions/tos-datastore/response.js";
 import { contextModuleFixture } from "./helpers/module-context.js";
 
 type Write = { side: "current" | "archive"; store: string; kind: "create" | "update" | "delete"; id: string };
@@ -149,6 +150,33 @@ test("a write that fails while later ones succeed keeps the Run whole, and repea
     assert.deepEqual(await contents(target, id), before); assert.deepEqual(await contents(source, id), {});
   }
 });
+
+for (const phase of ["before", "after"] as const)
+  test(`a connection lost ${phase} each child write or delete is made up for within one archive and one restore`, async t => {
+    const f = await fixture(t), id = await f.finishedRun(), before = await contents(f.current, id), failed = new Set<string>();
+    f.inject(({ side, store, kind, id: record }, at) => {
+      const key = `${side} ${store} ${kind} ${record}`;
+      if (store === "run" || at !== phase || failed.has(key)) return;
+      failed.add(key); throw new TosRequestError("TOS_TRANSPORT_ERROR");
+    });
+    assert.deepEqual(await archiveRunRecords(f.access, id), { moved: true });
+    assert.deepEqual(await contents(f.archive, id), before); assert.deepEqual(await contents(f.current, id), {});
+    assert.deepEqual(await restoreRunRecords(f.access, id), { moved: true });
+    assert.deepEqual(await contents(f.current, id), before); assert.deepEqual(await contents(f.archive, id), {});
+    assert.equal(failed.size, 4 * (Object.keys(before).length - 1), "every child was written and deleted once on both sides");
+  });
+
+for (const kind of ["create", "delete"] as const)
+  test(`a child ${kind} that keeps losing its connection stops after three tries, and repeating finishes the move`, async t => {
+    const f = await fixture(t), id = await f.finishedRun(), before = await contents(f.current, id); let tries = 0, only: string | undefined;
+    f.inject((write, at) => {
+      if (write.kind !== kind || write.store === "run" || at !== "before" || (only ??= write.id) !== write.id) return;
+      tries++; throw new TosRequestError("TOS_DEADLINE");
+    });
+    await assert.rejects(archiveRunRecords(f.access, id), { code: "ARCHIVE_MOVE_INCOMPLETE" }); assert.equal(tries, 3);
+    f.inject(() => {}); assert.deepEqual(await archiveRunRecords(f.access, id), { moved: true });
+    assert.deepEqual(await contents(f.archive, id), before); assert.deepEqual(await contents(f.current, id), {});
+  });
 
 test("an unreachable archive leaves the Run as it was", async t => {
   const f = await fixture(t), id = await f.finishedRun(), row = await f.current.run.get({}, id);

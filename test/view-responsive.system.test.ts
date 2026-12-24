@@ -508,7 +508,8 @@ test("archiving the selected finished flow Run returns to the current status lis
       assert.doesNotMatch(await page.locator(".run-workspace").textContent() ?? "", /加载中|Loading/);
       assert.equal(new URL(page.url()).pathname, "/projects/responsive/tasks");
       assert.equal(new URL(page.url()).searchParams.get("status"), "done");
-      assert.equal(await page.locator(".mem-view-list-item", { hasText: runName }).count(), 0);
+      // The list is read again after the navigation.
+      await page.locator(".mem-view-list-item", { hasText: runName }).waitFor({ state: "detached" });
     } finally {
       await page.close();
     }
