@@ -13,6 +13,12 @@ export type ProviderWindowsSupport = {
   reason: string;
 };
 
+export type ArchiveSupport = {
+  agent: string;
+  native?: { version: string; args(sessionId: string): string[] | undefined };
+  isArchived?(error: acp.RequestError, sessionId: string): boolean;
+};
+
 /** Arguments a Provider wraps around the user-configured ones, plus fixed environment. */
 export type ProviderLaunchArgs = {
   before: string[];
@@ -42,6 +48,7 @@ export type AcpProviderAdapter<Id extends string = string> = {
   /** Picks the option that denies the request while letting the Reviewer continue. */
   chooseRejection?(options: readonly acp.PermissionOption[]): acp.PermissionOption | undefined;
   session?: {
+    archive?: ArchiveSupport;
     assertAgent?(agentInfo: { name: string } | null | undefined): void;
     newSessionRequest?(cwd: string, model: string | undefined): acp.NewSessionRequest;
     /** The `session/resume` request of a continuous session; derived from `newSessionRequest` when absent. */

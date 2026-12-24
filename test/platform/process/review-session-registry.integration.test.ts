@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { enqueueTicket, ReviewSessionRegistry, reviewSessionKey } from "../../../src/acp/review-session-registry.js";
-import { enterReviewSession, leaveReviewSession } from "../../../src/acp/review-session-entry.js";
+import { enterReviewSession, leaveReviewSession, recordSessionEntry } from "../../../src/acp/review-session-entry.js";
 import { captureProcessIdentity } from "../../../src/context_control/review-process.js";
 import type { ReviewSessionSweepState } from "../../../src/context_control/runtime.js";
 
@@ -44,19 +44,23 @@ test("a session directory that cannot be removed stays pending and is retried by
   skip: process.platform === "win32" || process.getuid?.() === 0 ? "needs POSIX permissions enforced for this user" : false
 }, async t => {
   const root = await mkdtemp(join(tmpdir(), "memsphere-review-sessions-"));
-  const registry = new ReviewSessionRegistry(root);
+  const releases: string[] = [];
+  const registry = new ReviewSessionRegistry(root, undefined, async (_, session) => { releases.push(session.sessionId!); });
   const entered = await enterReviewSession({
     registry, mode: "run", runId: "run-1", stepId: "s1", roundId: "r1", actorId: "agent", attemptId: "a1", reviewHandle: "graph-review-run-1__s1",
     provider: "claude", callerDirectory: root, otherAttempts: [], signal: new AbortController().signal, onWait: async () => undefined, readState
   });
+  await recordSessionEntry(registry, entered, "acp-1", { stepId: "s1", roundId: "r1", attemptId: "a1" });
   await leaveReviewSession(registry, entered.key, "a1", readState);
   const parent = dirname(entered.session.directory);
   await chmod(parent, 0o555);
   t.after(async () => { await chmod(parent, 0o755); await rm(root, { recursive: true, force: true }); });
   await registry.endSession(entered.key, "mode_changed");
   assert.equal((await registry.read(entered.key))!.sessions[0].cleanup?.state, "pending");
+  assert.deepEqual(releases, ["acp-1"]);
   await chmod(parent, 0o755);
   await registry.sweep("run-1", readState);
   assert.equal((await registry.read(entered.key))!.sessions[0].cleanup?.state, "done");
+  assert.deepEqual(releases, ["acp-1"]);
   await assert.rejects(stat(entered.session.directory), { code: "ENOENT" });
 });

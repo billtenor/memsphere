@@ -94,6 +94,7 @@ export class AgentActivityRecorder {
   private flushChain: Promise<void> = Promise.resolve();
   private reportedError = false;
   private rawLines: string[] = [];
+  private projectedBytes = 0;
   private projectionTrusted = false;
   private projectionFailed = false;
 
@@ -148,6 +149,9 @@ export class AgentActivityRecorder {
             if (created && !this.projectionFailed) this.projectionTrusted = true;
           }
           const bytes = await readRunContent(this.location.runsRoot, "activityLog", agentActivityIds(this.location).log) ?? Buffer.alloc(0);
+          // Another writer can append a cleanup event between this recorder's flushes.
+          this.projectedBytes += raw.reduce((n, line) => n + Buffer.byteLength(line), 0);
+          if (bytes.byteLength !== this.projectedBytes) this.projectionTrusted = false;
           const saved = this.projectionTrusted ? snapshot : rebuildAgentActivitySnapshot(bytes, this.workspaceRoot);
           if (this.projectionTrusted) saved.sourceBytes = bytes.byteLength;
           await writeAgentActivitySnapshot(this.location, saved);

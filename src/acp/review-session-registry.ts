@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, rm, stat, unlink } from "node:fs/promises";
+import { mkdir, readFile, readdir, realpath, rm, stat, unlink } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { withNativeFileLock } from "../file-lock.js";
 import { graphReviewId } from "../context_control/graph-review.js";
+import { archiveReleasedSession } from "./review-archive.js";
 import { AgentActivityRecorder } from "./activity.js";
 import { atomicWriteJson } from "../persistence.js";
 import { captureProcessIdentity, tracksProcessIdentity, type ProcessIdentity } from "../context_control/review-process.js";
@@ -150,7 +151,11 @@ export async function removeSessionDirectory(session: RegisteredSession): Promis
 }
 
 export class ReviewSessionRegistry {
-  constructor(readonly scopeRoot: string, private readonly now: () => string = () => new Date().toISOString()) {}
+  constructor(
+    readonly scopeRoot: string,
+    private readonly now: () => string = () => new Date().toISOString(),
+    private readonly onRelease?: (key: ReviewSessionKey, session: RegisteredSession, state?: ReviewSessionSweepState) => Promise<void>
+  ) {}
 
   runDirectory(runId: string): string { return join(resolve(this.scopeRoot), ".runtime", "review-sessions", safeSegment(runId)); }
   private paths(key: ReviewSessionKey) {
@@ -181,19 +186,27 @@ export class ReviewSessionRegistry {
 
   /** Ends the open session under a key, then removes its directory when no ticket is bound to it. */
   async endSession(key: ReviewSessionKey, reason: NonNullable<RegisteredSession["ended"]>["reason"]): Promise<RegisteredSession[]> {
-    return (await this.update(key, async record => {
-      endOpenSession(record, this.now(), reason);
-      return this.release(record);
-    })) ?? [];
+    return this.release(key, record => { endOpenSession(record, this.now(), reason); });
   }
 
-  /** Removes the directories of released sessions; returns those that could not be removed. */
-  private async release(record: SessionKeyRecord): Promise<RegisteredSession[]> {
+  /** A committed first directory release is the only opportunity to archive. Never replay pending deletions. */
+  private async release(key: ReviewSessionKey, change: (record: SessionKeyRecord) => void | Promise<void>, state?: ReviewSessionSweepState) {
+    const first: RegisteredSession[] = [];
     const pending: RegisteredSession[] = [];
-    for (const session of releasableSessions(record)) {
-      await removeSessionDirectory(session);
-      if (session.cleanup?.state === "pending") pending.push(session);
-    }
+    const finished = await this.update(key, async record => {
+      await change(record);
+      for (const session of releasableSessions(record)) {
+        if (this.onRelease && !session.cleanup && session.sessionId && isDeepStrictEqual(record.key, key)
+            && basename(session.directory).startsWith(REVIEW_SESSION_DIRECTORY_PREFIX)
+            && await realpath(session.directory).catch(() => undefined) === session.directory) first.push(session);
+        await removeSessionDirectory(session);
+        if (session.cleanup?.state === "pending") pending.push(session);
+      }
+      return state && !state.runRunning && settledRecord(record);
+    });
+    if (finished) await unlink(this.paths(key).file).catch(() => undefined);
+    // update has atomically written the directory outcome and released the key lock.
+    for (const session of first) await this.onRelease!(key, session, state).catch(() => undefined);
     return pending;
   }
 
@@ -202,18 +215,11 @@ export class ReviewSessionRegistry {
    * and removes released directories. Returns sessions whose directory could not be removed.
    */
   async settle(key: ReviewSessionKey, state: ReviewSessionSweepState, options: { platform?: NodeJS.Platform } = {}): Promise<RegisteredSession[]> {
-    const { file } = this.paths(key);
-    let finished = false;
-    const pending = (await this.update(key, async record => {
+    return this.release(key, async record => {
       const stale = await staleTickets(record, { attemptEndedAt: state.attemptEndedAt, now: Date.parse(this.now()), platform: options.platform });
       record.queue = record.queue.filter(ticket => !stale.has(ticket.attemptId));
       endFinishedSessions(record, state, this.now());
-      const result = await this.release(record);
-      finished = !state.runRunning && settledRecord(record);
-      return result;
-    })) ?? [];
-    if (finished) await unlink(file).catch(() => undefined);
-    return pending;
+    }, state);
   }
 
   /**
@@ -277,7 +283,8 @@ export async function recordSweepCleanupFailure(runsRoot: string, key: ReviewSes
 
 /** The local session capability injected into a Project's ContextRuntime. */
 export function reviewSessionRuntime(scopeRoot: string, runsRoot: string): ReviewSessionRuntime {
-  const registry = new ReviewSessionRegistry(scopeRoot);
+  const registry = new ReviewSessionRegistry(scopeRoot, undefined, (key, session, state) =>
+    archiveReleasedSession(scopeRoot, runsRoot, key, session, state));
   return {
     sweep: async (runId, state) => {
       for (const { key, session } of await registry.sweep(runId, state)) await recordSweepCleanupFailure(runsRoot, key, session).catch(() => undefined);

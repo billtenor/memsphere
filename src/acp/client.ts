@@ -1,3 +1,4 @@
+import { archiveCapabilities, resumeWithRecovery, supportsArchive } from "./session-archive.js";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { access, readFile, realpath, open, stat } from "node:fs/promises";
 import { extname, isAbsolute, relative, resolve } from "node:path";
@@ -50,6 +51,9 @@ export async function runAgentReviewAcpSession(input: {
   assertLaunchValid?(): Promise<void>;
   waitForSubmission?(): Promise<void>;
   onBeforeStop?(providerPid: number | undefined): Promise<void>;
+  onCreated?(sessionId: string, version?: string): void;
+  onStopped?(): void;
+  assertResumeOwner?(version: string): Promise<void>;
   onSession(metadata: Omit<AgentReviewAcpSession, "stopReason" | "stderr">): Promise<void>;
   onUpdate?(update: acp.SessionUpdate): void | Promise<void>;
   onPrompt?(kind: AgentReviewPromptKind, prompt: string): void | Promise<void>;
@@ -205,7 +209,7 @@ export async function runAgentReviewAcpSession(input: {
       .connectWith(stream, async (context) => {
         const initialized = await context.request(acp.methods.agent.initialize, {
           protocolVersion: acp.PROTOCOL_VERSION,
-          clientCapabilities: { fs: { readTextFile: true, writeTextFile: false }, terminal: false },
+          clientCapabilities: { ...(sessionHooks?.archive && !sessionHooks.archive.native ? archiveCapabilities : {}), fs: { readTextFile: true, writeTextFile: false }, terminal: false },
           clientInfo: { name: "memsphere", title: "Memsphere", version: "0.1.5" }
         }, { cancellationSignal: startupSignal });
         if (initialized.protocolVersion !== acp.PROTOCOL_VERSION) {
@@ -238,16 +242,15 @@ export async function runAgentReviewAcpSession(input: {
         let session: { sessionId: string; modes?: acp.SessionModeState | null };
         if (resumed) {
           const request = resumeSessionRequest(sessionHooks, cwd, input.launch.model, resumed.sessionId);
-          try {
-            const response = await context.request(acp.methods.agent.session.resume, request, { cancellationSignal: startupSignal });
-            session = { sessionId: resumed.sessionId, modes: response.modes };
-          } catch (error) {
-            if (!(error instanceof acp.RequestError)) throw error;
-            throw new Error(`agent_session_resume_failed: the Provider could not resume session ${resumed.sessionId}: ${error.message}`, { cause: error });
-          }
+          const response = await resumeWithRecovery({
+            context, request, signal: startupSignal, support: sessionHooks?.archive, initialized,
+            assertOwner: input.assertResumeOwner, diagnostic: input.onDiagnostic
+          });
+          session = { sessionId: resumed.sessionId, modes: response.modes };
           input.onDiagnostic?.("session_resumed", `Resumed ACP session ${resumed.sessionId}`);
         } else {
           const response = await context.request(acp.methods.agent.session.new, sessionRequest, { cancellationSignal: startupSignal });
+          input.onCreated?.(response.sessionId, supportsArchive(sessionHooks?.archive, initialized) ? initialized.agentInfo?.version : undefined);
           session = { sessionId: response.sessionId, modes: response.modes };
         }
         {
@@ -384,6 +387,7 @@ export async function runAgentReviewAcpSession(input: {
       // cross-spawn may synthesize ENOENT on a Windows wrapper's exit after
       // stdout EOF. Never remove its error listener before close.
       if(hasClosed)detach();else void closed.then(detach);
+      if (hasClosed && !spawnFailure) input.onStopped?.();
     }
   }
 }

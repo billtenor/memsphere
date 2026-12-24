@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { REVIEW_SESSION_DIRECTORY_PREFIX, ReviewSessionRegistry, reviewSessionKey, reviewSessionRuntime, type ReviewSessionKey } from "../src/acp/review-session-registry.js";
+import { REVIEW_SESSION_DIRECTORY_PREFIX, ReviewSessionRegistry, reviewSessionKey, reviewSessionRuntime, type ReviewSessionKey, type SessionKeyRecord } from "../src/acp/review-session-registry.js";
 import { isDeepStrictEqual } from "node:util";
 import { readAgentActivitySnapshot } from "../src/acp/activity.js";
 import { graphReviewId } from "../src/context_control/graph-review.js";
@@ -167,4 +167,54 @@ test("a directory the clean-up entry cannot remove is recorded as cleanup_failed
   });
   assert.ok(JSON.stringify(snapshot.events).includes("cleanup_failed"));
   assert.ok(JSON.stringify(snapshot.events).includes(JSON.stringify(`Review session directory retained: ${retained}`).slice(1, -1)));
+});
+
+test("only the first committed release archives, outside the key lock, even across overlapping sweeps", async t => {
+  const f = await fixture(t);
+  const released: string[] = [];
+  const registry = new ReviewSessionRegistry(f.root, undefined, async (key, session) => {
+    const cleanup = await registry.update(key, r => r.sessions[0].cleanup?.state);
+    released.push(session.sessionId + ":" + cleanup);
+    throw new Error("management failure");
+  });
+  const first = await f.enter("a1");
+  await recordSessionEntry(registry, first, "acp-1", { stepId: "s1", roundId: "r1", attemptId: "a1" });
+  const waiting = f.enter("a2");
+  await queued(registry, first.key, ["a1", "a2"]);
+  await registry.endSession(first.key, "mode_changed");
+  await leaveReviewSession(registry, first.key, "a1", f.readState);
+  await waiting;
+  assert.deepEqual(released, []);
+  await Promise.all([leaveReviewSession(registry, first.key, "a2", f.readState), registry.sweep("run-1", f.readState)]);
+  assert.deepEqual(released, ["acp-1:done"]);
+  // A later directory retry, even after a manual restore, cannot archive again.
+  await mkdir(first.session.directory);
+  await registry.update(first.key, r => { r.sessions[0].cleanup = { state: "pending" }; });
+  await registry.sweep("run-1", f.readState);
+  assert.equal(await exists(first.session.directory), false);
+  assert.deepEqual(released, ["acp-1:done"]);
+});
+
+test("a failed registry transaction never dispatches its in-memory release", async t => {
+  const f = await fixture(t);
+  const first = await f.enter("a1");
+  await recordSessionEntry(f.registry, first, "acp-1", { stepId: "s1", roundId: "r1", attemptId: "a1" });
+  await leaveReviewSession(f.registry, first.key, "a1", f.readState);
+  const releases: string[] = [];
+  class InterruptedRegistry extends ReviewSessionRegistry {
+    override update<T>(key: ReviewSessionKey, change: (record: SessionKeyRecord) => Promise<T> | T) {
+      return super.update<T>(key, async record => {
+        await change(record);
+        throw new Error("interrupted before atomic write");
+      });
+    }
+  }
+  const interrupted = new InterruptedRegistry(f.root, undefined, async (_, session) => { releases.push(session.localId); });
+  await assert.rejects(interrupted.endSession(first.key, "mode_changed"), /interrupted/);
+  assert.equal((await f.registry.read(first.key))?.sessions[0].ended, undefined);
+  // Even if the original directory survives, a restarted worker must still be able to claim the open session.
+  await mkdir(first.session.directory, { recursive: true });
+  const restarted = await f.enter("a2");
+  assert.equal(restarted.resume, "acp-1");
+  assert.deepEqual(releases, []);
 });

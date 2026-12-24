@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { runAgentReviewAcpSession, type AgentReviewContinuity } from "../src/acp/client.js";
 import type { AgentReviewProviderLaunch } from "../src/acp/provider.js";
+import { codex } from "../src/acp/providers/codex.js";
+import { archiveSession } from "../src/acp/session-archive.js";
 import { classifyAgentFailure } from "../src/acp/review-worker.js";
 
 const fakeReviewer = fileURLToPath(new URL("./fixtures/fake-acp-reviewer.mjs", import.meta.url));
@@ -19,7 +21,7 @@ function launcherEnv(overrides: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 type Wire = { method: string; params: Record<string, any> };
 
 /** One Provider process: one unsubmitted turn plus the reminder, against a fake Agent whose sessions outlive the process. */
-async function enter(root: string, input: { continuity?: AgentReviewContinuity; env?: NodeJS.ProcessEnv; runtime?: AgentReviewProviderLaunch["runtime"] }) {
+async function enter(root: string, input: { assertResumeOwner?(): Promise<void>; continuity?: AgentReviewContinuity; env?: NodeJS.ProcessEnv; runtime?: AgentReviewProviderLaunch["runtime"] }) {
   const transcript = join(root, `transcript-${Math.random().toString(36).slice(2)}.jsonl`);
   const prompts: string[] = [];
   let sessionId: string | undefined;
@@ -31,7 +33,7 @@ async function enter(root: string, input: { continuity?: AgentReviewContinuity; 
   };
   const outcome = await runAgentReviewAcpSession({
     launch, systemPrompt: "SYSTEM", prompt: input.continuity?.resume ? "FOLLOW-UP" : "FIRST", reminder: "REMINDER",
-    workspaceRoot: root, continuity: input.continuity, isSubmitted: async () => false,
+    assertResumeOwner: input.assertResumeOwner, workspaceRoot: root, continuity: input.continuity, isSubmitted: async () => false,
     onSession: async metadata => { sessionId = metadata.sessionId; },
     onPrompt: kind => { prompts.push(kind); }
   }).then(() => undefined, (error: Error) => error);
@@ -103,4 +105,50 @@ test("a resumed session gets the Provider's required permission mode again", asy
   const second = await enter(root, { continuity: { mode: "review", resume: { sessionId: first.sessionId! } }, env: { FAKE_ACP_RESUME: "1", FAKE_ACP_RESUME_MODE: "plan" }, runtime });
   assert.deepEqual(second.wire.slice(0, 2).map(message => message.method), ["session/resume", "session/set_mode"]);
   assert.deepEqual(second.wire[1].params, { sessionId: first.sessionId, modeId: "agent" });
+});
+
+test("only a verified archived Resume is restored and retried, with a single follow-up", async t => {
+  const root = await mkdtemp(join(tmpdir(), "memsphere-recover-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const first = await enter(root, { continuity: { mode: "review" }, env: { FAKE_ACP_RESUME: "1" } });
+  const sessionId = first.sessionId!;
+  for (const scenario of ["active", "archived", "wrong-id", "message", "reject", "repeat", "cancelled"]) {
+    let checks = 0;
+    const { outcome, wire, prompts } = await enter(root, {
+      continuity: { mode: "review", resume: { sessionId } }, runtime: codex,
+      assertResumeOwner: async () => { checks++; if (scenario === "cancelled") throw new Error("lost ticket"); },
+      env: { FAKE_ACP_RESUME: "1", FAKE_ACP_ARCHIVE: scenario }
+    });
+    const retry = ["archived", "repeat"].includes(scenario);
+    const restore = retry || scenario === "reject";
+    const success = ["active", "archived"].includes(scenario);
+    const resumes = wire.filter(r => r.method === "session/resume");
+    assert.equal(resumes.length, retry ? 2 : 1, scenario);
+    if (retry) assert.deepEqual(resumes[1], resumes[0]);
+    assert.equal(wire.some(r => r.method === "session/new"), false);
+    assert.deepEqual(wire.filter(r => r.method === "_session/unarchive").map(r => r.params.sessionId), restore ? [sessionId] : []);
+    assert.equal(checks, retry ? 2 : restore || scenario === "cancelled" ? 1 : 0);
+    assert.deepEqual(prompts, success ? ["follow-up", "reminder"] : []);
+    assert.match(outcome!.message, success ? /agent_submission_missing/ : /agent_session_resume_failed/, scenario);
+    assert.doesNotMatch(outcome!.message, /sensitive payload/);
+  }
+});
+
+test("management checks exact cwd and capability, never starts a turn, and bounds a stalled request", async t => {
+  const root = await mkdtemp(join(tmpdir(), "memsphere-archive-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const first = await enter(root, { env: { FAKE_ACP_RESUME: "1" } });
+  const sessionId = first.sessionId!;
+  for (const [scenario, expected] of Object.entries({ active: "archived", archived: "archived", "wrong-cwd": "unverified", "": "unsupported", hang: "timeout" })) {
+    const transcript = join(root, scenario + ".jsonl");
+    const result = await archiveSession({
+      provider: "codex", command: process.execPath, args: [fakeReviewer], cwd: root,
+      env: launcherEnv({ FAKE_ACP_ARCHIVE: scenario, FAKE_ACP_TRANSCRIPT: transcript, FAKE_ACP_SESSIONS: join(root, "sessions.json") }),
+      startupTimeoutMs: scenario === "hang" ? 800 : 10000, idleTimeoutMs: null, maxRuntimeMs: null, runtime: codex
+    }, { cwd: root, sessionId, version: "1.0.0" });
+    assert.equal(result, expected, scenario);
+    const wire = (await readFile(transcript, "utf8").catch(() => "")).split("\n").filter(Boolean).map(line => JSON.parse(line) as Wire);
+    if (scenario !== "hang") assert.deepEqual(wire.map(r => r.method), !scenario ? [] : scenario === "active" ? ["_session/batch_get", "_session/archive"] : ["_session/batch_get"]);
+    if (scenario === "active") assert.deepEqual(wire[1].params, { sessionId });
+  }
 });

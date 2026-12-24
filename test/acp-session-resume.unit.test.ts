@@ -40,3 +40,18 @@ test("resume failures are session-stage Provider failures, never generic session
   }
   assert.equal(classifyAgentFailure(new Error("something else")).code, "agent_session_failed");
 });
+
+test("native archive is restricted to verified Traex and an exact UUID, never a name or CLI option", async () => {
+  const { supportsArchive } = await import("../src/acp/session-archive.js");
+  const { traex } = await import("../src/acp/providers/traex.js");
+  const support = traex.session.archive;
+  const init = { protocolVersion: 1, agentInfo: { name: "traecli-acp", version: "0.226.0" }, agentCapabilities: {} };
+  assert.ok(supportsArchive(support, init));
+  assert.ok(!supportsArchive(support, { ...init, agentInfo: { name: "traecli-acp", version: "unknown" } }));
+  const id = "12345678-1234-7123-9123-123456789abc";
+  assert.deepEqual(support.native.args(id), ["archive", id]);
+  for (const name of ["title", "--help", id + " extra", "../../other"]) assert.equal(support.native.args(name), undefined);
+  for (const provider of acpProviderAdapters.filter(p => p.id === "kimi" || p.id === "qwen")) {
+    assert.ok(!("session" in provider && provider.session && "archive" in provider.session));
+  }
+});

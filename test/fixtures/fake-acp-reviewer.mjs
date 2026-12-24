@@ -13,6 +13,8 @@ import { realpathSync } from "node:fs";
 const mode = process.argv[2] || "approve";
 const sessions = new Set();
 const lost = new Set();
+const archive = process.env.FAKE_ACP_ARCHIVE;
+let restored = false;
 
 const app = acp
   .agent({ name: "memsphere-fake-reviewer" })
@@ -29,8 +31,28 @@ const app = acp
           ...(process.env.FAKE_ACP_RESUME ? { resume: {} } : {})
         } } : {})
       },
-      agentInfo: { name: "memsphere-fake-reviewer", version: "1.0.0" }
+      ...(archive && params.clientCapabilities?._meta?.jetbrains?.air?.capabilities?.includes("sessionIndex")
+        ? { _meta: { jetbrains: { air: { version: 1, capabilities: ["sessionBatchGet", "sessionArchive"] } } } } : {}),
+      agentInfo: { name: archive ? "@agentclientprotocol/codex-acp" : "memsphere-fake-reviewer", version: "1.0.0" }
     };
+  })
+  .onRequest("_session/batch_get", p => p, async ({ params }) => {
+    const [sessionId] = params.sessionIds;
+    const cwd = (await persistedSessions())[sessionId];
+    if (archive === "hang") await new Promise(() => {});
+    const archived = archive !== "active" && !restored;
+    return { sessions: [{ sessionId, cwd: archive === "wrong-cwd" ? process.cwd() : cwd,
+      _meta: { jetbrains: { air: { archived, state: "idle" } } } }] };
+  })
+  .onRequest("_session/archive", p => p, async () => {
+    assert.equal(process.env.MEMSPHERE_CLI, undefined);
+    assert.equal(process.env.MEMSPHERE_REVIEW_ATTEMPT_ID, undefined);
+    return {};
+  })
+  .onRequest("_session/unarchive", p => p, async () => {
+    if (archive === "reject") throw new Error("sensitive payload");
+    restored = true;
+    return {};
   })
   .onRequest(acp.methods.agent.session.new, async ({ params }) => {
     if (process.env.MEMSPHERE_WORKSPACE_ROOT) {
@@ -50,6 +72,10 @@ const app = acp
   // transcripts; FAKE_ACP_RESUME_FAIL makes every resume fail as if the Provider lost the session.
   .onRequest(acp.methods.agent.session.resume, async ({ params }) => {
     const known = await persistedSessions();
+    if (archive && archive !== "active" && (!restored || archive === "repeat")) {
+      throw new acp.RequestError(-32600, "session archived", { reason: archive === "message" ? "missing" : "archived",
+        sessionId: archive === "wrong-id" ? "other" : params.sessionId });
+    }
     if (process.env.FAKE_ACP_RESUME_FAIL || known[params.sessionId] === undefined) throw acp.RequestError.resourceNotFound(params.sessionId);
     // FAKE_ACP_RESUME_LOST accepts the resume but fails the first prompt, as codex-acp does when its rollout is gone:
     // `before-output` fails at once, `after-output` after one message chunk.
@@ -146,7 +172,7 @@ app.connect(process.env.FAKE_ACP_TRANSCRIPT ? {
   writable: inbound.writable,
   readable: inbound.readable.pipeThrough(new TransformStream({
     async transform(message, controller) {
-      if (message.method === "session/new" || message.method === "session/resume" || message.method === "session/prompt") {
+      if (message.method?.startsWith("_session/") || message.method === "session/new" || message.method === "session/resume" || message.method === "session/prompt") {
         await appendFile(process.env.FAKE_ACP_TRANSCRIPT, JSON.stringify({ method: message.method, params: message.params }) + "\n");
       }
       controller.enqueue(message);

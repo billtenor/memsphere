@@ -358,6 +358,8 @@ graph Procedure Run 的 Review Slot 可以绑定 Runner（保留 id `runner`）�
 
 graph Procedure Run 中，Agent 参与者可以在多轮评审之间保留上下文。项目配置 `control_plane.actors.<id>.agent.context_continuity` 设默认值：`round` 每轮新开会话；`review`（默认）让同一步骤评审的各轮沿用一个会话；`run` 让该参与者在整个 Run 中的评审沿用一个会话。启动时可在 review-config 顶层用 `"participants": {"<actor>": {"context_continuity": "review"}}` 覆盖，运行中用 `run binding show` 查看、用 `memsphere run binding continuity --run R --actor A --mode review` 或 View 调整，自下一轮生效；改为 `round` 时，本轮重试也会新开会话。连续会话中，Reviewer 进入新的一轮、同一轮重试或新的评审时，先收到说明变化的消息，每轮仍独立重新审查和投票；需要回看本人较早一轮的意见及处置时用 `run review show --round <roundId>`。同一会话同一时刻只处理一个评审，其余排队，`run review wait`、`run status` 和 View 显示排队及占用会话的评审。会话的默认目录在会话开始时为空并随会话保留，评审通过、被取代、Run 结束或改为其他模式时清理。会话只能在启动它的机器上恢复；恢复失败时 Attempt 以 `agent_session_resume_failed` 或 `agent_session_resume_unsupported` 失败，不会改用新会话，修复后 `run review retry`，或先改为 `round` 再重试。Traex 不支持恢复会话，只能使用 `round`。走默认值的参与者，如果 ACP 适配器没有声明会话恢复，该次评审自动改用 `round`；显式设置的 `review` 或 `run` 则直接失败。在这项配置出现之前启动的 Run 保持 `round`。
 
+评审会话用完后，Memsphere 随工作目录首次释放尝试归档一次，保留历史。`round` 和自由探索按单次尝试释放，`review` 等当前步骤的评审结束，`run` 等整个 Run 结束。仍有评审使用或排队时会保留会话。Codex 和 Claude 需支持可逆归档扩展（Claude 原生列表可能仍显示归档标记），Traex 仅启用已验证的 0.226.0 默认启动参数。Qwen、Kimi、能力不足或身份和停机状态无法确认时保留历史。结果可在 Agent Activity 查看，失败不补扫，也不影响投票和 Run。若仍需续用，先直接恢复。仅当 Codex 明确拒绝恢复同一已归档会话且使用权仍有效时，取消归档并用原 ID 重试一次。
+
 也可以直接在一个新的 Agent 会话中输入：
 
 ```text
