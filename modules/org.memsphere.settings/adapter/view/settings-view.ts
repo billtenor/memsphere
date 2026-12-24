@@ -527,7 +527,7 @@ class SettingsApplication {
       <h4>${escapeHtml(this.t("settings.ss.runPlans", "context_control"))}</h4><p class="settings-help">${escapeHtml(this.t("settings.ss.runPlansHelp", "Run、步骤、产物、外部资料和评审这 5 个 Store，由其中一个 StoreSet 整体提供。"))}</p>
       ${noRunPlan ? `<p class="ss-warning" role="status">${escapeHtml(this.t("settings.ss.noRunPlan", "当前没有生效的 context_control StoreSet，新建 Run 会失败。请让其中一个生效。"))}</p>` : ""}
       <ul class="ss-list">${runPlans.map(item => this.storeSetRowHtml(item, true)).join("")}</ul>
-      ${archivePlans.length ? `<h4>${escapeHtml(this.t("settings.ss.archivePlans", "Run 归档"))}</h4><p class="settings-help">${escapeHtml(this.t("settings.ss.archivePlansHelp", "生效后，归档会把 Run 的数据移到这里。未启用时，归档只改标记。启用前归档的 Run，用命令 memsphere archive migrate 移过来后才能查到。"))}</p><ul class="ss-list">${archivePlans.map(item => this.storeSetRowHtml(item, false, false)).join("")}</ul>` : ""}
+      ${archivePlans.length ? `<h4>${escapeHtml(this.t("settings.ss.archivePlans", "上下文控制归档"))}</h4><p class="settings-help">${escapeHtml(this.t("settings.ss.archivePlansHelp", "同样的 5 个 Store，存放已归档的 Run，由其中一个StoreSet整体提供。生效后，归档会把 Run 的数据移到这里；未启用时，归档只改标记。启用前归档的 Run，用命令 memsphere archive migrate 移过来后才能查到。"))}</p><ul class="ss-list">${archivePlans.map(item => this.storeSetRowHtml(item, false, false)).join("")}</ul>` : ""}
       ${otherPlans.length ? `<h4>${escapeHtml(this.t("settings.ss.otherPlans", "业务 Store"))}</h4><ul class="ss-list">${otherPlans.map(item => this.storeSetRowHtml(item, false)).join("")}</ul>` : ""}
       ${this.#storeSetPanel ? this.storeSetDialogHtml(items) : ""}${this.#storeSetMigration ? this.storeSetMigrationHtml(items) : ""}</section>`;
   }

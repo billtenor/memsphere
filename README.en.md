@@ -561,4 +561,4 @@ TOS business DataStores (`memsphere/tos`) use the official SDK with an existing 
 
 Deleting a saved TOS credential leaves Store references and cloud data intact; affected Stores need another credential. The delete button outside each expandable Store configuration only removes its binding after confirmed configuration save.
 
-TOS JSON ValueStore uses `--kind value --factory memsphere/tos-json`, without mode. It supports atomic upsert, optional expectedRevision checks and recreation after deletion. Write conflicts fail without retry. Both TOS Store kinds accept editable dataTimeoutMs/controlTimeoutMs, each defaulting to 120000 milliseconds.
+TOS JSON ValueStore uses `--kind value --factory memsphere/tos-json`, without mode. It supports atomic upsert, optional expectedRevision checks and recreation after deletion. Write conflicts fail without retry. Both TOS Store kinds accept editable dataTimeoutMs/controlTimeoutMs, each defaulting to 120000 milliseconds. TOS JSON ValueStore reads are sent again after a failed connection or 20 seconds without progress, still within that timeout; writes are not.

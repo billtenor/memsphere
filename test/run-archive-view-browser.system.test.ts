@@ -91,7 +91,7 @@ test("the archived list loads page by page, filters what is loaded, finds a comp
 test("Settings groups the archive StoreSets and copies one StoreSet to another", { timeout: 90_000 }, async t => {
   await archivedPage(t, async (page, { base }) => {
     await page.goto(`${base}/settings/stores`);
-    await page.getByRole("heading", { name: "Run 归档", exact: true }).waitFor();
+    await page.getByRole("heading", { name: "上下文控制归档", exact: true }).waitFor();
     const source = page.locator('[data-store-set="context_control-local"]');
     await source.getByRole("button", { name: "复制", exact: true }).click();
     const definition = page.locator("#storeset-definition");

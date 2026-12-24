@@ -316,7 +316,7 @@ test("Stores opened together report the first failure in the caller's order, aft
     if (bucket === "slow") { await failed.get("first")!.wait; await nextTurn(); }
     settled.push(bucket!); failed.get(bucket!)!.done();
     if (bucket === "slow") return "";
-    throw new TosRequestError(`${bucket}-failed`, 503);
+    throw new TosRequestError(`${bucket}-failed`, 403);
   };
   await assert.rejects(openBusinessStores({ signal: t.signal }, root, new Map(ids.map(id => [id, runtime]))), (error: TosRequestError) => { settled.push(`reported ${error.code}`); return true; });
   assert.deepEqual(settled, ["last", "first", "slow", "reported first-failed"]);

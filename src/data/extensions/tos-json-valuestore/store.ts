@@ -11,6 +11,7 @@ import type { TosConnectionConfig } from "../tos-datastore/config.js";
 import type { ObjectHeaders, TosObjectClient } from "../tos-datastore/client.js";
 import { TosRequestError, writeOutcome } from "../tos-datastore/response.js";
 import { assertEtag } from "../tos-datastore/revision.js";
+import { retryRead } from "./read-retry.js";
 import { MAX_LIST_KEYS, cursorScope, objectKey, encodeCursor, decodeCursor } from "../tos-datastore/keys.js";
 
 export const MAX_VALUE_OBJECT_BYTES = 4 * 1024 ** 3;
@@ -40,7 +41,7 @@ export class TosJsonValueStore implements ValueStore {
     this.scope = cursorScope([id, this.model, "tos-json-v1", config.region, config.endpoint, config.bucket, config.prefix]);
   }
   async checkBucket(context: Context): Promise<void> {
-    if (await this.client.versioning(context) !== "") fail("STORE_INCOMPATIBLE", "TOS requires a never-versioned bucket");
+    if (await retryRead(context, this.config.controlTimeoutMs, attempt => this.client.versioning(attempt)) !== "") fail("STORE_INCOMPATIBLE", "TOS requires a never-versioned bucket");
   }
   private key(id: string): string { objectKey(this.config.prefix, id); return objectKey(this.config.prefix, id + ".json"); }
   private idFromKey(key: string): string {
@@ -81,29 +82,38 @@ export class TosJsonValueStore implements ValueStore {
   private async head(context: Context, id: string): Promise<Metadata | undefined> {
     context.signal?.throwIfAborted();
     const key = this.key(id);
-    try { return this.metadata(await this.client.head(context, key)); }
+    try { return this.metadata(await retryRead(context, this.config.controlTimeoutMs, attempt => this.client.head(attempt, key))); }
     catch (e) {
       if (!(e instanceof TosRequestError) || e.status !== 404) throw e;
       // A HEAD404 alone cannot distinguish NoSuchKey from a missing bucket.
       try {
-        const response = await this.client.read(context, key);
-        try { if (response.status !== 200) fail("INVALID_RESPONSE", "Unexpected TOS status"); return this.metadata(response.headers); }
-        finally { response.stream.destroy(); }
+        return await retryRead(context, this.config.dataTimeoutMs, async attempt => {
+          const response = await this.client.read(attempt, key);
+          try { if (response.status !== 200) fail("INVALID_RESPONSE", "Unexpected TOS status"); return this.metadata(response.headers); }
+          finally { response.stream.destroy(); }
+        });
       } catch (diagnosis) { if (missing(diagnosis)) return undefined; throw diagnosis; }
     }
   }
   private async readRecord(context: Context, id: string): Promise<{ body: RecordBody; metadata: Metadata } | undefined> {
     context.signal?.throwIfAborted();
+    return retryRead(context, this.config.dataTimeoutMs, (attempt, progress) => this.readRecordOnce(attempt, id, progress));
+  }
+  private async readRecordOnce(context: Context, id: string, progress: () => void): Promise<{ body: RecordBody; metadata: Metadata } | undefined> {
     let response;
     try { response = await this.client.read(context, this.key(id)); }
     catch (e) { if (missing(e)) return undefined; throw e; }
-    const abort = () => response.stream.destroy(new TosRequestError("ABORTED"));
+    const abort = () => response.stream.destroy(context.signal!.reason instanceof TosRequestError ? context.signal!.reason : new TosRequestError("ABORTED"));
     context.signal?.addEventListener("abort", abort, { once: true });
     try {
       if (response.status !== 200 || response.headers["content-range"] || response.headers["content-encoding"]) fail("INVALID_RESPONSE", "Invalid ValueStore response");
       const metadata = this.metadata(response.headers);
       let count = 0;
-      const source = (async function* () { for await (const chunk of response.stream) { count += chunk.byteLength; yield chunk as Uint8Array; } })();
+      const source = (async function* () {
+        progress();
+        try { for await (const chunk of response.stream) { progress(); count += chunk.byteLength; yield chunk as Uint8Array; } }
+        catch (error) { throw error instanceof TosRequestError ? error : new TosRequestError("TOS_TRANSPORT_ERROR"); }
+      })();
       const parsed = await parseJsonChunks(context, source, { maxBytes: MAX_VALUE_OBJECT_BYTES });
       if (count !== metadata.length) fail("INVALID_RESPONSE", "TOS value response length mismatch");
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) fail("STORE_INCOMPATIBLE", "Invalid JSON record");
@@ -175,13 +185,16 @@ export class TosJsonValueStore implements ValueStore {
   update(context: Context, id: string, value: unknown, options?: UpdateOptions): Promise<StoredValue> { return this.write(context, id, value, "update", options) as Promise<StoredValue>; }
   upsert(context: Context, id: string, value: unknown): Promise<StoredValue> { return this.write(context, id, value, "upsert") as Promise<StoredValue>; }
   delete(context: Context, id: string, options?: DeleteOptions): Promise<boolean> { return this.write(context, id, undefined, "delete", options) as Promise<boolean>; }
+  private listPage(context: Context, options: Parameters<TosObjectClient["list"]>[1]) {
+    return retryRead(context, this.config.controlTimeoutMs, attempt => this.client.list(attempt, options));
+  }
   async list(context: Context, options: ListOptions = {}): Promise<ListResult> {
     const limit = options.limit ?? 100;
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000) fail("INVALID_ARGUMENT", "Invalid list limit");
     let token = options.cursor === undefined ? undefined : decodeCursor(this.scope, options.cursor);
     const items: Array<{ id: string }> = [];
     for (let page = 0; page < 10; page++) {
-      const result = await this.client.list(context, { prefix: this.config.prefix, limit: Math.min(128, limit - items.length), token });
+      const result = await this.listPage(context, { prefix: this.config.prefix, limit: Math.min(128, limit - items.length), token });
       const ids = result.keys.map(key => this.idFromKey(key));
       for (let start = 0; start < ids.length; start += 8) {
         const controller = new AbortController(), signal = context.signal ? AbortSignal.any([context.signal, controller.signal]) : controller.signal;
@@ -200,7 +213,7 @@ export class TosJsonValueStore implements ValueStore {
     const result: Array<{ id: string; modifiedAt: number }> = [];
     let token: string | undefined;
     do {
-      const page = await this.client.list(context, { prefix: this.config.prefix + idPrefix, limit: MAX_LIST_KEYS, token });
+      const page = await this.listPage(context, { prefix: this.config.prefix + idPrefix, limit: MAX_LIST_KEYS, token });
       page.keys.forEach((key, index) => {
         const modifiedAt = page.modifiedAt?.[index];
         if (modifiedAt === undefined || !Number.isFinite(modifiedAt)) fail("INVALID_RESPONSE", "TOS listing has no valid modification time");
@@ -214,7 +227,7 @@ export class TosJsonValueStore implements ValueStore {
   async *inspectPhysicalRecords(context: Context): AsyncGenerator<RecordBody> {
     let token: string | undefined;
     do {
-      const page = await this.client.list(context, { prefix: this.config.prefix, limit: 128, token });
+      const page = await this.listPage(context, { prefix: this.config.prefix, limit: 128, token });
       for (const key of page.keys) { const record = await this.readRecord(context, this.idFromKey(key)); if (!record) fail("STORE_CHANGED", "Record vanished during compatibility scan"); yield record.body; }
       if (token && page.token === token) fail("INVALID_RESPONSE", "TOS pagination made no progress");
       token = page.token;
