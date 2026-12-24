@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import test from "node:test";
 import { runAgentReviewAcpSession } from "../src/acp/client.js";
 import { claude } from "../src/acp/providers/claude.js";
+import { traex } from "../src/acp/providers/traex.js";
 import { codex } from "../src/acp/providers/codex.js";
 import { spawnCommand, terminateProcessTree } from "../src/platform-process.js";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -211,13 +212,13 @@ createInterface({ input: process.stdin }).on("line", line => {
 `;
   const tracePath = (mode: string) => join(traceDir, mode);
   const readTrace = async (mode: string) => (await readFile(tracePath(mode), "utf8")).trimEnd().split("\n");
-  const run = (mode: string, diagnostics: string[] = [], submittedAfter = 1) => {
+  const run = (mode: string, diagnostics: string[] = [], submittedAfter = 1, adapter: typeof codex | typeof traex = codex) => {
     let checks = 0;
     return runAgentReviewAcpSession({
       launch: {
-        provider: "codex", command: process.execPath, args: ["-e", fixture, mode, tracePath(mode)], cwd: tmpdir(),
+        provider: adapter.id, command: process.execPath, args: ["-e", fixture, mode, tracePath(mode)], cwd: tmpdir(),
         env: process.env, startupTimeoutMs: 5000, idleTimeoutMs: 5000, maxRuntimeMs: null,
-        runtime: codex
+        runtime: adapter
       },
       prompt: "review",
       reminder: ({ permissionDenied }) => permissionDenied ? "submit-after-denial" : "submit",
@@ -241,6 +242,11 @@ createInterface({ input: process.stdin }).on("line", line => {
   assert.ok(diagnostics.includes("permission_denied: Permission request for 'Edit /outside' denied with option 'cancel'"), diagnostics.join("\n"));
   // A mode change while reviewing is recorded, not fatal.
   assert.ok(diagnostics.includes("mode_changed: Provider session switched to permission mode 'read-only'"), diagnostics.join("\n"));
+
+  // TraeX may forward an approval despite the "never" launch flag. It has no required Codex mode.
+  await run("traex-deny", [], 1, traex);
+  assert.deepEqual((await readTrace("traex-deny")).filter(entry => /^(permission|prompt):/.test(entry)),
+    ["prompt:review", "permission:cancelled", "permission:cancel", "prompt:submit-after-denial"]);
 
   await assert.rejects(run("unsubmitted", [], 99), /agent_submission_missing: ACP Agent ended with end_turn without run review submit/);
 });

@@ -42,7 +42,7 @@ test("start freezes the Run override first, then the Project value, and leaves o
   assert.deepEqual(frozenRoundContinuity(run({ a: { contextContinuity: "round" } }), "a"), {});
 });
 
-test("a participant without a frozen value uses the default: review, or round for a Provider without session resume", () => {
+test("a participant without a frozen value uses the default: review, or round for TraeX", () => {
   const traex: ControlPlaneActor = { ...agent(), agent: { ...(agent() as Extract<ControlPlaneActor, { kind: "agent" }>).agent, provider: "traex", providerType: "traex" } };
   const started = { ...run({}), permissionConfig: { ...run().permissionConfig!, actors: { a: agent(), t: traex, h: human } } };
   assert.equal(participantContinuity(started, "a"), "review");

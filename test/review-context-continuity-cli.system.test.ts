@@ -63,10 +63,10 @@ for (const language of ["zh-CN", "en"] as const) test(`participant context conti
   const preflight = await f.call("run", "start", "--file", f.procedure, "--name", "Preflight");
   assert.equal(preflight.status, "review_configuration_required");
   const actors = Object.fromEntries(preflight.actors.map((a: { id: string; contextContinuity?: string }) => [a.id, a.contextContinuity]));
-  assert.deepEqual(actors, { runner: undefined, claude: "review", codex: "review", traex: "unsupported", human: undefined });
+  assert.deepEqual(actors, { runner: undefined, claude: "review", codex: "review", traex: "round", human: undefined });
 
   for (const [participants, code] of [
-    [{ traex: { context_continuity: "review" } }, "CONTEXT_CONTINUITY_UNSUPPORTED"],
+    [{ traex: { context_continuity: "invalid" } }, "INVALID_ARGUMENT"],
     [{ human: { context_continuity: "run" } }, "INVALID_ARGUMENT"],
     [{ runner: { context_continuity: "run" } }, "INVALID_ARGUMENT"],
     [{ missing: { context_continuity: "run" } }, "INVALID_ARGUMENT"],
@@ -78,15 +78,15 @@ for (const language of ["zh-CN", "en"] as const) test(`participant context conti
     assert.equal(JSON.parse(rejected.stderr).error.code, code, rejected.stderr);
   }
 
-  const start = await f.call("run", "start", "--file", f.procedure, "--name", "Continuity", "--review-config", await f.reviewConfig({ codex: { context_continuity: "run" } }));
+  const start = await f.call("run", "start", "--file", f.procedure, "--name", "Continuity", "--review-config", await f.reviewConfig({ codex: { context_continuity: "run" }, traex: { context_continuity: "review" } }));
   const shown = await f.call("run", "binding", "show", "--run", start.runId);
-  assert.deepEqual(shown.participants, { claude: "review", codex: "run", traex: "unsupported" });
+  assert.deepEqual(shown.participants, { claude: "review", codex: "run", traex: "review" });
   const adjusted = await f.call("run", "binding", "continuity", "--run", start.runId, "--actor", "claude", "--mode", "round");
   assert.equal(adjusted.participants.claude, "round");
   const text = await f.run(["run", "binding", "continuity", "--run", start.runId, "--actor", "claude", "--mode", "run"]);
   assert.match(text.stdout, /claude/);
-  const traex = await f.run(["run", "binding", "continuity", "--run", start.runId, "--actor", "traex", "--mode", "run", "--output", "json"], false);
-  assert.match(traex.stderr, /CONTEXT_CONTINUITY_UNSUPPORTED/);
+  const traex = await f.call("run", "binding", "continuity", "--run", start.runId, "--actor", "traex", "--mode", "run");
+  assert.equal(traex.participants.traex, "run");
   const human = await f.run(["run", "binding", "continuity", "--run", start.runId, "--actor", "human", "--mode", "run", "--output", "json"], false);
   assert.match(human.stderr, /NOT_FOUND/);
 
@@ -96,14 +96,15 @@ for (const language of ["zh-CN", "en"] as const) test(`participant context conti
   try {
     const endpoint = `${api}/runs/${start.runId}/bindings`;
     const read = await (await fetch(endpoint)).json() as { participants: object };
-    assert.deepEqual(read.participants, { claude: "run", codex: "run", traex: "unsupported" });
+    assert.deepEqual(read.participants, { claude: "run", codex: "run", traex: "run" });
     const post = (body: object) => fetch(endpoint, { method: "POST", headers: { "content-type": "application/json", origin: new URL(endpoint).origin }, body: JSON.stringify(body) });
     const saved = await post({ participant: "codex", contextContinuity: "review" });
     assert.equal(saved.status, 200, await saved.clone().text());
     assert.equal(((await saved.json()) as { bindings: { participants: Record<string, string> } }).bindings.participants.codex, "review");
-    const refused = await post({ participant: "traex", contextContinuity: "run" });
+    assert.equal((await post({ participant: "traex", contextContinuity: "review" })).status, 200);
+    const refused = await post({ participant: "traex", contextContinuity: "invalid" });
     assert.equal(refused.status, 400);
-    assert.deepEqual(((await (await fetch(endpoint)).json()) as { participants: object }).participants, { claude: "run", codex: "review", traex: "unsupported" });
+    assert.deepEqual(((await (await fetch(endpoint)).json()) as { participants: object }).participants, { claude: "run", codex: "review", traex: "review" });
   } finally {
     server.close();
   }

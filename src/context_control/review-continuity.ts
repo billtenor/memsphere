@@ -36,7 +36,7 @@ export function roundContinuity(round: Pick<ReviewRound, "reviewConfig">, actorI
 
 /**
  * The values frozen when a Run starts: the Run-level override, else the Project's value, for the Agent participants
- * that have one. The others are left out and use the Provider default (`review`, or `round` without session resume).
+ * that have one. The others are left out and use the Provider default (`review`, or `round` for TraeX).
  */
 export function freezeParticipants(actors: Record<string, ControlPlaneActor>, overrides: Record<string, { contextContinuity: ContextContinuity }> = {}): Record<string, { contextContinuity: ContextContinuity }> {
   const frozen: Record<string, { contextContinuity: ContextContinuity }> = {};

@@ -363,9 +363,8 @@ export class GraphRuntime {
     const actor = run.permissionConfig && Object.hasOwn(run.permissionConfig.actors, actorId) ? run.permissionConfig.actors[actorId] : undefined;
     if (actor?.kind !== "agent") throw failure("NOT_FOUND", `Agent participant is not part of this Run: ${actorId}`);
     if (mode !== "round" && !providerSupportsContextContinuity(actor.agent.providerType)) throw failure(CONTEXT_CONTINUITY_UNSUPPORTED, contextContinuityUnsupportedReason(actorId, actor.agent.providerType));
-    // An adjustment is explicit even when it names the default value, since only a default may fall back to round
-    // (a Provider without continuity has nothing to fall back from).
-    if (participantContinuity(run, actorId) !== mode || (participantUsesDefault(run, actorId) && providerSupportsContextContinuity(actor.agent.providerType))) {
+    // Explicit continuity disables fallback. Re-selecting TraeX's default round remains a no-op.
+    if (participantContinuity(run, actorId) !== mode || (mode !== "round" && participantUsesDefault(run, actorId))) {
       run.reviewConfig ??= { reviewPolicies: {}, reviewBindings: {} };
       // A Run started before continuity existed reads every participant as round: keep that explicit first.
       const participants = run.reviewConfig.participants ?? Object.fromEntries(Object.entries(run.permissionConfig?.actors ?? {})

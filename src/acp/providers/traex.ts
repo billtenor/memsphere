@@ -11,8 +11,8 @@ export const traex = {
     status: "unsupported",
     reason: "No verified native Windows ACP CLI and end-to-end evidence is available yet."
   },
-  // The workspace-write sandbox confines writes; approval "never" means
-  // nothing reaches Memsphere for confirmation.
+  // Traex ACP can still request approval in Workspace Edit mode despite the CLI flag.
+  // Keep the sandbox and deny any confirmation that reaches the client.
   permissionControl: "provider_enforced",
   validate({ args }) {
     const normalized = [...args];
@@ -39,7 +39,7 @@ export const traex = {
       before: [
         "--sandbox", "workspace-write",
         "--ask-for-approval", "never",
-        // With approval "never" the sandbox is the only gate, so network has to be opened here.
+        // Enable network inside the sandbox without escalating the session.
         "-c", "sandbox_workspace_write.network_access=true",
         ...(model ? ["-c", `model=${JSON.stringify(model)}`] : [])
       ],

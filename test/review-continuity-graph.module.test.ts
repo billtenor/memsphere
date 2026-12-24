@@ -50,15 +50,12 @@ test("run start rejects every invalid participant entry before any Run is writte
   await f.use(async g => {
     const error = await g.start({ name: "invalid", procedure, controlPlane: cp, reviewConfiguration: review({
       runner: { contextContinuity: "run" }, human: { contextContinuity: "run" }, missing: { contextContinuity: "run" },
-      codex: { contextContinuity: "forever" as never }, traex: { contextContinuity: "review" }
+      codex: { contextContinuity: "forever" as never }, traex: { contextContinuity: "bad" as never }
     }) }).then(() => undefined, (cause: Error) => cause);
     assert.ok(error);
-    for (const line of ["participants.runner: the Runner", "participants.human: Human Actor", "participants.missing: unknown Actor id", "participants.codex.context_continuity: expected one of", "participants.traex.context_continuity: CONTEXT_CONTINUITY_UNSUPPORTED"])
+    for (const line of ["participants.runner: the Runner", "participants.human: Human Actor", "participants.missing: unknown Actor id", "participants.codex.context_continuity: expected one of", "participants.traex.context_continuity: expected one of"])
       assert.match(error.message, new RegExp(line.replace(/[.]/g, "\\.")));
     assert.equal((error as Error & { code?: string }).code, "INVALID_ARGUMENT");
-    const unsupported = await g.start({ name: "unsupported", procedure, controlPlane: cp, reviewConfiguration: review({ traex: { contextContinuity: "review" } }) })
-      .then(() => undefined, (cause: Error & { code?: string }) => cause);
-    assert.equal(unsupported?.code, "CONTEXT_CONTINUITY_UNSUPPORTED");
     assert.deepEqual((await f.service.stores.run.list({}, { limit: 10 })).items, []);
   });
 });
@@ -77,8 +74,8 @@ test("rounds freeze the participant value so an adjustment applies from the next
     assert.equal(Object.hasOwn(round1.reviewConfig.reviewers.human, "contextContinuity"), false);
 
     const updated = await g.updateContinuity(runId, "codex", "run");
-    assert.deepEqual(updated.participants, { claude: "review", codex: "run", traex: "unsupported" });
-    assert.deepEqual(updated.rounds.map(r => r.participants), [{ claude: "review", codex: "review", traex: "unsupported" }]);
+    assert.deepEqual(updated.participants, { claude: "review", codex: "run", traex: "round" });
+    assert.deepEqual(updated.rounds.map(r => r.participants), [{ claude: "review", codex: "review", traex: "round" }]);
     // The same value again is a successful no-op.
     const before = (await g.records.require<Run>("run", runId, runId)).revision;
     await g.updateContinuity(runId, "codex", "run");
@@ -93,21 +90,27 @@ test("rounds freeze the participant value so an adjustment applies from the next
   });
 });
 
-test("updateContinuity accepts Agent participants only, rejects Traex continuity and writes nothing on failure", async t => {
+test("updateContinuity accepts Agent participants only and writes nothing on failure", async t => {
   const f = await fixture(t);
   await f.use(async g => {
     const start = await g.start({ name: "update", procedure, controlPlane: cp, reviewConfiguration: review() });
     const runId = start.run.id;
     const revision = async () => (await g.records.require<Run>("run", runId, runId)).revision;
     const before = await revision();
-    await assert.rejects(g.updateContinuity(runId, "traex", "run"), { code: "CONTEXT_CONTINUITY_UNSUPPORTED" });
+    await assert.rejects(g.updateContinuity(runId, "traex", "bad" as never), { code: "INVALID_ARGUMENT" });
     await assert.rejects(g.updateContinuity(runId, "human", "run"), { code: "NOT_FOUND" });
     await assert.rejects(g.updateContinuity(runId, "runner", "run"), { code: "NOT_FOUND" });
     await assert.rejects(g.updateContinuity(runId, "constructor", "run"), { code: "NOT_FOUND" });
     await assert.rejects(g.updateContinuity(runId, "claude", "forever" as never), { code: "INVALID_ARGUMENT" });
     assert.equal(await revision(), before);
-    await g.updateContinuity(runId, "traex", "round");
+    assert.equal((await g.updateContinuity(runId, "traex", "round")).participants.traex, "round");
     assert.equal(await revision(), before);
+    assert.equal((await g.updateContinuity(runId, "traex", "run")).participants.traex, "run");
+    assert.notEqual(await revision(), before);
+    await g.updateContinuity(runId, "traex", "round");
+    const explicit = await revision();
+    await g.updateContinuity(runId, "traex", "round");
+    assert.equal(await revision(), explicit);
 
     await g.abandon(runId, "stop");
     await assert.rejects(g.updateContinuity(runId, "claude", "run"));
@@ -121,11 +124,14 @@ test("Runs without participant records read as round everywhere", async t => {
     const row = await g.records.require<Run>("run", start.run.id, start.run.id);
     const legacy = structuredClone(row.value); delete legacy.reviewConfig!.participants;
     await g.records.update("run", start.run.id, row, legacy);
+    const before = (await g.records.require<Run>("run", start.run.id, start.run.id)).revision;
+    await g.updateContinuity(start.run.id, "traex", "round");
+    assert.equal((await g.records.require<Run>("run", start.run.id, start.run.id)).revision, before);
     const shown = await g.bindingSnapshot(start.run.id);
-    assert.deepEqual(shown.participants, { claude: "round", codex: "round", traex: "unsupported" });
+    assert.deepEqual(shown.participants, { claude: "round", codex: "round", traex: "round" });
     // Adjusting one participant of such a Run keeps the others at round instead of the newer default.
     const adjusted = await g.updateContinuity(start.run.id, "claude", "run");
-    assert.deepEqual(adjusted.participants, { claude: "run", codex: "round", traex: "unsupported" });
+    assert.deepEqual(adjusted.participants, { claude: "run", codex: "round", traex: "round" });
   });
 });
 

@@ -73,21 +73,21 @@ test("a review-mode retry resumes its session, continues from saved progress, an
   } finally { if (oldHome === undefined) delete process.env.MEMSPHERE_HOME; else process.env.MEMSPHERE_HOME = oldHome; }
 });
 
-// The default is review, but a Provider that does not declare session resume reviews a defaulted participant as
-// round in the same Attempt; an explicit review keeps failing with agent_session_resume_unsupported.
-for (const explicit of [false, true]) test(`a Provider without session resume ${explicit ? "fails an explicit review" : "falls back to round for the default"}`, { timeout: 120000 }, async t => {
+// The Claude default can fall back. TraeX starts in round unless continuity was requested.
+for (const [provider, explicit] of [["claude", false], ["claude", true], ["traex", false], ["traex", true]] as const)
+test(`${provider} without resume ${explicit ? "fails an explicit review" : "uses round for the default"}`, { timeout: 120000 }, async t => {
   const f = await initializedContextFixture(t);
   const service = (await openContextControl(f.root))!;
   const scratch = await mkdtemp(join(tmpdir(), "memsphere-continuity-system-"));
   t.after(() => rm(scratch, { recursive: true, force: true }));
   const transcript = join(scratch, "transcript.jsonl");
-  const actor = { kind: "agent" as const, name: "Agent", permissions: ["artifact.read" as const, "decision.assess" as const], agent: { provider: "claude", providerType: "claude" as const, command: process.execPath, args: [fake], env: {}, startupTimeoutMs: 10000, idleTimeoutMs: 10000, maxRuntimeMs: null } };
+  const actor = { kind: "agent" as const, name: "Agent", permissions: ["artifact.read" as const, "decision.assess" as const], agent: { provider, providerType: provider, command: process.execPath, args: [fake], env: {}, startupTimeoutMs: 10000, idleTimeoutMs: 10000, maxRuntimeMs: null } };
   const result = await service.withGraph(async g => {
     const start = await g.start({ name: "fallback", procedure, controlPlane: { runner: { permissions: ["artifact.read", "artifact.submit", "decision.decide"] }, actors: { reviewer: actor }, acpProviders: {} },
       reviewConfiguration: { reviews: { "continuity#actions[A]": { policy: "artifact_acceptance.unanimous" } }, slots: { "continuity::approval": { actorIds: ["reviewer"] } }, ...(explicit ? { participants: { reviewer: { contextContinuity: "review" as const } } } : {}) } });
     await g.enter(start.run.id, start.steps[0].id); return g.report(start.run.id, start.steps[0].id, { text: "# Candidate" });
   });
-  assert.equal(result.step.reviewRounds![0].reviewConfig.reviewers.reviewer.contextContinuity, "review");
+  assert.equal(result.step.reviewRounds![0].reviewConfig.reviewers.reviewer.contextContinuity, explicit || provider === "claude" ? "review" : undefined);
   const input = { runsRoot: join(f.root, "runs"), reviewId: reviews.graphReviewHandle(result.snapshot.run.id, result.step.id), roundId: result.step.reviewRounds![0].id, actorId: "reviewer" };
   const oldHome = process.env.MEMSPHERE_HOME; process.env.MEMSPHERE_HOME = f.home;
   try {
@@ -95,7 +95,7 @@ for (const explicit of [false, true]) test(`a Provider without session resume ${
     await runArtifactReviewAgentWorker({ signal: t.signal, config: join(f.root, "config.json"), review: input.reviewId, round: input.roundId, assignment: initial.assignment.id!, workspaceRoot: f.root,
       nodeExecutable: process.execPath, cliEntrypoint: fileURLToPath(new URL("../dist/cli.js", import.meta.url)),
       // No FAKE_ACP_RESUME: the fake Agent does not declare session resume.
-      providerResolver: () => ({ id: "claude", buildLaunch: ({ workspaceRoot, sessionEnv }) => ({ provider: "fake-test-provider", command: process.execPath, args: [fake, "approve"], cwd: workspaceRoot,
+      providerResolver: () => ({ id: provider, buildLaunch: ({ workspaceRoot, sessionEnv }) => ({ provider: "fake-test-provider", command: process.execPath, args: [fake, "approve"], cwd: workspaceRoot,
         env: { ...process.env, MEMSPHERE_HOME: f.home, ...sessionEnv, FAKE_ACP_TRANSCRIPT: transcript },
         startupTimeoutMs: 10000, idleTimeoutMs: 10000, maxRuntimeMs: null, runtime: { permissionControl: "unrestricted" } }) }) });
     const done = await reviews.readArtifactReviewForActor(input);
