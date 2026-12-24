@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 
 import test from "node:test";
 
-import { artifactHistory } from "../modules/org.memsphere.run/adapter/view/context-control.js";
+import { artifactHistory, continuityOptions } from "../modules/org.memsphere.run/adapter/view/context-control.js";
 
 
 
@@ -28,4 +28,13 @@ test("a newer branch from an old revision is latest even when another branch has
   const history = artifactHistory([a("root"), a("long-1", [], "root"), a("long-2", [], "long-1"), a("new-branch", [], "root")]);
   assert.deepEqual(history.latest().map(a => a.id), ["new-branch"]);
   assert.deepEqual(history.versions("long-2").map(a => a.id), ["root", "long-1", "long-2", "new-branch"]);
+});
+
+test("Run continuity options use the same message keys as settings and only offer default while implicit", () => {
+  const translate = (key: string) => "translated:" + key;
+  assert.deepEqual(continuityOptions(translate, true).map(option => option.label.text), [
+    "translated:settings.contextContinuity.default", "translated:settings.contextContinuity.round",
+    "translated:settings.contextContinuity.review", "translated:settings.contextContinuity.run"
+  ]);
+  assert.deepEqual(continuityOptions(translate).map(option => option.value), ["round", "review", "run"]);
 });

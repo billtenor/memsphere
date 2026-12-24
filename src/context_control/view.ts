@@ -23,11 +23,24 @@ export function contextRunSummary(run: Run & { unavailable?: boolean; error?: st
 }
 
 
+/** Keep retry eligibility in the stored round, separate from the current View bindings. */
+function viewStep(step: Step): Step {
+  if (!step.reviewRounds?.length) return step;
+  const reviewRounds = step.reviewRounds.map(round => {
+    const reviewers = Object.fromEntries(Object.entries(round.reviewConfig.reviewers).map(
+      ([id, { contextContinuityDefaulted: _source, ...reviewer }]) => [id, reviewer]
+    ));
+    return { ...round, reviewConfig: { ...round.reviewConfig, reviewers } };
+  });
+  return { ...step, reviewRounds };
+}
+
 export function contextRunPayload(snapshot: Snapshot, lightweight = false, actionId?: string) {
   const { run } = snapshot;
+  const steps = snapshot.steps.map(viewStep);
   const p = isGraphRun(run) ? parseMemoryEntity("procedures", parseMemoryYaml(run.memorySnapshot!.memories[run.memoryRef!].payload.content)) : undefined;
   const creationOrder = new Map(run.frames?.[0]?.graphFrame?.triggers.map((trigger, index) => [trigger.stepId, index]) ?? []);
-  const graph = p?.tag === "!procedure" && p.mode === "graph" ? { procedure: p, work: [...snapshot.steps].sort((a, b) => creationOrder.get(a.id)! - creationOrder.get(b.id)!).map(s => ({ ...s, action: p.actions.find(a => a.id === s.source?.actionId), ...(s.reviewRounds?.length ? { reviewHandle: graphReviewHandle(run.id, s.id) } : {}) })) } : undefined;
+  const graph = p?.tag === "!procedure" && p.mode === "graph" ? { procedure: p, work: [...steps].sort((a, b) => creationOrder.get(a.id)! - creationOrder.get(b.id)!).map(s => ({ ...s, action: p.actions.find(a => a.id === s.source?.actionId), ...(s.reviewRounds?.length ? { reviewHandle: graphReviewHandle(run.id, s.id) } : {}) })) } : undefined;
   if (graph) for (const step of graph.work) {
     const draft = snapshot.artifacts.find(a => a.id === step.writing?.draftId);
     const writing = draft?.writing;
@@ -44,7 +57,7 @@ export function contextRunPayload(snapshot: Snapshot, lightweight = false, actio
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
   const workflow = graph ? undefined : explorationWorkflow(snapshot, actionId);
   return { ...run, artifactReviewSummaries, outputArtifactIds: snapshot.outputArtifactIds, representation: "context-control", procedureName: p?.names[0] ?? "", updatedAt: run.endedAt ?? snapshot.steps.map(s => s.endedAt ?? s.createdAt).sort().at(-1) ?? run.createdAt,
-    contextRevision: createHash("sha256").update(JSON.stringify(snapshot)).digest("hex"), eventCount: snapshot.completeIds.length, archived: Boolean(run.archived), readOnly: Boolean(run.archived), context: { ...snapshot, reviews: snapshot.reviews.filter(r => !r.exploration), workflow, explorationReviews,
+    contextRevision: createHash("sha256").update(JSON.stringify(snapshot)).digest("hex"), eventCount: snapshot.completeIds.length, archived: Boolean(run.archived), readOnly: Boolean(run.archived), context: { ...snapshot, steps, reviews: snapshot.reviews.filter(r => !r.exploration), workflow, explorationReviews,
       artifacts: snapshot.artifacts.map(a => {
         if (!a.schemaContract) return { ...a, ...(a.writing ? { writingProgress: writingProgress(a, snapshot) } : {}) };
         const { content: _content, contentRef: _ref, writing: _writing, schemaContract, initialStepReviewConfiguration: _configuration, ...metadata } = a;
