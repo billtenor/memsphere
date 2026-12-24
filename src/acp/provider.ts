@@ -1,6 +1,8 @@
 import { resolve } from "node:path";
 import type { ControlPlaneActor } from "../control-plane/index.js";
 import { findAcpProviderAdapter, type AcpProviderAdapter } from "./providers/index.js";
+
+export { deepseekReviewerPatchPath } from "./providers/index.js";
 import { stripRunnerEnvironment } from "../runner/agent-types.js";
 
 type AgentActor = Extract<ControlPlaneActor, { kind: "agent" }>;
@@ -18,6 +20,8 @@ export type AgentReviewProviderLaunch = {
   idleTimeoutMs: number | null;
   maxRuntimeMs: number | null;
   model?: string;
+  /** See {@link AcpProviderAdapter.modelSelection}. */
+  modelSelection?: "session_config_option";
   runtime: AgentReviewProviderRuntime;
 };
 
@@ -25,18 +29,30 @@ export type AgentReviewProviderLaunchInput = {
   actor: AgentActor;
   workspaceRoot: string;
   sessionEnv: Record<string, string>;
+  /**
+   * Physical directories outside the workspace that the Reviewer's Session
+   * launcher writes to. Resolved only for Providers that declare
+   * `sandboxesReviewStorage`; ignored by all others.
+   */
+  reviewWritableRoots?: readonly string[];
 };
 
 export type AgentReviewProvider = {
   id: string;
   buildLaunch(input: AgentReviewProviderLaunchInput): AgentReviewProviderLaunch;
+  /** The Provider sandboxes writes and must be told where the review storage is. */
+  sandboxesReviewStorage?: true;
 };
 
 export function getAgentReviewProvider(id: string | undefined): AgentReviewProvider {
   if (!id) throw new Error("agent_provider_missing: Agent Actor must configure agent.provider");
   const adapter = findAcpProviderAdapter(id);
   if (!adapter) throw new Error(`agent_provider_unsupported: ${id}`);
-  return { id: adapter.id, buildLaunch: input => buildProviderLaunch(adapter, input) };
+  return {
+    id: adapter.id,
+    buildLaunch: input => buildProviderLaunch(adapter, input),
+    ...(adapter.reviewStorageEnv ? { sandboxesReviewStorage: true as const } : {})
+  };
 }
 
 /** Assembles a Provider launch: fixed args around configured ones, safe host env, Actor env, session env. */
@@ -52,7 +68,8 @@ export function buildProviderLaunch(
     const value = process.env[name];
     if (!agent.env[name] && value) inherited[name] = value;
   }
-  const sessionEnv: NodeJS.ProcessEnv = { ...agent.env, ...inherited, ...fixed.env, ...input.sessionEnv };
+  const storageEnv = adapter.reviewStorageEnv?.(input.reviewWritableRoots ?? []) ?? {};
+  const sessionEnv: NodeJS.ProcessEnv = { ...agent.env, ...inherited, ...fixed.env, ...storageEnv, ...input.sessionEnv };
   stripRunnerEnvironment(sessionEnv);
   return {
     provider: adapter.id,
@@ -64,6 +81,7 @@ export function buildProviderLaunch(
     idleTimeoutMs: agent.idleTimeoutMs,
     maxRuntimeMs: agent.maxRuntimeMs,
     model: agent.model,
+    ...(adapter.modelSelection ? { modelSelection: adapter.modelSelection } : {}),
     runtime: {
       permissionControl: adapter.permissionControl,
       chooseRejection: adapter.chooseRejection,
