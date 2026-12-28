@@ -74,8 +74,8 @@ test("rounds freeze the participant value so an adjustment applies from the next
     assert.equal(Object.hasOwn(round1.reviewConfig.reviewers.human, "contextContinuity"), false);
 
     const updated = await g.updateContinuity(runId, "codex", "run");
-    assert.deepEqual(updated.participants, { claude: "review", codex: "run", traex: "round" });
-    assert.deepEqual(updated.rounds.map(r => r.participants), [{ claude: "review", codex: "review", traex: "round" }]);
+    assert.deepEqual(updated.participants, { claude: "review", codex: "run", traex: "review" });
+    assert.deepEqual(updated.rounds.map(r => r.participants), [{ claude: "review", codex: "review", traex: "review" }]);
     // The same value again is a successful no-op.
     const before = (await g.records.require<Run>("run", runId, runId)).revision;
     await g.updateContinuity(runId, "codex", "run");
@@ -102,8 +102,6 @@ test("updateContinuity accepts Agent participants only and writes nothing on fai
     await assert.rejects(g.updateContinuity(runId, "runner", "run"), { code: "NOT_FOUND" });
     await assert.rejects(g.updateContinuity(runId, "constructor", "run"), { code: "NOT_FOUND" });
     await assert.rejects(g.updateContinuity(runId, "claude", "forever" as never), { code: "INVALID_ARGUMENT" });
-    assert.equal(await revision(), before);
-    assert.equal((await g.updateContinuity(runId, "traex", "round")).participants.traex, "round");
     assert.equal(await revision(), before);
     assert.equal((await g.updateContinuity(runId, "traex", "run")).participants.traex, "run");
     assert.notEqual(await revision(), before);
@@ -141,10 +139,12 @@ test("an adjustment to the default value is still explicit, so it no longer fall
     const start = await g.start({ name: "explicit", procedure, controlPlane: cp, reviewConfiguration: review() });
     const runId = start.run.id;
     const read = async () => (await g.records.require<Run>("run", runId, runId)).value;
-    assert.equal(participantUsesDefault(await read(), "codex"), true);
-    await g.updateContinuity(runId, "codex", "review");
-    assert.equal(participantUsesDefault(await read(), "codex"), false);
-    assert.deepEqual((await read()).reviewConfig?.participants?.codex, { contextContinuity: "review" });
+    for (const actorId of ["codex", "traex"]) {
+      assert.equal(participantUsesDefault(await read(), actorId), true);
+      await g.updateContinuity(runId, actorId, "review");
+      assert.equal(participantUsesDefault(await read(), actorId), false);
+      assert.deepEqual((await read()).reviewConfig?.participants?.[actorId], { contextContinuity: "review" });
+    }
   });
 });
 

@@ -73,7 +73,7 @@ test("a review-mode retry resumes its session, continues from saved progress, an
   } finally { if (oldHome === undefined) delete process.env.MEMSPHERE_HOME; else process.env.MEMSPHERE_HOME = oldHome; }
 });
 
-// The Claude default can fall back. TraeX starts in round unless continuity was requested.
+// Only the default review may fall back when the adapter lacks resume.
 for (const [provider, explicit] of [["claude", false], ["claude", true], ["traex", false], ["traex", true]] as const)
 test(`${provider} without resume ${explicit ? "fails an explicit review" : "uses round for the default"}`, { timeout: 120000 }, async t => {
   const f = await initializedContextFixture(t);
@@ -87,7 +87,7 @@ test(`${provider} without resume ${explicit ? "fails an explicit review" : "uses
       reviewConfiguration: { reviews: { "continuity#actions[A]": { policy: "artifact_acceptance.unanimous" } }, slots: { "continuity::approval": { actorIds: ["reviewer"] } }, ...(explicit ? { participants: { reviewer: { contextContinuity: "review" as const } } } : {}) } });
     await g.enter(start.run.id, start.steps[0].id); return g.report(start.run.id, start.steps[0].id, { text: "# Candidate" });
   });
-  assert.equal(result.step.reviewRounds![0].reviewConfig.reviewers.reviewer.contextContinuity, explicit || provider === "claude" ? "review" : undefined);
+  assert.equal(result.step.reviewRounds![0].reviewConfig.reviewers.reviewer.contextContinuity, "review");
   const input = { runsRoot: join(f.root, "runs"), reviewId: reviews.graphReviewHandle(result.snapshot.run.id, result.step.id), roundId: result.step.reviewRounds![0].id, actorId: "reviewer" };
   const oldHome = process.env.MEMSPHERE_HOME; process.env.MEMSPHERE_HOME = f.home;
   try {

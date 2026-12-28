@@ -556,7 +556,7 @@ test("Settings shows partial ACP detection results and clears the error after re
   });
 });
 
-test("Settings keep explicit modes on switching to TraeX and preserve the Codex review default", async () => {
+test("Settings keep explicit modes on switching to TraeX and share the review default with Codex", async () => {
   await withActorSettingsBrowser(async (page, config) => {
     const bot = page.locator('[data-participant="bot"]');
     const field = bot.locator('[data-select-field="actor.bot.context_continuity"]');
@@ -568,22 +568,23 @@ test("Settings keep explicit modes on switching to TraeX and preserve the Codex 
     await bot.locator("summary").click();
     assert.match(await field.innerText(), /同一评审延续/);
     await choose("provider", "traex");
-    assert.match(await field.innerText(), /每轮新会话/);
+    assert.match(await field.innerText(), /同一评审延续/);
     await choose("provider", "codex");
     await choose("context_continuity", "run");
     await choose("provider", "traex");
     assert.match(await field.innerText(), /整个 Run/);
-    await choose("context_continuity", "review");
+    await choose("context_continuity", "round");
     await saveActorSettings(page);
-    assert.deepEqual(await read(), { provider: "traex", context_continuity: "review" });
+    assert.deepEqual(await read(), { provider: "traex", context_continuity: "round" });
     await page.reload();
     await bot.locator("summary").click();
-    assert.match(await field.innerText(), /同一评审延续/);
-    await choose("context_continuity", "round");
+    assert.match(await field.innerText(), /每轮新会话/);
+    await choose("context_continuity", "review");
     await saveActorSettings(page);
     assert.deepEqual(await read(), { provider: "traex" });
     await page.reload();
     await bot.locator("summary").click();
+    assert.match(await field.innerText(), /同一评审延续/);
     await choose("provider", "codex");
     await choose("context_continuity", "run");
     await choose("context_continuity", "review");

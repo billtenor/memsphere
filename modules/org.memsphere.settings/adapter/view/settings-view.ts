@@ -1062,14 +1062,11 @@ ${modelRegistrationSetupEnabled ? `<button class="btn" data-action="initialize-m
     return `<details class="settings-participant" data-participant="${escapeAttr(id)}"${open ? " open" : ""}><summary class="settings-participant-summary"><div><strong>${escapeHtml(runner ? this.t("runner", "执行者") : actor.name?.trim() ? actor.name : id)}</strong> ${pill(runner ? "runner" : actor.kind)}<div class="settings-participant-summary-meta">${escapeHtml(this.t("settings.permissionCount", `${count} 项权限`, { count }))}</div></div></summary><div class="settings-participant-body"><div class="settings-participant-actions"><button class="btn danger" data-remove-participant="${escapeAttr(id)}"${runner ? " disabled" : ""}>${escapeHtml(this.t("common.delete", "删除"))}</button></div>${basic}<h4>${escapeHtml(this.t("settings.permissions", "权限"))}</h4><div class="settings-permissions">${permissions}</div>${runtime}</div></details>`;
   }
 
-  private actorProviderType(actor: JsonObject): string {
-    const provider = actor.agent?.provider ?? "traex";
-    return String(this.#scopes.global.draft?.acp_providers?.[provider]?.type ?? provider);
-  }
-
+  /** Default context continuity of an Agent participant's reviews; a Provider type that cannot resume a session stays round. */
   continuityField(id: string, actor: JsonObject): string {
     const label = this.t("settings.contextContinuity", "评审上下文连续性");
-    const providerType = this.actorProviderType(actor);
+    const provider = actor.agent?.provider ?? "traex";
+    const providerType = String(this.#scopes.global.draft?.acp_providers?.[provider]?.type ?? provider);
     if (!providerSupportsContextContinuity(providerType)) return `<div class="settings-field"><div class="settings-label">${escapeHtml(label)}</div><p class="settings-help">${escapeHtml(this.t("settings.contextContinuityUnsupported", "暂不支持"))}</p></div>`;
     return selectField(`actor.${id}.context_continuity`, label, actor.agent?.context_continuity ?? defaultContextContinuity(providerType), [
       ["round", this.t("settings.contextContinuity.round", "每轮新会话")],
@@ -1437,11 +1434,8 @@ ${modelRegistrationSetupEnabled ? `<button class="btn" data-action="initialize-m
     else if (key === "system_prompt") setOptional(actor, "system_prompt", value);
     else if (key === "provider") { actor.agent ??= {}; actor.agent.provider = value; }
     else if (key === "model") { actor.agent ??= {}; setOptional(actor.agent, "model", value); }
-    else if (key === "context_continuity") {
-      actor.agent ??= {};
-      const defaultMode = defaultContextContinuity(this.actorProviderType(actor));
-      setOptional(actor.agent, "context_continuity", value === defaultMode ? "" : value);
-    }
+    // review is the default: it is not written, so the Project file stays as it was.
+    else if (key === "context_continuity") { actor.agent ??= {}; setOptional(actor.agent, "context_continuity", value === "review" ? "" : value); }
   }
 
   updatePermission(input: HTMLInputElement): void {
