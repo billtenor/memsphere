@@ -15,6 +15,7 @@ export type ProviderWindowsSupport = {
 
 export type ArchiveSupport = {
   agent: string;
+  implicitIdleVersion?: string;
   native?: { version: string; args(sessionId: string): string[] | undefined };
   isArchived?(error: acp.RequestError, sessionId: string): boolean;
 };

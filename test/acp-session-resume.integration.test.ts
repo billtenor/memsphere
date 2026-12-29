@@ -112,7 +112,7 @@ test("only a verified archived Resume is restored and retried, with a single fol
   t.after(() => rm(root, { recursive: true, force: true }));
   const first = await enter(root, { continuity: { mode: "review" }, env: { FAKE_ACP_RESUME: "1" } });
   const sessionId = first.sessionId!;
-  for (const scenario of ["active", "archived", "wrong-id", "message", "reject", "repeat", "cancelled"]) {
+  for (const scenario of ["active", "archived", "wrong-id", "message", "reject", "repeat", "cancelled", "no-state", "empty-state"]) {
     let checks = 0;
     const { outcome, wire, prompts } = await enter(root, {
       continuity: { mode: "review", resume: { sessionId } }, runtime: codex,
@@ -139,7 +139,7 @@ test("management checks exact cwd and capability, never starts a turn, and bound
   t.after(() => rm(root, { recursive: true, force: true }));
   const first = await enter(root, { env: { FAKE_ACP_RESUME: "1" } });
   const sessionId = first.sessionId!;
-  for (const [scenario, expected] of Object.entries({ active: "archived", archived: "archived", "wrong-cwd": "unverified", "": "unsupported", hang: "timeout" })) {
+  for (const [scenario, expected] of Object.entries({ active: "archived", archived: "archived", "wrong-cwd": "unverified", "": "unsupported", hang: "timeout", "no-state": "session not idle", "empty-state": "session not idle", "archive-error": "archive outcome unknown" })) {
     const transcript = join(root, scenario + ".jsonl");
     const result = await archiveSession({
       provider: "codex", command: process.execPath, args: [fakeReviewer], cwd: root,
@@ -148,7 +148,7 @@ test("management checks exact cwd and capability, never starts a turn, and bound
     }, { cwd: root, sessionId, version: "1.0.0" });
     assert.equal(result, expected, scenario);
     const wire = (await readFile(transcript, "utf8").catch(() => "")).split("\n").filter(Boolean).map(line => JSON.parse(line) as Wire);
-    if (scenario !== "hang") assert.deepEqual(wire.map(r => r.method), !scenario ? [] : scenario === "active" ? ["_session/batch_get", "_session/archive"] : ["_session/batch_get"]);
+    if (scenario !== "hang") assert.deepEqual(wire.map(r => r.method), !scenario ? [] : ["active", "archive-error"].includes(scenario) ? ["_session/batch_get", "_session/archive"] : ["_session/batch_get"]);
     if (scenario === "active") assert.deepEqual(wire[1].params, { sessionId });
   }
 });

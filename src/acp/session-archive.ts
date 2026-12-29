@@ -1,4 +1,7 @@
 import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
+import type { ChildProcess } from "node:child_process";
+import { captureProcessGroup, captureProcessIdentity } from "../context_control/review-process.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
@@ -9,7 +12,9 @@ import { spawnCommand, terminateProcessTree } from "../platform-process.js";
 import type { AgentReviewProviderLaunch } from "./provider.js";
 import type { ArchiveSupport } from "./providers/types.js";
 
-export type ArchiveResult = "archived" | "unsupported" | "unverified" | "failed" | "timeout";
+export type ArchiveResult = "archived" | "unsupported" | "unverified" | "failed" | "timeout"
+  | "shutdown unconfirmed" | "configuration changed" | "origin mismatch" | "directory unverified"
+  | "session not idle" | "archive outcome unknown" | "initialize failed" | "lookup failed" | "management shutdown unconfirmed";
 export const archiveCapabilities = { _meta: { jetbrains: { air: { version: 1, capabilities: ["sessionIndex"] } } } };
 
 const capabilities = z.object({ jetbrains: z.object({ air: z.object({ version: z.literal(1), capabilities: z.array(z.string()) }) }) });
@@ -37,6 +42,10 @@ async function sessionState(context: acp.ClientContext, target: SessionTarget, s
   return row._meta.jetbrains.air;
 }
 
+function idle(state: string | undefined, support: ArchiveSupport, version: string) {
+  return state === "idle" || (state === undefined && support.implicitIdleVersion === version);
+}
+
 export async function resumeWithRecovery(input: {
   context: acp.ClientContext; request: acp.ResumeSessionRequest; signal: AbortSignal;
   support?: ArchiveSupport; initialized: acp.InitializeResponse;
@@ -59,7 +68,7 @@ export async function resumeWithRecovery(input: {
     try {
       signal.throwIfAborted();
       const state = await sessionState(context, request, signal);
-      if (!state?.archived || (state.state && state.state !== "idle")) throw new Error("Unverified archived session");
+      if (!state?.archived || !idle(state.state, support, version)) throw new Error("Unverified archived session");
       await assertOwner(version);
       signal.throwIfAborted();
       stage = "unarchive";
@@ -78,11 +87,49 @@ export async function resumeWithRecovery(input: {
   }
 }
 
+/** The detached group can outlive its leader, including when a wrapper leaves stdout open. */
+async function stopManagement(child: ChildProcess, closed: Promise<number | null>): Promise<boolean> {
+  const pid = child.pid;
+  if (!pid) return true;
+  const terminate = async () => {
+    try {
+      if (process.platform === "win32") {
+        if (child.exitCode === null && child.signalCode === null)
+          await terminateProcessTree(pid, "SIGKILL", process.platform, true);
+      } else {
+        // A new leader with the same PID would be a different process group.
+        if ((child.exitCode !== null || child.signalCode !== null) && await captureProcessIdentity(pid)) return false;
+        await terminateProcessTree(pid, "SIGKILL", process.platform, true);
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ESRCH") return false;
+    }
+    await closed;
+    if (process.platform === "win32") return true;
+    for (let i = 0; i < 20; i++) {
+      try { process.kill(-pid, 0); }
+      catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
+      if (!(await captureProcessGroup(pid)).length) return true;
+      await delay(25);
+    }
+    return false;
+  };
+  const controller = new AbortController();
+  try {
+    return await Promise.race([terminate().catch(() => false), delay(2000, false, { signal: controller.signal })]);
+  } finally {
+    controller.abort();
+    child.unref();
+  }
+}
+
 /** A separate, bounded management connection. No Reviewer launcher, tools, prompt or permission grants. */
 export async function archiveSession(launch: AgentReviewProviderLaunch, target: SessionTarget & { version: string }): Promise<ArchiveResult> {
   const support = launch.runtime.session?.archive;
   if (!support) return "unsupported";
   const signal = AbortSignal.timeout(Math.min(launch.startupTimeoutMs, 15_000));
+  let stage: ArchiveResult = "failed";
+  let clean = true;
   const directory = await mkdtemp(join(tmpdir(), "memsphere-acp-cleanup-"));
   try {
     const sdk = await import("@agentclientprotocol/sdk");
@@ -91,28 +138,24 @@ export async function archiveSession(launch: AgentReviewProviderLaunch, target: 
     const child = spawnCommand(launch.command, args, {
       env: launch.env, cwd: directory, detached: process.platform !== "win32", stdio: ["pipe", "pipe", "ignore"]
     });
-    const done = once(child, "close", { signal }).then(([code]) => code as number | null, () => null);
+    const done = once(child, "close").then(([code]) => code as number | null, () => null);
     child.on("error", () => child.stdout?.destroy());
     child.stdin!.on("error", () => child.stdout?.destroy());
-    let stopping = false;
-    const stop = () => {
-      if (stopping) return;
-      stopping = true;
+    const disconnect = () => {
       child.stdin!.destroy();
       child.stdout!.destroy();
-      if (child.pid && child.exitCode === null && child.signalCode === null) {
-        void terminateProcessTree(child.pid, "SIGKILL", process.platform, true).catch(() => child.kill("SIGKILL"));
-      }
     };
-    signal.addEventListener("abort", stop, { once: true });
+    signal.addEventListener("abort", disconnect, { once: true });
     try {
       signal.throwIfAborted();
       if (support.native) {
         child.stdin!.end();
         child.stdout!.resume();
-        const code = await done;
-        return signal.aborted ? "timeout" : code === 0 ? "archived" : "failed";
+        stage = "archive outcome unknown";
+        const code = await Promise.race([done, once(signal, "abort").then(() => null)]);
+        return code === 0 ? "archived" : "archive outcome unknown";
       }
+      stage = "initialize failed";
       // Only initialize, one exact-ID lookup and an acknowledgement are expected.
       let bytes = 0;
       const stdout = Readable.toWeb(child.stdout!) as ReadableStream<Uint8Array>;
@@ -131,20 +174,26 @@ export async function archiveSession(launch: AgentReviewProviderLaunch, target: 
         }, { cancellationSignal: signal });
         if (!supportsArchive(support, init)) return "unsupported";
         if (init.agentInfo?.version !== target.version) return "unverified";
+        stage = "lookup failed";
         const state = await sessionState(context, target, signal);
-        if (!state || (state.state && state.state !== "idle")) return "unverified";
-        if (!state.archived) ack.parse(await context.request("_session/archive", { sessionId: target.sessionId }, { cancellationSignal: signal }));
+        if (!state) return "unverified";
+        if (!idle(state.state, support, target.version)) return "session not idle";
+        if (!state.archived) {
+          signal.throwIfAborted();
+          stage = "archive outcome unknown";
+          ack.parse(await context.request("_session/archive", { sessionId: target.sessionId }, { cancellationSignal: signal }));
+        }
         return "archived";
       });
     } finally {
-      signal.removeEventListener("abort", stop);
-      stop();
-      await done;
-      if (signal.aborted) child.unref();
+      signal.removeEventListener("abort", disconnect);
+      disconnect();
+      clean = await stopManagement(child, done);
     }
   } catch {
-    return signal.aborted ? "timeout" : "failed";
+    return signal.aborted && stage !== "archive outcome unknown" ? "timeout" : stage;
   } finally {
+    if (!clean) return "management shutdown unconfirmed";
     await rm(directory, { recursive: true, force: true }).catch(() => undefined);
   }
 }

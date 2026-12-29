@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, realpath, rm, stat, unlink } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, stat, unlink } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { withNativeFileLock } from "../file-lock.js";
 import { graphReviewId } from "../context_control/graph-review.js";
-import { archiveReleasedSession } from "./review-archive.js";
+import { archiveReleasedSession, directoryIdentity } from "./review-archive.js";
 import { AgentActivityRecorder } from "./activity.js";
 import { atomicWriteJson } from "../persistence.js";
 import { captureProcessIdentity, tracksProcessIdentity, type ProcessIdentity } from "../context_control/review-process.js";
@@ -154,7 +154,7 @@ export class ReviewSessionRegistry {
   constructor(
     readonly scopeRoot: string,
     private readonly now: () => string = () => new Date().toISOString(),
-    private readonly onRelease?: (key: ReviewSessionKey, session: RegisteredSession, state?: ReviewSessionSweepState) => Promise<void>
+    private readonly onRelease?: (key: ReviewSessionKey, session: RegisteredSession, state?: ReviewSessionSweepState, directory?: string[]) => Promise<void>
   ) {}
 
   runDirectory(runId: string): string { return join(resolve(this.scopeRoot), ".runtime", "review-sessions", safeSegment(runId)); }
@@ -191,14 +191,16 @@ export class ReviewSessionRegistry {
 
   /** A committed first directory release is the only opportunity to archive. Never replay pending deletions. */
   private async release(key: ReviewSessionKey, change: (record: SessionKeyRecord) => void | Promise<void>, state?: ReviewSessionSweepState) {
-    const first: RegisteredSession[] = [];
+    const first: Array<{ session: RegisteredSession; directory?: string[] }> = [];
     const pending: RegisteredSession[] = [];
     const finished = await this.update(key, async record => {
       await change(record);
       for (const session of releasableSessions(record)) {
-        if (this.onRelease && !session.cleanup && session.sessionId && isDeepStrictEqual(record.key, key)
-            && basename(session.directory).startsWith(REVIEW_SESSION_DIRECTORY_PREFIX)
-            && await realpath(session.directory).catch(() => undefined) === session.directory) first.push(session);
+        if (this.onRelease && !session.cleanup && session.sessionId && isDeepStrictEqual(record.key, key)) {
+          const directory = basename(session.directory).startsWith(REVIEW_SESSION_DIRECTORY_PREFIX)
+            ? await directoryIdentity(session.directory).catch(() => undefined) : undefined;
+          first.push({ session, directory });
+        }
         await removeSessionDirectory(session);
         if (session.cleanup?.state === "pending") pending.push(session);
       }
@@ -206,7 +208,7 @@ export class ReviewSessionRegistry {
     });
     if (finished) await unlink(this.paths(key).file).catch(() => undefined);
     // update has atomically written the directory outcome and released the key lock.
-    for (const session of first) await this.onRelease!(key, session, state).catch(() => undefined);
+    for (const { session, directory } of first) await this.onRelease!(key, session, state, directory).catch(() => undefined);
     return pending;
   }
 
@@ -283,8 +285,8 @@ export async function recordSweepCleanupFailure(runsRoot: string, key: ReviewSes
 
 /** The local session capability injected into a Project's ContextRuntime. */
 export function reviewSessionRuntime(scopeRoot: string, runsRoot: string): ReviewSessionRuntime {
-  const registry = new ReviewSessionRegistry(scopeRoot, undefined, (key, session, state) =>
-    archiveReleasedSession(scopeRoot, runsRoot, key, session, state));
+  const registry = new ReviewSessionRegistry(scopeRoot, undefined, (key, session, state, directory) =>
+    archiveReleasedSession(scopeRoot, runsRoot, key, session, state, directory));
   return {
     sweep: async (runId, state) => {
       for (const { key, session } of await registry.sweep(runId, state)) await recordSweepCleanupFailure(runsRoot, key, session).catch(() => undefined);

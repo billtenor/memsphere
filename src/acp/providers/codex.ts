@@ -46,6 +46,9 @@ export const codex = {
   session: {
     archive: {
       agent: "@agentclientprotocol/codex-acp",
+      // This version omits AIR state for persisted threads in a fresh adapter.
+      // Also require independent process shutdown or an explicit archived Resume rejection.
+      implicitIdleVersion: "2.17.0",
       isArchived(error, sessionId) {
         const data = error.data;
         return error.code === -32600 && !!data && typeof data === "object"

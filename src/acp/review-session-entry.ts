@@ -95,11 +95,23 @@ export async function enterReviewSession(input: SessionEntryInput): Promise<Ente
 type EntryOutcome = { wait: { stepId: string; roundId: string } } | { failure: string } | { entered: EnteredSession };
 
 /** Records the ACP session id of a session and the review now entering it. */
-export async function recordSessionEntry(registry: ReviewSessionRegistry, entered: EnteredSession, sessionId: string, entry: ReviewSessionEntry): Promise<void> {
+export async function recordSessionEntry(registry: ReviewSessionRegistry, entered: EnteredSession, sessionId: string, entry: ReviewSessionEntry, localId?: string): Promise<void> {
   await registry.update(entered.key, record => {
     const session = record.sessions.find(candidate => candidate.localId === entered.session.localId);
-    if (!session) return;
-    session.sessionId ??= sessionId;
+    const head = holderTicket(record);
+    if (!session || !head || head.attemptId !== entry.attemptId || head.session !== session.localId
+      || head.stepId !== entry.stepId || head.roundId !== entry.roundId || !sessionId
+      || (session.sessionId && session.sessionId !== sessionId))
+      throw new Error("review_session_conflict: session entry no longer owns its ticket");
+    if (!session.sessionId) {
+      // A failed launch may have reserved the directory without creating a usable ACP session.
+      session.createdByAttemptId = entry.attemptId;
+      session.sessionId = sessionId;
+      if (localId) {
+        for (const ticket of record.queue) if (ticket.session === session.localId) ticket.session = localId;
+        session.localId = localId;
+      }
+    }
     if (!session.entries.some(existing => existing.attemptId === entry.attemptId)) session.entries.push(entry);
   });
 }

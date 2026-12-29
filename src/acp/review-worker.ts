@@ -18,7 +18,7 @@ import {
   recordArtifactReviewAgentProcesses,
   recordArtifactReviewAgentStop
 } from "../context_control/review-repository.js";
-import { archiveAttempt, archiveReleasedSession, managedSession } from "./review-archive.js";
+import { archiveAttempt, archiveReleasedSession, directoryIdentity, localSessionId, managedSession } from "./review-archive.js";
 import { runAgentReviewAcpSession } from "./client.js";
 import { AgentActivityRecorder } from "./activity.js";
 import { createAgentReviewCliRuntime } from "./cli-runtime.js";
@@ -144,10 +144,11 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
   });
   const sessionSignal = options.signal ? AbortSignal.any([options.signal, cancellation.signal]) : cancellation.signal;
   const actor = claimed.run.controlPlane?.actors[actorId];
-  let created: { sessionId: string; cwd: string; version?: string } | undefined;
+  let created: { sessionId: string; cwd: string; version?: string; localId?: string } | undefined;
   let closed = false;
-  const registry = new ReviewSessionRegistry(config.scopeRoot, undefined, async (key, session, state) =>
-    archiveReleasedSession(config.scopeRoot, config.runsRoot, key, session, state ?? await readReviewSessionState(common)));
+  let receivedId = false;
+  const registry = new ReviewSessionRegistry(config.scopeRoot, undefined, async (key, session, state, directory) =>
+    archiveReleasedSession(config.scopeRoot, config.runsRoot, key, session, state ?? await readReviewSessionState(common), directory));
   let sessionKey: ReviewSessionKey | undefined;
   let entered: EnteredSession | undefined;
   const recordCleanupFailure = (session: RegisteredSession) =>
@@ -226,6 +227,8 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
       const prompt: { firstMessage: string; systemPrompt?: string } = entered?.resume
         ? { firstMessage: await followUpMessage(entered, claimed, locale, { ...common, stepId: facts!.stepId }) }
         : await buildArtifactReviewerPrompt({ context: claimed, locale, permissionControl, ...(entered ? { continuous: true } : {}) });
+      const localId = launch.runtime.session?.archive
+        ? await directoryIdentity(workspaceRoot).then(dir => localSessionId(launch, dir)).catch(() => undefined) : undefined;
       closed = false;
       return (options.runSession ?? runAgentReviewAcpSession)({
         launch,
@@ -238,7 +241,7 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
         reminder: ({ permissionDenied }) => buildArtifactReviewerReminder(locale, { permissionControl, permissionDenied }),
         workspaceRoot,
         isSubmitted,
-        onCreated: (sessionId, version) => { created = { sessionId, version, cwd: workspaceRoot }; },
+        onCreated: (sessionId, version) => { receivedId = true; created = { sessionId, version, cwd: workspaceRoot, localId }; },
         onStopped: () => { closed = true; },
         assertResumeOwner: async version => {
           if (!entered?.resume) throw new Error("No continuous session");
@@ -246,10 +249,10 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
           const head = record?.queue[0];
           const session = record?.sessions.find(s => s.localId === entered!.session.localId);
           if (head?.attemptId !== common.attemptId || head.pid !== process.pid || head.session !== session?.localId
-            || !session || session.cleanup || session.sessionId !== entered.resume || session.directory !== workspaceRoot)
+            || !session || session.cleanup || session.localId !== localId || session.sessionId !== entered.resume || session.directory !== workspaceRoot)
             throw new Error("Reviewer no longer owns this session");
-          const target = await managedSession(config.scopeRoot, entered.key, session, await readReviewSessionState(common), false);
-          if (!target || target.version !== version) throw new Error("Reviewer session identity changed");
+          const target = await managedSession(config.scopeRoot, entered.key, session, await readReviewSessionState(common), false, await directoryIdentity(workspaceRoot));
+          if (!target || typeof target === "string" || target.version !== version) throw new Error("Reviewer session identity changed");
           await assertArtifactReviewAgentAttemptRunning(common);
         },
         onSession: async (metadata) => {
@@ -257,7 +260,7 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
           if (entered) {
             // From here a failed write can be ambiguous. Never give the same ID two cleanup owners.
             created = undefined;
-            await recordSessionEntry(registry, entered, metadata.sessionId, { stepId: facts!.stepId, roundId, attemptId: claimed.attempt.id });
+            await recordSessionEntry(registry, entered, metadata.sessionId, { stepId: facts!.stepId, roundId, attemptId: claimed.attempt.id }, localId);
           }
           await recordArtifactReviewAgentSession({ ...common, ...metadata });
           activity.recordLifecycle("connected", "ACP session connected");
@@ -307,6 +310,7 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
       try { for (const session of await leaveReviewSession(registry, sessionKey, claimed.attempt.id, () => readReviewSessionState(common))) recordCleanupFailure(session); }
       catch (error) { activity.recordLifecycle("cleanup_failed", `Review session queue not released: ${error instanceof Error ? error.message : String(error)}`); }
     }
+    const directory = created ? await directoryIdentity(created.cwd).catch(() => undefined) : undefined;
     if (attemptDirectory) {
       try { await rm(attemptDirectory,{recursive:true,force:true}); }
       catch (error) {
@@ -316,9 +320,9 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
       }
     }
     if (created) {
-      const result = await archiveAttempt(config.scopeRoot, actorId, actor, created, closed).catch(() => "failed");
+      const result = await archiveAttempt(config.scopeRoot, actorId, actor, created, closed, directory).catch(() => "failed");
       activity.recordLifecycle("session_archive", `Reviewer session archive: ${result}`);
-    } else if (!entered) {
+    } else if (!entered?.resume && !receivedId) {
       activity.recordLifecycle("session_archive", "Reviewer session archive skipped: no session ID");
     }
     await activity.close();

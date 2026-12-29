@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import { readAgentActivitySnapshot } from "../../../src/acp/activity.js";
+import { artifactReviewAssignmentId } from "../../../src/artifact-review.js";
 import { dispatchArtifactReviewAgents } from "../../../src/acp/dispatcher.js";
 import { ExplorationReviews, explorationReviewHandle } from "../../../src/context_control/exploration-review.js";
 import { readRun, waitForArtifactReview } from "../../../src/context_control/review-repository.js";
@@ -22,7 +24,7 @@ test("exploration dispatch recovers the queued Attempt and owns a fresh native W
   await f.service.configureExplorationStep(run.id, step.id, { asserts: ["statements/fact"], reviewer: "project:reader" });
   const launches = join(f.directory, "provider-sessions");
   // Returning without a vote keeps the Provider alive until the Worker captures and stops it.
-  const config = delegatedReviewConfig(f.config, { EXPLORATION_TEST_LAUNCHES: launches }, "no-submit");
+  const config = delegatedReviewConfig(f.config, { FAKE_ACP_ARCHIVE: "active", EXPLORATION_TEST_LAUNCHES: launches }, "no-submit");
   const repository = new ExplorationReviews(f.service);
   const value = await repository.start(config, run.id, artifact.id);
   const reviewId = explorationReviewHandle(run.id, value.id);
@@ -99,6 +101,11 @@ test("exploration dispatch recovers the queued Attempt and owns a fresh native W
     const firstSession = (await readFile(launches, "utf8")).trim();
     assert.match(firstSession, /^fake-[a-f0-9-]+$/, "Provider started exactly once");
     await untilWorkerFinished(identity, attempt.workerPid, "original exploration Worker exit");
+    // The injected Actor is absent from current Project configuration. Never use it to alter history.
+    const activity = await readAgentActivitySnapshot({ runsRoot: config.runsRoot, runId: run.id, reviewId, roundId: value.roundId!,
+      assignmentId: artifactReviewAssignmentId(receipt.round.assignments[0]), attemptId: attempt.id });
+    assert.deepEqual(activity.events.filter(e => e.status === "session_archive").map(e => e.title),
+      [tracked ? "Reviewer session archive: configuration changed" : "Reviewer session archive: shutdown unconfirmed"]);
 
     // The production retry command must replace the exited Worker. This
     // Provider performs the real ACP handshake without per-node CLI launches.

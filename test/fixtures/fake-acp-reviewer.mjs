@@ -19,6 +19,7 @@ let restored = false;
 const app = acp
   .agent({ name: "memsphere-fake-reviewer" })
   .onRequest(acp.methods.agent.initialize, async ({ params }) => {
+    if (mode === "initialize-error") throw new Error("initialization interrupted");
     if (mode === "slow-start") await delay(1_500);
     return {
       protocolVersion: mode === "protocol-mismatch" ? params.protocolVersion + 1 : acp.PROTOCOL_VERSION,
@@ -40,11 +41,12 @@ const app = acp
     const [sessionId] = params.sessionIds;
     const cwd = (await persistedSessions())[sessionId];
     if (archive === "hang") await new Promise(() => {});
-    const archived = archive !== "active" && !restored;
+    const archived = archive !== "active" && archive !== "archive-error" && !restored;
     return { sessions: [{ sessionId, cwd: archive === "wrong-cwd" ? process.cwd() : cwd,
-      _meta: { jetbrains: { air: { archived, state: "idle" } } } }] };
+      _meta: { jetbrains: { air: { archived, state: archive === "no-state" ? undefined : archive === "empty-state" ? "" : "idle" } } } }] };
   })
   .onRequest("_session/archive", p => p, async () => {
+    if (archive === "archive-error") throw new Error("secret provider detail");
     assert.equal(process.env.MEMSPHERE_CLI, undefined);
     assert.equal(process.env.MEMSPHERE_REVIEW_ATTEMPT_ID, undefined);
     return {};

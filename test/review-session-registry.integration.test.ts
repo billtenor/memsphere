@@ -166,15 +166,19 @@ test("a directory the clean-up entry cannot remove is recorded as cleanup_failed
     runsRoot, runId: "run-1", reviewId: "graph-review-run-1__s1", roundId: "r1", assignmentId: graphReviewId("r1", "agent"), attemptId: "a1"
   });
   assert.ok(JSON.stringify(snapshot.events).includes("cleanup_failed"));
+  assert.ok(JSON.stringify(snapshot.events).includes("directory unverified"));
   assert.ok(JSON.stringify(snapshot.events).includes(JSON.stringify(`Review session directory retained: ${retained}`).slice(1, -1)));
 });
 
 test("only the first committed release archives, outside the key lock, even across overlapping sweeps", async t => {
   const f = await fixture(t);
+  const reached = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
   const released: string[] = [];
   const registry = new ReviewSessionRegistry(f.root, undefined, async (key, session) => {
     const cleanup = await registry.update(key, r => r.sessions[0].cleanup?.state);
     released.push(session.sessionId + ":" + cleanup);
+    reached.resolve();
+    if (released.length === 1) await resume.promise;
     throw new Error("management failure");
   });
   const first = await f.enter("a1");
@@ -185,7 +189,15 @@ test("only the first committed release archives, outside the key lock, even acro
   await leaveReviewSession(registry, first.key, "a1", f.readState);
   await waiting;
   assert.deepEqual(released, []);
-  await Promise.all([leaveReviewSession(registry, first.key, "a2", f.readState), registry.sweep("run-1", f.readState)]);
+  const leaving = leaveReviewSession(registry, first.key, "a2", f.readState);
+  try {
+    await Promise.race([reached.promise, leaving.then(() => assert.fail("release skipped"))]);
+    await registry.sweep("run-1", f.readState);
+    assert.deepEqual(released, ["acp-1:done"]);
+  } finally {
+    resume.resolve();
+    await leaving;
+  }
   assert.deepEqual(released, ["acp-1:done"]);
   // A later directory retry, even after a manual restore, cannot archive again.
   await mkdir(first.session.directory);
@@ -217,4 +229,23 @@ test("a failed registry transaction never dispatches its in-memory release", asy
   const restarted = await f.enter("a2");
   assert.equal(restarted.resume, "acp-1");
   assert.deepEqual(releases, []);
+});
+
+test("the first usable ID owns its queued tickets even if the directory was reserved by an earlier failure", async t => {
+  const f = await fixture(t);
+  const empty = await f.enter("a1");
+  await leaveReviewSession(f.registry, empty.key, "a1", f.readState);
+  const creating = await f.enter("a2");
+  const queuedEntry = f.enter("a3");
+  await queued(f.registry, creating.key, ["a2", "a3"]);
+  const entry = { stepId: "s1", roundId: "r1", attemptId: "a2" };
+  await recordSessionEntry(f.registry, creating, "acp-2", entry, "provider-bound-id");
+  await leaveReviewSession(f.registry, creating.key, "a2", f.readState);
+  const resumed = await queuedEntry;
+  assert.equal(resumed.resume, "acp-2");
+  assert.equal(resumed.session.localId, "provider-bound-id");
+  await recordSessionEntry(f.registry, resumed, "acp-2", { ...entry, attemptId: "a3" }, "ignored-on-resume");
+  const record = await f.registry.read(creating.key);
+  assert.equal(record!.sessions[0].createdByAttemptId, "a2");
+  assert.equal(record!.queue[0].session, "provider-bound-id");
 });

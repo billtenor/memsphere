@@ -145,7 +145,9 @@ async function harness(t: test.TestContext, input: { actions: string[]; continui
       actors: { reviewer: { kind: "agent", permissions: ["artifact.read", "decision.assess"], agent: { provider } } }
     } }));
     await writeFile(join(f.home, "config.json"), JSON.stringify({ acp_providers: { codex: { env: archiveEnv } } }));
-    const path = process.env.PATH;
+    const path = process.env.PATH, oldCodexHome = process.env.CODEX_HOME;
+    process.env.CODEX_HOME = scratch;
+    t.after(() => { if (oldCodexHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = oldCodexHome; });
     await writeFile(join(scratch, "codex-acp"), '#!/usr/bin/env node\nimport(' + JSON.stringify(new URL("./fixtures/fake-acp-reviewer.mjs", import.meta.url).href) + ');\n', { mode: 0o755 });
     process.env.PATH = scratch + delimiter + path;
     t.after(() => { process.env.PATH = path; });
@@ -174,12 +176,12 @@ async function harness(t: test.TestContext, input: { actions: string[]; continui
   // The worker in its own detached process group, as the real dispatcher starts it: a rewind may then stop the
   // Attempt's recorded worker, which it refuses to do for the test process itself.
   const inputArchive = input.archive;
-  const detachedWorker = async (stepId: string, roundId: string, mode: string, scenario = "active") => {
+  const detachedWorker = async (stepId: string, roundId: string, mode: string, scenario = "active", extra: NodeJS.ProcessEnv = {}) => {
     const input = target(stepId, roundId), initial = await reviews.readArtifactReviewForActor(input);
     const file = join(scratch, `worker-${Math.random().toString(36).slice(2)}.json`);
     await writeFile(file, JSON.stringify({ config: join(f.root, "config.json"), review: input.reviewId, round: roundId, assignment: initial.assignment.id!, workspaceRoot: f.root,
-      cliEntrypoint: cli, providerArgs: [fake, mode, marker], idleTimeoutMs: 10000,
-      providerEnv: { ...(inputArchive ? { FAKE_ACP_ARCHIVE: scenario } : {}), MEMSPHERE_HOME: f.home, FAKE_ACP_RESUME: "1", FAKE_ACP_SESSIONS: sessions, FAKE_ACP_TRANSCRIPT: transcript } }));
+      cliEntrypoint: cli, providerArgs: [fake, mode, marker], idleTimeoutMs: mode === "gated-approve" ? 120000 : 10000,
+      providerEnv: { ...extra, ...(inputArchive ? { FAKE_ACP_ARCHIVE: scenario } : {}), MEMSPHERE_HOME: f.home, FAKE_ACP_RESUME: "1", FAKE_ACP_SESSIONS: sessions, FAKE_ACP_TRANSCRIPT: transcript } }));
     const child = spawn(process.execPath, [workerFixture, file], { detached: true, stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, MEMSPHERE_HOME: f.home } });
     t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill(); });
     let errors = ""; child.stderr!.on("data", chunk => { errors += chunk; });
@@ -213,14 +215,15 @@ async function until<T>(read: () => Promise<T | undefined>, what: string, timeou
 // Two parallel Steps in run mode share one session: the second review queues behind the first, `run status` shows
 // the queue through the real CLI, and once the first review leaves the session the second resumes it with 5c.
 test("run mode queues a parallel review for the session, run status shows it, and the queued review gets the new-item follow-up", { timeout: 180000 }, async t => {
-  const h = await harness(t, { actions: ["A", "B"], continuity: "run" });
+  const archive = process.platform !== "win32";
+  const h = await harness(t, { actions: ["A", "B"], continuity: "run", archive });
   const a = await h.report("A"), b = await h.report("B");
   const gate = join(h.scratch, "release-a");
   // The first review holds the session until the gate opens; a long idle timeout keeps it alive meanwhile.
-  const first = h.worker(a.step.id, a.step.reviewRounds![0].id, "gated-approve", { REVIEW_TEST_GATE: gate }, 120000);
+  const first = archive ? h.detachedWorker(a.step.id, a.step.reviewRounds![0].id, "gated-approve", "active", { REVIEW_TEST_GATE: gate }) : h.worker(a.step.id, a.step.reviewRounds![0].id, "gated-approve", { REVIEW_TEST_GATE: gate }, 120000);
   first.catch(() => undefined);
   await until(async () => (await h.wire()).some(r => r.method === "session/prompt") || undefined, "the first review's prompt");
-  const second = h.worker(b.step.id, b.step.reviewRounds![0].id, "approve");
+  const second = (archive ? h.detachedWorker : h.worker)(b.step.id, b.step.reviewRounds![0].id, "approve");
   second.catch(() => undefined);
   const waiting = await until(async () => {
     const status = await h.runCli("run", "status", "--run", h.runId);
@@ -230,6 +233,7 @@ test("run mode queues a parallel review for the session, run status shows it, an
   assert.deepEqual(waiting.waitingForSession.map((w: Record<string, any>) => ({ actorId: w.actorId, stepId: w.stepId, reviewHandle: w.reviewHandle, holder: w.holder.stepId })),
     [{ actorId: "reviewer", stepId: b.step.id, reviewHandle: reviews.graphReviewHandle(h.runId, b.step.id), holder: a.step.id }]);
 
+  assert.ok(!(await h.wire()).some(r => r.method === "_session/archive"));
   await writeFile(gate, "");
   assert.equal((await first).assignment.status, "submitted");
   assert.equal((await second).assignment.status, "submitted");
@@ -243,35 +247,50 @@ test("run mode queues a parallel review for the session, run status shows it, an
   const followUp = requests.slice(requests.indexOf(resumed[0])).find(r => r.method === "session/prompt")!;
   assert.match(JSON.stringify(followUp.params.prompt), /# A new item under review|# 新的评审对象/);
   assert.deepEqual(await h.leftoverProviders(), []);
+  assert.ok(!requests.some(r => r.method === "_session/archive"));
+  if (archive) {
+    await h.service.withGraph(g => g.rewind(h.runId, b.step.id, "revise the second candidate"));
+    assert.deepEqual(await archiveIds(h), []);
+    assert.ok((await stat(created.params.cwd)).isDirectory());
+  }
   await h.service.withGraph(g => g.abandon(h.runId, "done testing"));
+  if (archive) assert.deepEqual(await archiveIds(h), [resumed[0].params.sessionId]);
 });
+
+async function archiveIds(h: Awaited<ReturnType<typeof harness>>) {
+  return (await h.wire()).filter(r => r.method === "_session/archive").map(r => r.params.sessionId);
+}
 
 // Each way a session's scope can end removes its directory, and no fake Provider process is left behind:
 // a review-mode review superseded by a rewind, and a run-mode session at abandon and at finish.
 test("a session directory goes at rewind, abandon and finish, with no Provider process left behind", { timeout: 240000 }, async t => {
   const sessionDirectory = async (h: Awaited<ReturnType<typeof harness>>) => (await h.wire()).find(r => r.method === "session/new")!.params.cwd as string;
 
-  const rewound = await harness(t, { actions: ["A"], continuity: "review" });
+  const archive = process.platform !== "win32";
+  const rewound = await harness(t, { actions: ["A"], continuity: "review", archive });
   const a = await rewound.report("A");
   assert.equal((await rewound.detachedWorker(a.step.id, a.step.reviewRounds![0].id, "approve")).assignment.status, "submitted");
   const reviewDirectory = await sessionDirectory(rewound);
   assert.ok((await stat(reviewDirectory)).isDirectory());
   await rewound.service.withGraph(g => g.rewind(rewound.runId, a.step.id, "replace the candidate"));
+  if (archive) assert.deepEqual(await archiveIds(rewound), [(await rewound.wire()).find(r => r.method === "session/prompt")!.params.sessionId]);
   await assert.rejects(stat(reviewDirectory), { code: "ENOENT" });
   assert.deepEqual(await rewound.leftoverProviders(), []);
   await rewound.service.withGraph(g => g.abandon(rewound.runId, "done testing"));
 
   for (const end of ["abandon", "finish"] as const) {
-    const h = await harness(t, { actions: ["A"], continuity: "run" });
+    const h = await harness(t, { actions: ["A"], continuity: "run", archive });
     const reported = await h.report("A");
     const roundId = reported.step.reviewRounds![0].id;
-    assert.equal((await h.worker(reported.step.id, roundId, "approve")).assignment.status, "submitted");
+    assert.equal((await (archive ? h.detachedWorker : h.worker)(reported.step.id, roundId, "approve")).assignment.status, "submitted");
     const directory = await sessionDirectory(h);
     await reviews.submitArtifactReviewRunnerVote({ ...h.target(reported.step.id, roundId), vote: "approve" });
     await h.service.withGraph(g => g.advance(h.runId));
     // A run-mode session outlives the passed review; it ends with the Run.
     assert.ok((await stat(directory)).isDirectory(), end);
+    assert.deepEqual(await archiveIds(h), []);
     await h.service.withGraph(g => end === "abandon" ? g.abandon(h.runId, "done testing") : g.finish(h.runId));
+    if (archive) assert.deepEqual(await archiveIds(h), [(await h.wire()).find(r => r.method === "session/prompt")!.params.sessionId]);
     await assert.rejects(stat(directory), { code: "ENOENT" }, end);
     assert.deepEqual(await readdir(join(h.f.root, ".runtime", "review-sessions")).catch(() => []), [], end);
     assert.deepEqual(await h.leftoverProviders(), [], end);
@@ -312,9 +331,13 @@ test("a manual archive between attempts is recovered once and the CLI releases t
     const h = await harness(t, { actions: ["A"], continuity: "review", archive: true });
     const a = await h.report("A");
     const round = a.step.reviewRounds![0].id;
+    const early = await h.detachedWorker(a.step.id, round, "initialize-error");
+    assert.equal(early.assignment.status, "failed");
+    assert.equal(early.assignment.attempts![0].sessionId, undefined);
+    await reviews.retryArtifactReviewAgentAssignment(h.target(a.step.id, round));
     const failed = await h.detachedWorker(a.step.id, round, "exit-error");
     assert.equal(failed.assignment.status, "failed");
-    const id = failed.assignment.attempts![0].sessionId;
+    const id = failed.assignment.attempts!.at(-1)!.sessionId;
     assert.ok(id);
     await reviews.retryArtifactReviewAgentAssignment(h.target(a.step.id, round));
     const retried = await h.detachedWorker(a.step.id, round, "approve", "archived");
@@ -326,4 +349,15 @@ test("a manual archive between attempts is recovered once and the CLI releases t
     await h.runCli("run", "abandon", "--run", h.runId, "--reason", "done testing");
     await h.runCli("run", "status", "--run", h.runId);
     assert.deepEqual((await h.wire()).filter(r => r.method === "_session/archive").map(r => r.params.sessionId), [id]);
+  });
+
+test("a changed history root blocks management even when a copy has the same ID and cwd",
+  { timeout: 60000, skip: process.platform === "win32" }, async t => {
+    const h = await harness(t, { actions: ["A"], continuity: "review", archive: true });
+    const a = await h.report("A");
+    const failed = await h.detachedWorker(a.step.id, a.step.reviewRounds![0].id, "exit-error");
+    assert.ok(failed.assignment.attempts![0].sessionId);
+    process.env.CODEX_HOME = h.f.home;
+    await h.service.withGraph(g => g.abandon(h.runId, "different history"));
+    assert.deepEqual((await h.wire()).filter(r => r.method.startsWith("_session/")), []);
   });
