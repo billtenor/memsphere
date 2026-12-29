@@ -20,13 +20,9 @@ export function isSessionContinuity(value: unknown): value is SessionContinuity 
   return value === "review" || value === "run";
 }
 
-/**
- * Whether a Provider type may be configured with a continuous mode. This is the configuration rule only;
- * a launch still needs the Provider to declare session resume in `initialize`. Traex is not supported yet:
- * its session resume cannot be verified in the current test environment.
- */
-export function providerSupportsContextContinuity(providerType: string): boolean {
-  return providerType !== "traex";
+/** All current Providers allow configuration. ACP still checks sessionCapabilities.resume at launch. */
+export function providerSupportsContextContinuity(_providerType: string): boolean {
+  return true;
 }
 
 /**

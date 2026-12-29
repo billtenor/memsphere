@@ -365,26 +365,24 @@ test("Provider idle and total timeouts accept null and reject zero", () => {
   }
 });
 
-test("Agent context continuity accepts the three modes, defaults to absent and rejects continuous Traex", () => {
+test("Agent context continuity accepts the three modes, defaults to absent and isolates invalid modes", () => {
   const withProvider = (provider: string, mode?: string) => ({
     ...rawConfig,
     acp_providers: { ...rawConfig.acp_providers, claude: { args: [] } },
     actors: { agent: { ...rawConfig.actors.agent, agent: { provider, ...(mode ? { context_continuity: mode } : {}) } } }
   });
-  for (const mode of ["round", "review", "run"] as const) {
-    const config = parseControlPlaneConfig(withProvider("claude", mode));
+  for (const provider of ["claude", "traex"]) for (const mode of ["round", "review", "run"] as const) {
+    const config = parseControlPlaneConfig(withProvider(provider, mode));
     assert.equal(config.actors.agent.kind === "agent" && config.actors.agent.agent.contextContinuity, mode);
   }
   const absent = parseControlPlaneConfig(withProvider("claude"));
   assert.equal(absent.actors.agent.kind === "agent" && Object.hasOwn(absent.actors.agent.agent, "contextContinuity"), false);
   assert.throws(() => parseControlPlaneConfig(withProvider("claude", "forever")));
-  assert.equal(parseControlPlaneConfig(withProvider("traex", "round")).actors.agent.kind, "agent");
-  assert.throws(() => parseControlPlaneConfig(withProvider("traex", "review")), /CONTEXT_CONTINUITY_UNSUPPORTED/);
   // The default continuity is not part of the frozen snapshot: the Run freezes it separately.
   assert.equal(createControlPlaneSnapshot(parseControlPlaneConfig(withProvider("claude", "run"))).revision, createControlPlaneSnapshot(absent).revision);
 
-  // Switching a continuous Actor to Traex is rejected the same way, isolated to that Actor.
-  const resolved = resolveAvailableProjectControlPlane({ runner: rawConfig.runner, actors: { agent: { ...rawConfig.actors.agent, agent: { provider: "traex", context_continuity: "run" } }, human: rawConfig.actors.human } });
+  // An invalid mode affects only that Actor.
+  const resolved = resolveAvailableProjectControlPlane({ runner: rawConfig.runner, actors: { agent: { ...rawConfig.actors.agent, agent: { provider: "traex", context_continuity: "forever" } }, human: rawConfig.actors.human } });
   assert.deepEqual(Object.keys(resolved.actors), ["human"]);
-  assert.match(resolved.actorErrors!.get("agent")!, /context_continuity: CONTEXT_CONTINUITY_UNSUPPORTED/);
+  assert.match(resolved.actorErrors!.get("agent")!, /context_continuity/);
 });

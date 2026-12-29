@@ -30,8 +30,8 @@ test("each Provider resumes with the options of its own new session request", ()
   assert.equal(resumeSessionRequest({ resumeSessionRequest: (cwd, _model, sessionId) => ({ sessionId, cwd: `${cwd}/own` }) }, "/work", undefined, "s").cwd, "/work/own");
 });
 
-test("Traex is the only Provider whose continuity is not supported yet", () => {
-  assert.deepEqual(acpProviderAdapters.filter(adapter => !providerSupportsContextContinuity(adapter.id)).map(adapter => adapter.id), ["traex"]);
+test("TraeX allows the same continuity configuration as the other ACP Providers", () => {
+  for (const adapter of acpProviderAdapters) assert.equal(providerSupportsContextContinuity(adapter.id), true, adapter.id);
 });
 
 test("resume failures are session-stage Provider failures, never generic session failures", () => {

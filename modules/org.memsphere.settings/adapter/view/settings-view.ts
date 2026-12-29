@@ -1432,7 +1432,7 @@ ${modelRegistrationSetupEnabled ? `<button class="btn" data-action="initialize-m
       else { delete actor.agent; delete actor.system_prompt; }
     } else if (key === "name") setOptional(actor, "name", value);
     else if (key === "system_prompt") setOptional(actor, "system_prompt", value);
-    else if (key === "provider") { actor.agent ??= {}; actor.agent.provider = value; if (value === "traex") delete actor.agent.context_continuity; }
+    else if (key === "provider") { actor.agent ??= {}; actor.agent.provider = value; }
     else if (key === "model") { actor.agent ??= {}; setOptional(actor.agent, "model", value); }
     // review is the default: it is not written, so the Project file stays as it was.
     else if (key === "context_continuity") { actor.agent ??= {}; setOptional(actor.agent, "context_continuity", value === "review" ? "" : value); }

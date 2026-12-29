@@ -42,11 +42,16 @@ test("start freezes the Run override first, then the Project value, and leaves o
   assert.deepEqual(frozenRoundContinuity(run({ a: { contextContinuity: "round" } }), "a"), {});
 });
 
-test("a participant without a frozen value uses the default: review, or round for a Provider without session resume", () => {
+test("a participant without a frozen value defaults to review, including TraeX", () => {
   const traex: ControlPlaneActor = { ...agent(), agent: { ...(agent() as Extract<ControlPlaneActor, { kind: "agent" }>).agent, provider: "traex", providerType: "traex" } };
   const started = { ...run({}), permissionConfig: { ...run().permissionConfig!, actors: { a: agent(), t: traex, h: human } } };
   assert.equal(participantContinuity(started, "a"), "review");
-  assert.equal(participantContinuity(started, "t"), "round");
+  assert.equal(participantContinuity(started, "t"), "review");
+  // An earlier TraeX round froze no continuous mode. Only the next round gets the new default.
+  const previous = round({ t: { id: "t", kind: "agent", name: "TraeX", permissions: [] } });
+  assert.equal(roundContinuity(previous, "t"), "round");
+  assert.deepEqual(frozenRoundContinuity(started, "t"), { contextContinuity: "review" });
+  assert.equal(participantUsesDefault(started, "t"), true);
   // Only a default may fall back to round; an explicit value, an old Run or a non-Agent never does.
   assert.equal(participantUsesDefault(started, "a"), true);
   assert.equal(participantUsesDefault(run({ a: { contextContinuity: "review" } }), "a"), false);
