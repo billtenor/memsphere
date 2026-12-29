@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import type { ChildProcess } from "node:child_process";
-import { captureProcessGroup, captureProcessIdentity } from "../context_control/review-process.js";
+import { captureProcessGroup } from "../context_control/review-process.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
@@ -97,8 +97,15 @@ async function stopManagement(child: ChildProcess, closed: Promise<number | null
         if (child.exitCode === null && child.signalCode === null)
           await terminateProcessTree(pid, "SIGKILL", process.platform, true);
       } else {
-        // A new leader with the same PID would be a different process group.
-        if ((child.exitCode !== null || child.signalCode !== null) && await captureProcessIdentity(pid)) return false;
+        // After exit, inspect the group itself. A live replacement leader is not ours.
+        if (child.exitCode !== null || child.signalCode !== null) {
+          const members = await captureProcessGroup(pid);
+          if (members.some(member => member.pid === pid)) return false;
+          if (!members.length) {
+            await closed;
+            return true;
+          }
+        }
         await terminateProcessTree(pid, "SIGKILL", process.platform, true);
       }
     } catch (error) {
@@ -107,8 +114,8 @@ async function stopManagement(child: ChildProcess, closed: Promise<number | null
     await closed;
     if (process.platform === "win32") return true;
     for (let i = 0; i < 20; i++) {
-      try { process.kill(-pid, 0); }
-      catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
+      // A signal probe can fail while the kernel is reaping a dead group.
+      // Check live members as in rewind cleanup, excluding zombies.
       if (!(await captureProcessGroup(pid)).length) return true;
       await delay(25);
     }
