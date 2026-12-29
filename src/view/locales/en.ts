@@ -179,6 +179,9 @@ export const enViewMessages = {
   "settings.runnerClaudeSyncHelp": "Claude Code asynchronous notifications require Linux. You can wait synchronously.",
   "settings.provider.installHelp.claude": "Install the @agentclientprotocol/claude-agent-acp adapter and authenticate Claude Code.",
   "settings.provider.windowsReason.claude": "Claude Reviewer tool and lifecycle validation on native Windows is pending.",
+  "settings.provider.installHelp.deepseek": "Install @deepseek-ai/dsh (verified with 0.2.2-rc.5, requires Node.js 24.9+) and configure its model route and credentials before using this Provider.",
+  "settings.provider.windowsReason.deepseek": "On Windows, DeepSeek Harness applies extra writable directories to file tools but not to subprocesses; Memsphere ACP end-to-end validation is pending.",
+  "settings.provider.sessionModel": "the model is selected in the ACP session",
 
   "settings.optionalActorName": "Optional; defaults to ID",
   "settings.registrationMigrationRequired": "Existing model registrations require revalidation and explicit migration confirmation.",

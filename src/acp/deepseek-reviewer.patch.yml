@@ -1,0 +1,10 @@
+# Memsphere-managed DeepSeek Harness overlay for Agent Reviewers.
+# dsh replaces a patched entry's config as a whole, so every field the base
+# sandbox-policy entry sets is restated here. The session cwd is the Attempt
+# directory; MEMSPHERE_DSH_WRITABLE_ROOTS (JSON array of physical directories)
+# adds only the review storage the Session launcher writes to.
+- id: sandbox-policy
+  config:
+    mode: workspace-write
+    workspaceRoot: !!js process.cwd()
+    additionalWritableRoots: !!js JSON.parse(process.env.MEMSPHERE_DSH_WRITABLE_ROOTS ?? '[]')

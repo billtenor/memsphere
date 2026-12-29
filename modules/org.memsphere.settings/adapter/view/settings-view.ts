@@ -1765,7 +1765,10 @@ ${modelRegistrationSetupEnabled ? `<button class="btn" data-action="initialize-m
     const localize = (value: string) => preview.modelToken ? value.replaceAll(preview.modelToken, model) : value;
     const env = Object.entries(preview.env as Record<string, string>).map(([name, value]) => `${name}=${localize(value)}`);
     const args = [...env, provider.command, ...preview.before.map(localize), ...(provider.args ?? []), ...preview.after.map(localize)];
-    return args.map(shellArgument).join(" ");
+    const command = args.map(shellArgument).join(" ");
+    return definition?.modelSelection === "session_config_option"
+      ? `${command} · ${this.t("settings.provider.sessionModel", "模型在 ACP 会话中设置")}`
+      : command;
   }
 
   persistDetection(): void {

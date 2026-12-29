@@ -1,12 +1,13 @@
 import { claude } from "./claude.js";
 import { codex } from "./codex.js";
+import { deepseek } from "./deepseek.js";
 import { kimi } from "./kimi.js";
 import { qwen } from "./qwen.js";
 import { traex } from "./traex.js";
 import type { AcpProviderAdapter } from "./types.js";
 
 /** Every supported ACP Provider. Adding a Provider means adding its module here. */
-export const acpProviderAdapters = [traex, qwen, kimi, codex, claude] as const;
+export const acpProviderAdapters = [traex, qwen, kimi, codex, claude, deepseek] as const;
 
 export type AcpProviderType = typeof acpProviderAdapters[number]["id"];
 
@@ -22,4 +23,5 @@ export function requireAcpProviderAdapter(id: AcpProviderType): AcpProviderAdapt
 
 export { claudeAcpPackageName } from "./claude.js";
 export { AcpProviderConfigurationError } from "./args.js";
+export { deepseekReviewerPatchPath } from "./deepseek.js";
 export type * from "./types.js";

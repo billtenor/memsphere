@@ -44,7 +44,30 @@ const app = acp
     if (process.env.EXPLORATION_TEST_LAUNCHES) await appendFile(process.env.EXPLORATION_TEST_LAUNCHES, `${sessionId}\n`);
     // Some callers launch this fixture through the codex adapter, which
     // requires the session to run in codex-acp's `agent` (Auto review) mode.
-    return { sessionId, modes: { currentModeId: "agent", availableModes: [{ id: "agent", name: "Agent" }] } };
+    // FAKE_MODEL_SET advertises DeepSeek Harness-shaped model options and
+    // selects how session/set_config_option answers: ok | reject | internal | auth | ignore | hang.
+    const modes = { currentModeId: "agent", availableModes: [{ id: "agent", name: "Agent" }] };
+    return process.env.FAKE_MODEL_SET ? { sessionId, modes, configOptions: fakeModelOptions(fakeModelValue("flash")) } : { sessionId, modes };
+  })
+  .onRequest(acp.methods.agent.session.setConfigOption, async ({ params, signal }) => {
+    const behavior = process.env.FAKE_MODEL_SET;
+    // Watch for cancellation before the request becomes observable in the log.
+    const cancelled = new Promise(resolve => {
+      if (signal.aborted) resolve(undefined);
+      else signal.addEventListener("abort", resolve, { once: true });
+    });
+    await recordModelEvent(`set ${params.configId}=${params.value}`);
+    if (behavior === "reject") throw acp.RequestError.invalidParams({ value: params.value }, "unknown model option");
+    if (behavior === "internal") throw acp.RequestError.internalError(undefined, "invalid model registry state");
+    if (behavior === "auth") throw acp.RequestError.authRequired();
+    if (behavior === "hang") {
+      // Outlive the termination grace period and answer the cancellation with
+      // a result, so the client must not treat a late answer as startup success.
+      process.on("SIGTERM", () => undefined);
+      await cancelled;
+      await recordModelEvent("cancelled");
+    }
+    return { configOptions: fakeModelOptions(behavior === "ignore" ? fakeModelValue("flash") : params.value) };
   })
   // FAKE_ACP_SESSIONS persists session ids with their cwd across processes, as a real Provider keeps its
   // transcripts; FAKE_ACP_RESUME_FAIL makes every resume fail as if the Provider lost the session.
@@ -66,6 +89,7 @@ const app = acp
   })
   .onRequest(acp.methods.agent.session.prompt, async ({ params, client, signal }) => {
     if (!sessions.has(params.sessionId)) throw new Error(`unknown session: ${params.sessionId}`);
+    await recordModelEvent("prompt");
     if (lost.has(params.sessionId)) {
       if (process.env.FAKE_ACP_RESUME_LOST === "after-output") await sendProgress(client, params.sessionId, 0);
       throw new Error(`thread not found: ${params.sessionId}`);
@@ -291,4 +315,22 @@ async function sendReviewActivity(client, sessionId) {
       }
     });
   }
+}
+
+function fakeModelValue(model) {
+  return JSON.stringify(["volc-coding", `deepseek-v4-${model}`]);
+}
+
+function fakeModelOptions(currentValue) {
+  return [{
+    id: "model", name: "Model", category: "model", type: "select", currentValue,
+    options: [{ group: "volc-coding", name: "Volcengine Ark Coding Plan", options: [
+      { value: fakeModelValue("flash"), name: "deepseek-v4-flash" },
+      { value: fakeModelValue("pro"), name: "deepseek-v4-pro" }
+    ] }]
+  }];
+}
+
+async function recordModelEvent(event) {
+  if (process.env.FAKE_MODEL_LOG) await appendFile(process.env.FAKE_MODEL_LOG, `${event}\n`);
 }

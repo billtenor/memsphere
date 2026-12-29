@@ -35,6 +35,8 @@ export type AcpProviderDefinition = {
    * {@link acpLaunchPreviewModelToken}. Never contains values taken from the host environment.
    */
   launchPreview: { before: string[]; after: string[]; env: Record<string, string>; modelToken: string };
+  /** Set when the model is selected in the ACP session instead of on the command line. */
+  modelSelection?: "session_config_option";
 };
 
 function definition(type: AcpProviderType): AcpProviderDefinition {
@@ -48,7 +50,8 @@ function definition(type: AcpProviderType): AcpProviderDefinition {
     installHelp: adapter.installHelp,
     windowsSupport: { ...adapter.windowsSupport },
     permissionControl: adapter.permissionControl,
-    launchPreview: { before: [...launch.before], after: [...launch.after], env: { ...launch.env }, modelToken: acpLaunchPreviewModelToken }
+    launchPreview: { before: [...launch.before], after: [...launch.after], env: { ...launch.env }, modelToken: acpLaunchPreviewModelToken },
+    ...(adapter.modelSelection ? { modelSelection: adapter.modelSelection } : {})
   };
 }
 
