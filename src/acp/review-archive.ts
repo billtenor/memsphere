@@ -14,10 +14,10 @@ import { getAgentReviewProvider, type AgentReviewProviderLaunch } from "./provid
 import type { RegisteredSession, ReviewSessionKey } from "./review-session-registry.js";
 import { archiveSession, type ArchiveResult } from "./session-archive.js";
 
-/** A local ID identifies this workspace and Provider installation. No path or environment is stored in it. */
-export async function localSessionId(launch: AgentReviewProviderLaunch, directory: string | undefined) {
+/** Fingerprint the executable and history root without storing paths or environment values. */
+export async function providerIdentity(launch: AgentReviewProviderLaunch) {
   const { env, command, provider } = launch;
-  if (!directory || !env.HOME || !isAbsolute(env.HOME)) return;
+  if (!env.HOME || !isAbsolute(env.HOME)) return;
   const executable = await resolveExecutable(command, env.PATH);
   if (!executable || !isAbsolute(executable)) return;
   const root = provider === "codex" ? env.CODEX_HOME ?? join(env.HOME, ".codex")
@@ -28,7 +28,7 @@ export async function localSessionId(launch: AgentReviewProviderLaunch, director
   const home = await realpath(root);
   const history = await stat(home, { bigint: true });
   if (!history.isDirectory()) return;
-  return directory + ":" + createHash("sha256").update(JSON.stringify([provider, directory, await realpath(executable),
+  return createHash("sha256").update(JSON.stringify([provider, await realpath(executable),
     String(binary.dev), String(binary.ino), String(binary.mtimeNs), home, String(history.dev), String(history.ino)])).digest("hex");
 }
 
@@ -54,7 +54,7 @@ export async function providerStopped(pid: number, started: string) {
 }
 
 export async function archiveAttempt(scopeRoot: string, actorId: string, actor: ControlPlaneActor | undefined,
-  target: { sessionId: string; cwd: string; version?: string; localId?: string }, closed: boolean, directory?: string): Promise<ArchiveResult> {
+  target: { sessionId: string; cwd: string; version?: string; providerIdentity?: string }, closed: boolean, directory?: string): Promise<ArchiveResult> {
   if (!target.version) return "unsupported";
   if (!closed || !tracksProcessIdentity()) return "shutdown unconfirmed";
   const worker = await captureProcessIdentity(process.pid);
@@ -62,7 +62,7 @@ export async function archiveAttempt(scopeRoot: string, actorId: string, actor: 
   if (!directory) return "directory unverified";
   const launch = await managementLaunch(scopeRoot, actorId, actor, target.cwd);
   if (!launch) return "configuration changed";
-  if (!target.localId || target.localId !== await localSessionId(launch, directory).catch(() => undefined)) return "origin mismatch";
+  if (!target.providerIdentity || target.providerIdentity !== await providerIdentity(launch).catch(() => undefined)) return "origin mismatch";
   return archiveSession(launch, { ...target, version: target.version });
 }
 
@@ -76,8 +76,8 @@ export async function managedSession(scopeRoot: string, key: ReviewSessionKey, s
     || session.createdByAttemptId !== session.entries[0]?.attemptId) return;
   const launch = await managementLaunch(scopeRoot, key.actorId, actor, session.directory);
   if (!launch) return "configuration changed";
-  if (!directory) return "directory unverified";
-  if (session.localId !== await localSessionId(launch, directory).catch(() => undefined)) return "origin mismatch";
+  if (!directory || session.directoryIdentity !== directory) return "directory unverified";
+  if (!session.providerIdentity || session.providerIdentity !== await providerIdentity(launch).catch(() => undefined)) return "origin mismatch";
   const support = launch.runtime.session?.archive;
   if (!support) return "unsupported";
   let version: string | undefined;
@@ -107,8 +107,8 @@ export async function archiveReleasedSession(scopeRoot: string, runsRoot: string
   let result: ArchiveResult = "origin mismatch";
   try {
     if (!directory) result = "directory unverified";
-    else if (session.localId === directory + ":") result = "shutdown unconfirmed";
     else if (!findAcpProviderAdapter(session.provider)?.session?.archive) result = "unsupported";
+    else if (!session.providerIdentity) result = "provider identity missing or shutdown unconfirmed";
     else {
       const target = await managedSession(scopeRoot, key, session, state, true, directory);
       if (typeof target === "string") result = target;

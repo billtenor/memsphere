@@ -4,7 +4,7 @@ import { basename, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { withNativeFileLock } from "../file-lock.js";
 import { graphReviewId } from "../context_control/graph-review.js";
-import { removeReviewDirectory, workspaceId } from "./review-directory.js";
+import { removeReviewDirectory } from "./review-directory.js";
 import { archiveReleasedSession, providerStopped } from "./review-archive.js";
 import { AgentActivityRecorder } from "./activity.js";
 import { atomicWriteJson } from "../persistence.js";
@@ -42,7 +42,11 @@ export type SessionTicket = {
   session?: string;
 };
 export type RegisteredSession = {
-  localId: string; sessionId?: string; directory: string; provider: string; mode: SessionContinuity; stepId?: string;
+  /** Stable opaque queue key. Ownership evidence may be absent in older records. */
+  readonly localId: string;
+  directoryIdentity?: string;
+  providerIdentity?: string;
+  sessionId?: string; directory: string; provider: string; mode: SessionContinuity; stepId?: string;
   createdByAttemptId: string; entries: ReviewSessionEntry[];
   ended?: { at: string; reason: "run_ended" | "review_ended" | "mode_changed" };
   cleanup?: { state: "done" | "pending"; error?: string };
@@ -68,12 +72,6 @@ export function enqueueTicket(record: SessionKeyRecord, ticket: Omit<SessionTick
 export function removeTicket(record: SessionKeyRecord, attemptId: string): void { record.queue = record.queue.filter(ticket => ticket.attemptId !== attemptId); }
 export function holderTicket(record: SessionKeyRecord): SessionTicket | undefined { return record.queue[0]; }
 
-/** Change both sides of the local binding in the same registry transaction. */
-export function bindLocalId(record: SessionKeyRecord, session: RegisteredSession, localId: string) {
-  for (const ticket of record.queue) if (ticket.session === session.localId) ticket.session = localId;
-  session.localId = localId;
-}
-
 /** Resume can touch the Provider before onSession records the Attempt. Check the departing
  * holder while its process identity is still available, even when another ticket will run next. */
 export async function releaseTickets(record: SessionKeyRecord, leaving: ReadonlySet<string>) {
@@ -85,8 +83,7 @@ export async function releaseTickets(record: SessionKeyRecord, leaving: Readonly
       const stopped = identity && identity.pid === head.pid && identity.group === head.pid
         && await providerStopped(head.pid, identity.started).catch(() => false);
       // Retain only directory ownership. Later sweeps must not infer Provider ownership from earlier entries.
-      const directory = workspaceId(session.localId);
-      if (!stopped && directory) bindLocalId(record, session, directory + ":");
+      if (!stopped) delete session.providerIdentity;
     }
   }
   record.queue = record.queue.filter(ticket => !leaving.has(ticket.attemptId));
@@ -114,11 +111,11 @@ export function headSession(record: SessionKeyRecord, attemptId: string): Regist
 }
 
 /** Registers a new session created by the head ticket. */
-export function addSession(record: SessionKeyRecord, attemptId: string, session: Omit<RegisteredSession, "localId" | "entries" | "createdByAttemptId">, directoryId: string): RegisteredSession {
+export function addSession(record: SessionKeyRecord, attemptId: string, session: Omit<RegisteredSession, "localId" | "entries" | "createdByAttemptId" | "providerIdentity">): RegisteredSession {
   const head = holderTicket(record);
   if (head?.attemptId !== attemptId) throw new Error(`review_session_not_head: ${attemptId} does not hold its session key`);
   if (openSession(record)) throw new Error("review_session_conflict: a session is already open for this key");
-  const created: RegisteredSession = { localId: directoryId + ":" + randomUUID(), ...session, createdByAttemptId: attemptId, entries: [] };
+  const created: RegisteredSession = { localId: randomUUID(), ...session, createdByAttemptId: attemptId, entries: [] };
   record.sessions.push(created);
   head.session = created.localId;
   return created;
@@ -166,7 +163,7 @@ async function removeSessionDirectory(session: RegisteredSession) {
     session.cleanup = { state: "pending", error: "refused: not a review session directory" };
     return;
   }
-  const { identity, error } = await removeReviewDirectory(session.directory, workspaceId(session.localId));
+  const { identity, error } = await removeReviewDirectory(session.directory, session.directoryIdentity);
   session.cleanup = error ? { state: "pending", error } : { state: "done" };
   return identity;
 }

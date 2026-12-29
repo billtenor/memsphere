@@ -1,4 +1,4 @@
-import { createReviewDirectory, directoryIdentity, workspaceId } from "./review-directory.js";
+import { createReviewDirectory, directoryIdentity } from "./review-directory.js";
 import { mkdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -7,7 +7,7 @@ import type { ReviewSessionEntry } from "../context_control/review-continuity.js
 import { captureProcessIdentity, tracksProcessIdentity } from "../context_control/review-process.js";
 import type { ReviewSessionSweepState } from "../context_control/runtime.js";
 import {
-  REVIEW_SESSION_DIRECTORY_PREFIX, addSession, bindLocalId, enqueueTicket, headSession, holderTicket, knowsSession, releaseTickets, reviewSessionKey, staleTickets,
+  REVIEW_SESSION_DIRECTORY_PREFIX, addSession, enqueueTicket, headSession, holderTicket, knowsSession, releaseTickets, reviewSessionKey, staleTickets,
   type RegisteredSession, type ReviewSessionKey, type ReviewSessionRegistry
 } from "./review-session-registry.js";
 
@@ -69,7 +69,7 @@ export async function enterReviewSession(input: SessionEntryInput): Promise<Ente
       const session = headSession(record, input.attemptId);
       if (session) {
         if (!(await directoryExists(session.directory))) return { failure: `the session directory no longer exists: ${session.directory}` };
-        const original = workspaceId(session.localId);
+        const original = session.directoryIdentity;
         if (original && await directoryIdentity(session.directory).catch(() => undefined) !== original)
           return { failure: "the session directory was replaced" };
         return { entered: { key, session: structuredClone(session), ...(session.sessionId ? { resume: session.sessionId } : {}), entries: [...session.entries] } };
@@ -79,8 +79,8 @@ export async function enterReviewSession(input: SessionEntryInput): Promise<Ente
       const root = join(input.callerDirectory, "tmp");
       await mkdir(root, { recursive: true });
       const { directory, identity: directoryId } = await createReviewDirectory(join(root, REVIEW_SESSION_DIRECTORY_PREFIX));
-      const created = addSession(record, input.attemptId, { directory, provider: input.provider, mode: input.mode,
-        ...(input.mode === "review" ? { stepId: input.stepId } : {}) }, directoryId);
+      const created = addSession(record, input.attemptId, { directory, directoryIdentity: directoryId, provider: input.provider, mode: input.mode,
+        ...(input.mode === "review" ? { stepId: input.stepId } : {}) });
       return { entered: { key, session: structuredClone(created), entries: [] } };
     }, { create: true });
     if (!outcome) throw new Error("review_session_registry_unavailable");
@@ -100,8 +100,8 @@ export async function enterReviewSession(input: SessionEntryInput): Promise<Ente
 type EntryOutcome = { wait: { stepId: string; roundId: string } } | { failure: string } | { entered: EnteredSession };
 
 /** Records the ACP session id of a session and the review now entering it. */
-export async function recordSessionEntry(registry: ReviewSessionRegistry, entered: EnteredSession, sessionId: string, entry: ReviewSessionEntry, localId?: string): Promise<void> {
-  await registry.update(entered.key, record => {
+export async function recordSessionEntry(registry: ReviewSessionRegistry, entered: EnteredSession, sessionId: string, entry: ReviewSessionEntry, providerIdentity?: string): Promise<void> {
+  await registry.update(entered.key, async record => {
     const session = record.sessions.find(candidate => candidate.localId === entered.session.localId);
     const head = holderTicket(record);
     if (!session || !head || head.attemptId !== entry.attemptId || head.session !== session.localId
@@ -112,9 +112,10 @@ export async function recordSessionEntry(registry: ReviewSessionRegistry, entere
       // A failed launch may have reserved the directory without creating a usable ACP session.
       session.createdByAttemptId = entry.attemptId;
       session.sessionId = sessionId;
-      if (localId && workspaceId(session.localId)) {
-        if (workspaceId(localId) !== workspaceId(session.localId)) throw new Error("review_session_conflict: directory changed");
-        bindLocalId(record, session, localId);
+      if (session.directoryIdentity) {
+        if (await directoryIdentity(session.directory).catch(() => undefined) !== session.directoryIdentity)
+          throw new Error("review_session_conflict: directory changed");
+        if (providerIdentity) session.providerIdentity = providerIdentity;
       }
     }
     if (!session.entries.some(existing => existing.attemptId === entry.attemptId)) session.entries.push(entry);

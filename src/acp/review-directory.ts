@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstat, mkdtemp, realpath, rm } from "node:fs/promises";
 
-/** The directory component of a local session ID is independent of the Provider installation. */
+/** Identify the original directory independently of the Provider installation. */
 export async function directoryIdentity(directory: string): Promise<string> {
   const info = await lstat(directory, { bigint: true });
   if (!info.isDirectory() || !info.ino || await realpath(directory) !== directory) throw new Error("directory unverified");
@@ -11,11 +11,6 @@ export async function directoryIdentity(directory: string): Promise<string> {
 export async function createReviewDirectory(prefix: string) {
   const directory = await realpath(await mkdtemp(prefix));
   return { directory, identity: await directoryIdentity(directory) };
-}
-
-/** Older, opaque IDs provide no evidence that the directory still belongs to us. */
-export function workspaceId(localId: string) {
-  return /^([a-f0-9]{64}):/.exec(localId)?.[1];
 }
 
 /** Return the verified identity even if removal failed. A missing path needs no cleanup. */

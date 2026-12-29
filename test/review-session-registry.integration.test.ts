@@ -5,7 +5,7 @@ import { basename, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { REVIEW_SESSION_DIRECTORY_PREFIX, ReviewSessionRegistry, reviewSessionKey, reviewSessionRuntime, type ReviewSessionKey, type SessionKeyRecord } from "../src/acp/review-session-registry.js";
 import { directoryIdentity } from "../src/acp/review-directory.js";
-import { localSessionId } from "../src/acp/review-archive.js";
+import { providerIdentity } from "../src/acp/review-archive.js";
 import { codex } from "../src/acp/providers/codex.js";
 import { isDeepStrictEqual } from "node:util";
 import { readAgentActivitySnapshot } from "../src/acp/activity.js";
@@ -208,9 +208,9 @@ for (const pending of [false, true]) test(`a replacement survives ${pending ? "p
   const f = await fixture(t);
   const first = await f.enter("a1");
   const { directory } = first.session;
-  const id = await localSessionId({ provider: "codex", command: process.execPath, args: [], cwd: directory,
+  const id = await providerIdentity({ provider: "codex", command: process.execPath, args: [], cwd: directory,
     env: { HOME: f.root, CODEX_HOME: f.root }, startupTimeoutMs: 5000, idleTimeoutMs: null, maxRuntimeMs: null, runtime: codex
-  }, await directoryIdentity(directory));
+  });
   assert.ok(id);
   await recordSessionEntry(f.registry, first, "acp-1", { stepId: "s1", roundId: "r1", attemptId: "a1" }, id);
   await leaveReviewSession(f.registry, first.key, "a1", f.readState);
@@ -256,7 +256,7 @@ test("a failed registry transaction never dispatches its in-memory release", asy
   assert.deepEqual(releases, []);
 });
 
-test("the first usable ID owns its queued tickets even if the directory was reserved by an earlier failure", async t => {
+test("the local UUID and tickets stay stable through failed launch, first ACP binding and Resume", async t => {
   const f = await fixture(t);
   const empty = await f.enter("a1");
   await leaveReviewSession(f.registry, empty.key, "a1", f.readState);
@@ -264,14 +264,24 @@ test("the first usable ID owns its queued tickets even if the directory was rese
   const queuedEntry = f.enter("a3");
   await queued(f.registry, creating.key, ["a2", "a3"]);
   const entry = { stepId: "s1", roundId: "r1", attemptId: "a2" };
-  const localId = await directoryIdentity(creating.session.directory) + ":provider-bound-id";
-  await recordSessionEntry(f.registry, creating, "acp-2", entry, localId);
+  const { localId, directoryIdentity: original } = empty.session;
+  assert.match(localId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.equal(original, await directoryIdentity(creating.session.directory));
+  assert.equal(creating.session.localId, localId);
+  assert.equal(creating.session.providerIdentity, undefined);
+  const before = (await f.registry.read(creating.key))!.queue;
+  assert.deepEqual(before.map(ticket => ticket.session), [localId, localId]);
+  await recordSessionEntry(f.registry, creating, "acp-2", entry, "provider-a");
+  assert.deepEqual((await f.registry.read(creating.key))!.queue, before);
   await leaveReviewSession(f.registry, creating.key, "a2", f.readState);
   const resumed = await queuedEntry;
   assert.equal(resumed.resume, "acp-2");
   assert.equal(resumed.session.localId, localId);
   await recordSessionEntry(f.registry, resumed, "acp-2", { ...entry, attemptId: "a3" }, "ignored-on-resume");
   const record = await f.registry.read(creating.key);
+  assert.equal(record!.sessions[0].localId, localId);
+  assert.equal(record!.sessions[0].directoryIdentity, original);
+  assert.equal(record!.sessions[0].providerIdentity, "provider-a");
   assert.equal(record!.sessions[0].createdByAttemptId, "a2");
   assert.equal(record!.queue[0].session, localId);
 });
@@ -281,11 +291,43 @@ test("a legacy session remains resumable but cannot authorize directory removal"
   const first = await f.enter("a1");
   await recordSessionEntry(f.registry, first, "acp-1", { stepId: "s1", roundId: "r1", attemptId: "a1" });
   await leaveReviewSession(f.registry, first.key, "a1", f.readState);
-  await f.registry.update(first.key, record => { record.sessions[0].localId = "legacy-opaque-id"; });
+  await f.registry.update(first.key, record => {
+    delete record.sessions[0].directoryIdentity;
+    delete record.sessions[0].providerIdentity;
+  });
   const resumed = await f.enter("a2", { roundId: "r2" });
   assert.equal(resumed.resume, "acp-1");
+  await recordSessionEntry(f.registry, resumed, "acp-1", { stepId: "s1", roundId: "r2", attemptId: "a2" }, "new-origin");
+  const old = (await f.registry.read(first.key))!.sessions[0];
+  assert.equal(old.localId, first.session.localId);
+  assert.equal(old.directoryIdentity, undefined);
+  assert.equal(old.providerIdentity, undefined);
   await leaveReviewSession(f.registry, first.key, "a2", f.readState);
   const [retained] = await f.registry.endSession(first.key, "mode_changed");
   assert.equal(retained.cleanup?.error, "directory unverified");
   assert.ok(await exists(first.session.directory));
+});
+
+test("losing Provider ownership keeps the directory and queued UUID binding intact across Resume", async t => {
+  const f = await fixture(t);
+  const first = await f.enter("a1");
+  const { localId, directoryIdentity: original } = first.session;
+  await recordSessionEntry(f.registry, first, "acp-1", { stepId: "s1", roundId: "r1", attemptId: "a1" }, "provider-a");
+  await leaveReviewSession(f.registry, first.key, "a1", f.readState);
+  // Simulate a holder without a verifiable process identity departing before onSession.
+  await f.enter("a2", { roundId: "r2", platform: "win32" });
+  const next = f.enter("a3", { roundId: "r3" });
+  await queued(f.registry, first.key, ["a2", "a3"]);
+  await leaveReviewSession(f.registry, first.key, "a2", f.readState);
+  const resumed = await next;
+  assert.equal(resumed.resume, "acp-1");
+  await recordSessionEntry(f.registry, resumed, "acp-1", { stepId: "s1", roundId: "r3", attemptId: "a3" }, "provider-b");
+  const record = (await f.registry.read(first.key))!;
+  assert.equal(record.sessions[0].localId, localId);
+  assert.equal(record.queue[0].session, localId);
+  assert.equal(record.sessions[0].directoryIdentity, original);
+  assert.equal(record.sessions[0].providerIdentity, undefined);
+  await leaveReviewSession(f.registry, first.key, "a3", f.readState);
+  await f.registry.endSession(first.key, "mode_changed");
+  assert.equal(await exists(first.session.directory), false);
 });

@@ -12,9 +12,12 @@ import { spawnCommand, terminateProcessTree } from "../platform-process.js";
 import type { AgentReviewProviderLaunch } from "./provider.js";
 import type { ArchiveSupport } from "./providers/types.js";
 
-export type ArchiveResult = "archived" | "unsupported" | "unverified" | "failed" | "timeout"
-  | "shutdown unconfirmed" | "configuration changed" | "origin mismatch" | "directory unverified"
-  | "session not idle" | "archive outcome unknown" | "initialize failed" | "lookup failed" | "management shutdown unconfirmed" | "management directory cleanup failed";
+type ArchiveOutcome = "archived" | "unsupported" | "unverified" | "failed" | "timeout"
+  | "shutdown unconfirmed" | "provider identity missing or shutdown unconfirmed" | "configuration changed" | "origin mismatch" | "directory unverified"
+  | "session not idle" | "archive outcome unknown" | "initialize failed" | "lookup failed";
+type CleanupError = "management shutdown unconfirmed" | "management directory cleanup failed";
+export type ArchiveResult = ArchiveOutcome | `${ArchiveOutcome}, ${CleanupError}`;
+
 export const archiveCapabilities = { _meta: { jetbrains: { air: { version: 1, capabilities: ["sessionIndex"] } } } };
 
 const capabilities = z.object({ jetbrains: z.object({ air: z.object({ version: z.literal(1), capabilities: z.array(z.string()) }) }) });
@@ -135,10 +138,10 @@ export async function archiveSession(launch: AgentReviewProviderLaunch, target: 
   const support = launch.runtime.session?.archive;
   if (!support) return "unsupported";
   const signal = AbortSignal.timeout(Math.min(launch.startupTimeoutMs, 15_000));
-  let stage: ArchiveResult = "failed";
+  let stage: ArchiveOutcome = "failed";
   let clean = true;
   const { directory, identity } = await createReviewDirectory(join(tmpdir(), "memsphere-acp-cleanup-"));
-  try {
+  const request = async (): Promise<ArchiveOutcome> => {
     const sdk = await import("@agentclientprotocol/sdk");
     const args = support.native ? support.native.args(target.sessionId) : launch.args;
     if (!args || (support.native && support.native.version !== target.version)) return "unverified";
@@ -174,7 +177,7 @@ export async function archiveSession(launch: AgentReviewProviderLaunch, target: 
         }
       }));
       const stream = sdk.ndJsonStream(Writable.toWeb(child.stdin!) as WritableStream<Uint8Array>, bounded);
-      return await sdk.client({ name: "memsphere" }).connectWith<ArchiveResult>(stream, async context => {
+      return await sdk.client({ name: "memsphere" }).connectWith<ArchiveOutcome>(stream, async context => {
         const init = await context.request(sdk.methods.agent.initialize, {
           protocolVersion: sdk.PROTOCOL_VERSION, clientCapabilities: { ...archiveCapabilities, fs: { readTextFile: false, writeTextFile: false }, terminal: false },
           clientInfo: { name: "memsphere", version: "0.1.5" }
@@ -197,10 +200,9 @@ export async function archiveSession(launch: AgentReviewProviderLaunch, target: 
       disconnect();
       clean = await stopManagement(child, done);
     }
-  } catch {
-    return signal.aborted && stage !== "archive outcome unknown" ? "timeout" : stage;
-  } finally {
-    if (!clean) return "management shutdown unconfirmed";
-    if ((await removeReviewDirectory(directory, identity)).error) return "management directory cleanup failed";
-  }
+  };
+  const outcome = await request().catch(() => signal.aborted && stage !== "archive outcome unknown" ? "timeout" : stage);
+  if (!clean) return `${outcome}, management shutdown unconfirmed`;
+  const cleanup = await removeReviewDirectory(directory, identity);
+  return cleanup.error ? `${outcome}, management directory cleanup failed` : outcome;
 }
