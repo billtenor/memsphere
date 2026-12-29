@@ -5,7 +5,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { captureProcessIdentity } from "../../../src/context_control/review-process.js";
 import { archiveSession } from "../../../src/acp/session-archive.js";
-import { directoryIdentity, localSessionId } from "../../../src/acp/review-archive.js";
+import { directoryIdentity } from "../../../src/acp/review-directory.js";
+import { localSessionId } from "../../../src/acp/review-archive.js";
 import { codex } from "../../../src/acp/providers/codex.js";
 
 test("management timeout reaps a detached group after the launcher exits with an inherited pipe",
@@ -45,3 +46,28 @@ test("the local session identity distinguishes executables and copied history ro
   assert.notEqual(await localSessionId({ ...launch, env: { ...launch.env, CODEX_HOME: tmpdir() } }, directory), id);
   assert.notEqual(await localSessionId({ ...launch, command: "missing-provider" }, directory), id);
 });
+
+test("a management command cannot replace its working directory and have the replacement deleted",
+  { skip: process.platform === "win32" }, async t => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "memsphere-management-")));
+    const previous = process.env.TMPDIR;
+    t.after(async () => {
+      if (previous === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = previous;
+      await rm(root, { recursive: true, force: true });
+    });
+    process.env.TMPDIR = root;
+    const marker = join(root, "path");
+    const script = `
+      const fs = require('node:fs'), original = process.cwd();
+      fs.writeFileSync(process.env.MARKER, original);
+      fs.renameSync(original, original + '-original');
+      fs.mkdirSync(original);
+      fs.writeFileSync(original + '/keep', 'other owner');
+    `;
+    const archive = { agent: "test", native: { version: "1", args: () => ["-e", script] } };
+    const result = await archiveSession({ provider: "test", command: process.execPath, args: [], cwd: root,
+      env: { MARKER: marker }, startupTimeoutMs: 5000, idleTimeoutMs: null, maxRuntimeMs: null,
+      runtime: { permissionControl: "unrestricted", session: { archive } } }, { sessionId: "owned", cwd: root, version: "1" });
+    assert.equal(result, "management directory cleanup failed");
+    assert.equal(await readFile(join(await readFile(marker, "utf8"), "keep"), "utf8"), "other owner");
+  });

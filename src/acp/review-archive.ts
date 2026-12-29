@@ -14,14 +14,8 @@ import { getAgentReviewProvider, type AgentReviewProviderLaunch } from "./provid
 import type { RegisteredSession, ReviewSessionKey } from "./review-session-registry.js";
 import { archiveSession, type ArchiveResult } from "./session-archive.js";
 
-export async function directoryIdentity(directory: string) {
-  if (await realpath(directory) !== directory) return;
-  const info = await stat(directory, { bigint: true });
-  if (info.isDirectory()) return [directory, String(info.dev), String(info.ino), String(info.birthtimeNs)];
-}
-
 /** A local ID identifies this workspace and Provider installation. No path or environment is stored in it. */
-export async function localSessionId(launch: AgentReviewProviderLaunch, directory: string[] | undefined) {
+export async function localSessionId(launch: AgentReviewProviderLaunch, directory: string | undefined) {
   const { env, command, provider } = launch;
   if (!directory || !env.HOME || !isAbsolute(env.HOME)) return;
   const executable = await resolveExecutable(command, env.PATH);
@@ -34,7 +28,7 @@ export async function localSessionId(launch: AgentReviewProviderLaunch, director
   const home = await realpath(root);
   const history = await stat(home, { bigint: true });
   if (!history.isDirectory()) return;
-  return createHash("sha256").update(JSON.stringify([provider, directory, await realpath(executable),
+  return directory + ":" + createHash("sha256").update(JSON.stringify([provider, directory, await realpath(executable),
     String(binary.dev), String(binary.ino), String(binary.mtimeNs), home, String(history.dev), String(history.ino)])).digest("hex");
 }
 
@@ -52,7 +46,7 @@ async function managementLaunch(scopeRoot: string, actorId: string, frozen: Cont
 }
 
 /** A close event alone can leave descendants. The isolated worker is the only permitted survivor. */
-async function stopped(pid: number, started: string) {
+export async function providerStopped(pid: number, started: string) {
   try { process.kill(-pid, 0); }
   catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
   const group = await captureProcessGroup(pid);
@@ -60,11 +54,11 @@ async function stopped(pid: number, started: string) {
 }
 
 export async function archiveAttempt(scopeRoot: string, actorId: string, actor: ControlPlaneActor | undefined,
-  target: { sessionId: string; cwd: string; version?: string; localId?: string }, closed: boolean, directory?: string[]): Promise<ArchiveResult> {
+  target: { sessionId: string; cwd: string; version?: string; localId?: string }, closed: boolean, directory?: string): Promise<ArchiveResult> {
   if (!target.version) return "unsupported";
   if (!closed || !tracksProcessIdentity()) return "shutdown unconfirmed";
   const worker = await captureProcessIdentity(process.pid);
-  if (worker?.group !== process.pid || !await stopped(process.pid, worker.started)) return "shutdown unconfirmed";
+  if (worker?.group !== process.pid || !await providerStopped(process.pid, worker.started)) return "shutdown unconfirmed";
   if (!directory) return "directory unverified";
   const launch = await managementLaunch(scopeRoot, actorId, actor, target.cwd);
   if (!launch) return "configuration changed";
@@ -74,7 +68,7 @@ export async function archiveAttempt(scopeRoot: string, actorId: string, actor: 
 
 /** Match each local entry to the frozen Run before allowing either direction of a history change. */
 export async function managedSession(scopeRoot: string, key: ReviewSessionKey, session: RegisteredSession,
-  state: ReviewSessionSweepState | undefined, releasing: boolean, directory: string[] | undefined) {
+  state: ReviewSessionSweepState | undefined, releasing: boolean, directory: string | undefined) {
   const owners = state?.owners;
   const actor = owners?.actors[key.actorId];
   if (!owners || owners.runId !== key.runId || actor?.kind !== "agent" || actor.agent.providerType !== session.provider
@@ -95,7 +89,7 @@ export async function managedSession(scopeRoot: string, key: ReviewSessionKey, s
     if (source?.id !== session.sessionId || source.continuity !== key.mode || source.protocolVersion !== 1
       || source.agentName !== support.agent || !source.agentVersion || (version && version !== source.agentVersion)) return;
     if (releasing && (!workerIdentity || workerPid !== workerIdentity.pid || workerIdentity.group !== workerPid
-      || !await stopped(workerPid, workerIdentity.started))) return "shutdown unconfirmed";
+      || !await providerStopped(workerPid, workerIdentity.started))) return "shutdown unconfirmed";
     version = source.agentVersion;
   }
   if (!version) return;
@@ -103,7 +97,7 @@ export async function managedSession(scopeRoot: string, key: ReviewSessionKey, s
 }
 
 export async function archiveReleasedSession(scopeRoot: string, runsRoot: string, key: ReviewSessionKey,
-  session: RegisteredSession, state?: ReviewSessionSweepState, directory?: string[]) {
+  session: RegisteredSession, state?: ReviewSessionSweepState, directory?: string) {
   const entry = session.entries.at(-1);
   if (!entry) return;
   const activity = new AgentActivityRecorder({
@@ -113,6 +107,7 @@ export async function archiveReleasedSession(scopeRoot: string, runsRoot: string
   let result: ArchiveResult = "origin mismatch";
   try {
     if (!directory) result = "directory unverified";
+    else if (session.localId === directory + ":") result = "shutdown unconfirmed";
     else if (!findAcpProviderAdapter(session.provider)?.session?.archive) result = "unsupported";
     else {
       const target = await managedSession(scopeRoot, key, session, state, true, directory);

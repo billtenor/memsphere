@@ -7,6 +7,12 @@ import { tmpdir } from "node:os";
 import { basename, delimiter, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { bounded, stopFixtureChild, untilFixture } from "./helpers/fixture-process.js";
+import { captureProcessGroup, captureProcessIdentity, stopRewindWorker } from "../src/context_control/review-process.js";
+import { enqueueTicket, ReviewSessionRegistry, reviewSessionKey } from "../src/acp/review-session-registry.js";
+import { leaveReviewSession } from "../src/acp/review-session-entry.js";
+import { readAgentActivitySnapshot } from "../src/acp/activity.js";
+import { graphReviewId } from "../src/context_control/graph-review.js";
 import { runArtifactReviewAgentWorker } from "../src/acp/review-worker.js";
 import { initializedContextFixture } from "./helpers/initialized-context.js";
 import { openContextControl } from "../src/project/context-control.js";
@@ -132,8 +138,8 @@ type Wire = { method: string; params: Record<string, any> };
 async function harness(t: test.TestContext, input: { actions: string[]; continuity: "review" | "run"; archive?: boolean }) {
   const f = await initializedContextFixture(t);
   const service = (await openContextControl(f.root))!;
-  const scratch = await mkdtemp(join(tmpdir(), "memsphere-continuity-system-"));
-  t.after(() => rm(scratch, { recursive: true, force: true }));
+  // Business fixture cleanup waits for consumers before removing this scratch directory.
+  const scratch = await mkdtemp(join(f.directory, "memsphere-continuity-system-"));
   const marker = `marker-${basename(scratch)}`;
   const transcript = join(scratch, "transcript.jsonl"), sessions = join(scratch, "sessions.json");
   const provider = input.archive ? "codex" : "claude";
@@ -183,9 +189,21 @@ async function harness(t: test.TestContext, input: { actions: string[]; continui
       cliEntrypoint: cli, providerArgs: [fake, mode, marker], idleTimeoutMs: mode === "gated-approve" ? 120000 : 10000,
       providerEnv: { ...extra, ...(inputArchive ? { FAKE_ACP_ARCHIVE: scenario } : {}), MEMSPHERE_HOME: f.home, FAKE_ACP_RESUME: "1", FAKE_ACP_SESSIONS: sessions, FAKE_ACP_TRANSCRIPT: transcript } }));
     const child = spawn(process.execPath, [workerFixture, file], { detached: true, stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, MEMSPHERE_HOME: f.home } });
-    t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill(); });
+    const exited = once(child, "exit");
     let errors = ""; child.stderr!.on("data", chunk => { errors += chunk; });
-    const [code] = await once(child, "exit");
+    const pid = child.pid!;
+    const identity = captureProcessIdentity(pid);
+    f.beforeCleanup(async () => {
+      if (extra.REVIEW_TEST_GATE) await writeFile(extra.REVIEW_TEST_GATE, "");
+      const owner = await identity;
+      if (child.exitCode === null && child.signalCode === null) {
+        if (owner) await stopRewindWorker({ pid, identity: owner, reviewId: input.reviewId, attemptId: initial.assignment.id! });
+        else await stopFixtureChild(child);
+        await bounded(exited, "detached Worker exit");
+      }
+      if (owner) await untilFixture(async () => !(await captureProcessGroup(pid)).length, "detached Provider exit");
+    });
+    const [code] = await exited;
     assert.equal(code, 0, errors);
     return reviews.readArtifactReviewForActor(input);
   };
@@ -357,7 +375,55 @@ test("a changed history root blocks management even when a copy has the same ID 
     const a = await h.report("A");
     const failed = await h.detachedWorker(a.step.id, a.step.reviewRounds![0].id, "exit-error");
     assert.ok(failed.assignment.attempts![0].sessionId);
+    const cwd = (await h.wire()).find(r => r.method === "session/new")!.params.cwd;
     process.env.CODEX_HOME = h.f.home;
     await h.service.withGraph(g => g.abandon(h.runId, "different history"));
     assert.deepEqual((await h.wire()).filter(r => r.method.startsWith("_session/")), []);
+    await assert.rejects(stat(cwd), { code: "ENOENT" });
+  });
+
+for (const stale of [false, true]) test(`a ${stale ? "stale" : "departing"} Resume holder with an unregistered live descendant prevents archive`,
+  { timeout: 90000, skip: process.platform === "win32" }, async t => {
+    const h = await harness(t, { actions: ["A"], continuity: "review", archive: true });
+    const { step } = await h.report("A");
+    const roundId = step.reviewRounds![0].id;
+    const failed = await h.detachedWorker(step.id, roundId, "exit-error");
+    const attempt = failed.assignment.attempts![0];
+    assert.ok(attempt.sessionId);
+
+    // Reproduce the gap after taking the ticket but before onSession. Keep a real same-group
+    // descendant alive even when its Worker exits, and snapshot the group before orphaning it.
+    const wrapper = spawn(process.execPath, ["-e", `
+      const child = require("node:child_process").spawn(process.execPath, ["-e",
+        "process.send(process.pid); setTimeout(() => process.exit(), 60000)"], {stdio:["ignore","ignore","ignore","ipc"]});
+      child.on("message", pid => process.send(pid));
+    `], { detached: true, stdio: ["ignore", "ignore", "ignore", "ipc"] });
+    const pid = wrapper.pid!;
+    const reviewId = reviews.graphReviewHandle(h.runId, step.id);
+    const attemptId = "unregistered";
+    const ready = once(wrapper, "message");
+    const owner = captureProcessIdentity(pid);
+    let members: Awaited<ReturnType<typeof captureProcessGroup>> = [];
+    h.f.beforeCleanup(async () => {
+      const identity = await owner;
+      if (identity) await stopRewindWorker({ pid, identity, members, reviewId, attemptId });
+      else await stopFixtureChild(wrapper);
+    });
+    const [descendant] = await bounded(ready, "Resume child ready");
+    const identity = await owner;
+    members = await captureProcessGroup(pid);
+    assert.ok(identity && members.some(m => m.pid === descendant));
+    const registry = new ReviewSessionRegistry(h.f.root);
+    const key = reviewSessionKey({ runId: h.runId, stepId: step.id, actorId: "reviewer" }, "review");
+    await registry.update(key, record => enqueueTicket(record, { attemptId, roundId, stepId: step.id,
+      reviewHandle: reviewId, pid, identity, enqueuedAt: new Date().toISOString() }));
+    assert.ok((await registry.read(key))!.queue[0].session);
+    if (stale) await stopFixtureChild(wrapper);
+    else await leaveReviewSession(registry, key, attemptId, async () => ({ runRunning: true, openStepIds: [step.id], attemptEndedAt: {} }));
+    await h.service.withGraph(g => g.abandon(h.runId, "end while Resume is interrupted"));
+    assert.ok((await captureProcessGroup(pid)).some(m => m.pid === descendant));
+    assert.deepEqual(await archiveIds(h), []);
+    const activity = await readAgentActivitySnapshot({ runsRoot: join(h.f.root, "runs"), runId: h.runId,
+      reviewId, roundId, assignmentId: graphReviewId(roundId, "reviewer"), attemptId: attempt.id });
+    assert.ok(activity.events.some(e => e.status === "session_archive" && e.title.includes("shutdown unconfirmed")));
   });

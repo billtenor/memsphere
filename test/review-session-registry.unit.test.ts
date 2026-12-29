@@ -20,9 +20,9 @@ test("entries queue first in, first out and the head holds the session", () => {
   assert.deepEqual(record.queue.map(t => t.attemptId), ["a1", "a2"]);
   assert.equal(headSession(record, "a1"), undefined);
   assert.throws(() => headSession(record, "a2"), /review_session_not_head/);
-  const created = addSession(record, "a1", session);
+  const created = addSession(record, "a1", session, "directory");
   assert.equal(record.queue[0].session, created.localId);
-  assert.throws(() => addSession(record, "a1", session), /review_session_conflict/);
+  assert.throws(() => addSession(record, "a1", session, "directory"), /review_session_conflict/);
   removeTicket(record, "a1");
   assert.equal(holderTicket(record)?.attemptId, "a2");
   assert.equal(headSession(record, "a2")?.localId, created.localId);
@@ -31,7 +31,7 @@ test("entries queue first in, first out and the head holds the session", () => {
 test("an ended session takes no new entries, but tickets queued before the end still run in it", () => {
   const record = emptySessionRecord({ runId: "r", actorId: "a", mode: "review", stepId: "s1" });
   enqueueTicket(record, ticket("a1"));
-  const first = addSession(record, "a1", session);
+  const first = addSession(record, "a1", session, "directory");
   enqueueTicket(record, ticket("a2"));
   endOpenSession(record, "2026-01-01T00:00:00.000Z", "mode_changed");
   enqueueTicket(record, ticket("a3"));
@@ -45,7 +45,7 @@ test("an ended session takes no new entries, but tickets queued before the end s
   // The next entry starts a new session under the same key; the old one stays as a tombstone.
   assert.equal(headSession(record, "a3"), undefined);
   first.sessionId = "acp-1"; first.cleanup = { state: "done" };
-  const second = addSession(record, "a3", session);
+  const second = addSession(record, "a3", session, "directory");
   assert.equal(record.sessions.length, 2);
   assert.equal(knowsSession(record, "acp-1"), true);
   assert.equal(knowsSession(record, "acp-elsewhere"), false);
@@ -54,7 +54,7 @@ test("an ended session takes no new entries, but tickets queued before the end s
 
 test("sessions end with their Run, and review sessions also with their review", () => {
   const record = emptySessionRecord({ runId: "r", actorId: "a", mode: "review", stepId: "s1" });
-  enqueueTicket(record, ticket("a1")); addSession(record, "a1", session); removeTicket(record, "a1");
+  enqueueTicket(record, ticket("a1")); addSession(record, "a1", session, "directory"); removeTicket(record, "a1");
   endFinishedSessions(record, { runRunning: true, openStepIds: ["s1"] }, "t");
   assert.equal(openSession(record)?.ended, undefined);
   endFinishedSessions(record, { runRunning: true, openStepIds: [] }, "t");
@@ -64,7 +64,7 @@ test("sessions end with their Run, and review sessions also with their review", 
   assert.equal(settledRecord(record), true);
 
   const run = emptySessionRecord({ runId: "r", actorId: "a", mode: "run" });
-  enqueueTicket(run, ticket("a1")); addSession(run, "a1", { ...session, mode: "run", stepId: undefined }); removeTicket(run, "a1");
+  enqueueTicket(run, ticket("a1")); addSession(run, "a1", { ...session, mode: "run", stepId: undefined }, "directory"); removeTicket(run, "a1");
   endFinishedSessions(run, { runRunning: true, openStepIds: [] }, "t");
   assert.equal(run.sessions[0].ended, undefined);
   endFinishedSessions(run, { runRunning: false, openStepIds: [] }, "t");

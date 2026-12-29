@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, realpath, stat } from "node:fs/promises";
+import { createReviewDirectory, directoryIdentity, workspaceId } from "./review-directory.js";
+import { mkdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { SessionContinuity } from "../control-plane/index.js";
@@ -6,7 +7,7 @@ import type { ReviewSessionEntry } from "../context_control/review-continuity.js
 import { captureProcessIdentity, tracksProcessIdentity } from "../context_control/review-process.js";
 import type { ReviewSessionSweepState } from "../context_control/runtime.js";
 import {
-  REVIEW_SESSION_DIRECTORY_PREFIX, addSession, enqueueTicket, headSession, holderTicket, knowsSession, removeTicket, reviewSessionKey, staleTickets,
+  REVIEW_SESSION_DIRECTORY_PREFIX, addSession, bindLocalId, enqueueTicket, headSession, holderTicket, knowsSession, releaseTickets, reviewSessionKey, staleTickets,
   type RegisteredSession, type ReviewSessionKey, type ReviewSessionRegistry
 } from "./review-session-registry.js";
 
@@ -62,20 +63,24 @@ export async function enterReviewSession(input: SessionEntryInput): Promise<Ente
       }
       const stale = await staleTickets(record, { attemptEndedAt, now: Date.now(), platform: input.platform });
       stale.delete(input.attemptId);
-      record.queue = record.queue.filter(ticket => !stale.has(ticket.attemptId));
+      await releaseTickets(record, stale);
       const head = holderTicket(record)!;
       if (head.attemptId !== input.attemptId) return { wait: { stepId: head.stepId, roundId: head.roundId } };
       const session = headSession(record, input.attemptId);
       if (session) {
         if (!(await directoryExists(session.directory))) return { failure: `the session directory no longer exists: ${session.directory}` };
+        const original = workspaceId(session.localId);
+        if (original && await directoryIdentity(session.directory).catch(() => undefined) !== original)
+          return { failure: "the session directory was replaced" };
         return { entered: { key, session: structuredClone(session), ...(session.sessionId ? { resume: session.sessionId } : {}), entries: [...session.entries] } };
       }
       const previous = previousSession(input);
       if (previous && !knowsSession(record, previous)) return { failure: `session ${previous} is not on this machine` };
       const root = join(input.callerDirectory, "tmp");
       await mkdir(root, { recursive: true });
-      const created = addSession(record, input.attemptId, { directory: await realpath(await mkdtemp(join(root, REVIEW_SESSION_DIRECTORY_PREFIX))), provider: input.provider, mode: input.mode,
-        ...(input.mode === "review" ? { stepId: input.stepId } : {}) });
+      const { directory, identity: directoryId } = await createReviewDirectory(join(root, REVIEW_SESSION_DIRECTORY_PREFIX));
+      const created = addSession(record, input.attemptId, { directory, provider: input.provider, mode: input.mode,
+        ...(input.mode === "review" ? { stepId: input.stepId } : {}) }, directoryId);
       return { entered: { key, session: structuredClone(created), entries: [] } };
     }, { create: true });
     if (!outcome) throw new Error("review_session_registry_unavailable");
@@ -107,9 +112,9 @@ export async function recordSessionEntry(registry: ReviewSessionRegistry, entere
       // A failed launch may have reserved the directory without creating a usable ACP session.
       session.createdByAttemptId = entry.attemptId;
       session.sessionId = sessionId;
-      if (localId) {
-        for (const ticket of record.queue) if (ticket.session === session.localId) ticket.session = localId;
-        session.localId = localId;
+      if (localId && workspaceId(session.localId)) {
+        if (workspaceId(localId) !== workspaceId(session.localId)) throw new Error("review_session_conflict: directory changed");
+        bindLocalId(record, session, localId);
       }
     }
     if (!session.entries.some(existing => existing.attemptId === entry.attemptId)) session.entries.push(entry);
@@ -121,7 +126,7 @@ export async function recordSessionEntry(registry: ReviewSessionRegistry, entere
  * that has ended and has no other ticket loses its directory. Returns sessions whose directory could not be removed.
  */
 export async function leaveReviewSession(registry: ReviewSessionRegistry, key: ReviewSessionKey, attemptId: string, readState: () => Promise<ReviewSessionSweepState>): Promise<RegisteredSession[]> {
-  await registry.update(key, record => removeTicket(record, attemptId));
+  await registry.update(key, record => releaseTickets(record, new Set([attemptId])));
   return registry.settle(key, await readState());
 }
 

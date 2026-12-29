@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 import { once } from "node:events";
-import { chmod, mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -255,4 +255,26 @@ test("Attempt directory cleanup failure retains the original Reviewer failure an
    assert.ok(activity.events.some(e=>e.status==="cleanup_failed"&&e.title.includes(directory)));
   }finally{if(directory)await chmod(join(directory,"blocked"),0o755).catch(()=>undefined);}
  });
+});
+
+test("round cleanup leaves a replacement at the Attempt path untouched", async t => {
+  await withAgentReviewFixture(t, "no-submit", async ({ configPath, runsRoot, runId, reviewId }) => {
+    const review = await currentReview(runsRoot, reviewId);
+    const round = review.rounds[0], assignmentId = artifactReviewAssignmentId(round.assignments[0]);
+    let keep = "";
+    await runArtifactReviewAgentWorker({ config: configPath, workspaceRoot: dirname(configPath), review: review.id, round: round.id, assignment: assignmentId,
+      nodeExecutable: process.execPath, cliEntrypoint: fakeCli, providerResolver: resolveFakeProvider,
+      runSession: async ({ workspaceRoot }) => {
+        await rename(workspaceRoot, workspaceRoot + "-original");
+        await mkdir(workspaceRoot);
+        keep = join(workspaceRoot, "keep");
+        await writeFile(keep, "other owner");
+        throw Error("agent_connection_closed: controlled failure");
+      } });
+    assert.equal(await readFile(keep, "utf8"), "other owner");
+    const failed = (await currentReview(runsRoot, reviewId)).rounds[0].assignments[0];
+    const activity = await readAgentActivitySnapshot({ runsRoot, runId, reviewId, roundId: round.id,
+      assignmentId, attemptId: failed.attempts![0].id });
+    assert.ok(activity.events.some(e => e.status === "cleanup_failed" && e.title.includes("directory unverified")));
+  });
 });

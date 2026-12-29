@@ -2,7 +2,7 @@ import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import type { ChildProcess } from "node:child_process";
 import { captureProcessGroup } from "../context_control/review-process.js";
-import { mkdtemp, rm } from "node:fs/promises";
+import { createReviewDirectory, removeReviewDirectory } from "./review-directory.js";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { Readable, Writable } from "node:stream";
@@ -14,7 +14,7 @@ import type { ArchiveSupport } from "./providers/types.js";
 
 export type ArchiveResult = "archived" | "unsupported" | "unverified" | "failed" | "timeout"
   | "shutdown unconfirmed" | "configuration changed" | "origin mismatch" | "directory unverified"
-  | "session not idle" | "archive outcome unknown" | "initialize failed" | "lookup failed" | "management shutdown unconfirmed";
+  | "session not idle" | "archive outcome unknown" | "initialize failed" | "lookup failed" | "management shutdown unconfirmed" | "management directory cleanup failed";
 export const archiveCapabilities = { _meta: { jetbrains: { air: { version: 1, capabilities: ["sessionIndex"] } } } };
 
 const capabilities = z.object({ jetbrains: z.object({ air: z.object({ version: z.literal(1), capabilities: z.array(z.string()) }) }) });
@@ -137,7 +137,7 @@ export async function archiveSession(launch: AgentReviewProviderLaunch, target: 
   const signal = AbortSignal.timeout(Math.min(launch.startupTimeoutMs, 15_000));
   let stage: ArchiveResult = "failed";
   let clean = true;
-  const directory = await mkdtemp(join(tmpdir(), "memsphere-acp-cleanup-"));
+  const { directory, identity } = await createReviewDirectory(join(tmpdir(), "memsphere-acp-cleanup-"));
   try {
     const sdk = await import("@agentclientprotocol/sdk");
     const args = support.native ? support.native.args(target.sessionId) : launch.args;
@@ -201,6 +201,6 @@ export async function archiveSession(launch: AgentReviewProviderLaunch, target: 
     return signal.aborted && stage !== "archive outcome unknown" ? "timeout" : stage;
   } finally {
     if (!clean) return "management shutdown unconfirmed";
-    await rm(directory, { recursive: true, force: true }).catch(() => undefined);
+    if ((await removeReviewDirectory(directory, identity)).error) return "management directory cleanup failed";
   }
 }

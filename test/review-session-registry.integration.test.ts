@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { REVIEW_SESSION_DIRECTORY_PREFIX, ReviewSessionRegistry, reviewSessionKey, reviewSessionRuntime, type ReviewSessionKey, type SessionKeyRecord } from "../src/acp/review-session-registry.js";
+import { directoryIdentity } from "../src/acp/review-directory.js";
+import { localSessionId } from "../src/acp/review-archive.js";
+import { codex } from "../src/acp/providers/codex.js";
 import { isDeepStrictEqual } from "node:util";
 import { readAgentActivitySnapshot } from "../src/acp/activity.js";
 import { graphReviewId } from "../src/context_control/graph-review.js";
@@ -199,12 +202,35 @@ test("only the first committed release archives, outside the key lock, even acro
     await leaving;
   }
   assert.deepEqual(released, ["acp-1:done"]);
-  // A later directory retry, even after a manual restore, cannot archive again.
-  await mkdir(first.session.directory);
-  await registry.update(first.key, r => { r.sessions[0].cleanup = { state: "pending" }; });
-  await registry.sweep("run-1", f.readState);
-  assert.equal(await exists(first.session.directory), false);
-  assert.deepEqual(released, ["acp-1:done"]);
+});
+
+for (const pending of [false, true]) test(`a replacement survives ${pending ? "pending cleanup" : "first release"}`, async t => {
+  const f = await fixture(t);
+  const first = await f.enter("a1");
+  const { directory } = first.session;
+  const id = await localSessionId({ provider: "codex", command: process.execPath, args: [], cwd: directory,
+    env: { HOME: f.root, CODEX_HOME: f.root }, startupTimeoutMs: 5000, idleTimeoutMs: null, maxRuntimeMs: null, runtime: codex
+  }, await directoryIdentity(directory));
+  assert.ok(id);
+  await recordSessionEntry(f.registry, first, "acp-1", { stepId: "s1", roundId: "r1", attemptId: "a1" }, id);
+  await leaveReviewSession(f.registry, first.key, "a1", f.readState);
+  if (pending) await f.registry.update(first.key, record => {
+    record.sessions[0].ended = { reason: "mode_changed", at: new Date().toISOString() };
+    record.sessions[0].cleanup = { state: "pending", error: "EBUSY" };
+  });
+  await rename(directory, directory + "-original");
+  await mkdir(directory);
+  await writeFile(join(directory, "keep"), "other owner");
+  f.setState({ openStepIds: [] });
+  const runsRoot = join(f.root, "runs");
+  await reviewSessionRuntime(f.root, runsRoot).sweep("run-1", f.readState);
+  assert.equal(await readFile(join(directory, "keep"), "utf8"), "other owner");
+  const session = (await f.registry.read(first.key))!.sessions[0];
+  assert.deepEqual(session.cleanup, { state: "pending", error: "directory unverified" });
+  const snapshot = await readAgentActivitySnapshot({ runsRoot, runId: "run-1", reviewId: "graph-review-run-1__s1",
+    roundId: "r1", assignmentId: graphReviewId("r1", "agent"), attemptId: "a1" });
+  assert.deepEqual(snapshot.events.filter(e => e.status === "session_archive").map(e => e.title),
+    pending ? [] : ["Reviewer session archive: directory unverified"]);
 });
 
 test("a failed registry transaction never dispatches its in-memory release", async t => {
@@ -224,10 +250,9 @@ test("a failed registry transaction never dispatches its in-memory release", asy
   const interrupted = new InterruptedRegistry(f.root, undefined, async (_, session) => { releases.push(session.localId); });
   await assert.rejects(interrupted.endSession(first.key, "mode_changed"), /interrupted/);
   assert.equal((await f.registry.read(first.key))?.sessions[0].ended, undefined);
-  // Even if the original directory survives, a restarted worker must still be able to claim the open session.
+  // A failed commit cannot authorize a restarted worker to adopt a replacement.
   await mkdir(first.session.directory, { recursive: true });
-  const restarted = await f.enter("a2");
-  assert.equal(restarted.resume, "acp-1");
+  await assert.rejects(f.enter("a2"), /session directory was replaced/);
   assert.deepEqual(releases, []);
 });
 
@@ -239,13 +264,28 @@ test("the first usable ID owns its queued tickets even if the directory was rese
   const queuedEntry = f.enter("a3");
   await queued(f.registry, creating.key, ["a2", "a3"]);
   const entry = { stepId: "s1", roundId: "r1", attemptId: "a2" };
-  await recordSessionEntry(f.registry, creating, "acp-2", entry, "provider-bound-id");
+  const localId = await directoryIdentity(creating.session.directory) + ":provider-bound-id";
+  await recordSessionEntry(f.registry, creating, "acp-2", entry, localId);
   await leaveReviewSession(f.registry, creating.key, "a2", f.readState);
   const resumed = await queuedEntry;
   assert.equal(resumed.resume, "acp-2");
-  assert.equal(resumed.session.localId, "provider-bound-id");
+  assert.equal(resumed.session.localId, localId);
   await recordSessionEntry(f.registry, resumed, "acp-2", { ...entry, attemptId: "a3" }, "ignored-on-resume");
   const record = await f.registry.read(creating.key);
   assert.equal(record!.sessions[0].createdByAttemptId, "a2");
-  assert.equal(record!.queue[0].session, "provider-bound-id");
+  assert.equal(record!.queue[0].session, localId);
+});
+
+test("a legacy session remains resumable but cannot authorize directory removal", async t => {
+  const f = await fixture(t);
+  const first = await f.enter("a1");
+  await recordSessionEntry(f.registry, first, "acp-1", { stepId: "s1", roundId: "r1", attemptId: "a1" });
+  await leaveReviewSession(f.registry, first.key, "a1", f.readState);
+  await f.registry.update(first.key, record => { record.sessions[0].localId = "legacy-opaque-id"; });
+  const resumed = await f.enter("a2", { roundId: "r2" });
+  assert.equal(resumed.resume, "acp-1");
+  await leaveReviewSession(f.registry, first.key, "a2", f.readState);
+  const [retained] = await f.registry.endSession(first.key, "mode_changed");
+  assert.equal(retained.cleanup?.error, "directory unverified");
+  assert.ok(await exists(first.session.directory));
 });

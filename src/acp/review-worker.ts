@@ -1,5 +1,5 @@
 import { delimiter, join, resolve } from "node:path";
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, realpath } from "node:fs/promises";
 import { artifactReviewAssignmentId, type ArtifactReviewAgentFailure } from "../artifact-review.js";
 import { readConfig } from "../config.js";
 import { resolveMemsphereHome } from "../home.js";
@@ -18,7 +18,8 @@ import {
   recordArtifactReviewAgentProcesses,
   recordArtifactReviewAgentStop
 } from "../context_control/review-repository.js";
-import { archiveAttempt, archiveReleasedSession, directoryIdentity, localSessionId, managedSession } from "./review-archive.js";
+import { archiveAttempt, archiveReleasedSession, localSessionId, managedSession } from "./review-archive.js";
+import { createReviewDirectory, directoryIdentity, removeReviewDirectory, workspaceId } from "./review-directory.js";
 import { runAgentReviewAcpSession } from "./client.js";
 import { AgentActivityRecorder } from "./activity.js";
 import { createAgentReviewCliRuntime } from "./cli-runtime.js";
@@ -115,7 +116,7 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
   let sourceWorkspace = callerDirectory;
 
   let workspaceRoot = callerDirectory;
-  let attemptDirectory: string | undefined;
+  let attemptDirectory: Awaited<ReturnType<typeof createReviewDirectory>> | undefined;
   const activity = new AgentActivityRecorder({
     ...common,
     runId: claimed.run.id,
@@ -173,8 +174,8 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
     const enterRoundWorkspace = async () => {
       const temporaryRoot = join(callerDirectory, "tmp");
       await mkdir(temporaryRoot, { recursive: true });
-      attemptDirectory = await mkdtemp(join(temporaryRoot, "memsphere-review-"));
-      workspaceRoot = await realpath(attemptDirectory);
+      attemptDirectory = await createReviewDirectory(join(temporaryRoot, "memsphere-review-"));
+      workspaceRoot = attemptDirectory.directory;
       activity.recordLifecycle("workspace", `Attempt working directory: ${workspaceRoot}`);
     };
     if (mode === "round" || !facts) {
@@ -310,14 +311,15 @@ export async function runArtifactReviewAgentWorker(options: AgentReviewWorkerOpt
       try { for (const session of await leaveReviewSession(registry, sessionKey, claimed.attempt.id, () => readReviewSessionState(common))) recordCleanupFailure(session); }
       catch (error) { activity.recordLifecycle("cleanup_failed", `Review session queue not released: ${error instanceof Error ? error.message : String(error)}`); }
     }
-    const directory = created ? await directoryIdentity(created.cwd).catch(() => undefined) : undefined;
+    let directory: string | undefined;
     if (attemptDirectory) {
-      try { await rm(attemptDirectory,{recursive:true,force:true}); }
-      catch (error) {
-        // A surviving process can own its cwd on Windows. Keep the original
-        // Review outcome and retain the directory for later recovery/cleanup.
-        activity.recordLifecycle("cleanup_failed",`Attempt directory retained: ${attemptDirectory}; ${(error as NodeJS.ErrnoException).code ?? String(error)}`);
-      }
+      const result = await removeReviewDirectory(attemptDirectory.directory, attemptDirectory.identity);
+      directory = result.identity;
+      if (result.error) activity.recordLifecycle("cleanup_failed", `Attempt directory retained: ${attemptDirectory.directory}; ${result.error}`);
+    } else if (created && entered) {
+      // session/new succeeded before the continuous registration could take ownership.
+      const current = await directoryIdentity(created.cwd).catch(() => undefined);
+      if (current === workspaceId(entered.session.localId)) directory = current;
     }
     if (created) {
       const result = await archiveAttempt(config.scopeRoot, actorId, actor, created, closed, directory).catch(() => "failed");
