@@ -118,14 +118,16 @@ export function historicalReview(review: Review, runId: string): Review {
 export class GraphRuntime {
   readonly records: Records;
   private parsedProcedure?: { reference: string; content: string; value: GraphProcedureMemory };
-  private readonly writeLock = new AsyncLocalStorage<string>();
+  private readonly writeLock = new AsyncLocalStorage<{ runId: string; sweep: boolean }>();
   constructor(stores: Stores, private readonly reader: ContentReader, readonly runtime: ContextRuntime = systemContextRuntime, private readonly business?: GraphBusinessStores, private readonly controlPlane?: ControlPlaneSource) { this.records = new Records(stores); }
   private businessStores(): GraphBusinessStores {
     if (!this.business) throw failure("UNSUPPORTED_CAPABILITY", "Graph business Store support is unavailable");
     return this.business;
   }
-  private withBusinessLock<T>(runId: string, action: () => Promise<T>): Promise<T> {
-    return this.businessStores().lock(runId, () => this.writeLock.run(runId, action));
+  private async withBusinessLock<T>(runId: string, action: () => Promise<T>): Promise<T> {
+    const lock = { runId, sweep: false };
+    try { return await this.businessStores().lock(runId, () => this.writeLock.run(lock, action)); }
+    finally { if (lock.sweep) await this.sweepReviewSessions(runId); }
   }
   async stopReviewer(worker: Parameters<typeof stopRewindWorker>[0]): Promise<void> {
     await this.runtime.workers.stop(worker);
@@ -558,7 +560,7 @@ export class GraphRuntime {
     const frameId = step.frames?.find(f => f.type === "submission")?.id;
     let stage = step.frames?.find(f => f.id === frameId)?.submissionFrame;
     if (!stage) return;
-    if (stage.artifact.business && stage.nextStatus === "done" && this.writeLock.getStore() !== runId)
+    if (stage.artifact.business && stage.nextStatus === "done" && this.writeLock.getStore()?.runId !== runId)
       return this.withBusinessLock(runId, () => this.recoverSubmission(runId, stepId, retry));
     if ((stage.nextStatus === "awaiting_review") !== Object.hasOwn(stage, "round")) throw failure("INVALID_STATE", "Submission round must match awaiting_review status");
     const spec = this.action(run, step).artifact;
@@ -658,7 +660,7 @@ export class GraphRuntime {
     return plan;
   }
   async rewind(runId: string, stepId: string, reason: string): Promise<Awaited<ReturnType<GraphRuntime["rewindPreview"]>> & { rewindId: string; replacementStepId: string; snapshot: Snapshot }> {
-    if (this.writeLock.getStore() !== runId && (await this.run(runId)).value.businessTargets)
+    if (this.writeLock.getStore()?.runId !== runId && (await this.run(runId)).value.businessTargets)
       return this.withBusinessLock(runId, () => this.rewind(runId, stepId, reason));
     if (!reason?.trim()) throw failure("INVALID_ARGUMENT", "Rewind reason must be nonblank");
     const before = (await this.run(runId)).value; this.active(before);
@@ -804,8 +806,16 @@ export class GraphRuntime {
     const run = (await this.run(runId)).value;
     const [steps, reviews] = await Promise.all([this.records.list<Step>("step", runId), this.records.list<Review>("review", runId)]);
     const attemptEndedAt: Record<string, string> = {};
-    for (const review of reviews) for (const attempt of review.attempts ?? []) if (attempt.completion) attemptEndedAt[attempt.id] = attempt.completion.at;
-    return { runRunning: run.status === "running", openStepIds: steps.filter(step => step.status !== "done" && effectiveStep(run, step.id)).map(step => step.id), attemptEndedAt };
+    const attempts: NonNullable<ReviewSessionSweepState["owners"]>["attempts"] = new Map();
+    const roundSteps = new Map(steps.flatMap(step => (step.reviewRounds ?? []).map(round => [round.id, step.id] as const)));
+    for (const review of reviews) for (const attempt of review.attempts ?? []) {
+      if (attempt.completion) attemptEndedAt[attempt.id] = attempt.completion.at;
+      const stepId = review.roundId && roundSteps.get(review.roundId);
+      if (stepId && review.roundId && review.reviewer.actorId && attempt.session?.id)
+        attempts.set(attempt.id, { actorId: review.reviewer.actorId, stepId, roundId: review.roundId, attempt });
+    }
+    return { runRunning: run.status === "running", openStepIds: steps.filter(step => step.status !== "done" && effectiveStep(run, step.id)).map(step => step.id), attemptEndedAt,
+      ...(attempts.size && run.permissionConfig ? { owners: { runId, actors: run.permissionConfig.actors, attempts } } : {}) };
   }
   /**
    * What a claimed Agent Attempt needs to pick its context continuity: the round's frozen value, the Run's current
@@ -860,6 +870,8 @@ export class GraphRuntime {
   }
   /** Best effort: a session that cannot be cleaned now stays pending for the next sweep. */
   private async sweepReviewSessions(runId: string) {
+    const lock = this.writeLock.getStore();
+    if (lock?.runId === runId) { lock.sweep = true; return; }
     await this.runtime.reviewSessions?.sweep(runId, () => this.reviewSessionState(runId)).catch(() => undefined);
   }
   private async advanceGraph(runId: string, options: { skipBusinessRecovery?: boolean }): Promise<Snapshot> {
@@ -1054,7 +1066,7 @@ export class GraphRuntime {
     await this.ensurePermissions(runId);
     const run = await this.productionStep(runId, stepId); this.authorize(run, "artifact.submit");
     const row = await this.step(run, stepId); const step = structuredClone(row.value); const action = this.action(run, step);
-    if (action.artifact?.store && this.writeLock.getStore() !== runId)
+    if (action.artifact?.store && this.writeLock.getStore()?.runId !== runId)
       return this.withBusinessLock(runId, () => this.report(runId, stepId, input));
     if (!action.artifact || step.status !== "running") throw failure("STEP_NOT_RUNNING", `Step ${stepId} is ${step.status}; enter it before reporting`);
     if (awaitsRound(step)) throw failure("STEP_NOT_RUNNING", `Step ${stepId} has a candidate awaiting review; enter it to open the Review`);
@@ -1530,7 +1542,7 @@ export class GraphRuntime {
     await this.records.update("run", runId, row, value); await this.sweepReviewSessions(runId); return value;
   }
   async abandon(runId: string, reason?: string, source: "cli" | "view" = "cli"): Promise<Run> {
-    if (this.writeLock.getStore() !== runId && (await this.run(runId)).value.businessTargets)
+    if (this.writeLock.getStore()?.runId !== runId && (await this.run(runId)).value.businessTargets)
       return this.withBusinessLock(runId, () => this.abandon(runId, reason, source));
     const row = await this.run(runId);
     if (row.value.status === "done") throw failure("RUN_FINISHED", "Completed Run cannot be abandoned");

@@ -9,6 +9,8 @@ import { bounded, cleanupFixtureResources, createFixtureProcesses, stopFixtureCh
 import { initializedContextFixture } from "../../helpers/initialized-context.js";
 import { processGates } from "../../fixtures/process-gates.mjs";
 import { openContextControl } from "../../../src/project/context-control.js";
+import { readAgentActivitySnapshot } from "../../../src/acp/activity.js";
+import { graphReviewId } from "../../../src/context_control/graph-review.js";
 import * as reviews from "../../../src/context_control/review-repository.js";
 import type { GraphProcedureMemory } from "../../../src/memory/ast.js";
 
@@ -30,7 +32,7 @@ test("a running Reviewer worker stops its Provider and exits after its attempt i
     { tag: "!action", id: "T", description: "technical", dependencies: [{ tag: "!dependency", from: "A" }], artifact: { ...spec, review: ["check"] } }] };
   const start = await service.withGraph(g => g.start({ name: "worker cancellation", procedure,
     controlPlane: { runner: { permissions: ["artifact.read", "artifact.submit", "decision.decide"] }, actors: { reviewer: actor } },
-    reviewConfiguration: { reviews: { "worker-cancel#actions[T]": { policy: "artifact_acceptance.unanimous" } }, slots: { "worker-cancel::check": { actorIds: ["reviewer"] } } } }));
+    reviewConfiguration: { participants: { reviewer: { contextContinuity: "round" } }, reviews: { "worker-cancel#actions[T]": { policy: "artifact_acceptance.unanimous" } }, slots: { "worker-cancel::check": { actorIds: ["reviewer"] } } } }));
   const runId = start.run.id;
   const product = await service.withGraph(async g => { const a = start.steps.find(s => s.source?.actionId === "A")!; await g.enter(runId, a.id); return g.report(runId, a.id, { text: "A1" }); });
   const candidate = await service.withGraph(async g => { const s = product.snapshot.steps.find(s => s.source?.actionId === "T")!; await g.enter(runId, s.id); return g.report(runId, s.id, { text: "T1" }); });
@@ -38,7 +40,7 @@ test("a running Reviewer worker stops its Provider and exits after its attempt i
   const ready = join(f.directory, "ready.json"), input = join(f.directory, "worker.json");
   const reviewId = reviews.graphReviewHandle(runId, candidate.step.id);
   await writeFile(input, JSON.stringify({ config: join(f.root, "config.json"), review: reviewId, round: candidate.step.reviewRounds![0].id, assignment: "reviewer",
-    cliEntrypoint: fileURLToPath(new URL("../../../dist/cli.js", import.meta.url)), workspaceRoot: f.cwd, ready, gates: gates.endpoint, setupApi: true, cancellationCheckMs: 50 }));
+    cliEntrypoint: fileURLToPath(new URL("../../../dist/cli.js", import.meta.url)), workspaceRoot: f.cwd, ready, gates: gates.endpoint, setupApi: true, archive: true, cancellationCheckMs: 50 }));
   const worker = spawn(process.execPath, [fileURLToPath(new URL("../../fixtures/graph-review-worker.mjs", import.meta.url)), input],
     { detached: true, stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, MEMSPHERE_HOME: f.home } });
   let errors = ""; worker.stderr!.on("data", chunk => { errors += chunk; });
@@ -67,6 +69,12 @@ test("a running Reviewer worker stops its Provider and exits after its attempt i
   if (process.platform === "win32") await untilFixture(async () => !(await observed.alive(info.childPid))[0], "Provider descendant exit (process tree)");
   const attempt = (await service.snapshot(runId)).reviews.find(review => review.artifactId === candidate.artifact.id)!.attempts!.at(-1)!;
   assert.equal(attempt.completion?.kind, "cancelled");
+  assert.ok(attempt.session?.id);
+  const roundId = candidate.step.reviewRounds![0].id;
+  const activity = await readAgentActivitySnapshot({ runsRoot: join(f.root, "runs"), runId, reviewId, roundId,
+    assignmentId: graphReviewId(roundId, "reviewer"), attemptId: attempt.id });
+  assert.deepEqual(activity.events.filter(e => e.status === "session_archive").map(e => e.title),
+    ["Reviewer session archive: shutdown unconfirmed"]);
   assert.equal(attempt.completion?.failure, undefined, "a cancelled attempt records no Worker failure");
   assert.deepEqual(await readdir(join(f.cwd, "tmp")).catch(() => []), [], "the Worker removed its Attempt directory");
 });

@@ -34,6 +34,16 @@ export const traex = {
     ], "Traex");
     return normalized;
   },
+  session: {
+    archive: {
+      agent: "traecli-acp",
+      native: {
+        version: "0.226.0",
+        // The native command also accepts titles. Only verified ACP UUIDs are safe.
+        args: id => /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id) ? ["archive", id] : undefined
+      }
+    }
+  },
   launchArgs(model) {
     return {
       before: [

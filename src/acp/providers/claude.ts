@@ -42,6 +42,7 @@ export const claude = {
   },
   inheritEnv: ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CONFIG_DIR"],
   session: {
+    archive: { agent: claudeAcpPackageName },
     assertAgent(agentInfo) {
       if (agentInfo?.name !== claudeAcpPackageName) {
         throw new Error(`agent_provider_unsupported: Claude Reviewer requires the ${claudeAcpPackageName} adapter`);

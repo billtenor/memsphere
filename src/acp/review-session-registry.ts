@@ -4,6 +4,8 @@ import { basename, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { withNativeFileLock } from "../file-lock.js";
 import { graphReviewId } from "../context_control/graph-review.js";
+import { removeReviewDirectory } from "./review-directory.js";
+import { archiveReleasedSession, providerStopped } from "./review-archive.js";
 import { AgentActivityRecorder } from "./activity.js";
 import { atomicWriteJson } from "../persistence.js";
 import { captureProcessIdentity, tracksProcessIdentity, type ProcessIdentity } from "../context_control/review-process.js";
@@ -40,7 +42,11 @@ export type SessionTicket = {
   session?: string;
 };
 export type RegisteredSession = {
-  localId: string; sessionId?: string; directory: string; provider: string; mode: SessionContinuity; stepId?: string;
+  /** Stable opaque queue key. Ownership evidence may be absent in older records. */
+  readonly localId: string;
+  directoryIdentity?: string;
+  providerIdentity?: string;
+  sessionId?: string; directory: string; provider: string; mode: SessionContinuity; stepId?: string;
   createdByAttemptId: string; entries: ReviewSessionEntry[];
   ended?: { at: string; reason: "run_ended" | "review_ended" | "mode_changed" };
   cleanup?: { state: "done" | "pending"; error?: string };
@@ -66,6 +72,23 @@ export function enqueueTicket(record: SessionKeyRecord, ticket: Omit<SessionTick
 export function removeTicket(record: SessionKeyRecord, attemptId: string): void { record.queue = record.queue.filter(ticket => ticket.attemptId !== attemptId); }
 export function holderTicket(record: SessionKeyRecord): SessionTicket | undefined { return record.queue[0]; }
 
+/** Resume can touch the Provider before onSession records the Attempt. Check the departing
+ * holder while its process identity is still available, even when another ticket will run next. */
+export async function releaseTickets(record: SessionKeyRecord, leaving: ReadonlySet<string>) {
+  const head = holderTicket(record);
+  if (head?.session && leaving.has(head.attemptId)) {
+    const session = record.sessions.find(candidate => candidate.localId === head.session);
+    if (session?.sessionId && !session.entries.some(entry => entry.attemptId === head.attemptId)) {
+      const identity = head.identity;
+      const stopped = identity && identity.pid === head.pid && identity.group === head.pid
+        && await providerStopped(head.pid, identity.started).catch(() => false);
+      // Retain only directory ownership. Later sweeps must not infer Provider ownership from earlier entries.
+      if (!stopped) delete session.providerIdentity;
+    }
+  }
+  record.queue = record.queue.filter(ticket => !leaving.has(ticket.attemptId));
+}
+
 /** Ends the open session; it takes no new entries from now on. */
 export function endOpenSession(record: SessionKeyRecord, at: string, reason: NonNullable<RegisteredSession["ended"]>["reason"]): RegisteredSession | undefined {
   const open = openSession(record);
@@ -88,7 +111,7 @@ export function headSession(record: SessionKeyRecord, attemptId: string): Regist
 }
 
 /** Registers a new session created by the head ticket. */
-export function addSession(record: SessionKeyRecord, attemptId: string, session: Omit<RegisteredSession, "localId" | "entries" | "createdByAttemptId">): RegisteredSession {
+export function addSession(record: SessionKeyRecord, attemptId: string, session: Omit<RegisteredSession, "localId" | "entries" | "createdByAttemptId" | "providerIdentity">): RegisteredSession {
   const head = holderTicket(record);
   if (head?.attemptId !== attemptId) throw new Error(`review_session_not_head: ${attemptId} does not hold its session key`);
   if (openSession(record)) throw new Error("review_session_conflict: a session is already open for this key");
@@ -135,22 +158,22 @@ function pidAlive(pid: number): boolean {
 }
 
 /** Removes a released session directory after checking it is one the registry created. */
-export async function removeSessionDirectory(session: RegisteredSession): Promise<void> {
+async function removeSessionDirectory(session: RegisteredSession) {
   if (!basename(session.directory).startsWith(REVIEW_SESSION_DIRECTORY_PREFIX)) {
     session.cleanup = { state: "pending", error: "refused: not a review session directory" };
     return;
   }
-  try {
-    await rm(session.directory, { recursive: true, force: true });
-    session.cleanup = { state: "done" };
-  } catch (error) {
-    // A surviving process can still hold the directory as its cwd on Windows; a later sweep retries.
-    session.cleanup = { state: "pending", error: (error as NodeJS.ErrnoException).code ?? String(error) };
-  }
+  const { identity, error } = await removeReviewDirectory(session.directory, session.directoryIdentity);
+  session.cleanup = error ? { state: "pending", error } : { state: "done" };
+  return identity;
 }
 
 export class ReviewSessionRegistry {
-  constructor(readonly scopeRoot: string, private readonly now: () => string = () => new Date().toISOString()) {}
+  constructor(
+    readonly scopeRoot: string,
+    private readonly now: () => string = () => new Date().toISOString(),
+    private readonly onRelease?: (key: ReviewSessionKey, session: RegisteredSession, state?: ReviewSessionSweepState, directory?: string) => Promise<void>
+  ) {}
 
   runDirectory(runId: string): string { return join(resolve(this.scopeRoot), ".runtime", "review-sessions", safeSegment(runId)); }
   private paths(key: ReviewSessionKey) {
@@ -181,19 +204,26 @@ export class ReviewSessionRegistry {
 
   /** Ends the open session under a key, then removes its directory when no ticket is bound to it. */
   async endSession(key: ReviewSessionKey, reason: NonNullable<RegisteredSession["ended"]>["reason"]): Promise<RegisteredSession[]> {
-    return (await this.update(key, async record => {
-      endOpenSession(record, this.now(), reason);
-      return this.release(record);
-    })) ?? [];
+    return this.release(key, record => { endOpenSession(record, this.now(), reason); });
   }
 
-  /** Removes the directories of released sessions; returns those that could not be removed. */
-  private async release(record: SessionKeyRecord): Promise<RegisteredSession[]> {
+  /** A committed first directory release is the only opportunity to archive. Never replay pending deletions. */
+  private async release(key: ReviewSessionKey, change: (record: SessionKeyRecord) => void | Promise<void>, state?: ReviewSessionSweepState) {
+    const first: Array<{ session: RegisteredSession; directory?: string }> = [];
     const pending: RegisteredSession[] = [];
-    for (const session of releasableSessions(record)) {
-      await removeSessionDirectory(session);
-      if (session.cleanup?.state === "pending") pending.push(session);
-    }
+    const finished = await this.update(key, async record => {
+      await change(record);
+      for (const session of releasableSessions(record)) {
+        const dispatch = this.onRelease && !session.cleanup && session.sessionId && isDeepStrictEqual(record.key, key);
+        const directory = await removeSessionDirectory(session);
+        if (dispatch) first.push({ session, directory });
+        if (session.cleanup?.state === "pending") pending.push(session);
+      }
+      return state && !state.runRunning && settledRecord(record);
+    });
+    if (finished) await unlink(this.paths(key).file).catch(() => undefined);
+    // update has atomically written the directory outcome and released the key lock.
+    for (const { session, directory } of first) await this.onRelease!(key, session, state, directory).catch(() => undefined);
     return pending;
   }
 
@@ -202,18 +232,11 @@ export class ReviewSessionRegistry {
    * and removes released directories. Returns sessions whose directory could not be removed.
    */
   async settle(key: ReviewSessionKey, state: ReviewSessionSweepState, options: { platform?: NodeJS.Platform } = {}): Promise<RegisteredSession[]> {
-    const { file } = this.paths(key);
-    let finished = false;
-    const pending = (await this.update(key, async record => {
+    return this.release(key, async record => {
       const stale = await staleTickets(record, { attemptEndedAt: state.attemptEndedAt, now: Date.parse(this.now()), platform: options.platform });
-      record.queue = record.queue.filter(ticket => !stale.has(ticket.attemptId));
+      await releaseTickets(record, stale);
       endFinishedSessions(record, state, this.now());
-      const result = await this.release(record);
-      finished = !state.runRunning && settledRecord(record);
-      return result;
-    })) ?? [];
-    if (finished) await unlink(file).catch(() => undefined);
-    return pending;
+    }, state);
   }
 
   /**
@@ -277,7 +300,8 @@ export async function recordSweepCleanupFailure(runsRoot: string, key: ReviewSes
 
 /** The local session capability injected into a Project's ContextRuntime. */
 export function reviewSessionRuntime(scopeRoot: string, runsRoot: string): ReviewSessionRuntime {
-  const registry = new ReviewSessionRegistry(scopeRoot);
+  const registry = new ReviewSessionRegistry(scopeRoot, undefined, (key, session, state, directory) =>
+    archiveReleasedSession(scopeRoot, runsRoot, key, session, state, directory));
   return {
     sweep: async (runId, state) => {
       for (const { key, session } of await registry.sweep(runId, state)) await recordSweepCleanupFailure(runsRoot, key, session).catch(() => undefined);

@@ -44,6 +44,17 @@ export const codex = {
       ?? options.find(option => option.kind === "reject_always");
   },
   session: {
+    archive: {
+      agent: "@agentclientprotocol/codex-acp",
+      // This version omits AIR state for persisted threads in a fresh adapter.
+      // Also require independent process shutdown or an explicit archived Resume rejection.
+      implicitIdleVersion: "2.17.0",
+      isArchived(error, sessionId) {
+        const data = error.data;
+        return error.code === -32600 && !!data && typeof data === "object"
+          && "reason" in data && data.reason === "archived" && "sessionId" in data && data.sessionId === sessionId;
+      }
+    },
     requiredMode: "agent"
   }
 } as const satisfies AcpProviderAdapter<"codex">;

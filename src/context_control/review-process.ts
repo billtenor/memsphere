@@ -40,10 +40,12 @@ export async function captureProcessIdentity(pid: number): Promise<ProcessIdenti
 export async function captureProcessGroup(group: number): Promise<ProcessIdentity[]> {
   if (!tracksProcessIdentity()) return [];
   if (process.platform !== "linux") {
-    const { stdout } = await exec("ps", ["-axo", "pid=,pgid=,stat=,lstart="]);
+    const query = exec("ps", ["-axo", "pid=,pgid=,stat=,lstart="]);
+    const { stdout } = await query;
     return stdout.split("\n").flatMap(line => {
       const match = line.match(/^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.+)$/);
-      return match && Number(match[2]) === group && !match[3].includes("Z")
+      // When a worker checks its own group, ps itself is not a surviving Provider.
+      return match && Number(match[1]) !== query.child.pid && Number(match[2]) === group && !match[3].includes("Z")
         ? [{ pid: Number(match[1]), group, started: match[4].trim() }] : [];
     });
   }
