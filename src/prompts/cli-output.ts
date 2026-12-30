@@ -23,6 +23,10 @@ export const cliResultPromptSchema = z.object({
   content: z.string().optional(),
   /** The result lists Memories or Runs that still use the retired flow mode. */
   retiredFlow: z.boolean().optional(),
+  /** The list matched only the Runs read for this page. */
+  searchedPage: z.boolean().optional(),
+  /** The Project has no archive Stores and is told how to enable them. */
+  archiveStoresInactive: z.boolean().optional(),
   /** The issue code of Memory without a declared syntax, when the result lists such issues. */
   startSyntaxRetired: z.string().optional(),
   /** The result is blocked by flow Memories it changes (FLOW_MEMORY_RETIRED issues). */
@@ -70,6 +74,6 @@ export const cliContinueSchema = z.object({
 export type CliContinuePrompt = z.infer<typeof cliContinueSchema>;
 
 export const cliHelpSchema = z.object({
-  topic: z.enum(["project-repair", "validate", "reviewer-protocol", "review-report", "review-update", "review-comment-add", "review-comment-update", "review-comment-delete", "review-submit", "store-set-change", "project-upgrade"])
+  topic: z.enum(["project-repair", "validate", "reviewer-protocol", "review-report", "review-update", "review-comment-add", "review-comment-update", "review-comment-delete", "review-submit", "store-set-change", "store-set-migrate", "project-upgrade"])
 }).strict();
 export type CliHelpPrompt = z.infer<typeof cliHelpSchema>;

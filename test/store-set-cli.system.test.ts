@@ -9,7 +9,7 @@ import { ccDefinition, cli, fails, migratedFixture, ok, runAction } from "./help
 test("data store-set lists builtins, reads parameters and reports Store sources", async t => {
   const f = await migratedFixture(t);
   const list = ok(await cli(t, f, ["data", "store-set", "list", "--output", "json"]));
-  assert.deepEqual(list.items.map((i: { storeSetId: string; active: boolean }) => [i.storeSetId, i.active]), [["context_control-local", true], ["context_control-tos", false]]);
+  assert.deepEqual(list.items.map((i: { storeSetId: string; active: boolean }) => [i.storeSetId, i.active]), [["context_control-local", true], ["context_control-tos", false], ["context_control_archive-local", false], ["context_control_archive-tos", false]]);
   assert.equal(list.lastOperation.kind, "project-create");
   const tos = ok(await cli(t, f, ["data", "store-set", "read", "context_control-tos", "--output", "json"]));
   assert.deepEqual(tos.missingParameters["context_control/runs"], ["region", "endpoint", "bucket", "prefix", "credentials"]);

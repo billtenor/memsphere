@@ -1100,6 +1100,11 @@
       "archive run",
       "cli-archive-run-1"
     ],
+    "cli-archive-migrate-1": [
+      "native",
+      "archive migrate",
+      "cli-archive-migrate-1"
+    ],
     "cli-archive-restore-run-1": [
       "native",
       "archive restore run",
@@ -1595,6 +1600,11 @@
       "data store-set deactivate",
       "cli-data-store-set-deactivate-2"
     ],
+    "cli-data-store-set-migrate-1": [
+      "native",
+      "data store-set migrate",
+      "cli-data-store-set-migrate-1"
+    ],
     "cli-run-snapshot-create-1": [
       "native",
       "run snapshot create",
@@ -1950,6 +1960,7 @@
       "overall": "\"failed\"|\"not_run\"|\"unchanged\"|\"upgraded\"",
       "models": "{conflicts?:[{file:string,model:string,storeIds?:[string]}],contextControl?:{records:int,status:\"unchanged\"|\"upgraded\"},created?:int,retained?:int,status:\"failed\"|\"not_run\"|\"unchanged\"|\"upgraded\",steps?:[Command],system?:{created:int,retained:int,status:\"installed\"|\"unchanged\"|\"upgraded\",updated:int},updated?:int}",
       "storeBindings": "{blocked?:{locationNotDefault?:[string],missing?:[string],modelMismatch?:[string],otherFactory?:[string]},case?:\"legacy-default\"|\"zero-binding\",recovery?:\"fix_configuration_then_retry\"|\"move_records_then_retry\"|\"unsupported_backend\",status:\"failed\"|\"not_run\"|\"unchanged\"|\"upgraded\"}",
+      "archiveStores?": "{status:\"inactive\",steps:[Command]}",
       "memory": "{branch?:string,changeSet?:{checkpointDigest?:string,id:string,intent:\"system_upgrade\",status:string,validation:\"not_run\"|\"passed\",view:string},created?:int,deleted?:int,integrationStatus?:\"pending\",revision?:string,status:\"failed\"|\"not_run\"|\"unchanged\"|\"upgraded\",updated?:int,worktree?:string}",
       "validation": "\"failed\"|\"not_run\"|\"passed\"",
       "project?": "string",
@@ -2815,7 +2826,8 @@
     "cli-run-status-7": {
       "runs": "[{name:string,retiredFlow?:true,runId:string,status:string}]",
       "nextCursor?": "string",
-      "total?": "int"
+      "total?": "int",
+      "searchScope?": "\"page\""
     },
     "cli-run-enter-1": {
       "runId": "string",
@@ -2912,7 +2924,14 @@
     },
     "cli-archive-run-1": {
       "runId": "string",
-      "archived": "boolean"
+      "archived": "boolean",
+      "moved": "boolean"
+    },
+    "cli-archive-migrate-1": {
+      "movedCount": "int",
+      "remainingCount": "int",
+      "failures?": "[{reason:string,runId:string}]",
+      "nextAction?": "Action"
     },
     "cli-run-review-show-5": {
       "progress": "{phase:string,processed:int,total:int}",
@@ -3140,6 +3159,11 @@
       "warnings": "{apps:{ids:[string],reason?:string,status:string},procedures:{ids:[string],reason?:string,status:string},runs:{ids:[string],reason?:string,status:string}}",
       "noChange?": "boolean",
       "nextAction?": "Action"
+    },
+    "cli-data-store-set-migrate-1": {
+      "from": "string",
+      "to": "string",
+      "stores": "[{conflictIds?:[string],conflicts:int,copied:int,existing:int,storeId:string}]"
     },
     "cli-run-snapshot-create-1": {
       "runId": "string",

@@ -101,7 +101,10 @@ test("Run header finishes exploration, archives it, and restores it without reop
     await page.getByText("已归档", { exact: true }).click();
     await page.getByText("页面结束归档", { exact: true }).first().click();
     await page.getByRole("button", { name: "恢复归档", exact: true }).waitFor();
+    // A link names the side: without status=archived the archived Run is not found.
     await page.goto(`${origin}/projects/test-project/tasks/${run.id}`);
+    await page.getByText("Run 不存在").first().waitFor();
+    await page.goto(`${origin}/projects/test-project/tasks/${run.id}?status=archived`);
     await page.getByRole("button", { name: "恢复归档", exact: true }).click();
     await page.getByRole("button", { name: "归档", exact: true }).first().waitFor();
     const restored = (await service.findRun(run.id))!;

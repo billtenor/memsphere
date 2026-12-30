@@ -11,11 +11,12 @@ import { emitReviewNodeResult } from "./review-node-output.js";
 import { contextOnlyCommand, type ContextCommandScope, type Options } from "./context-control.js";
 import { readConfig } from "../config.js";
 import { openContextControl } from "../project/context-control.js";
+import { locateRun } from "../project/run-archive.js";
 import { ExplorationReviews, explorationReviewIdentity, mutateModelReviewNode } from "../context_control/exploration-review.js";
-import { explorationReviewView, graphSelfCheckView, mutateGraphSelfCheck, readArtifactReviewForRunner, submitGraphSelfCheck } from "../context_control/review-repository.js";
+import { explorationReviewView, graphSelfCheckView, mutateGraphSelfCheck, readArtifactReviewForRunner, reviewRunId, submitGraphSelfCheck } from "../context_control/review-repository.js";
 import { printGraphReviewOutput } from "./procedure-graph.js";
 import { invalidCliOptions } from "./cli-errors.js";
-import { failure } from "../context_control/errors.js";
+import { failure, runNotFound } from "../context_control/errors.js";
 import { renderPrompt } from "../prompts/renderer.js";
 import { assertSessionTarget, currentCommandState, releaseCommandTarget, type CommandStateRow } from "../home/command-state-store.js";
 
@@ -163,6 +164,14 @@ function explicitOptions(command: Command, options: ReviewNodeOptions): ReviewNo
   }
   return result;
 }
+/** The Stores of a Review's Run on the side the caller named. Other handles keep their own refusal. */
+async function reviewSide(config: Awaited<ReturnType<typeof readConfig>>, reviewId: string, archived?: boolean) {
+  const runId = reviewRunId(reviewId);
+  if (!runId) return undefined;
+  const located = await locateRun(config.scopeRoot, runId, Boolean(archived));
+  if (!located) throw runNotFound(runId);
+  return located.service;
+}
 export function registerReviewNodeCommands(run: Command) {
   const review = run.commands.find(c => c.name() === "review")!;
   const target = (c: Command) => c.option("--run <id>").option("--review <id>");
@@ -201,12 +210,13 @@ export function registerReviewNodeCommands(run: Command) {
         return reviewNodeCommand(op, o);
       } else if (op === "show" && o.review && (!o.run || o.review.startsWith("graph-review-"))) {
         const config = await readConfig();
-        const context = await readArtifactReviewForRunner({ runsRoot: config.runsRoot, reviewId: o.review });
+        const service = await reviewSide(config, o.review, o.archived);
+        const context = await readArtifactReviewForRunner({ runsRoot: config.runsRoot, reviewId: o.review, service });
         if (o.run && o.run !== context.run.id) throw failure("NOT_FOUND", "Review is outside the requested Run");
         // A current round with a Runner self-check opens its node view while unsubmitted, or for an explicit node.
         const selfCheck = context.round.runnerSelfCheck;
         if (!o.round && selfCheck && o.assignmentPage === undefined && (selfCheck.status === "running" || o.node)) {
-          return reviewNodeCommand("show", { ...o, run: context.run.id });
+          return reviewNodeCommand("show", { ...o, run: context.run.id }, service && { config, service });
         }
         const round = o.round ? context.review.rounds.find(round => round.id === o.round) : context.round;
         if (!round) throw failure("NOT_FOUND", "Review Round not found");
@@ -222,9 +232,10 @@ export function registerReviewNodeCommands(run: Command) {
       } else if (op === "list" && o.review?.startsWith("graph-review-") && !o.artifact && o.assignmentPage === undefined && !o.round) {
         // A graph Runner self-check lists its node tree like a reviewer; --artifact keeps listing Review history.
         const config = await readConfig();
-        const context = await readArtifactReviewForRunner({ runsRoot: config.runsRoot, reviewId: o.review });
+        const service = await reviewSide(config, o.review, o.archived);
+        const context = await readArtifactReviewForRunner({ runsRoot: config.runsRoot, reviewId: o.review, service });
         if (o.run && o.run !== context.run.id) throw failure("NOT_FOUND", "Review is outside the requested Run");
-        return reviewNodeCommand("list", { ...o, run: context.run.id });
+        return reviewNodeCommand("list", { ...o, run: context.run.id }, service && { config, service });
       } else {
         if (o.assignmentPage !== undefined) throw failure("INVALID_ARGUMENT", "Assignment pages require a formal Review round");
         return contextOnlyCommand(`review-${op}`, o as Options);

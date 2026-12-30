@@ -17,7 +17,7 @@ export function withContextControlAccess<T>(root: string, action: () => Promise<
 export function underContextControlAccess<T>(root: string, action: () => Promise<T>): Promise<T> {
   return current.run(resolve(root), action);
 }
-export const isContextControlStore = (id: string) => /^context_control\/(runs|steps|artifacts|externals|reviews)$/.test(id);
+export { isRunStoreId as isContextControlStore } from "../context_control/model-assets.js";
 
 /** Pure View reads use optimistic model consistency, without queueing behind unrelated Run writes.
  * Callers must not recover or mutate records inside this scope. Mutations use record CAS.

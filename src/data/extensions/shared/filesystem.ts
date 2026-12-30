@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants, type Stats } from "node:fs";
 import fs, { type FileHandle } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { withNativeFileLock } from "../../../file-lock.js";
 import type { Config } from "../../api/config.js";
@@ -174,11 +174,23 @@ export async function resolveFileParent(
 
 /** Recursively enumerate readable '/' IDs without opening payloads or following symlinks. */
 export async function listRelativeFilenames(context: Context, root: string): Promise<string[]> {
-  const result: string[] = [];
+  return (await listRelativeFiles(context, root)).map(file => file.name);
+}
+
+/** The same enumeration with each file's modification time (milliseconds). */
+export async function listRelativeFiles(context: Context, root: string): Promise<Array<{ name: string; modifiedAt: number }>> {
+  const result: Array<{ name: string; modifiedAt: number }> = [];
   const pending = [{ directory: root, relative: "" }];
   while (pending.length > 0) {
     const current = pending.pop()!;
-    for (const entry of await entries(context, current.directory)) {
+    let children: Entry[];
+    try { children = await entries(context, current.directory); }
+    catch (error) {
+      // A subdirectory may be removed with its last record while this enumeration runs; a missing root is still an error.
+      if (current.relative && isCode(error, "ENOENT")) continue;
+      throw error;
+    }
+    for (const entry of children) {
       const path = join(current.directory, entry.actual);
       let stat: Stats;
       try {
@@ -192,7 +204,7 @@ export async function listRelativeFilenames(context: Context, root: string): Pro
       validateFilename(entry.name);
       const relative = current.relative ? `${current.relative}/${entry.name}` : entry.name;
       if (stat.isDirectory()) pending.push({ directory: path, relative });
-      else result.push(relative);
+      else result.push({ name: relative, modifiedAt: stat.mtimeMs });
     }
   }
   return result;
@@ -337,6 +349,17 @@ export async function appendFileContent(
     throwIfAborted(context);
   } finally {
     await handle.close();
+  }
+}
+
+/**
+ * Remove the parent directories a deleted record leaves empty, innermost first, up to but excluding root.
+ * The caller holds the lock that record creation takes for this top-level name, so no creator loses its parent.
+ * A directory that is not empty or cannot be removed stays; an empty directory is harmless.
+ */
+export async function removeEmptyParents(root: string, directory: string): Promise<void> {
+  for (let current = directory; current !== root && current.startsWith(root); current = dirname(current)) {
+    try { await fs.rmdir(current); } catch { return; }
   }
 }
 

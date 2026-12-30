@@ -60,4 +60,7 @@ test('official SDK ValueStore cloud JSON, mirror, conditional writes and hidden 
   assert.deepEqual((await store.list(context)).items, []);
   const recreated = await store.create(context, 'item', { name: 'again' }); assert.notEqual(recreated.revision, same.revision);
   const upsert = await store.upsert(context, 'item', { name: 'upsert' }); assert.deepEqual(await store.get(context, 'item'), upsert);
+  // Archived Runs are ordered by this time; the simulated service reports it in whole seconds as well.
+  const page = await client.list(context, { prefix, limit: 10 }), latest = await client.head(context, prefix + 'item.json');
+  assert.deepEqual(page.keys, [prefix + 'item.json']); assert.equal(page.modifiedAt![0], Date.parse(latest['last-modified']!)); assert.equal(page.modifiedAt![0] % 1000, 0);
 });

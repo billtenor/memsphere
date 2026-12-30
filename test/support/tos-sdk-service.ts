@@ -20,12 +20,12 @@ export function useTosService(t: TestContext, client = new MemoryTosClient()) {
   const reply = (data: unknown, headers = {}, statusCode = 200) => ({ data, headers, statusCode, requestId: "system-fixture" });
   const replacements: Array<{ name: "getBucketVersioning" | "headObject" | "getObjectV2" | "putObject" | "deleteObject" | "listObjectsType2"; action: (input: any) => Promise<unknown> }> = [];
   const mock = (name: "getBucketVersioning" | "headObject" | "getObjectV2" | "putObject" | "deleteObject" | "listObjectsType2", action: (input: any) => Promise<unknown>) => replacements.push({name,action});
-  mock("getBucketVersioning", async () => { const state=await client.versioning(context());return reply(state ? {Status:state}:{}); });
+  mock("getBucketVersioning", async bucket => { const state=await client.versioning(context(),bucket);return reply(state ? {Status:state}:{}); });
   mock("headObject", async input => reply({},await client.head(context(),input.key)));
   mock("getObjectV2", async input => {const out=await client.read(context(),input.key,input);return reply({content:out.stream},out.headers,out.status);});
   mock("putObject", async input => reply({},await client.put(context(),input.key,input.body,{meta:input.meta,contentType:input.contentType,ifMatch:input.ifMatch,create:input.headers?.["if-none-match"] === "*"})));
   mock("deleteObject", async input => {await client.delete(context(),input.key);return reply({}, {},204);});
-  mock("listObjectsType2", async input => {const out=await client.list(context(), {prefix:input.prefix,limit:input.maxKeys,token:input.continuationToken});return reply({Contents:out.keys.map(Key=>({Key})),IsTruncated:!!out.token,...(out.token?{NextContinuationToken:out.token}:{})});});
+  mock("listObjectsType2", async input => {const out=await client.list(context(), {prefix:input.prefix,limit:input.maxKeys,token:input.continuationToken});return reply({Contents:out.keys.map((Key,index)=>({Key,LastModified:new Date(out.modifiedAt![index]).toISOString()})),IsTruncated:!!out.token,...(out.token?{NextContinuationToken:out.token}:{})});});
   const operate = ContextTosSdk.prototype.operate;
   t.mock.method(ContextTosSdk.prototype, "operate", async function(this: ContextTosSdk, ...args: Parameters<typeof operate>) {
     const signals = [t.signal, args[0].signal, cliInvocationSignal()].filter((value): value is AbortSignal => !!value);

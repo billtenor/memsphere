@@ -33,6 +33,7 @@ const upgradeResult = z.object({
   storeBindings: z.object({ status: phase, case: z.enum(["legacy-default", "zero-binding"]).optional(),
     blocked: z.object({ missing: z.array(z.string()).optional(), modelMismatch: z.array(z.string()).optional(), locationNotDefault: z.array(z.string()).optional(), otherFactory: z.array(z.string()).optional() }).strict().optional(),
     recovery: z.enum(["fix_configuration_then_retry", "move_records_then_retry", "unsupported_backend"]).optional() }).strict(),
+  archiveStores: z.object({ status: z.literal("inactive"), steps: z.array(cliCommandSchema) }).strict().optional(),
   memory: z.object({
     status: phase, created: count.optional(), updated: count.optional(), deleted: count.optional(),
     changeSet: z.object({
@@ -158,6 +159,8 @@ export async function projectUpgradeCommand(name?: string, options: { output?: "
     if ((await readSystemMemoryUpgradeTargets(context.primary.name)).targets.length) throw new Error("System Memory does not match current bundled targets");
     result.validation = "passed";
     result.overall = [result.models.status, result.storeBindings.status, result.memory.status].includes("upgraded") ? "upgraded" : "unchanged";
+    const archiveStores = await archiveStoreSteps(context.primary.paths.root, context.primary.name);
+    if (archiveStores) result.archiveStores = archiveStores;
   } catch (error) {
     result.failure = { stage, code: errorCode(error) };
     if (result.memory.changeSet && result.project) result.nextAction = cliCommand([
@@ -185,6 +188,18 @@ export async function projectUpgradeCommand(name?: string, options: { output?: "
     else process.env.MEMSPHERE_PROJECT = previous;
   }
   return commandFacts(() => upgradeResult.parse(result), { saved: result.project && result.overall === "upgraded" ? savedResult(result.project, ["project", "show", result.project]) : undefined });
+}
+
+/** Archive Stores are the user's choice: a Project without any is told how to enable them, and nothing is changed. */
+async function archiveStoreSteps(root: string, project: string) {
+  const { archiveCoverage } = await import("../project/context-control.js");
+  const { readBusinessProject } = await import("../project/business-stores.js");
+  const { resolveEffectiveBindings } = await import("../project/store-sets/effective.js");
+  if (archiveCoverage(resolveEffectiveBindings(await readBusinessProject(root))).state !== "none") return undefined;
+  return { status: "inactive" as const, steps: [
+    cliCommand(["--project", project, "data", "store-set", "activate", "context_control_archive-local", "--dry-run"]),
+    cliCommand(["--project", project, "archive", "migrate"])
+  ] };
 }
 
 /**

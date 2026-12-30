@@ -1,3 +1,4 @@
+import { invalidCliOptions } from "./cli-errors.js";
 import { readMemorySyntax } from "../memory/syntax.js";
 import { writeCliChunk } from "../cli-transport.js";
 import { z } from "zod";
@@ -103,6 +104,7 @@ export type MemoryListCommandOptions = PaginationOptions & {
   node?: string;
   output?: string;
   run?: string;
+  archived?: boolean;
 };
 
 export type MemoryReadCommandOptions = {
@@ -110,11 +112,12 @@ export type MemoryReadCommandOptions = {
   node?: string;
   output?: string;
   run?: string;
+  archived?: boolean;
   effective?: boolean;
 };
 
 export type MemoryCommandDependencies = {
-  createCatalog: (runId?: string) => Promise<MemoryCatalog>;
+  createCatalog: (runId?: string, archived?: boolean) => Promise<MemoryCatalog>;
   writeStdout: (value: string) => void;
 };
 
@@ -145,7 +148,7 @@ export async function memoryListFacts(reference: string | undefined, options: Me
   if (reference && options.query !== undefined) {
     throw new TypeError("memory list --query cannot be used with a memory reference");
   }
-  const catalog = await dependencies.createCatalog(options.run);
+  const catalog = await dependencies.createCatalog(options.run, options.archived);
   if (reference) {
     const descriptor = await catalog.resolve(reference, { kind });
     const entity = await catalog.read(descriptor.reference, { kind: descriptor.kind });
@@ -209,7 +212,7 @@ export async function memoryReadCommand(
 ): Promise<void> {
   const kind = parseKind(options.kind);
   const output = parseOutput(options.output ?? "yaml", readOutputs, "memory read");
-  const catalog = await dependencies.createCatalog(options.run);
+  const catalog = await dependencies.createCatalog(options.run, options.archived);
   if (options.node !== undefined) {
     const descriptor = await catalog.resolve(reference, { kind });
     const entity = await catalog.read(descriptor.reference, { kind: descriptor.kind });
@@ -285,11 +288,11 @@ async function resolveEffectiveRuleLocations(
   };
 }
 
-export async function createMemoryCommandCatalog(runId?: string): Promise<MemoryCatalog> {
+export async function createMemoryCommandCatalog(runId?: string, archived = false): Promise<MemoryCatalog> {
+  if (archived && !runId) throw invalidCliOptions("required", "--run");
   if (!runId) return createMemoryCatalog();
   const config = await readConfig();
-  const service = await (await import("../project/context-control.js")).openContextControl(config.scopeRoot);
-  const graph = service && await service.findRun(runId);
+  const graph = (await (await import("../project/run-archive.js")).locateRun(config.scopeRoot, runId, archived))?.run;
   if (graph && (await import("../context_control/graph-runtime.js")).isGraphRun(graph)) return (await import("../context_control/memory-provider.js")).graphMemoryCatalog(graph);
   return (await import("./context-control.js")).refuseNonGraphRun(runId, config);
 }

@@ -12,6 +12,7 @@ import { parseMemoryEntity } from "../memory/store.js";
 import { parseMemoryYaml } from "../memory/yaml.js";
 import { serializeMemoryYaml } from "../memory/serializer.js";
 import { openContextControl } from "../project/context-control.js";
+import { locateRun } from "../project/run-archive.js";
 import { effectiveStep, supersedingRewind } from "../context_control/graph-rewind.js";
 import { graphControlPlane, isGraphRun, type GraphRuntime } from "../context_control/graph-runtime.js";
 import { failure } from "../context_control/errors.js";
@@ -243,8 +244,9 @@ export async function graphCommand(operation: string, input: object, scope?: Con
   const options = input as Options & { position?: string; count?: string; schemaName?: string; force?: boolean; slot?: string; skip?: boolean; mode?: string; dryRun?: boolean; reason?: string; reasonFile?: string };
   if (!options.run) return false;
   const config = scope?.config ?? await readConfig();
-  const service = scope?.service ?? await openContextControl(config.scopeRoot);
-  const run = scope?.run ?? (service && await service.findRun(options.run));
+  const located = scope ? undefined : await locateRun(config.scopeRoot, options.run, Boolean(options.archived));
+  const service = scope?.service ?? located?.service;
+  const run = scope?.run ?? located?.run;
   if (!run || !isGraphRun(run)) return false;
   if (await findRetiredFlowRun(retiredFlowRoots(config.runsRoot, config.archiveRoot), run.id)) throw failure("AMBIGUOUS_RUN", "Run ID exists in both storage sources");
   const project = config.project!.name;
@@ -380,7 +382,7 @@ export async function graphCommand(operation: string, input: object, scope?: Con
         const id = state.draft?.id ?? (current?.mode === "produce" ? current.id : undefined);
         if (!id) throw failure("NOT_FOUND", "No Artifact to export");
         const content = await g.readArtifact(run.id, id);
-        await exportArtifactBytes(content.bytes, needed(options.file, "--file"), Boolean(options.force), [config.runsRoot, join(config.archiveRoot, "runs"), join(config.scopeRoot, "data", "context_control")]);
+        await exportArtifactBytes(content.bytes, needed(options.file, "--file"), Boolean(options.force), [config.runsRoot, join(config.archiveRoot, "runs"), join(config.scopeRoot, "data", "context_control"), join(config.scopeRoot, "data", "context_control_archive")]);
         return emitSchemaExport({ runId: run.id, stepId, exported: options.file!, artifactId: id }, {
           project, phase: state.phase, locale: run.language
         });

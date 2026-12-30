@@ -1,5 +1,6 @@
 import { MemoryValueStore } from "../data/memory-value-store.js";
 import { failure } from "../context_control/errors.js";
+import { Records } from "../context_control/records.js";
 import { ContextControl, type Stores } from "../context_control/service.js";
 import { systemContextRuntime, type ContextRuntime } from "../context_control/runtime.js";
 import type { ControlPlaneSource } from "../context_control/graph-runtime.js";
@@ -17,18 +18,10 @@ function memoryStores(): Stores {
 }
 
 async function readAll(stores: Stores, runId: string): Promise<RunRecords> {
-  const rows = async <T>(entity: Entity): Promise<T[]> => {
-    const out: T[] = []; let cursor: string | undefined;
-    do {
-      const page = await stores[entity].list({}, { limit: 1000, cursor });
-      for (const item of page.items) if (entity === "run" ? item.id === runId : item.id.startsWith(`${runId}/`)) out.push((await stores[entity].get({}, item.id))!.value as T);
-      cursor = page.nextCursor;
-    } while (cursor);
-    return out;
-  };
-  const [run] = await rows<Run>("run");
+  const records = new Records(stores);
+  const run = (await records.get<Run>("run", runId, runId))?.value;
   if (!run) throw failure("INVALID_STATE", "Replay produced no Run");
-  return { run, steps: await rows("step"), artifacts: await rows("artifact"), externals: await rows("external"), reviews: await rows("review") };
+  return { run, steps: await records.list<Step>("step", runId), artifacts: await records.list<Artifact>("artifact", runId), externals: await records.list<External>("external", runId), reviews: await records.list<Review>("review", runId) };
 }
 
 /** Build the new Run in memory through the runtime's import operations and return its records. */

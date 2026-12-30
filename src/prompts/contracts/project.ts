@@ -1,4 +1,4 @@
-import { action, bool, integer, list, object, oneOf, text } from "./types.js";
+import { action, bool, command, integer, list, object, oneOf, text } from "./types.js";
 import { publicProjectListEntryItem, publicProjectModelsInitializeSystem, publicProjectShowHealth, publicProjectUpgradeFailure, publicProjectUpgradeMemory, publicProjectUpgradeModels, projectedUpgradeModels, projectListItem } from "./fields.js";
 import { receipt } from "./types.js";
 
@@ -76,7 +76,7 @@ export const projectContracts = {
   ],
   "project upgrade": [
     receipt("cli-project-upgrade-1", "成功",
-      { rule: "各阶段保留状态、非零计数及 system 范围；失败给 stage/code 和恢复动作；与系统模型同 ID 的 Project 模型逐个列在 conflicts（model/file，有 Store 绑定时给 storeIds），steps 按顺序给出解决命令（有绑定的 Store 不来自 StoreSet 时不给 steps）。", nested: {
+      { rule: "各阶段保留状态、非零计数及 system 范围；失败给 stage/code 和恢复动作；与系统模型同 ID 的 Project 模型逐个列在 conflicts（model/file，有 Store 绑定时给 storeIds），steps 按顺序给出解决命令（有绑定的 Store 不来自 StoreSet 时不给 steps）。没有配置任何归档 Store 时给 archiveStores，steps 依次为启用预览和存量迁移。", nested: {
         models: { schema: projectedUpgradeModels, select: phase => ({ ...upgradePhase(phase),
           ...(phase.system ? { system: upgradePhase(phase.system as Record<string, unknown>) } : {}) }) },
         memory: { schema: publicProjectUpgradeMemory, select: upgradePhase }
@@ -87,6 +87,7 @@ export const projectContracts = {
       storeBindings: object({ status: oneOf("upgraded", "unchanged", "failed", "not_run"), case: oneOf("legacy-default", "zero-binding").optional(),
         blocked: object({ missing: list(text).optional(), modelMismatch: list(text).optional(), locationNotDefault: list(text).optional(), otherFactory: list(text).optional() }).optional(),
         recovery: oneOf("fix_configuration_then_retry", "move_records_then_retry", "unsupported_backend").optional() }),
+      archiveStores: object({ status: oneOf("inactive"), steps: list(command) }).optional(),
       memory: publicProjectUpgradeMemory,
       validation: oneOf("not_run", "passed", "failed"),
       project: text.optional(),

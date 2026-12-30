@@ -5,7 +5,12 @@ import { readBundledSystemModels } from "../reserved/models.js";
 export const ENTITIES = ["run", "step", "artifact", "external", "review"] as const;
 export type Entity = typeof ENTITIES[number];
 export const modelId = (entity: Entity) => `memsphere/context_control/${entity}.json`;
-export const storeId = (entity: Entity) => `context_control/${entity === "external" ? "externals" : entity === "review" ? "reviews" : `${entity}s`}`;
+export const storeId = (entity: Entity) => `context_control/${entity}s`;
+/** Where archived Runs are kept when all five of these Stores are configured; same models as the current Stores. */
+export const archiveStoreId = (entity: Entity) => `context_control_archive/${entity}s`;
+const RUN_STORE_IDS: ReadonlySet<string> = new Set(ENTITIES.flatMap(entity => [storeId(entity), archiveStoreId(entity)]));
+/** Stores that hold Run records, current or archived. Only Run operations write them: never a Procedure or App target. */
+export const isRunStoreId = (id: string) => RUN_STORE_IDS.has(id);
 
 export function definitionHash(value: unknown): string {
   const normalize = (v: unknown): unknown => Array.isArray(v) ? v.map(normalize)

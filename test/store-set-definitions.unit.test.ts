@@ -32,6 +32,17 @@ test("golden: builtin context_control-tos needs every location parameter and ren
   assert.deepEqual(ok.unusedParameters, []);
 });
 
+test("golden: the archive StoreSets mirror context_control under their own Store IDs and directories", () => {
+  const entities = { runs: "run", steps: "step", artifacts: "artifact", externals: "external", reviews: "review" };
+  assert.deepEqual(renderStoreSet(BUILTIN_STORE_SETS["context_control_archive-local"]).members, Object.fromEntries(Object.entries(entities).map(([name, model]) => [`context_control_archive/${name}`, {
+    ok: true, binding: { model: `memsphere/context_control/${model}.json`, kind: "value", factory: "memsphere/filesystem-json", config: { directory: `data/context_control_archive/${name}` } }
+  }])));
+  const location = { region: "cn-beijing", endpoint: "tos-cn-beijing.volces.com", bucket: "b1", credentials: { source: "settings", id: "main" } };
+  assert.deepEqual(renderStoreSet(BUILTIN_STORE_SETS["context_control_archive-tos"], { ...location, prefix: "archive/" }).members, Object.fromEntries(Object.entries(entities).map(([name, model]) => [`context_control_archive/${name}`, {
+    ok: true, binding: { model: `memsphere/context_control/${model}.json`, kind: "value", factory: "memsphere/tos-json", config: { ...location, prefix: `archive/${name}/` } }
+  }])));
+});
+
 test("kind is derived from the factory and may not appear in templates", () => {
   assert.equal(kindOf("memsphere/filesystem"), "data");
   assert.equal(kindOf("memsphere/tos-json"), "value");

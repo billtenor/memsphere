@@ -103,6 +103,8 @@ type ReviewResolveOptions = OutputOptions & {
 
 type RunIdOptions = {
   run?: string;
+  /** Read an archived Run; without it only Runs that are not archived are found. */
+  archived?: boolean;
   output?: "text" | "json";
 };
 
@@ -569,7 +571,7 @@ export async function runArtifactShowCommand(options: RunArtifactShowOptions) {
   return await tryContextCommand("artifact-show", options) || missingRun();
 }
 
-export async function runArtifactExportCommand(options: { run: string; step: string; file: string; force?: boolean }) {
+export async function runArtifactExportCommand(options: { run: string; archived?: boolean; step: string; file: string; force?: boolean }) {
   return await tryContextCommand("schema-export", options) || missingRun();
 }
 

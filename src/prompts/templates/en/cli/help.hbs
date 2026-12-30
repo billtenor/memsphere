@@ -49,6 +49,10 @@ Preview warnings do not block the operation, and data is never moved or deleted:
 - apps: installed Apps configured with the changed Stores.
 status known means the result is complete, incomplete means the scan hit its limit and lists only part, unknown means it could not be checked; reason says why.
 {{/ifEq}}
+{{#ifEq topic "store-set-migrate"}}
+Copies only: the source is kept, nothing in the target is overwritten, and the active StoreSet does not change; switch with data store-set activate. Parameters are for the StoreSet that is not active; the active one uses its saved parameters.
+Do not write to either StoreSet from the start of the migration until the switch is complete: only the data present when the command runs is copied, so writes made meanwhile may be missed or leave stale records. After an interruption, run the same command again to continue.
+{{/ifEq}}
 {{#ifEq topic "project-upgrade"}}
 When models.conflicts lists Project models that use system model IDs, run models.steps in order. These steps never delete or move data: between deactivation and reactivation, commands that use those Stores fail, and a command still running across the change may report STORE_CHANGED, so rerun it; after reactivation with the original parameters, existing Runs and records are available as before, except that Runs listed in the deactivation preview's warnings.procedures froze those Stores as business write targets and still cannot write; start them again. Each step's --dry-run warnings show its actual impact.
 {{/ifEq}}

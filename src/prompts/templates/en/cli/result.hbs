@@ -11,6 +11,12 @@ failedAssignments: {{#each failures}}{{#unless @first}}; {{/unless}}{{actorId}}:
 {{#if retiredFlow}}
 Fields starting with retiredFlow list flow Memories or flow Runs that need migration; this version no longer supports them, and operating on one returns an error with the migration steps.
 {{/if}}
+{{#if searchedPage}}
+The filter matched only the archived Runs read for this page; continue with nextCursor, or pass a complete Run ID to --search to look among all archived Runs.
+{{/if}}
+{{#if archiveStoresInactive}}
+No archive Stores are active, so archiving only marks Runs. Run archiveStores.steps to enable the local archive and move the Runs archived so far. That keeps archived data on this machine; to keep it in TOS, activate context_control_archive-tos instead. Ignore this if you do not need it.
+{{/if}}
 {{#if startSyntaxRetired}}
 Memories listed with {{startSyntaxRetired}} declare no syntax; this version no longer supports them and cannot upgrade their syntax: first upgrade their syntax with memsphere migrate syntax --write in memsphere 0.1.5, then convert any flow Procedure among them with memsphere migrate procedure-flow-graph in this version.
 {{/if}}

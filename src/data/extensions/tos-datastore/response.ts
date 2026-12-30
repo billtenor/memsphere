@@ -22,6 +22,12 @@ export async function readBounded(stream: Readable, limit: number): Promise<Buff
   } finally { stream.destroy(); }
 }
 
+/** The connection or the service failed for now: the same request may succeed when it is sent again. */
+export function isTransientTosError(error: unknown): boolean {
+  return error instanceof TosRequestError &&
+    (error.code === "TOS_TRANSPORT_ERROR" || error.code === "TOS_DEADLINE" || error.status === 429 || (error.status ?? 0) >= 500);
+}
+
 /** Do not let a lost acknowledgment imply that a write had no effect. */
 export function writeOutcome(error: unknown): unknown {
   if (!(error instanceof TosRequestError) || !(["TOS_TRANSPORT_ERROR", "TOS_DEADLINE", "ABORTED", "INVALID_RESPONSE"].includes(error.code) || (error.status ?? 0) >= 500)) return error;

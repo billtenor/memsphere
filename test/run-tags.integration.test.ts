@@ -31,7 +31,7 @@ test("tags change on active and archived Runs; an unchanged set and invalid inpu
   const active = await s.start("active"), archived = await s.start("archived", "zh-CN", { tags: ["business"] });
   await s.finish(archived.id); await s.archive(archived.id);
   assert.deepEqual((await s.setTags(active.id, { add: ["eval", "batch-1"] })).run.tags, ["eval", "batch-1"]);
-  const changed = await s.setTags(archived.id, { add: ["eval"], remove: ["business"] });
+  const changed = await s.setTags(archived.id, { add: ["eval"], remove: ["business"] }, true);
   assert.equal(changed.changed, true);
   const stored = (await s.findRun(archived.id)) as Run;
   assert.deepEqual([stored.tags, stored.archived], [["eval"], true], "archived Runs are tagged without restoring");

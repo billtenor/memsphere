@@ -7,6 +7,7 @@ import type { ValueStore, StoredValue } from "../data/api/value-store.js";
 import type { Entity } from "./model-assets.js";
 import type { Artifact, Body, External, NewReviewComment, Ref, ReportInput, Review, Run, Snapshot, Step, StepReviewConfiguration } from "./types.js";
 import { failure, runNotFound } from "./errors.js";
+import { Records } from "./records.js";
 import { effectiveStep } from "./graph-rewind.js";
 import { GraphRuntime, historicalReview, isGraphRun, type ControlPlaneSource } from "./graph-runtime.js";
 import { MEMSPHERE_SCHEMA_MODEL } from "../memory/schema-model.js";
@@ -53,22 +54,8 @@ export class ContextControl {
     if (row.revision === undefined) throw failure("UNSUPPORTED_CAPABILITY", "Context control requires revision CAS");
     return this.stores[entity].update(context, this.key(entity, runId, value.id), value, { expectedRevision: row.revision });
   }
-  private async list<T>(entity: Entity, runId?: string): Promise<T[]> {
-    const values: T[] = []; let cursor: string | undefined;
-    do {
-      const page = await this.stores[entity].list({}, { limit: 1000, cursor });
-      for (const item of page.items) {
-        if (runId && !item.id.startsWith(`${runId}/`)) continue;
-        const row = await this.stores[entity].get({}, item.id);
-        if (row) {
-          const value = row.value as { id: string; runId?: string };
-          if (this.key(entity, runId ?? value.id, value.id) !== item.id || value.runId !== undefined && runId !== undefined && value.runId !== runId) throw failure("INVALID_STATE", `Stored identity/Run mismatch: ${item.id}`);
-          values.push(row.value as T);
-        }
-      }
-      cursor = page.nextCursor;
-    } while (cursor);
-    return values;
+  private list<T extends { id: string; runId?: string }>(entity: Exclude<Entity, "run">, runId: string): Promise<T[]> {
+    return new Records(this.stores).list<T>(entity, runId);
   }
   /** View identity reads never recover an unfinished operation. */
   async findViewRun(runId: string): Promise<Run | undefined> {
@@ -82,8 +69,12 @@ export class ContextControl {
     return row?.value;
   }
   async listRuns(): Promise<Run[]> {
-    const result: Run[] = [];
-    for (const row of await this.list<Run>("run")) { const run = await this.findRun(row.id); if (run) result.push(run); }
+    const result: Run[] = []; let cursor: string | undefined;
+    do {
+      const page = await this.stores.run.list({}, { limit: 1000, cursor });
+      for (const item of page.items) { const run = await this.findRun(item.id); if (run) result.push(run); }
+      cursor = page.nextCursor;
+    } while (cursor);
     return result;
   }
   async listRunEntries(): Promise<Array<{ id: string; run?: Run; error?: string }>> {
@@ -561,7 +552,7 @@ export class ContextControl {
     await this.update("run", runId, row, value);
     return value;
   }
-  /** Archiving changes visibility only; all evidence remains in its bound model Stores. */
+  /** Change the archived mark in place. Moving the records to the archive Stores belongs to project/run-archive. */
   async archive(runId: string, archived = true) {
     const row = await this.require<Run>("run", runId, runId);
     if (row.value.status === "running") throw failure("RUN_RUNNING", "Finish or abandon the Run before archiving");
@@ -583,9 +574,13 @@ export class ContextControl {
     for (const review of input.reviews) await this.create("review", runId, historicalReview(review, runId));
     await this.create("run", runId, structuredClone(input.run));
   }
-  /** Add or remove tags of any Store-backed Run (active, finished or archived) in one CAS update. */
-  async setTags(runId: string, change: { add?: string[]; remove?: string[] }): Promise<{ run: Run; changed: boolean }> {
+  /**
+   * Add or remove tags of any Store-backed Run (active, finished or archived) in one CAS update. The caller says whether
+   * it means an archived Run: one archived in the meantime is no longer the Run it found.
+   */
+  async setTags(runId: string, change: { add?: string[]; remove?: string[] }, archived = false): Promise<{ run: Run; changed: boolean }> {
     const row = await this.require<Run>("run", runId, runId);
+    if (Boolean(row.value.archived) !== archived) throw runNotFound(runId);
     const next = applyTagChange(row.value, change);
     if (!next) return { run: row.value, changed: false };
     await this.update("run", runId, row, next);

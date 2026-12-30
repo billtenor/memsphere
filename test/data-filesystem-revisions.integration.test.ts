@@ -53,6 +53,8 @@ test("corrupt deletion history blocks recreation instead of resetting its revisi
   await store.create({}, "item", {});
   await store.delete({}, "item");
   await fs.writeFile(state, "{broken");
+  // Listing never reads retained revisions; only using one and activating the Store do.
+  assert.deepEqual(await store.list({}), { items: [] });
   await assert.rejects(store.create({}, "item", {}), { code: "INVALID_STORE_METADATA" });
   assert.equal(await store.get({}, "item"), undefined);
   await assert.rejects(validateFilesystemJsonStoreMetadata({}, directory), { code: "INVALID_STORE_METADATA" });

@@ -49,6 +49,24 @@ The target StoreSet must not overlap the source storage; choose another target S
 {{#ifEq code "SNAPSHOT_REQUEST_CONFLICT"}}
 This --request-id was used for a different request; retry with the original arguments or use a new --request-id.
 {{/ifEq}}
+{{#ifEq code "ARCHIVE_STORE_UNAVAILABLE"}}
+The archive Stores (context_control_archive/*) cannot be reached; archived Runs are not lost. Check the network, credentials or directory and retry. Runs that are not archived are unaffected.
+{{/ifEq}}
+{{#ifEq code "ARCHIVE_STORE_INACTIVE"}}
+This Project has no active archive Stores. Activate them first, for example data store-set activate context_control_archive-local --dry-run, confirm, then retry.
+{{/ifEq}}
+{{#ifEq code "ARCHIVE_MOVE_INCOMPLETE"}}
+The move did not finish. No data was lost, but the Run may not be found until the move is complete. Rerun the same command; if the two locations hold different content, both are kept and must be compared first.
+{{/ifEq}}
+{{#ifEq code "STORE_SET_MIGRATE_UNSUPPORTED"}}
+Data can be migrated only between StoreSets with the same Store IDs and models, all of them ValueStores. Nothing was copied.
+{{/ifEq}}
+{{#ifEq code "STORE_SET_MIGRATE_INCOMPLETE"}}
+Not every record was migrated. The source is unchanged and nothing in the target was overwritten. Resolve the stated reason and run the same command again; copied records are not written twice. conflicts counts target records with the same ID and different content: decide which to keep first.
+{{/ifEq}}
+{{#ifEq code "ARCHIVE_RUN_BUSY"}}
+The Run is being archived, restored or tagged by another command. Nothing was changed; retry shortly.
+{{/ifEq}}
 {{#ifEq code "SNAPSHOT_RESULT_UNKNOWN"}}
 The write result is unknown; retry with the same --request-id.
 {{/ifEq}}

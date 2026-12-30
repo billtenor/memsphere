@@ -10,13 +10,30 @@ export const CONTEXT_CONTROL_STORE_IDS = [
 ] as const;
 export const isReservedContextControlId = (id: string) => (CONTEXT_CONTROL_STORE_IDS as readonly string[]).includes(id);
 
-const CONTEXT_CONTROL_MEMBERS: Record<string, Vars> = {
-  "context_control/runs": { entity: "run", name: "runs" },
-  "context_control/steps": { entity: "step", name: "steps" },
-  "context_control/artifacts": { entity: "artifact", name: "artifacts" },
-  "context_control/externals": { entity: "external", name: "externals" },
-  "context_control/reviews": { entity: "review", name: "reviews" }
-};
+/** The five context_control models under one Store ID prefix. */
+const contextControlMembers = (prefix: string): Record<string, Vars> => ({
+  [`${prefix}/runs`]: { entity: "run", name: "runs" },
+  [`${prefix}/steps`]: { entity: "step", name: "steps" },
+  [`${prefix}/artifacts`]: { entity: "artifact", name: "artifacts" },
+  [`${prefix}/externals`]: { entity: "external", name: "externals" },
+  [`${prefix}/reviews`]: { entity: "review", name: "reviews" }
+});
+const contextControlLocal = (prefix: string): StoreSetDefinition => ({
+  template: {
+    factory: "memsphere/filesystem-json",
+    model: "memsphere/context_control/{{entity}}.json",
+    config: { directory: `data/${prefix}/{{name}}` }
+  },
+  members: contextControlMembers(prefix)
+});
+const contextControlTos = (prefix: string): StoreSetDefinition => ({
+  template: {
+    factory: "memsphere/tos-json",
+    model: "memsphere/context_control/{{entity}}.json",
+    config: { region: "{{region}}", endpoint: "{{endpoint}}", bucket: "{{bucket}}", prefix: "{{prefix}}{{name}}/", credentials: "{{credentials}}" }
+  },
+  members: contextControlMembers(prefix)
+});
 
 /**
  * Builtin StoreSets are read-only and part of the compatibility contract: for the same
@@ -24,24 +41,14 @@ const CONTEXT_CONTROL_MEMBERS: Record<string, Vars> = {
  * A different layout must ship under a new ID.
  */
 export const BUILTIN_STORE_SETS: Readonly<Record<string, StoreSetDefinition>> = Object.freeze({
-  "context_control-local": {
-    template: {
-      factory: "memsphere/filesystem-json",
-      model: "memsphere/context_control/{{entity}}.json",
-      config: { directory: "data/context_control/{{name}}" }
-    },
-    members: CONTEXT_CONTROL_MEMBERS
-  },
-  "context_control-tos": {
-    template: {
-      factory: "memsphere/tos-json",
-      model: "memsphere/context_control/{{entity}}.json",
-      config: { region: "{{region}}", endpoint: "{{endpoint}}", bucket: "{{bucket}}", prefix: "{{prefix}}{{name}}/", credentials: "{{credentials}}" }
-    },
-    members: CONTEXT_CONTROL_MEMBERS
-  }
+  "context_control-local": contextControlLocal("context_control"),
+  "context_control-tos": contextControlTos("context_control"),
+  "context_control_archive-local": contextControlLocal("context_control_archive"),
+  "context_control_archive-tos": contextControlTos("context_control_archive")
 });
 export const DEFAULT_CONTEXT_CONTROL_STORE_SET = "context_control-local";
+/** The StoreSet a new Project starts with for archived Runs. */
+export const DEFAULT_ARCHIVE_STORE_SET = "context_control_archive-local";
 export const isBuiltinStoreSet = (id: string) => Object.hasOwn(BUILTIN_STORE_SETS, id);
 
 const FACTORY_KINDS: Record<string, "value" | "data"> = {
