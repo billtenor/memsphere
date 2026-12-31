@@ -132,32 +132,68 @@ test("upgrade synchronizes supported legacy registration IDs and config bindings
   assert.equal(JSON.parse(await readFile(configPath, "utf8")).dataStores.history.model, model.registration.modelRef);
 }));
 
-test("bound incompatible business records reject upgrade without overwriting candidate System bytes", async () => fixture(async root => {
-  const user = join(root, "models/json-schema/draft-07/order.json");
-  await mkdir(dirname(user), { recursive: true });
-  await writeFile(user, '{"type":"string"}');
+test("incompatible records of a Store bound to a system model reject upgrade without overwriting candidate System bytes", async () => fixture(async root => {
   await initializeProjectModelRegistrations({}, { root });
   const model = readBundledSystemModels().find(model => model.metaModel === RAW_MODEL)!;
   const system = definitionPath(root, model);
   await writeFile(system, '{"description":"old"}');
   const configPath = join(root, "config.json");
-  const value = { store: { type: "managed", published_revision: "initial", branch: "master" }, dataStores: { orders: {
-    model: "order.json", kind: "value", factory: "memsphere/filesystem-json", config: { directory: "business/orders" }
+  const value = { store: { type: "managed", published_revision: "initial", branch: "master" }, dataStores: { catalog: {
+    model: "memsphere/model-registration.json", kind: "value", factory: "memsphere/filesystem-json", config: { directory: "business/catalog" }
   } } };
   await writeFile(configPath, JSON.stringify(value));
-  const record = join(root, "business/orders/order.json");
+  const record = join(root, "business/catalog/entry.json");
   await mkdir(dirname(record), { recursive: true });
-  await writeFile(record, JSON.stringify({ id: "order", revision: 1, createdAt: 1, updatedAt: 1, value: 12 }));
+  await writeFile(record, JSON.stringify({ id: "entry", revision: 1, createdAt: 1, updatedAt: 1, value: 12 }));
   const bytes = await readFile(record);
-  await assert.rejects(upgrade(root, { config: { path: configPath, value } }), /string/);
+  await assert.rejects(upgrade(root, { config: { path: configPath, value } }), /object/);
   assert.equal(await readFile(system, "utf8"), '{"description":"old"}');
   assert.deepEqual(await readFile(record), bytes);
-  await writeFile(record, JSON.stringify({ id: "order", revision: 1, createdAt: 1, updatedAt: 1, value: "valid order" }));
+  await writeFile(record, JSON.stringify({ id: "entry", revision: 1, createdAt: 1, updatedAt: 1, value: { modelRef: "order.json", storage: "store", store_id: "models/json-schema/draft-07" } }));
   const corrected = await readFile(record);
   await upgrade(root, { config: { path: configPath, value } });
   assert.equal(await readFile(system, "utf8"), model.source);
   assert.deepEqual(await readFile(record), corrected);
 }));
+
+test("upgrade rejects a Store whose directory overlaps system storage even when its model is a Project model", async () => fixture(async root => {
+  const user = join(root, "models/json-schema/draft-07/order.json");
+  await mkdir(dirname(user), { recursive: true });
+  await writeFile(user, '{"type":"string"}');
+  await initializeProjectModelRegistrations({}, { root });
+  const model = readBundledSystemModels().find(model => model.metaModel === RAW_MODEL)!;
+  await writeFile(definitionPath(root, model), '{"description":"old"}');
+  const configPath = join(root, "config.json");
+  const value = { store: { type: "managed", published_revision: "initial", branch: "master" }, dataStores: { orders: {
+    model: "order.json", kind: "value", factory: "memsphere/filesystem-json", config: { directory: "runs/orders" }
+  } } };
+  await writeFile(configPath, JSON.stringify(value));
+  await assert.rejects(upgrade(root, { config: { path: configPath, value } }), { code: "STORE_PATH_CONFLICT" });
+  assert.equal(await readFile(definitionPath(root, model), "utf8"), '{"description":"old"}');
+}));
+
+for (const [reason, modelRef] of [["records do not match its Project model", "order.json"], ["model cannot be found", "missing.json"]] as const)
+  test(`upgrade completes and keeps a Store whose ${reason}, because upgrade does not change that model`, async () => fixture(async root => {
+    const user = join(root, "models/json-schema/draft-07/order.json");
+    await mkdir(dirname(user), { recursive: true });
+    await writeFile(user, '{"type":"string"}');
+    await initializeProjectModelRegistrations({}, { root });
+    const model = readBundledSystemModels().find(model => model.metaModel === RAW_MODEL)!;
+    await writeFile(definitionPath(root, model), '{"description":"old"}');
+    const configPath = join(root, "config.json");
+    const value = { store: { type: "managed", published_revision: "initial", branch: "master" }, dataStores: { orders: {
+      model: modelRef, kind: "value", factory: "memsphere/filesystem-json", config: { directory: "business/orders" }
+    } } };
+    await writeFile(configPath, JSON.stringify(value));
+    const record = join(root, "business/orders/order.json");
+    await mkdir(dirname(record), { recursive: true });
+    await writeFile(record, JSON.stringify({ id: "order", revision: 1, createdAt: 1, updatedAt: 1, value: 12 }));
+    const bytes = await readFile(record);
+    await upgrade(root, { config: { path: configPath, value } });
+    assert.equal(await readFile(definitionPath(root, model), "utf8"), model.source);
+    assert.deepEqual(await readFile(record), bytes);
+    assert.deepEqual(JSON.parse(await readFile(configPath, "utf8")).dataStores, value.dataStores);
+  }));
 
 test("failed model publication rolls back as one existing logged operation and can be retried", async () => fixture(async root => {
   await initializeProjectModelRegistrations({}, { root });
@@ -188,7 +224,7 @@ test("first upgrade installs a system catalog and preserves unbound unsupported 
 }));
 
 
-test("upgrade validates a planned ordinary registration used by an existing Store and preserves its UUID on repeat", async () => fixture(async root => {
+test("upgrade registers an ordinary model used by an existing Store and preserves its UUID on repeat", async () => fixture(async root => {
   const user = join(root, "models/json-schema/draft-07/order.json");
   await mkdir(dirname(user), { recursive: true });
   const source = '  {"type":"string"}\n';
