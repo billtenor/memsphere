@@ -6,6 +6,8 @@ import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 
 import { projectCreateCommand } from "../src/commands/project.js";
+import { projectUpgradeCommand } from "../src/commands/project-upgrade.js";
+import { createBusinessStore } from "../src/project/business-stores.js";
 import { resolveProjectContext } from "../src/project/resolver.js";
 import { readConfig } from "../src/config.js";
 import { createMemoryCatalogForConfig, createProjectMemoryCatalogs } from "../src/memory/factory.js";
@@ -195,6 +197,23 @@ test("Shared Model Package remains usable when another App is disabled; separate
   await setAppEnabled(separate, "org.memsphere.expense", true);
   assert.deepEqual((await invokeAppOperation(separate.primary, "org.memsphere.expense", "list", {}) as { records: unknown[] }).records, []);
   await assert.rejects(invokeAppOperation(separate.primary, "org.memsphere.expense", "undeclared", {}), /Undeclared/);
+}));
+
+test("Project upgrade completes every stage when a business Store uses a model provided by an installed App", async () => fixture(async (root, context) => {
+  await installApp(context, expenseExample, { ledgerDirectory: join(root, "ledger") });
+  const projectRoot = context.primary.paths.root;
+  await createBusinessStore({}, projectRoot, "expenses", { model: "example/expense.json", kind: "value", factory: "memsphere/filesystem-json", config: { directory: "data/expenses" } });
+  const bindings = async () => JSON.parse(await readFile(join(projectRoot, "config.json"), "utf8")).dataStores;
+  const before = await bindings();
+  const exitCode = process.exitCode;
+  try {
+    const { facts } = await projectUpgradeCommand("test");
+    const result = facts();
+    assert.equal(result.failure, undefined, JSON.stringify(result));
+    assert.equal(result.overall, "unchanged");
+    assert.equal(result.validation, "passed");
+  } finally { process.exitCode = exitCode; }
+  assert.deepEqual(await bindings(), before);
 }));
 
 test("App show and check find renamed entrypoints beyond the first Memory page", async () => fixture(async (root, context, app) => {

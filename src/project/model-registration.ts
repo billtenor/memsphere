@@ -629,20 +629,6 @@ async function validateUpgradeCandidate(context: Context, input: ProjectModelInp
     validateModelRegistration(envelope.value);
   }
   const paths = await validateModelStoragePaths(input);
-  const runtimeFor = async (ref: string): Promise<ModelRuntime> => {
-    const system = runtimes.get(ref);
-    if (system) return system;
-    const registration = records.find(record => record.registration.modelRef === ref);
-    if (!registration || registration.origin === "system") throw new TypeError(`Store model binding not found: ${ref}`);
-    const directory = registration.origin === "market" ? join(paths.registrationDirectory, "imported-definitions") : paths.modelsDirectory;
-    const expectedStore = registration.origin === "market" ? IMPORTED_MODEL_DEFINITIONS_STORE : "models/json-schema/draft-07";
-    if (registration.registration.storage !== "store" || registration.registration.store_id !== expectedStore)
-      throw new TypeError(`Model binding conflict: ${ref}`);
-    await assertModelPath(directory, ref, registration.origin === "project" ? paths.excludedDirectories : []);
-    const source = (await readFile(join(directory, ref))).toString("utf8");
-    const checked = await checkModelDefinition(context, { modelRef: ref, source, definition: JSON.parse(source.replace(/^\uFEFF/, "")) });
-    return checked.runtime!;
-  };
   // Bindings may carry the supported old IDs, but data is always checked without rewriting.
   const config = options.config?.value ?? (await optionalFileBytes(join(input.root, "config.json")))?.toString("utf8");
   const project = typeof config === "string" ? JSON.parse(config) as Record<string, unknown> : config;
@@ -662,7 +648,10 @@ async function validateUpgradeCandidate(context: Context, input: ProjectModelInp
     const { FilesystemDataStoreFactory } = await import("../data/extensions/filesystem-datastore/index.js");
     const { assertJsonDescriptor } = await import("../data/extensions/json-serializer/index.js");
     for (const [id, binding] of Object.entries(validated.dataStores ?? {})) {
-      const runtime = await runtimeFor(binding.model);
+      // Upgrade replaces only system definitions. Project, Market and App models and their records are
+      // unaffected by it, so they never block it; the Store reports its own problems when it is used.
+      const runtime = runtimes.get(binding.model);
+      if (!runtime) continue;
       if (binding.kind === "value") assertJsonDescriptor(runtime.descriptor.root);
       if (binding.factory === "memsphere/tos-json") {
         const { preflightBusinessBinding } = await import("./business-stores.js");
