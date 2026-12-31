@@ -629,7 +629,7 @@ async function validateUpgradeCandidate(context: Context, input: ProjectModelInp
     validateModelRegistration(envelope.value);
   }
   const paths = await validateModelStoragePaths(input);
-  // Bindings may carry the supported old IDs, but data is always checked without rewriting.
+  // Bindings may carry the supported old IDs; checking never rewrites data.
   const config = options.config?.value ?? (await optionalFileBytes(join(input.root, "config.json")))?.toString("utf8");
   const project = typeof config === "string" ? JSON.parse(config) as Record<string, unknown> : config;
   if (project?.dataStores !== undefined) {
